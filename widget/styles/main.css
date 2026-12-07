@@ -1151,6 +1151,11 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .bgTools button { flex: 1; padding: 3px 4px; font-size: 0.75rem; }
 .bgNone.on { outline: 2px solid var(--accent); }
 
+/* ---------- Updates ---------- */
+#updateBar { position: fixed; z-index: 30; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border-radius: 22px; background: color-mix(in srgb, var(--accent) 22%, var(--tile)); box-shadow: 0 8px 30px rgb(0 0 0 / 45%); font-size: 0.9em; white-space: nowrap; animation: toastIn 0.3s; }
+#updateBar button { padding: 5px 14px; border-radius: 16px; background: var(--accent); color: var(--ink); font: inherit; font-weight: 700; }
+#updateBar button.quiet { background: none; color: var(--muted); font-weight: 400; }
+
 /* ---------- VPN ---------- */
 .vpnTile { --vpn: var(--accent); --tone: color-mix(in srgb, var(--text) 35%, transparent); padding: 12px 14px; gap: 14px; align-items: center; }
 .vpnTile[data-state="on"] { --tone: #34d399; }

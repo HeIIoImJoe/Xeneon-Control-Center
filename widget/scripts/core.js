@@ -184,6 +184,7 @@ async function poll() {
     checkTimers();
     if (typeof checkFood === 'function') checkFood();
     if (typeof checkParcels === 'function') checkParcels();
+    if (typeof checkUpdate === 'function') checkUpdate();
   } catch (e) {
     const unpaired = e.status === 401 && inWidget;
     if (unpaired) {

@@ -358,8 +358,13 @@ static class Program
     public static readonly Dictionary<string, Service> Services = new Dictionary<string, Service>();
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
+        // After an update the new version waits for the old one to close before it starts.
+        int after;
+        if (args.Length == 2 && args[0] == "--after" && int.TryParse(args[1], out after))
+            try { System.Diagnostics.Process.GetProcessById(after).WaitForExit(30000); } catch (ArgumentException) { }
+        UpdateService.Tidy();
         bool first;
         using (var mutex = new Mutex(true, "XeneonControlCenter", out first))
         {
@@ -377,7 +382,7 @@ static class Program
             ClipService.KillLeftovers();
             SpeedService.KillBrowsers();
             foreach (var s in new Service[] { new AudioService(), new MediaService(), new SonarService(), new SystemService(),
-                new NetworkService(), new DisplayService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService() })
+                new NetworkService(), new DisplayService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService(), new UpdateService() })
             {
                 Services[s.Name] = s;
                 s.Start();
@@ -397,11 +402,23 @@ static class Program
             var auto = new ToolStripMenuItem("Start with Windows") { CheckOnClick = true, Checked = StartsWithWindows };
             auto.Click += (s, e) => StartsWithWindows = auto.Checked;
             menu.Items.Add(auto);
+            updateItem = new ToolStripMenuItem("Check for updates");
+            updateItem.Click += (s, e) => new System.Threading.Thread(() =>
+            {
+                var u = (UpdateService)Services["update"];
+                var snap = u.Do(UpdateService.Newer(latestOffered, UpdateService.Current) ? "install" : "check", null);
+                if (snap != null && !(J.Get(snap, "available") is bool && (bool)J.Get(snap, "available")))
+                    Notify(J.S(snap, "problem") != "" ? "Could not check for updates" : "Up to date", J.S(snap, "problem") != "" ? J.S(snap, "problem") : "Version " + UpdateService.Current + " is the latest.");
+                else if (snap == null) Notify("Updating", "Downloading version " + latestOffered + ". The app restarts by itself when it is done.");
+            }) { IsBackground = true }.Start();
+            menu.Items.Add(updateItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit", null, (s, e) => Application.Exit());
             using (var icon = new NotifyIcon { Text = "Xeneon Control Center", Icon = MakeIcon(), ContextMenuStrip = menu, Visible = true })
             {
                 tray = icon;
+                ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+                if (latestOffered != null) updateItem.Text = "Install update " + latestOffered;
                 icon.DoubleClick += (s, e) => System.Diagnostics.Process.Start(Server.Url);
                 icon.BalloonTipClicked += (s, e) => System.Diagnostics.Process.Start(Server.Url);
                 // First run: say where the app went, since it has no window.
@@ -415,6 +432,24 @@ static class Program
     }
 
     static NotifyIcon tray;
+    static ToolStripMenuItem updateItem;
+    static string latestOffered;
+    static SynchronizationContext ui;
+
+    // The tray menu offers an update once one is found.
+    public static void UpdateMenu(string version)
+    {
+        latestOffered = version;
+        var c = ui;
+        if (c != null) c.Post(_ => { if (updateItem != null) updateItem.Text = "Install update " + version; }, null);
+    }
+
+    // Closes the app from any thread (used after an update has been put in place).
+    public static void Quit()
+    {
+        var c = ui;
+        if (c != null) c.Post(_ => Application.Exit(), null); else Environment.Exit(0);
+    }
 
     // A Windows notification from the tray icon; clicking it opens the editor.
     public static void Notify(string title, string text)

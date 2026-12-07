@@ -6,4 +6,5 @@
 # Your own settings, key, sign-ins and logs: never upload these
 /data/
 widget/scripts/key.js
+private-words.txt
 *.log

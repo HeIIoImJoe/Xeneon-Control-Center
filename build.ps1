@@ -14,7 +14,7 @@ if ($running) { $running | Stop-Process -Force; $running | Wait-Process -Timeout
 $net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $meta = "$env:WINDIR\System32\WinMetadata"
 $runtime = Get-ChildItem "$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\System.Runtime" -Recurse -Filter System.Runtime.dll | Select-Object -First 1
-$refs = @("$net\System.Runtime.WindowsRuntime.dll", $runtime.FullName, 'System.Web.Extensions.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll', 'System.Management.dll', 'System.Security.dll', "$net\WPF\PresentationCore.dll", "$net\WPF\WindowsBase.dll", "$net\WPF\UIAutomationClient.dll", "$net\WPF\UIAutomationTypes.dll", 'System.Xaml.dll') +
+$refs = @("$net\System.Runtime.WindowsRuntime.dll", $runtime.FullName, 'System.Web.Extensions.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll', 'System.Management.dll', 'System.Security.dll', 'System.IO.Compression.dll', 'System.IO.Compression.FileSystem.dll',"$net\WPF\PresentationCore.dll", "$net\WPF\WindowsBase.dll", "$net\WPF\UIAutomationClient.dll", "$net\WPF\UIAutomationTypes.dll", 'System.Xaml.dll') +
   ('Foundation', 'Media', 'Devices', 'Networking', 'Storage', 'System', 'Security', 'UI', 'ApplicationModel' | ForEach-Object { "$meta\Windows.$_.winmd" })
 $options = @('/nologo', '/target:winexe', '/platform:x64', '/optimize+', "/out:$exe") + ($refs | ForEach-Object { "/r:$_" }) + "$root\companion\*.cs"
 & "$net\csc.exe" $options
@@ -30,8 +30,23 @@ if ($head -match '[^\x00-\x7F]') { throw 'index.html has non-ASCII characters in
 [void][xml]($head.Replace('<!DOCTYPE html>', '') + '</html>')
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
-# Packs the widget folder; keyScript is what scripts/key.js holds.
+# The widget's fingerprint, worked out exactly as the app's UpdateService.WidgetFingerprint does, so the app can tell
+# when the widget in iCUE is not the one it shipped with and ask for the new one to be imported.
+function Get-WidgetFingerprint([string]$dir) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $files = @{}
+  Get-ChildItem $dir -Recurse -File | ForEach-Object { $files[$_.FullName.Substring($dir.Length + 1).Replace('\', '/')] = $_.FullName }
+  $sorted = [string[]]@($files.Keys | Where-Object { $_ -ne 'scripts/key.js' -and -not $_.EndsWith('.old') })
+  [Array]::Sort($sorted, [StringComparer]::Ordinal)
+  $lines = New-Object Text.StringBuilder
+  foreach ($rel in $sorted) { [void]$lines.Append($rel).Append(':').Append(([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($files[$rel]))) -replace '-', '').ToLowerInvariant()).Append("`n") }
+  ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($lines.ToString()))) -replace '-', '').ToLowerInvariant()
+}
+$widgetPrint = Get-WidgetFingerprint $source
+
+# Packs the widget folder; keyScript is what scripts/key.js holds (plus the widget's fingerprint).
 function New-WidgetPackage([string]$package, [string]$keyScript) {
+  $keyScript += "window.CC_WIDGET='$widgetPrint';"
   if (Test-Path $package) { Remove-Item $package }
   $zip = [IO.Compression.ZipFile]::Open($package, 'Create')
   try {
