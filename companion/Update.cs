@@ -188,6 +188,30 @@ class UpdateService : Service
         finally { try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch (Exception) { } }
     }
 
+    // The downloaded widget file carries no key, as it is public. On this PC the app writes its own key into its copy, so
+    // importing it after an update connects straight away instead of asking for a pairing code. The file never leaves the PC.
+    public static void KeyWidget()
+    {
+        var file = Path.Combine(appDir, "Control Center.icuewidget");
+        try
+        {
+            if (!File.Exists(file) || string.IsNullOrEmpty(Store.Token) || !Regex.IsMatch(Store.Token, "^[A-Za-z0-9_-]+$")) return;
+            using (var zip = ZipFile.Open(file, ZipArchiveMode.Update))
+            {
+                var entry = zip.GetEntry("scripts/key.js");
+                if (entry == null) return;
+                string text;
+                using (var r = new StreamReader(entry.Open())) text = r.ReadToEnd();
+                if (!text.Contains("window.CC_KEY='';")) return; // already keyed
+                text = text.Replace("window.CC_KEY='';", "window.CC_KEY='" + Store.Token + "';");
+                entry.Delete();
+                using (var w = new StreamWriter(zip.CreateEntry("scripts/key.js", CompressionLevel.NoCompression).Open())) w.Write(text);
+            }
+            Log.Write("widget file keyed for this PC");
+        }
+        catch (Exception e) { Log.Write("keying the widget file: " + e.Message); }
+    }
+
     // Files left behind by an update (the old program, renamed while it was running).
     public static void Tidy()
     {

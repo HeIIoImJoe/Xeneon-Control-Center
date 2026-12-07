@@ -26,6 +26,17 @@ static class Hid
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern SafeFileHandle CreateFileW(string path, uint access, int share, IntPtr security, int mode, int flags, IntPtr template);
 
+    // Whether any device whose path contains this text (e.g. "vid_361d&pid_0202") is plugged in. Only lists devices; opens none.
+    public static bool Present(string product)
+    {
+        Guid id; HidD_GetHidGuid(out id);
+        int length;
+        if (CM_Get_Device_Interface_List_SizeW(out length, ref id, null, 0) != 0) return false;
+        var buffer = new char[length];
+        if (CM_Get_Device_Interface_ListW(ref id, null, buffer, length, 0) != 0) return false;
+        return new string(buffer).IndexOf(product, StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
     // Opens the control channel of the first matching device, or returns null when it is not plugged in.
     public static FileStream Open(string[] products, out int input, out int output)
     {

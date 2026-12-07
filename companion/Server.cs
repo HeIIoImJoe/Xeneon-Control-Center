@@ -54,6 +54,7 @@ static class Server
             else if (path == "/media/art") ArtCache.Serve(c);
             else if (path == "/media/web") WebFeed.Serve(c);
             else if (path == "/media/clip") Captures.Serve(c);
+            else if (path == "/media/keyboard") CenterpieceService.Serve(c);
             else if (path.StartsWith("/api/")) Api(c, path.Substring(5));
             else Page(c, path);
         }

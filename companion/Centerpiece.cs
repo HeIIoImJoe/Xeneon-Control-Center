@@ -1,0 +1,764 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+
+// ---------- Finalmouse Centerpiece keyboard: skins on its screen, and key actuation ----------
+// The keyboard is only ever spoken to when the panel asks: reading what it holds (opening the tile, Refresh),
+// or a change someone tapped. Its state otherwise comes from memory, and nothing is polled.
+// The protocol is the one the open-source Centerpiece Companion uses (USB HID, vendor 0x361D):
+//   screen  (pid 0202, 1024-byte reports): [1, len lo, len hi, command, payload]  replies [3, len lo, len hi, command, payload]
+//     48 active skin slot (with [slot]: switch to it)   8 [slot] what a slot holds (JSON)   7 [slot] its thumbnail in pieces
+//     upload: type 1 (the JSON describing the file) then type 0 (the file), each as start [type], pieces 16, a beat 17
+//     every MB, end 32; the keyboard answers 32 [status, type, ...].
+//   keys    (pid 0200, 64-byte reports): [3, len+2, 240, command, payload]  replies [4, len, 241, command, payload]
+//     22 profile   24 [profile] its name   9/16/17 [start, count] actuation / rapid trigger / sensitivity tables
+//     10/13/14 [index, value] set one key   18 save to the keyboard
+class CenterpieceService : Service
+{
+    public static CenterpieceService Instance;
+    const string ScreenId = "vid_361d&pid_0202", KeysId = "vid_361d&pid_0200";
+    const long MaxFile = 128L << 20;
+    static readonly string dir = Path.Combine(Store.Dir, "keyboard"), libraryDir = Path.Combine(dir, "library"), thumbDir = Path.Combine(dir, "thumbs");
+    static readonly string[] imageTypes = { "png", "jpg", "jpeg" }, videoTypes = { "mp4", "mov", "avi" };
+    // Physical key i (left to right, top to bottom) is entry Codes[i]-1 in the keyboard's tables.
+    static readonly int[] Codes = { 68, 67, 1, 24, 23, 22, 49, 50, 51, 52, 56, 55, 54, 53, 34, 35, 16, 15, 14, 2, 3, 8, 7, 6, 5, 17, 18, 19, 20, 21, 33, 36, 27, 28, 32, 31, 30, 29, 10, 11, 12, 13, 65, 66, 4, 61, 41, 42, 43, 44, 26, 25, 48, 47, 46, 45, 9, 37, 62, 63, 64, 57, 58, 59, 60, 40, 39, 38 };
+
+    readonly object device = new object(), gate = new object();
+    volatile string doing = "";    // what the keyboard is busy with, shown on the tile
+    long sent, size;               // upload progress
+    string error = "", note = "";
+    int active;                    // 0 = not read yet
+    object[] slots;                // what each of the five slots holds, as last read
+    DateTime readAt;
+    Tables tuning;                 // the key settings, as last read
+    volatile bool picking;
+
+    class Tables { public string Serial; public int Profile; public string Name; public int[][] T; }
+
+    public CenterpieceService() : base("centerpiece", 3000) { Instance = this; }
+
+    protected override object Read()
+    {
+        // Only asks Windows what is plugged in; the keyboard itself is not spoken to here.
+        bool plugged = Hid.Present(ScreenId);
+        lock (gate)
+            return J.O("plugged", plugged, "keys", Hid.Present(KeysId), "doing", doing, "sent", sent, "size", size, "error", error, "note", note,
+                "active", active, "slots", slots, "readAt", slots == null ? 0 : (readAt - new DateTime(1970, 1, 1)).TotalMilliseconds,
+                "library", Library(), "otherApp", OtherApp(), "tuning", tuning == null ? null : TuningView(tuning),
+                "mouse", slx.Concat(ulx).Concat(ulxCable).Any(Hid.Present), "mice", new[] { slx.Any(Hid.Present) ? "slx" : null, ulx.Concat(ulxCable).Any(Hid.Present) ? "ulx" : null }.Where(x => x != null).ToArray(), "mouseNow", mouseNow);
+    }
+
+    // The Centerpiece Companion app uses the same screen connection; changes wait until it is closed.
+    static bool OtherApp() { try { return Process.GetProcessesByName("Centerpiece Companion").Length > 0; } catch (Exception) { return false; } }
+
+    public override object Do(string action, object args)
+    {
+        switch (action)
+        {
+            case "refresh": Run("Reading the keyboard", false, link => ReadSkins(link, true)); return null;
+            case "select":
+                {
+                    int slot = (int)J.N(args, "slot");
+                    if (slot < 1 || slot > 5) throw new ArgumentException("Choose a skin slot from 1 to 5.");
+                    Run("Switching skin", false, link => { Select(link, slot); ReadSkins(link, false); });
+                    return null;
+                }
+            case "install": Install(J.S(args, "id"), (int)J.N(args, "slot"), J.B(args, "show"), J.S(args, "replacing")); return null;
+            case "add": Pick(); return null;
+            case "fromBackground": return FromBackground(J.S(args, "slot"));
+            case "rename": Rename(J.S(args, "id"), J.S(args, "name")); return null;
+            case "forget": Forget(J.S(args, "id")); return null;
+            case "readKeys": RunKeys(link => { lock (gate) tuning = ReadTables(link); }); return TuningView(tuning);
+            case "applyKeys": return ApplyKeys(args);
+            case "dismiss": lock (gate) { error = ""; note = ""; } return null;
+            case "readMouse": return MouseRead(J.S(args, "which"));
+            case "setMouse": return MouseSet(J.S(args, "which"), J.S(args, "what"), J.N(args, "value"));
+        }
+        return base.Do(action, args);
+    }
+
+    // ---------- One job at a time on the keyboard's screen connection, run in the background ----------
+
+    void Run(string what, bool change, Action<Link> job)
+    {
+        if (change && OtherApp()) throw new ArgumentException("Close Centerpiece Companion first (right-click its tray icon, Quit companion): it uses the same keyboard connection.");
+        if (doing != "") throw new ArgumentException("The keyboard is busy: " + doing.ToLowerInvariant() + ".");
+        if (!Hid.Present(ScreenId)) throw new ArgumentException("The Centerpiece keyboard is not plugged in.");
+        doing = what;
+        lock (gate) { error = ""; note = ""; }
+        new Thread(() =>
+        {
+            try
+            {
+                lock (device)
+                    using (var link = Link.Open(ScreenId, 1, 3))
+                    {
+                        if (link == null) throw new IOException("The keyboard's screen connection could not be opened.");
+                        job(link);
+                    }
+            }
+            catch (Exception e)
+            {
+                Log.Write("centerpiece: " + what + ": " + e.Message);
+                lock (gate) error = e.Message;
+            }
+            finally { doing = ""; Interlocked.Exchange(ref sent, 0); Interlocked.Exchange(ref size, 0); Refresh(); Changes.Bump(); }
+        }) { IsBackground = true, Name = "centerpiece" }.Start();
+    }
+
+    // ---------- Skins ----------
+
+    static byte[] Ask(Link link, byte command, byte[] payload, Func<byte[], bool> match, int ms)
+    {
+        link.Drain();
+        link.Screen(command, payload);
+        var reply = link.Wait(r => r[3] == command && match(Payload(r)), ms);
+        if (reply == null) throw new TimeoutException("The keyboard did not answer. Unplug it and plug it back in if this keeps happening.");
+        return Payload(reply);
+    }
+
+    static byte[] Payload(byte[] r) { int n = r[1] | r[2] << 8; return r.Skip(4).Take(Math.Min(n, r.Length - 4)).ToArray(); }
+
+    static int ActiveSlot(Link link)
+    {
+        var p = Ask(link, 48, new byte[0], x => x.Length == 1, 5000);
+        if (p[0] < 1 || p[0] > 5) throw new IOException("The keyboard reported an unknown active skin.");
+        return p[0];
+    }
+
+    static Dictionary<string, object> SlotInfo(Link link, int slot)
+    {
+        var p = Ask(link, 8, new[] { (byte)slot }, x => x.Length > 0 && x[0] == slot, 5000);
+        if (p.Length < 2) return J.O("slot", slot, "empty", true);
+        var text = Encoding.UTF8.GetString(p, 1, p.Length - 1).TrimEnd('\0');
+        var info = J.Parse(text) as Dictionary<string, object>;
+        if (info == null || J.Get(info, "empty") is bool && (bool)J.Get(info, "empty") || J.S(info, "fileID") == "") return J.O("slot", slot, "empty", true);
+        return J.O("slot", slot, "empty", false, "name", J.S(info, "fileName"), "ext", J.S(info, "fileExtension").ToLowerInvariant(), "size", (long)J.N(info, "fileSize"), "id", J.S(info, "fileID"));
+    }
+
+    void ReadSkins(Link link, bool pictures)
+    {
+        int now = ActiveSlot(link);
+        var list = new object[5];
+        for (int s = 1; s <= 5; s++) list[s - 1] = SlotInfo(link, s);
+        lock (gate) { active = now; slots = list; readAt = DateTime.UtcNow; }
+        Changes.Bump();
+        if (!pictures) return;
+        // The small pictures the keyboard keeps of each skin, fetched once per skin and kept on the PC.
+        Directory.CreateDirectory(thumbDir);
+        foreach (Dictionary<string, object> s in list)
+        {
+            var id = J.S(s, "id");
+            if (id == "" || !SafeId(id) || File.Exists(Path.Combine(thumbDir, id + ".img"))) continue;
+            try
+            {
+                var bytes = Thumbnail(link, (int)s["slot"]);
+                if (bytes != null) File.WriteAllBytes(Path.Combine(thumbDir, id + ".img"), bytes);
+            }
+            catch (Exception e) { Log.Write("centerpiece: thumbnail of slot " + s["slot"] + ": " + e.Message); }
+        }
+    }
+
+    static bool SafeId(string id) { return id.Length <= 100 && id.All(ch => char.IsLetterOrDigit(ch) || ch == '-'); }
+
+    static byte[] Thumbnail(Link link, int slot)
+    {
+        link.Drain();
+        link.Screen(7, new[] { (byte)slot });
+        var pieces = new Dictionary<int, byte[]>();
+        int total = -1;
+        var until = DateTime.UtcNow.AddSeconds(4);
+        while (DateTime.UtcNow < until)
+        {
+            var r = link.Wait(x => x[3] == 7, (int)Math.Max(1, (until - DateTime.UtcNow).TotalMilliseconds));
+            if (r == null) break;
+            var p = Payload(r);
+            if (p.Length < 5 || p[0] != slot) continue;
+            int index = p[1] | p[2] << 8, count = p[3] | p[4] << 8;
+            if (index == 0 && count == 0) return null; // no picture for this one
+            if (count > 2048 || index >= count) throw new IOException("The keyboard sent a damaged picture.");
+            total = count;
+            pieces[index] = p.Skip(5).ToArray();
+            if (pieces.Count == total) return Enumerable.Range(0, total).SelectMany(i => pieces[i]).ToArray();
+            until = DateTime.UtcNow.AddSeconds(2);
+        }
+        return null;
+    }
+
+    static void Select(Link link, int slot)
+    {
+        if (ActiveSlot(link) == slot) return;
+        var p = Ask(link, 48, new[] { (byte)slot }, x => x.Length > 0 && x[0] == slot, 10000);
+        if (p.Length > 1)
+        {
+            string why = p[1] == 2 ? "that slot is empty" : "the skin may still be loading";
+            if (p[1] == 1 && p.Length >= 4) { int n = p[2] | p[3] << 8; if (n > 0 && p.Length >= 4 + n) why = Encoding.UTF8.GetString(p, 4, n); }
+            throw new IOException("The keyboard could not show skin " + slot + ": " + why + ".");
+        }
+        // It loads the skin for a moment; wait until it reports it twice, a moment apart.
+        var until = DateTime.UtcNow.AddSeconds(15);
+        while (DateTime.UtcNow < until)
+        {
+            if (ActiveSlot(link) == slot) { Thread.Sleep(1500); if (ActiveSlot(link) == slot) return; }
+            Thread.Sleep(350);
+        }
+        throw new IOException("The keyboard did not finish loading skin " + slot + ".");
+    }
+
+    // Sends one file (type 0) or its description (type 1).
+    void Transfer(Link link, byte type, byte[] bytes, bool counted)
+    {
+        link.Drain();
+        link.Screen(type, new byte[0]);
+        long beat = 0;
+        for (int at = 0; at < bytes.Length; at += 1020)
+        {
+            int n = Math.Min(1020, bytes.Length - at);
+            var part = new byte[n];
+            Buffer.BlockCopy(bytes, at, part, 0, n);
+            link.Screen(16, part);
+            beat += n;
+            if (beat >= 1 << 20) { link.Screen(17, new byte[0]); beat = 0; }
+            if (counted) Interlocked.Exchange(ref sent, at + n);
+        }
+        // Anything the keyboard says before the end is not this file's answer.
+        link.Drain();
+        link.Screen(32, new byte[0]);
+        var reply = link.Wait(r => r[3] == 32 && Payload(r).Length >= 2 && Payload(r)[1] == type, type == 1 ? 10000 : 180000);
+        if (reply == null) throw new TimeoutException("The keyboard did not confirm the " + (type == 1 ? "file details" : "file") + ". Unplug it and plug it back in before trying again.");
+        var p = Payload(reply);
+        if (p[0] != 0)
+        {
+            string why = "it was turned down";
+            if (p.Length >= 5 && p[2] == 1) { int n = p[3] | p[4] << 8; if (n > 0 && p.Length >= 5 + n) why = Encoding.UTF8.GetString(p, 5, n).Trim(); }
+            throw new IOException("The keyboard did not take the " + (type == 1 ? "file details" : "file") + ": " + why + ".");
+        }
+    }
+
+    void Install(string id, int slot, bool show, string replacing)
+    {
+        var item = Find(id);
+        if (item == null) throw new ArgumentException("That skin is no longer in your library.");
+        if (slot < 1 || slot > 5) throw new ArgumentException("Choose a skin slot from 1 to 5.");
+        var file = Path.Combine(libraryDir, id + "." + J.S(item, "ext"));
+        if (!File.Exists(file)) throw new ArgumentException("That skin's file is missing from the library.");
+        Run("Installing " + J.S(item, "name"), true, link =>
+        {
+            // Look again: the panel's view may be old, and the slot on show is never written over.
+            int now = ActiveSlot(link);
+            var before = SlotInfo(link, slot);
+            if (now == slot) throw new ArgumentException("Skin " + slot + " is the one on the keyboard now. Switch to another skin first, or choose another slot.");
+            if (!J.B(before, "empty") && J.S(before, "id") != replacing)
+                throw new ArgumentException("Skin slot " + slot + " changed since it was shown. Look again before replacing it.");
+            var bytes = File.ReadAllBytes(file);
+            Interlocked.Exchange(ref size, bytes.Length);
+            var name = J.S(item, "name");
+            if (name.Length > 100) name = name.Substring(0, 100);
+            var fileId = Guid.NewGuid().ToString();
+            var manifest = J.O("slot", slot, "fileName", name, "fileExtension", J.S(item, "ext"), "fileSize", bytes.Length, "fileID", fileId);
+            Log.Write("centerpiece: installing " + J.S(item, "ext") + " (" + bytes.Length / 1024 + " KB) into slot " + slot);
+            Transfer(link, 1, Encoding.UTF8.GetBytes(J.Text(manifest)), false);
+            Transfer(link, 0, bytes, true);
+            var after = SlotInfo(link, slot);
+            if (J.S(after, "id") != fileId) throw new IOException("The keyboard did not keep the new skin in slot " + slot + ".");
+            // A copy of the keyboard's own small picture comes from the library file for pictures.
+            if (imageTypes.Contains(J.S(item, "ext"))) try { Directory.CreateDirectory(thumbDir); File.Copy(file, Path.Combine(thumbDir, fileId + ".img"), true); } catch (Exception) { }
+            if (show) { doing = "Switching skin"; Select(link, slot); }
+            ReadSkins(link, true);
+            lock (gate) note = "\"" + name + "\" is in skin slot " + slot + (show ? " and on the keyboard now." : ".");
+        });
+    }
+
+    // ---------- The library of skins kept on the PC ----------
+
+    static readonly string indexFile = Path.Combine(libraryDir, "index.json");
+
+    object[] Library()
+    {
+        try { return File.Exists(indexFile) ? (J.Parse(File.ReadAllText(indexFile)) as object[] ?? new object[0]) : new object[0]; }
+        catch (Exception) { return new object[0]; }
+    }
+
+    Dictionary<string, object> Find(string id) { return Library().OfType<Dictionary<string, object>>().FirstOrDefault(x => J.S(x, "id") == id); }
+
+    void SaveLibrary(IEnumerable<object> items)
+    {
+        Directory.CreateDirectory(libraryDir);
+        var temp = indexFile + ".tmp";
+        File.WriteAllText(temp, J.Text(items.ToArray()));
+        if (File.Exists(indexFile)) File.Replace(temp, indexFile, null); else File.Move(temp, indexFile);
+        Changes.Bump();
+    }
+
+    void Pick()
+    {
+        if (picking) throw new ArgumentException("A window to choose a file is already open on your PC.");
+        picking = true;
+        var t = new Thread(() =>
+        {
+            try
+            {
+                using (var owner = new System.Windows.Forms.Form { TopMost = true, ShowInTaskbar = false, FormBorderStyle = System.Windows.Forms.FormBorderStyle.None,
+                    Opacity = 0, Width = 1, Height = 1, StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen })
+                using (var d = new System.Windows.Forms.OpenFileDialog { Title = "Choose a keyboard skin", CheckFileExists = true, Multiselect = true,
+                    Filter = "Keyboard skins (*.pak, *.mp4, *.mov, *.avi, *.png, *.jpg)|*.pak;*.mp4;*.mov;*.avi;*.png;*.jpg;*.jpeg|All files|*.*" })
+                {
+                    owner.Show(); owner.Activate();
+                    if (d.ShowDialog(owner) != System.Windows.Forms.DialogResult.OK) return;
+                    foreach (var f in d.FileNames)
+                    {
+                        try { Import(File.ReadAllBytes(f), Path.GetFileNameWithoutExtension(f), Path.GetExtension(f)); }
+                        catch (Exception e) { lock (gate) error = Path.GetFileName(f) + ": " + e.Message; }
+                    }
+                }
+            }
+            catch (Exception e) { Log.Write("centerpiece: choosing a file: " + e.Message); }
+            finally { picking = false; Refresh(); Changes.Bump(); }
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.IsBackground = true;
+        t.Start();
+    }
+
+    // Checks and keeps a copy. Pictures are fitted to the keyboard's 1920 x 550 screen, filling it.
+    string Import(byte[] bytes, string name, string ext)
+    {
+        ext = ext.Trim('.').ToLowerInvariant();
+        if (ext == "jpeg") ext = "jpg";
+        if (bytes.Length == 0 || bytes.Length > MaxFile) throw new ArgumentException("Skins can be up to 128 MB.");
+        if (ext == "pak")
+        {
+            // An Unreal package ends with its footer, which holds this marker.
+            var tail = bytes.Skip(Math.Max(0, bytes.Length - 300)).ToArray();
+            bool marked = false;
+            for (int i = 0; i + 3 < tail.Length; i++) if (tail[i] == 0xE1 && tail[i + 1] == 0x12 && tail[i + 2] == 0x6F && tail[i + 3] == 0x5A) marked = true;
+            if (!marked) throw new ArgumentException("That is not an Unreal .pak skin.");
+        }
+        else if (imageTypes.Contains(ext)) bytes = FitPicture(bytes, ext);
+        else if (!videoTypes.Contains(ext)) throw new ArgumentException("Choose a .pak skin, an MP4, MOV or AVI video, or a PNG or JPEG picture.");
+        string id;
+        using (var sha = SHA256.Create()) id = string.Concat(sha.ComputeHash(bytes).Take(8).Select(b => b.ToString("x2")));
+        var items = Library().ToList();
+        if (items.OfType<Dictionary<string, object>>().Any(x => J.S(x, "id") == id)) return id;
+        if (items.Count >= 60) throw new ArgumentException("The library holds 60 skins. Remove some first.");
+        Directory.CreateDirectory(libraryDir);
+        File.WriteAllBytes(Path.Combine(libraryDir, id + "." + ext), bytes);
+        name = new string((name ?? "").Where(ch => !char.IsControl(ch)).ToArray()).Trim();
+        if (name == "") name = "Skin";
+        if (name.Length > 60) name = name.Substring(0, 60);
+        items.Add(J.O("id", id, "name", name, "ext", ext, "size", bytes.Length, "at", (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds));
+        SaveLibrary(items);
+        Log.Write("centerpiece: added a " + ext + " skin to the library (" + bytes.Length / 1024 + " KB)");
+        return id;
+    }
+
+    static byte[] FitPicture(byte[] bytes, string ext)
+    {
+        using (var source = new Bitmap(new MemoryStream(bytes)))
+        using (var canvas = new Bitmap(1920, 550, PixelFormat.Format24bppRgb))
+        {
+            if (source.Width == 1920 && source.Height == 550) return bytes;
+            double scale = Math.Max(1920.0 / source.Width, 550.0 / source.Height);
+            int w = (int)Math.Ceiling(source.Width * scale), ht = (int)Math.Ceiling(source.Height * scale);
+            using (var g = Graphics.FromImage(canvas))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(source, (1920 - w) / 2, (550 - ht) / 2, w, ht);
+            }
+            using (var output = new MemoryStream())
+            {
+                if (ext == "png") canvas.Save(output, ImageFormat.Png);
+                else
+                {
+                    var codec = ImageCodecInfo.GetImageEncoders().First(c => c.MimeType == "image/jpeg");
+                    var settings = new EncoderParameters(1);
+                    settings.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 92L);
+                    canvas.Save(output, codec, settings);
+                }
+                return output.ToArray();
+            }
+        }
+    }
+
+    // A picture or video from the panel's own backgrounds, copied into the library.
+    object FromBackground(string slot)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(slot ?? "", "^[vp][1-5]$")) throw new ArgumentException("No such background.");
+        var media = Path.Combine(Store.Dir, "media");
+        var file = Directory.Exists(media) ? Directory.GetFiles(media, "bg-" + slot + ".*").FirstOrDefault(f => !f.EndsWith(".name") && !f.EndsWith(".tmp")) : null;
+        if (file == null) throw new ArgumentException("That background is empty.");
+        var ext = Path.GetExtension(file).Trim('.').ToLowerInvariant();
+        if (ext == "webm") throw new ArgumentException("That background video was converted to WebM for the panel, which the keyboard cannot play. Add the original MP4 instead.");
+        if (ext == "webp") throw new ArgumentException("The keyboard cannot show WebP pictures. Add a PNG or JPEG instead.");
+        var nameFile = Path.Combine(media, "bg-" + slot + ".name");
+        var name = File.Exists(nameFile) ? File.ReadAllText(nameFile).Trim() : "";
+        return Import(File.ReadAllBytes(file), name == "" ? (slot[0] == 'v' ? "Background video" : "Background picture") : name, ext);
+    }
+
+    void Rename(string id, string name)
+    {
+        name = new string((name ?? "").Where(ch => !char.IsControl(ch)).ToArray()).Trim();
+        if (name == "") throw new ArgumentException("Give the skin a name.");
+        if (name.Length > 60) name = name.Substring(0, 60);
+        SaveLibrary(Library().OfType<Dictionary<string, object>>().Select(x => { if (J.S(x, "id") == id) x["name"] = name; return (object)x; }));
+    }
+
+    void Forget(string id)
+    {
+        var item = Find(id);
+        if (item == null) return;
+        SaveLibrary(Library().OfType<Dictionary<string, object>>().Where(x => J.S(x, "id") != id).Cast<object>());
+        try { File.Delete(Path.Combine(libraryDir, id + "." + J.S(item, "ext"))); } catch (Exception) { }
+    }
+
+    // GET /media/keyboard?thumb=<skin id> (the keyboard's picture of an installed skin) or ?item=<library id> (a library picture).
+    public static void Serve(HttpListenerContext c)
+    {
+        var h = c.Response.Headers;
+        h["Access-Control-Allow-Origin"] = "*";
+        h["Access-Control-Allow-Headers"] = "X-Key";
+        h["Access-Control-Allow-Private-Network"] = "true";
+        if (c.Request.HttpMethod == "OPTIONS") { c.Response.StatusCode = 204; return; }
+        if ((c.Request.Headers["X-Key"] ?? c.Request.QueryString["key"]) != Store.Token) { c.Response.StatusCode = 401; return; }
+        string file = null, thumb = c.Request.QueryString["thumb"] ?? "", item = c.Request.QueryString["item"] ?? "";
+        if (thumb != "" && SafeId(thumb)) file = Path.Combine(thumbDir, thumb + ".img");
+        else if (item != "" && SafeId(item))
+        {
+            var found = Instance.Find(item);
+            if (found != null && imageTypes.Contains(J.S(found, "ext"))) file = Path.Combine(libraryDir, item + "." + J.S(found, "ext"));
+        }
+        if (file == null || !File.Exists(file)) { c.Response.StatusCode = 404; return; }
+        var bytes = File.ReadAllBytes(file);
+        c.Response.ContentType = bytes.Length > 3 && bytes[0] == 0x89 && bytes[1] == 0x50 ? "image/png" : bytes.Length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 ? "image/jpeg" : "application/octet-stream";
+        h["Cache-Control"] = "private, max-age=31536000";
+        c.Response.ContentLength64 = bytes.Length;
+        c.Response.OutputStream.Write(bytes, 0, bytes.Length);
+    }
+
+    // ---------- Key actuation ----------
+
+    void RunKeys(Action<Link> job)
+    {
+        if (doing != "") throw new ArgumentException("The keyboard is busy: " + doing.ToLowerInvariant() + ".");
+        if (!Hid.Present(KeysId)) throw new ArgumentException("The Centerpiece keyboard is not plugged in.");
+        lock (device)
+            using (var link = Link.Open(KeysId, 3, 4))
+            {
+                if (link == null) throw new ArgumentException("The keyboard's settings connection could not be opened.");
+                job(link);
+            }
+    }
+
+    static byte[] KeyAsk(Link link, byte command, params byte[] payload)
+    {
+        link.Drain();
+        link.Keys(command, payload);
+        var r = link.Wait(x => x[2] == 241 && x[3] == command, 1800);
+        if (r == null) throw new TimeoutException("The keyboard did not answer. Close XPANEL if it is open, and try again.");
+        int n = r[1];
+        return r.Skip(4).Take(Math.Max(0, Math.Min(n - 2, r.Length - 4))).ToArray();
+    }
+
+    static Tables ReadTables(Link link)
+    {
+        int profile = KeyAsk(link, 22)[0];
+        var name = KeyAsk(link, 24, (byte)profile);
+        var t = new Tables { Serial = link.Product, Profile = profile, Name = Encoding.UTF8.GetString(name.Skip(1).ToArray()).Split('\0')[0], T = new int[3][] };
+        byte[] commands = { 9, 16, 17 };
+        for (int k = 0; k < 3; k++)
+        {
+            t.T[k] = new int[68];
+            foreach (var part in new[] { new[] { 0, 40 }, new[] { 40, 28 } })
+            {
+                var p = KeyAsk(link, commands[k], (byte)part[0], (byte)part[1]);
+                if (p.Length < part[1] + 1 || p[0] != part[0]) throw new IOException("The keyboard sent unexpected key settings.");
+                for (int i = 0; i < part[1]; i++) t.T[k][part[0] + i] = p[i + 1];
+            }
+        }
+        if (KeyAsk(link, 22)[0] != profile) throw new IOException("The keyboard profile changed while it was being read. Try again.");
+        return t;
+    }
+
+    static object TuningView(Tables t)
+    {
+        return J.O("profile", t.Profile + 1, "name", t.Name, "keys", Codes.Select(code => (object)J.O(
+            "a", t.T[0][code - 1] / 10.0, "rt", t.T[1][code - 1] == 1, "s", t.T[2][code - 1] / 10.0)).ToArray());
+    }
+
+    static bool Same(Tables a, Tables b) { return a.Profile == b.Profile && Enumerable.Range(0, 3).All(k => a.T[k].SequenceEqual(b.T[k])); }
+
+    // args: { keys: [physical key numbers], actuation?: mm, rapid?: bool, sensitivity?: mm }. Only keys whose value differs are sent,
+    // after checking nothing changed since they were read; the old settings are kept in a file first, and put back if anything fails.
+    object ApplyKeys(object args)
+    {
+        var keys = J.A(args, "keys").Select(k => Convert.ToInt32(k)).Distinct().ToArray();
+        if (keys.Length == 0 || keys.Any(k => k < 0 || k > 67)) throw new ArgumentException("Choose one or more keys.");
+        int? actuation = null, sensitivity = null, rapid = null;
+        if (J.Get(args, "actuation") != null) { double a = J.N(args, "actuation"); if (a < 0.2 || a > 3.9) throw new ArgumentException("Actuation goes from 0.2 to 3.9 mm."); actuation = (int)Math.Round(a * 10); }
+        if (J.Get(args, "sensitivity") != null) { double s = J.N(args, "sensitivity"); if (s < 0.2 || s > 1.0) throw new ArgumentException("Rapid trigger sensitivity goes from 0.2 to 1.0 mm."); sensitivity = (int)Math.Round(s * 10); }
+        if (J.Get(args, "rapid") != null) rapid = J.B(args, "rapid") ? 1 : 0;
+        if (actuation == null && sensitivity == null && rapid == null) throw new ArgumentException("Choose a setting to change.");
+        if (OtherApp()) throw new ArgumentException("Close Centerpiece Companion first (right-click its tray icon, Quit companion), so only one app changes the keyboard.");
+        Tables before;
+        lock (gate) before = tuning;
+        if (before == null) throw new ArgumentException("Read the keyboard's settings first.");
+        object result = null;
+        RunKeys(link =>
+        {
+            var now = ReadTables(link);
+            if (now.Serial != before.Serial || !Same(now, before)) { lock (gate) tuning = now; throw new ArgumentException("The keyboard's settings changed since they were shown (another app, or a profile switch). They have been read again: check them and try once more."); }
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "keys-before-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json"), J.Text(J.O("profile", now.Profile, "name", now.Name, "tables", now.T)));
+            var edits = new List<int[]>(); // { table, index, value, old }
+            var want = new[] { actuation, rapid, sensitivity };
+            foreach (var k in keys)
+                for (int table = 0; table < 3; table++)
+                    if (want[table] != null && now.T[table][Codes[k] - 1] != want[table].Value)
+                        edits.Add(new[] { table, Codes[k] - 1, want[table].Value, now.T[table][Codes[k] - 1] });
+            if (edits.Count == 0) { lock (gate) tuning = now; return; }
+            byte[] setters = { 10, 13, 14 };
+            var done = new List<int[]>();
+            try
+            {
+                foreach (var e in edits)
+                {
+                    if (KeyAsk(link, 22)[0] != before.Profile) throw new IOException("The keyboard profile changed while saving.");
+                    done.Add(e);
+                    KeyAsk(link, setters[e[0]], (byte)e[1], (byte)e[2]);
+                }
+                var check = ReadTables(link);
+                foreach (var e in edits) if (check.T[e[0]][e[1]] != e[2]) throw new IOException("The keyboard did not keep the new settings.");
+                KeyAsk(link, 18); // save them on the keyboard
+                var saved = ReadTables(link);
+                foreach (var e in edits) if (saved.T[e[0]][e[1]] != e[2]) throw new IOException("The keyboard did not save the new settings.");
+                lock (gate) tuning = saved;
+                Log.Write("centerpiece: changed " + edits.Count + " key settings on profile " + (before.Profile + 1));
+            }
+            catch (Exception)
+            {
+                bool restored = false;
+                try
+                {
+                    done.Reverse();
+                    foreach (var e in done) KeyAsk(link, setters[e[0]], (byte)e[1], (byte)e[3]);
+                    KeyAsk(link, 18);
+                    var back = ReadTables(link);
+                    restored = Same(back, now);
+                    lock (gate) tuning = back;
+                }
+                catch (Exception) { lock (gate) tuning = null; }
+                Log.Write("centerpiece: key settings failed, " + (restored ? "previous ones restored" : "restoring did not finish"));
+                if (!restored) throw;
+                throw new IOException("The change did not go through, so the previous settings were put back.");
+            }
+        });
+        lock (gate) result = TuningView(tuning);
+        Changes.Bump();
+        return result;
+    }
+
+    // ---------- Finalmouse mice: the same requests Finalmouse's XPANEL site sends ----------
+    // Packets: [report id, 2 + length, 0x80 | command, length, payload]; the reply carries the command and its value.
+    // Starlight X (SLX, through its dongle): out report 1, in 2. ULX dongle: out 4, in 5; ULX mouse by cable: out 2, in 3.
+    // SLX reads DPI with 16; ULX reads it with 3 and polling rate with 4 (both set them with 16 and 17).
+    static readonly string[] slx = { "vid_361d&pid_0300", "vid_361d&pid_0310", "vid_361d&pid_0301", "vid_361d&pid_0311" };
+    static readonly string[] ulx = { "vid_361d&pid_0100", "vid_361d&pid_0101", "vid_361d&pid_0111" }; // the ULX dongle. A ULX on its cable (0102) only takes firmware updates, as in XPANEL
+    static readonly string[] ulxCable = { "vid_361d&pid_0102" };
+    static readonly double[] lodCodes = { 0, 0.7, 1.0, 2.0 }; // older firmware sends 1-3 for these; newer sends tenths of a millimetre
+
+    class Mouse { public Link Link; public bool Slx; }
+
+    T WithMouse<T>(string which, Func<Mouse, T> job)
+    {
+        lock (device)
+        {
+            foreach (var family in new[] { true, false })
+            {
+                if (which == "slx" && !family || which == "ulx" && family) continue;
+                var ids = family ? slx : ulx;
+                if (!ids.Any(Hid.Present)) continue;
+                // A ULX on its dongle and on its cable answer on different reports; try the dongle first.
+                foreach (var pair in family ? new[] { new byte[] { 1, 2 } } : new[] { new byte[] { 4, 5 }, new byte[] { 2, 3 } })
+                {
+                    using (var link = Link.Open(ids, pair[0], pair[1]))
+                    {
+                        if (link == null) continue;
+                        var m = new Mouse { Link = link, Slx = family };
+                        if (MouseAsk(m, 12) == null) continue; // the firmware version: no answer means the wrong report or a sleeping mouse
+                        return job(m);
+                    }
+                }
+                throw new ArgumentException("The mouse did not answer. Wake it with a click or a move, and try again.");
+            }
+        }
+        throw new ArgumentException(which == "ulx" && ulxCable.Any(Hid.Present) ? "The ULX is on its cable, which only takes firmware updates. Plug in its wireless dongle to change its settings." : "No Finalmouse mouse or dongle is plugged in.");
+    }
+
+    static byte[] MouseAsk(Mouse m, byte command, params byte[] payload)
+    {
+        var b = new byte[4 + payload.Length];
+        b[0] = 0; b[1] = (byte)(2 + payload.Length); b[2] = (byte)(0x80 | command); b[3] = (byte)payload.Length;
+        Buffer.BlockCopy(payload, 0, b, 4, payload.Length);
+        m.Link.Drain();
+        m.Link.Raw(b);
+        var r = m.Link.Wait(x => (x[2] & 127) == command, 1500);
+        if (r == null) return null;
+        return r.Skip(4).Take(Math.Min(r[3], r.Length - 4)).ToArray();
+    }
+
+    static object MouseView(Mouse m)
+    {
+        Func<byte, int?> u16 = c => { var p = MouseAsk(m, c); return p != null && p.Length >= 2 ? (int?)(p[0] | p[1] << 8) : null; };
+        Func<byte, int?> u8 = c => { var p = MouseAsk(m, c); return p != null && p.Length >= 1 ? (int?)p[0] : null; };
+        var fw = MouseAsk(m, 12);
+        int? lod = u8(m.Slx ? (byte)25 : (byte)21);
+        var battery = MouseAsk(m, 38);
+        return J.O("family", m.Slx ? "Starlight X" : "ULX", "firmware", fw == null ? "" : Encoding.ASCII.GetString(fw).Split('\0')[0],
+            "dpi", u16(m.Slx ? (byte)16 : (byte)3),
+            "lod", lod == null ? null : (object)(lod <= 3 ? lodCodes[lod.Value] : lod.Value / 10.0),
+            "bhop", u8(23), "bhopMs", u8(24) * 100,
+            "polling", m.Slx ? null : u16(4), "motionSync", m.Slx ? null : u8(18),
+            "battery", battery != null && battery.Length >= 1 && battery[0] <= 100 ? (object)battery[0] : null);
+    }
+
+    object mouseNow; // the mouse settings as last read, shown on the tile
+
+    object MouseRead(string which) { return mouseNow = WithMouse(which, m => MouseView(m)); }
+
+    // One setting, then read back to show what the mouse kept. Values are checked against what XPANEL offers.
+    object MouseSet(string which, string what, double value)
+    {
+        return WithMouse(which, m =>
+        {
+            byte command; byte[] payload;
+            int v = (int)Math.Round(value);
+            switch (what)
+            {
+                case "dpi":
+                    if (v < 100 || v > 12800 || v % 50 != 0) throw new ArgumentException("DPI goes from 100 to 12800.");
+                    command = 16; payload = new[] { (byte)v, (byte)(v >> 8) }; break;
+                case "lod":
+                    // 1 and 2 mm as XPANEL's buttons send them; between 1.1 and 1.7 mm in tenths (newer firmware).
+                    if (Math.Abs(value - 1) < 0.01) payload = new byte[] { 2 };
+                    else if (Math.Abs(value - 2) < 0.01) payload = new byte[] { 3 };
+                    else if (m.Slx && value >= 1.05 && value <= 1.75) payload = new[] { (byte)Math.Round(value * 10) };
+                    else if (!m.Slx && Math.Abs(value - 0.7) < 0.01) payload = new byte[] { 1 };
+                    else throw new ArgumentException("Choose a lift-off distance the mouse offers.");
+                    command = m.Slx ? (byte)25 : (byte)21; break;
+                case "bhop":
+                    if (v < 0 || v > 3) throw new ArgumentException("Choose a Bhop mode.");
+                    command = 23; payload = new[] { (byte)v }; break;
+                case "bhopMs":
+                    if (!new[] { 100, 500, 1000, 1500 }.Contains(v)) throw new ArgumentException("Choose a Bhop timeout.");
+                    command = 24; payload = new[] { (byte)(v / 100) }; break;
+                case "polling":
+                    if (m.Slx) throw new ArgumentException("The Starlight X sets its own polling rate.");
+                    if (!new[] { 500, 1000, 2000, 4000, 8000 }.Contains(v)) throw new ArgumentException("Choose a polling rate.");
+                    command = 17; payload = new[] { (byte)v, (byte)(v >> 8) }; break;
+                case "motionSync":
+                    if (m.Slx) throw new ArgumentException("The Starlight X has no motion sync setting.");
+                    command = 18; payload = new[] { (byte)(v != 0 ? 1 : 0) }; break;
+                default: throw new ArgumentException("Unknown mouse setting.");
+            }
+            Log.Write("centerpiece: mouse " + what + " set to " + J.Num(value));
+            MouseAsk(m, command, payload);
+            Thread.Sleep(150);
+            return mouseNow = MouseView(m);
+        });
+    }
+
+    // ---------- A USB connection with a reader, so replies are never missed ----------
+
+    sealed class Link : IDisposable
+    {
+        FileStream stream;
+        int input, output;
+        byte outId, inId;
+        public string Product;
+        readonly BlockingCollection<byte[]> replies = new BlockingCollection<byte[]>(4096);
+
+        public static Link Open(string product, byte outId, byte inId) { return Open(new[] { product }, outId, inId); }
+
+        public static Link Open(string[] products, byte outId, byte inId)
+        {
+            int i, o;
+            var s = Hid.Open(products, out i, out o);
+            if (s == null) return null;
+            var link = new Link { stream = s, input = i, output = o, outId = outId, inId = inId, Product = products[0] };
+            new Thread(link.Listen) { IsBackground = true, Name = "centerpiece reader" }.Start();
+            return link;
+        }
+
+        void Listen()
+        {
+            try
+            {
+                while (true)
+                {
+                    var b = new byte[input];
+                    int n = stream.Read(b, 0, b.Length);
+                    if (n <= 0) break;
+                    if (b[0] == inId && !replies.TryAdd(b)) { byte[] old; replies.TryTake(out old); replies.TryAdd(b); }
+                }
+            }
+            catch (Exception) { }
+            finally { try { replies.CompleteAdding(); } catch (Exception) { } }
+        }
+
+        void Write(byte[] report)
+        {
+            var b = new byte[output];
+            Buffer.BlockCopy(report, 0, b, 0, Math.Min(report.Length, b.Length));
+            stream.Write(b, 0, b.Length);
+        }
+
+        public void Screen(byte command, byte[] payload)
+        {
+            if (payload.Length > 1020) throw new ArgumentException("Packet too big.");
+            var b = new byte[4 + payload.Length];
+            b[0] = outId; b[1] = (byte)payload.Length; b[2] = (byte)(payload.Length >> 8); b[3] = command;
+            Buffer.BlockCopy(payload, 0, b, 4, payload.Length);
+            Write(b);
+        }
+
+        public void Keys(byte command, byte[] payload)
+        {
+            var b = new byte[4 + payload.Length];
+            b[0] = outId; b[1] = (byte)(payload.Length + 2); b[2] = 240; b[3] = command;
+            Buffer.BlockCopy(payload, 0, b, 4, payload.Length);
+            Write(b);
+        }
+
+        // A packet already laid out; its first byte becomes the report id.
+        public void Raw(byte[] packet) { packet[0] = outId; Write(packet); }
+
+        public void Drain() { byte[] x; while (replies.TryTake(out x)) { } }
+
+        public byte[] Wait(Func<byte[], bool> match, int ms)
+        {
+            var until = DateTime.UtcNow.AddMilliseconds(ms);
+            while (true)
+            {
+                var left = (int)(until - DateTime.UtcNow).TotalMilliseconds;
+                if (left <= 0) return null;
+                byte[] r;
+                try { if (!replies.TryTake(out r, left)) return null; }
+                catch (InvalidOperationException) { throw new IOException("The keyboard was unplugged."); }
+                if (r.Length >= 4 && match(r)) return r;
+            }
+        }
+
+        public void Dispose() { try { stream.Dispose(); } catch (Exception) { } }
+    }
+}
