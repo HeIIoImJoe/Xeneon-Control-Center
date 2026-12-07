@@ -519,7 +519,7 @@ function cpOverlay() {
     const c = cpNow() || {};
     setText(status, (c.otherApp ? 'Centerpiece Companion is running: close it first, as it draws its own overlay. ' : '')
       + (o.on ? (o.status || 'On') : 'Off: the keyboard is left as it is.')
-      + ' Ctrl+Alt+P shows or hides the plugins, Ctrl+Alt+F11 the legends.'
+      + ' Ctrl+Alt+P shows or hides the plugins, Ctrl+Alt+F11 the legends. Ctrl+Up picks now playing, Discord or the timer: then Left, Right and Space control it, Esc lets go.'
       + (o.hotkeys && o.hotkeys !== 'ready' ? ' ' + (o.hotkeys === 'taken' ? 'Those shortcuts are in use by another app.' : o.hotkeys + '.') : ''));
   };
   const send0 = async (action, args) => { const r = await act('centerpiece', action, args); if (r) { o = r; draw(); } refresh(); };

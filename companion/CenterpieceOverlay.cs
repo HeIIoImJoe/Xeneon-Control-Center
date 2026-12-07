@@ -25,7 +25,7 @@ partial class CenterpieceService
     {
         new object[] { "caps", "Caps Lock light", 186, 110 }, new object[] { "media", "Now playing", 420, 104 }, new object[] { "clock", "Clock", 200, 104 }, new object[] { "timer", "Timer", 200, 104 },
         new object[] { "monitors", "PC monitors", 96, 397 }, new object[] { "network", "Network", 300, 104 }, new object[] { "game", "Game (FPS, temps)", 400, 104 },
-        new object[] { "batteries", "Batteries", 300, 104 }, new object[] { "parcels", "Parcels", 300, 104 },
+        new object[] { "batteries", "Batteries", 300, 104 }, new object[] { "parcels", "Parcels", 300, 104 }, new object[] { "discord", "Discord", 420, 104 },
         new object[] { "cpu", "CPU graph", 200, 104 }, new object[] { "gpu", "GPU graph", 200, 104 }, new object[] { "ram", "RAM graph", 200, 104 },
         new object[] { "gputemp", "GPU temp graph", 200, 104 }, new object[] { "cputemp", "CPU temp graph", 200, 104 }, new object[] { "fps", "FPS graph", 200, 104 },
         new object[] { "down", "Download graph", 200, 104 }, new object[] { "up", "Upload graph", 200, 104 }, new object[] { "ping", "Ping graph", 200, 104 }
@@ -212,6 +212,7 @@ partial class CenterpieceService
             ovThread.Start();
         }
         HotkeysStart();
+        LayersStart();
     }
 
     void OverlayStop()
@@ -261,7 +262,7 @@ partial class CenterpieceService
         bool caps = IsCaps();
         string model;
         lock (ovGate) model = string.Join(";", items.Select(i => i.P + "@" + i.X + "," + i.Y + "," + i.W + "," + i.H + "=" + PluginModel(i.P)))
-            + "|" + caps + ovUk + ovLegends;
+            + "|" + caps + ovUk + ovLegends + "|L" + ovLayer + "@" + ovKeymapAt.Ticks + "|F" + (ovFocus == null ? "" : ovFocus.P + ovFocus.X + "," + ovFocus.Y);
         bool force = ovForce;
         if (model == ovModel && ovReady && !force) return;
         if (!force && (DateTime.UtcNow - ovSentAt).TotalMilliseconds < 1000) return;
@@ -348,7 +349,7 @@ partial class CenterpieceService
     }
 
     // Our own legends are drawn for UK, or when plugins sit under keys (so a key's label is hidden where a plugin covers it).
-    bool OwnLegends() { lock (ovGate) return ovLegends && (ovUk || ovShow && ovItems.Any(i => i.P != "caps" && CoveredKeys(i).Any())); }
+    bool OwnLegends() { lock (ovGate) if (!ovLegends) return false; else if (ovUk || ovShow && ovItems.Any(i => i.P != "caps" && CoveredKeys(i).Any())) return true; return LayerRemapped(ovLayer); }
 
     void OverlayShow(Link link, byte[] png)
     {
@@ -416,7 +417,7 @@ partial class CenterpieceService
 
     static void WantFor(string plugin)
     {
-        var names = plugin == "media" ? new[] { "media" } : plugin == "parcels" ? new[] { "parcels" } : plugin == "batteries" ? new[] { "system" }
+        var names = plugin == "media" ? new[] { "media" } : plugin == "discord" ? new[] { "discord" } : plugin == "parcels" ? new[] { "parcels" } : plugin == "batteries" ? new[] { "system" }
             : Groups.ContainsKey(plugin) || Readings.ContainsKey(plugin) ? new[] { "system", "sensors" } : new string[0];
         foreach (var name in names) { var s = Svc(name); if (s != null) s.Want(); }
     }
@@ -431,15 +432,49 @@ partial class CenterpieceService
 
     static double? Sensor(Func<string, string, string, bool> match)
     {
-        foreach (var x in Sensors())
-            if (match(J.S(x, "id").ToLowerInvariant(), J.S(x, "name").ToLowerInvariant(), J.S(x, "unit"))) return J.N(x, "value");
+        // Sensors already picked for the widget's own tiles win, so the overlay shows the same GPU or CPU temperature.
+        var picked = PickedSensors();
+        foreach (var pass in new[] { true, false })
+            foreach (var x in Sensors())
+            {
+                var id = J.S(x, "id");
+                if (pass && !picked.Contains(id)) continue;
+                if (match(id.ToLowerInvariant(), J.S(x, "name").ToLowerInvariant(), J.S(x, "unit"))) return J.N(x, "value");
+            }
         return null;
     }
 
+    static HashSet<string> pickedSensors = new HashSet<string>(); static int pickedAt;
+    static HashSet<string> PickedSensors()
+    {
+        if (pickedAt == Store.Revision) return pickedSensors;
+        var set = new HashSet<string>();
+        Action<object> walk = null;
+        walk = o =>
+        {
+            var d = o as Dictionary<string, object>;
+            if (d != null)
+            {
+                object ids;
+                if (d.TryGetValue("ids", out ids) && ids is object[]) foreach (var s in (object[])ids) if (s is string && ((string)s).StartsWith("icue:")) set.Add((string)s);
+                foreach (var v in d.Values) walk(v);
+            }
+            var a = o as object[];
+            if (a != null) foreach (var v in a) walk(v);
+        };
+        try { walk(Store.Config); } catch (Exception) { }
+        pickedSensors = set; pickedAt = Store.Revision;
+        return set;
+    }
+
     static bool IsTemp(string unit) { return unit.Contains("C") && !unit.Contains("%"); }
-    static double? GpuLoad() { return Sensor((id, name, unit) => name.Contains("gpu") && unit == "%" && (name.Contains("load") || name.Contains("usage") || name.Contains("util"))) ?? Sensor((id, name, unit) => name.Contains("gpu") && unit == "%"); }
-    static double? GpuTemp() { return Sensor((id, name, unit) => name.Contains("gpu") && IsTemp(unit)); }
-    static double? CpuTemp() { return Sensor((id, name, unit) => name.Contains("cpu") && IsTemp(unit)); }
+    // iCUE names sensors after the device ("NVIDIA GeForce RTX 4080 SUPER ..."), so "gpu" alone often is not in the name.
+    static bool IsGpu(string n) { return n.Contains("gpu") || n.Contains("geforce") || n.Contains("radeon") || n.Contains("nvidia") || n.Contains("rtx") || n.Contains("gtx") || n.Contains("intel arc"); }
+    static bool IsCpu(string n) { return !IsGpu(n) && (n.Contains("cpu") || n.Contains("ryzen") || n.Contains("core i") || n.Contains("core ultra") || n.Contains("processor") || n.Contains("package") || n.Contains("tctl")); }
+    static bool Side(string n) { return n.Contains("fan") || n.Contains("mem") || n.Contains("vram") || n.Contains("hot") || n.Contains("junction") || n.Contains("power") || n.Contains("clock"); }
+    static double? GpuLoad() { return Sensor((id, name, unit) => IsGpu(name) && unit == "%" && !Side(name) && (name.Contains("load") || name.Contains("usage") || name.Contains("util"))) ?? Sensor((id, name, unit) => IsGpu(name) && unit == "%" && !Side(name)); }
+    static double? GpuTemp() { return Sensor((id, name, unit) => IsGpu(name) && IsTemp(unit) && !Side(name)) ?? Sensor((id, name, unit) => IsGpu(name) && IsTemp(unit)); }
+    static double? CpuTemp() { return Sensor((id, name, unit) => IsCpu(name) && IsTemp(unit) && (name.Contains("package") || name.Contains("tctl"))) ?? Sensor((id, name, unit) => IsCpu(name) && IsTemp(unit)); }
     static double? Fps() { return Sensor((id, name, unit) => id == "icue:fps"); }
     static double? SystemValue(string id) { var m = Metric(id); return m == null ? (double?)null : J.N(m, "value"); }
 
@@ -509,6 +544,7 @@ partial class CenterpieceService
             case "timer": return ovTimerEnd == 0 ? "none" : (TimerLeft() / 1000).ToString();
             case "batteries": return string.Join(",", Batteries().Select(b => b.Key + b.Value));
             case "parcels": return string.Join(",", ParcelLines().Select(p => p[0] + p[1]));
+            case "discord": return DiscordModel();
         }
         return "";
     }
@@ -553,6 +589,7 @@ partial class CenterpieceService
                 if (caps || forEditor) foreach (var i in all.Where(i => i.P == "caps")) DrawCaps(g, i);
                 if (OwnLegends()) DrawLegends(g, items);
                 foreach (var i in items) DrawItem(g, i);
+                if (!forEditor) DrawFocus(g, items);
             }
             using (var ms = new MemoryStream()) { bmp.Save(ms, ImageFormat.Png); return ms.ToArray(); }
         }
@@ -634,6 +671,7 @@ partial class CenterpieceService
     void DrawLegends(Graphics g, OvItem[] items)
     {
         var hidden = new HashSet<int>(items.SelectMany(CoveredKeys));
+        int layer = ovLayer;
         using (var big = new Font(FontFace, 21, FontStyle.Bold, GraphicsUnit.Pixel))
         using (var small = new Font(FontFace, 14, FontStyle.Bold, GraphicsUnit.Pixel))
         using (var symbol = new Font("Segoe UI Symbol", 20, FontStyle.Regular, GraphicsUnit.Pixel))
@@ -644,14 +682,16 @@ partial class CenterpieceService
             {
                 if (hidden.Contains(i)) continue;
                 var p = LegendPoint(i);
-                string text = LegendText(i), up = UkShift(i);
+                // A remapped key shows what it does now (on the layer being held), not what its keycap says.
+                var mapped = MappedLegend(i, layer);
+                string text = mapped != null ? mapped[1] : LegendText(i), up = mapped != null ? mapped[0] : UkShift(i);
                 if (text == "") continue;
                 bool sym = text.Length == 1 && text[0] > 0x2000;
                 var font = sym ? symbol : text.Length > 3 ? small : big;
                 if (up != null)
                 {
-                    g.DrawString(up, small, dim, new RectangleF(p.X - 30, p.Y - 28, 60, 20), centre);
-                    g.DrawString(text, big, white, new RectangleF(p.X - 30, p.Y - 6, 60, 28), centre);
+                    g.DrawString(up, small, dim, new RectangleF(p.X - 50, p.Y - 28, 100, 20), centre);
+                    g.DrawString(text, font, white, new RectangleF(p.X - 50, p.Y - 6, 100, 28), centre);
                 }
                 else g.DrawString(text, font, white, new RectangleF(p.X - 50, p.Y - 16, 100, 32), centre);
             }
@@ -782,6 +822,7 @@ partial class CenterpieceService
                 case "timer": DrawTimer(g, r); break;
                 case "batteries": DrawBatteries(g, r); break;
                 case "parcels": DrawParcels(g, r); break;
+                case "discord": DrawDiscord(g, r); break;
             }
         }
         finally { g.Restore(state); }
@@ -943,16 +984,21 @@ partial class CenterpieceService
             ovKeysThreadId = GetCurrentThreadId();
             const uint Alt = 1, Ctrl = 2, NoRepeat = 0x4000;
             bool p = RegisterHotKey(IntPtr.Zero, 1, Ctrl | Alt | NoRepeat, 0x50), f = RegisterHotKey(IntPtr.Zero, 2, Ctrl | Alt | NoRepeat, 0x7A);
+            if (!RegisterHotKey(IntPtr.Zero, 3, Ctrl | NoRepeat, 0x26)) Log.Write("centerpiece overlay: hotkeys: Ctrl+Up is taken by another app");
             lock (ovGate) ovHotkeys = p && f ? "ready" : !p && !f ? "taken" : !p ? "Ctrl+Alt+P is taken by another app" : "Ctrl+Alt+F11 is taken by another app";
             if (!p || !f) Log.Write("centerpiece overlay: hotkeys: " + ovHotkeys);
             Msg m;
             while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0)
             {
+                if (m.message == 0x8001) { if (ovFocus != null && DateTime.UtcNow > ovFocusUntil) SetFocus(null); continue; }
                 if (m.message != 0x0312) continue;
                 if (m.wParam.ToInt32() == 1) OverlayToggle(ref ovShow);
                 else if (m.wParam.ToInt32() == 2) OverlayToggle(ref ovLegends);
+                else if (m.wParam.ToInt32() == 3) FocusNext();
+                else FocusKey(m.wParam.ToInt32());
             }
-            UnregisterHotKey(IntPtr.Zero, 1); UnregisterHotKey(IntPtr.Zero, 2);
+            for (int id = 1; id <= 7; id++) UnregisterHotKey(IntPtr.Zero, id);
+            ovArrows = false; ovFocus = null;
             lock (ovGate) ovHotkeys = "";
         }) { IsBackground = true, Name = "centerpiece hotkeys" };
         lock (ovGate) ovKeysThread = t;
