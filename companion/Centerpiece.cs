@@ -666,7 +666,8 @@ class CenterpieceService : Service
         Func<int, object> side = s => // s: 0 right, 1 left
         {
             int mode = c[s], intent = c[4 + s], depth = u16(s * 2, 0), sens = u16(4 + s * 2, 0);
-            bool calibrated = cal != null && cal.Length >= 18 && cal[s == 0 ? 4 : 9] != 0;
+            // XPANEL counts a side as calibrated when it has a TMR threshold above zero
+            bool calibrated = depth > 0 || (cal != null && cal.Length >= 18 && cal[s == 0 ? 4 : 9] != 0);
             return J.O("mode", mode == 0 ? "mechanical" : (intent & 2) != 0 ? "ultraclick" : "analog",
                 "depth", depth >= 10 && depth <= 40 ? (object)(depth / 100.0) : null, "release", c[2 + s], "intent", (intent & 1) == 0,
                 "sens", sens >= 150 && sens <= 250 ? (object)sens : null, "calibrated", calibrated);
@@ -731,7 +732,9 @@ class CenterpieceService : Service
                             if (v > 0)
                             {
                                 var cal = MouseAsk(m, 28);
-                                if (cal == null || cal.Length < 18 || cal[s == 0 ? 4 : 9] == 0) throw new ArgumentException("This click has no TMR calibration, so analog modes are unavailable. Calibrate it in XPANEL first.");
+                                var thr = MouseAsk(m, 53);
+                                bool hasThr = thr != null && thr.Length >= 4 && (thr[s * 2] | thr[s * 2 + 1] << 8) > 0;
+                                if (!hasThr && (cal == null || cal.Length < 18 || cal[s == 0 ? 4 : 9] == 0)) throw new ArgumentException("This click has no TMR calibration, so analog modes are unavailable. Calibrate it in XPANEL first.");
                             }
                             p[s] = (byte)(v == 0 ? 0 : 1);
                             p[4 + s] = (byte)(v == 2 ? p[4 + s] | 2 : p[4 + s] & ~2);

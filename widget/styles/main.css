@@ -1868,3 +1868,16 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .fmStage.clicks { grid-template-columns: auto minmax(120px, 190px) auto; justify-content: center; gap: 60px; }
 .fmClick { justify-content: flex-start; gap: 44px; }
 .fmOpts { width: 300px; flex: none; }
+.fmDial { width: 300px; }
+.fmDial .fmSeg button { flex: 1 1 0; min-width: 0; padding: 0 6px; font-size: 0.66em; }
+.fmDial .fmSeg button { flex: 1 1 auto; padding: 0 4px; letter-spacing: 0; }
+/* A taller gauge whose track stops at its own ends, so it no longer runs under the mm box */
+.fmGauge { width: 150px; height: 320px; margin: 16px 0 26px; }
+.fmGauge::before { top: -8px; bottom: -8px; width: 8px; margin-left: -4px; border-radius: 4px; }
+.fmGauge i { width: 34px; margin-left: -17px; }
+.fmGauge i.mid { width: 44px; margin-left: -22px; }
+.fmGauge i.major { width: 56px; margin-left: -28px; }
+.fmGauge i span { right: 64px; font-size: 0.75em; }
+.fmKnob { width: 26px; height: 26px; margin: -13px 0 0 -13px; }
+.fmDial { gap: 12px; }
+.fmValue { font-size: 1.15em; }
