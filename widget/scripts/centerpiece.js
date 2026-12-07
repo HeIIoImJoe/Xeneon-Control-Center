@@ -47,10 +47,46 @@ function cpSkins() {
     h('button.pill', { onclick: () => { act('centerpiece', 'add'); toast('Choose skins in the window on your PC.'); } }, 'Add from PC')), body);
   let backgrounds = null, shown = '';
   backgroundList().then((b) => { backgrounds = b; draw(true); }).catch(() => { backgrounds = []; });
+  // Skin folders on the PC (sub-folders included): listed once when the sheet opens, again after a change
+  let fold = null, folderCount = -1;
+  const opened = new Set();
+  const typed = h('input', { type: 'text', placeholder: 'C:\Skins', 'aria-label': 'Skin folder on this PC', autocomplete: 'off', spellcheck: false });
+  const loadFolders = () => api('do', { service: 'centerpiece', action: 'folders', args: {} })
+    .then((r) => { fold = (r && r.result) || { folders: [], items: [] }; draw(true); if (fold.scanning) setTimeout(loadFolders, 1500); })
+    .catch(() => { fold = { folders: [], items: [] }; draw(true); });
+  const addTyped = async () => {
+    const path = typed.value.trim();
+    if (!path) return;
+    const r = await act('centerpiece', 'addFolder', { path });
+    if (r) { typed.value = ''; fold = r; toast('Folder added. Looking through it...'); setTimeout(loadFolders, 1200); draw(true); }
+  };
+  const folderSection = () => {
+    const head = h('div.rowHead', null, h('b', null, 'Skin folders'), h('span.sub', null, 'Folders on this PC, sub-folders included. The skins stay where they are.'));
+    if (!fold) return [head, h('p.cpNote', null, 'Looking at your skin folders...')];
+    const groups = new Map();
+    for (const it of fold.items || []) { if (!groups.has(it.folder)) groups.set(it.folder, []); groups.get(it.folder).push(it); }
+    return [head,
+      h('div.cpFolders', null,
+        ...(fold.folders || []).map((f) => h('span.cpFolder', null, icon('folder'), h('span', null, f),
+          h('button', { 'aria-label': 'Stop using this folder', onclick: async () => { const r = await act('centerpiece', 'removeFolder', { path: f }); if (r) { fold = r; draw(true); } } }, icon('close')))),
+        h('button.pill', { onclick: () => { act('centerpiece', 'pickFolder'); toast('Choose a folder in the window on your PC.'); } }, 'Choose a folder on PC')),
+      h('div.cpPath', null, typed, h('button.pill', { onclick: addTyped }, 'Add folder')),
+      ...[...groups].map(([name, list]) => {
+        const open = opened.has(name);
+        return h('div.cpGroup', null,
+          h('button.cpGroupHead' + (open ? '.on' : ''), { onclick: () => { if (open) opened.delete(name); else opened.add(name); draw(true); } },
+            icon('folder'), h('b', null, name), h('span.sub', null, list.length + (list.length === 1 ? ' skin' : ' skins')), h('span.cpGroupMore', null, open ? 'Hide' : 'Show')),
+          open ? h('div.cpGrid', null, list.map((it) => h('div.cpCard', { role: 'button', onclick: () => cpInstall(it) },
+            cpFace('', it, it.ext === 'pak' ? '' : 'folder=' + it.id), h('span.cpName', null, it.name), h('span.sub', null, cpKind(it.ext) + ' · ' + cpSize(it.size))))) : null);
+      }),
+      (fold.folders || []).length && !(fold.items || []).length ? h('p.cpNote', null, fold.scanning ? 'Looking through your folders...' : 'No skins found in these folders yet.') : null];
+  };
+  loadFolders();
   const draw = (force) => {
     if (!body.isConnected) return clearInterval(timer);
     const c = cpNow();
-    const key = JSON.stringify([c && c.slots, c && c.active, c && c.library, c && c.doing, c && c.error, c && c.note, backgrounds && backgrounds.length]);
+    const key = JSON.stringify([c && c.slots, c && c.active, c && c.library, c && c.doing, c && c.error, c && c.note, backgrounds && backgrounds.length, fold && (fold.items || []).length, fold && (fold.folders || []).join(), [...opened].join()]);
+    if (c && c.folders !== folderCount) { if (folderCount !== -1) loadFolders(); folderCount = c.folders; }
     if (!force && key === shown) return;
     shown = key;
     if (!c || !c.plugged) { body.replaceChildren(h('p.cpNote', null, 'The Centerpiece keyboard is not plugged in.')); return; }
@@ -63,6 +99,7 @@ function cpSkins() {
       h('div.cpGrid', null, (c.library || []).map((item) => cpLibraryCard(c, item)),
         h('button.cpCard.cpAdd', { onclick: () => { act('centerpiece', 'add'); toast('Choose skins in the window on your PC.'); } },
           h('span.cpFace', null, icon('add')), h('span.cpName', null, 'Add from PC'), h('span.sub', null, '.pak, MP4, MOV, AVI, PNG or JPEG'))),
+      ...folderSection(),
       ...(backgrounds && backgrounds.length ? [
         h('div.rowHead', null, h('b', null, 'From your backgrounds'), h('span.sub', null, 'Copy one of the panel\'s backgrounds into your skins')),
         h('div.cpGrid', null, backgrounds.map((b) => {
@@ -106,7 +143,7 @@ function cpLibraryCard(c, item) {
     act('centerpiece', 'forget', { id: item.id });
   } }, icon('trash'));
   return h('div.cpCard', { role: 'button', onclick: () => cpInstall(item) },
-    cpFace('', item, ['png', 'jpg'].includes(item.ext) ? 'item=' + item.id : ''), h('span.cpName', null, item.name),
+    cpFace('', item, item.ext === 'pak' ? '' : 'item=' + item.id), h('span.cpName', null, item.name),
     h('span.sub', null, cpKind(item.ext) + ' · ' + cpSize(item.size)), bin);
 }
 
@@ -362,22 +399,172 @@ function cpMouse() {
 
 /* ---------- The tile ---------- */
 
+// The skin on show, moving: when it is a video whose file is in the library or a skin folder, it loops muted in the preview.
+// On a screen without H.264 (iCUE) a WebM copy is made on the PC the first time, as for clips.
+// The keyboard overlay: plugins placed anywhere on the keyboard's own screen (1920 x 550 under the keys), UK legends, a Caps Lock glow.
+// The board below is the keyboard to scale: add a plugin, drag it where you want it, pull its corner to size it.
+const CP_TIMERS = [[60, '1 min'], [300, '5 min'], [600, '10 min'], [1500, '25 min'], [3600, '1 hour']];
+const CP_SW = 1920, CP_SH = 550, CP_SNAP = 8;
+function cpOverlay() {
+  const at = sheetLayer(true);
+  at.node.classList.add('fmSheet');
+  let o = (cpNow() && cpNow().overlay) || null, items = o ? o.items.map((i) => ({ ...i })) : [], picked = -1, dragging = false, saving = 0, pending = 0;
+  const onOff = h('div.fmList.row');
+  at.node.replaceChildren(h('div.sheetTop.fmTop', null, press('back', 'Back', at.close), h('b', null, 'Keyboard overlay'), onOff));
+  if (!o) { at.node.append(h('p.fmNote', null, 'Update the companion app to use the keyboard overlay.')); return; }
+
+  // The keyboard: keys drawn faintly, the real overlay picture over them, then a frame for each plugin to drag
+  const board = h('div.cpBoard');
+  const keys = CP_KEYS.map(([x, y, w], i) => h('div.cpBoardKey', { style: { left: (x / 18) + '%', top: (y / 5) + '%', width: (w / 18) + '%', height: '20%' } }, h('span', null, CP_NAMES[i])));
+  const pic = h('img.cpBoardPic', { alt: '' });
+  const frames = h('div.cpBoardFrames');
+  board.append(...keys, pic, frames);
+  const status = h('p.fmNote');
+  const tools = h('div.cpOvTools');
+  const add = h('div.cpOvAdd');
+  const opts = h('div.cpOvOpts');
+  at.node.append(h('div.fmBody.cpOverlay', null, h('div.cpBoardWrap', null, board), tools, add, opts, status));
+
+  const nameOf = (p) => (o.catalog.find((c) => c.id === p) || { name: p }).name;
+  const box = (label, on, tap, cls) => h('button.fmBox.small' + (cls || '') + (on ? '.on' : ''), { onclick: tap }, label);
+  const refresh = async () => {
+    const url = await act('centerpiece', 'overlayPreview');
+    if (url && board.isConnected) pic.src = url;
+  };
+  const send = async (args) => {
+    const mine = ++saving; pending++;
+    const r = await act('centerpiece', 'overlaySet', args);
+    pending--;
+    if (r && mine === saving) { o = r; if (!dragging) items = o.items.map((i) => ({ ...i })); draw(); }
+    refresh();
+  };
+  const saveItems = () => send({ items });
+
+  const place = (f, it) => Object.assign(f.style, { left: (it.x / CP_SW * 100) + '%', top: (it.y / CP_SH * 100) + '%', width: (it.w / CP_SW * 100) + '%', height: (it.h / CP_SH * 100) + '%' });
+  const snap = (v) => Math.round(v / CP_SNAP) * CP_SNAP;
+
+  // Dragging: the frame follows the finger; the picture is redrawn when it is let go
+  const grab = (e, index, mode) => {
+    e.preventDefault(); e.stopPropagation();
+    picked = index; drawTools();
+    frames.querySelectorAll('.cpFrame').forEach((n, i) => n.classList.toggle('on', i === index));
+    const it = items[index], start = { ...it }, scale = CP_SW / board.clientWidth, x0 = e.clientX, y0 = e.clientY, node = e.currentTarget.closest('.cpFrame');
+    dragging = true;
+    node.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      const dx = (ev.clientX - x0) * scale, dy = (ev.clientY - y0) * scale;
+      if (mode === 'move') { it.x = clamp(snap(start.x + dx), 0, CP_SW - it.w); it.y = clamp(snap(start.y + dy), 0, CP_SH - it.h); }
+      else { it.w = clamp(snap(start.w + dx), 48, CP_SW - it.x); it.h = clamp(snap(start.h + dy), 48, CP_SH - it.y); }
+      place(node, it);
+    };
+    const up = () => {
+      node.removeEventListener('pointermove', move); node.removeEventListener('pointerup', up); node.removeEventListener('pointercancel', up);
+      dragging = false;
+      if (it.x !== start.x || it.y !== start.y || it.w !== start.w || it.h !== start.h) saveItems();
+    };
+    node.addEventListener('pointermove', move); node.addEventListener('pointerup', up); node.addEventListener('pointercancel', up);
+  };
+
+  const drawFrames = () => frames.replaceChildren(...items.map((it, i) => {
+    const f = h('div.cpFrame' + (i === picked ? '.on' : ''), { onpointerdown: (e) => grab(e, i, 'move') },
+      h('span.cpFrameName', null, nameOf(it.p)),
+      h('div.cpFrameSize', { onpointerdown: (e) => grab(e, i, 'size') }));
+    place(f, it);
+    return f;
+  }));
+
+  const drawTools = () => {
+    if (picked < 0 || !items[picked]) { tools.replaceChildren(h('span.cpOvHint', null, 'Tap a plugin to choose it, drag it to move it, pull its corner to size it.')); return; }
+    const it = items[picked];
+    tools.replaceChildren(h('b', null, nameOf(it.p)), h('span.cpOvHint', null, it.w + ' x ' + it.h),
+      box('Key size', false, () => { it.w = 104; it.h = 104; it.x = clamp(it.x, 0, CP_SW - it.w); it.y = clamp(it.y, 0, CP_SH - it.h); drawFrames(); saveItems(); }),
+      box('Wide', false, () => { it.w = 420; it.h = 104; it.x = clamp(it.x, 0, CP_SW - it.w); it.y = clamp(it.y, 0, CP_SH - it.h); drawFrames(); saveItems(); }),
+      box('Tall', false, () => { it.w = 96; it.h = 397; it.x = clamp(it.x, 0, CP_SW - it.w); it.y = clamp(it.y, 0, CP_SH - it.h); drawFrames(); saveItems(); }),
+      box('Remove', false, () => { items.splice(picked, 1); picked = -1; drawFrames(); drawTools(); saveItems(); }, '.danger'));
+  };
+
+  const draw = () => {
+    onOff.replaceChildren(box('ON', o.on, () => { if (!o.on) send({ on: true }); }), box('OFF', !o.on, () => { if (o.on) send({ on: false }); }));
+    if (!dragging) drawFrames();
+    drawTools();
+    add.replaceChildren(h('span.cpOvLabel', null, 'Add'), ...o.catalog.map((c) => box(c.name, false, () => {
+      // New plugins start in the middle; drag them from there
+      const it = { p: c.id, w: c.w, h: c.h, x: snap((CP_SW - c.w) / 2), y: snap((CP_SH - c.h) / 2) };
+      items.push(it); picked = items.length - 1; drawFrames(); drawTools(); saveItems();
+    })));
+    opts.replaceChildren(
+      h('span.cpOvLabel', null, 'Show'),
+      box('Plugins', o.show, () => send({ show: !o.show })),
+      box('Legends', o.legends, () => send({ legends: !o.legends })),
+      box('UK legends', o.uk, () => send({ uk: !o.uk })),
+      box('Caps Lock glow', o.caps, () => send({ caps: !o.caps })),
+      h('span.cpOvLabel', null, 'Timer'),
+      ...CP_TIMERS.map(([s, l]) => box(l, false, () => send0('overlayTimer', { seconds: s }))),
+      o.timerEnd ? box('Stop', false, () => send0('overlayTimer', { seconds: 0 })) : '');
+    const c = cpNow() || {};
+    setText(status, (c.otherApp ? 'Centerpiece Companion is running: close it first, as it draws its own overlay. ' : '')
+      + (o.on ? (o.status || 'On') : 'Off: the keyboard is left as it is.')
+      + ' Ctrl+Alt+P shows or hides the plugins, Ctrl+Alt+F11 the legends.'
+      + (o.hotkeys && o.hotkeys !== 'ready' ? ' ' + (o.hotkeys === 'taken' ? 'Those shortcuts are in use by another app.' : o.hotkeys + '.') : ''));
+  };
+  const send0 = async (action, args) => { const r = await act('centerpiece', action, args); if (r) { o = r; draw(); } refresh(); };
+
+  draw();
+  refresh();
+  // Live picture while the sheet is open (only drawn on request)
+  const tick = setInterval(() => {
+    if (!board.isConnected) { clearInterval(tick); return; }
+    if (dragging) return;
+    const now = cpNow() && cpNow().overlay;
+    if (now && !pending) { o = now; draw(); }
+    refresh();
+  }, 3000);
+}
+
+async function cpPreview(id, video, hero, still) {
+  for (let i = 0; i < 400; i++) {
+    let r;
+    try { r = (await api('do', { service: 'centerpiece', action: 'preview', args: { mp4: playsMp4, av1: playsAv1 } })).result; } catch (e) { return; }
+    if (still() !== id || !r) return;
+    if (r.src) {
+      video.src = r.src.startsWith('/') ? API.replace(/\/api$/, '') + r.src : r.src;
+      hero.prepend(video);
+      video.play().catch(() => {});
+      return;
+    }
+    await new Promise((done) => setTimeout(done, 2000));
+  }
+}
+
+// Sizes: the tile fits what it shows to its space. Under 4 high the big preview and slot names go;
+// under 6 wide the slot strip goes. "Show as" picks less to show: just the keyboard, or just the row of skins.
+const cpSizeClasses = (node, spot) => {
+  node.classList.toggle('short', spot.h < 4);
+  node.classList.toggle('low', spot.h < 3);
+  node.classList.toggle('narrow', spot.w < 6);
+  node.classList.toggle('tiny', spot.w < 4 || spot.h < 2);
+};
+
 TYPES.centerpiece = {
-  fields: [['label', 'Title', 'text']],
+  fields: [['label', 'Title', 'text'], ['style', 'Show as', 'select', () => [['', 'Keyboard and mouse'], ['keyboard', 'Just the keyboard'], ['strip', 'Just the row of skins']]]],
   build(t, node, spot) {
+    const style = t.style || '';
     const title = h('b'), status = h('span.sub');
     const hero = h('div.cpHero'), heroName = h('span.cpHeroName'), msg = h('div.cpTileMsg');
     const strip = h('div.cpStrip');
     const mouseText = h('span'), mouseRow = h('button.cpMouseRow', { onclick: cpMouse }, icon('mouse'), mouseText);
+    const video = h('video.cpVideo', { loop: true, autoplay: true, playsInline: true, preload: 'auto', disablePictureInPicture: true, 'aria-hidden': 'true' });
+    video.muted = true;
+    video.addEventListener('error', () => video.remove());
     node.classList.add('centerpiece');
-    node.classList.toggle('short', spot.h < 4);
-    node.classList.toggle('narrow', spot.w < 6);
+    node.classList.toggle('stripOnly', style === 'strip');
+    cpSizeClasses(node, spot);
     hero.append(heroName);
-    node.append(
-      h('div.top', null, icon('keyboard'), title, status,
-        press('mouse', 'Mouse settings', cpMouse), press('gauge', 'Key actuation', cpKeys), press('layers', 'Skins', cpSkins)),
-      hero, strip, mouseRow, msg);
-    let shown = '';
+    node.append(...[
+      h('div.top', null, ...[icon('keyboard'), title, status,
+        style === '' ? press('mouse', 'Mouse settings', cpMouse) : null, press('gauge', 'Key actuation', cpKeys), press('screen', 'Keyboard overlay', cpOverlay), press('layers', 'Skins', cpSkins)].filter(Boolean)),
+      style === 'strip' ? null : hero, strip, style === '' ? mouseRow : null, msg].filter(Boolean));
+    let shown = '', moving = '';
     return (d) => {
       const c = cpNow(d);
       setText(title, t.label || 'Finalmouse');
@@ -386,6 +573,15 @@ TYPES.centerpiece = {
       node.classList.toggle('missing', !c || !c.plugged);
       if (c && c.slots) cpAsked = false; // it knows the keyboard: if that is ever forgotten (a companion restart), read it once more
       else if (c && c.plugged && !c.doing && !cpAsked) { cpAsked = true; act('centerpiece', 'refresh'); }
+      // A video skin on show moves in the preview while this page is on screen
+      const now0 = c && c.slots && c.slots.find((s) => s.slot === c.active);
+      const want = style !== 'strip' && !node.classList.contains('short') && now0 && !now0.empty && ['mp4', 'mov', 'avi'].includes(now0.ext) ? now0.id : '';
+      if (want !== moving) {
+        moving = want;
+        video.remove(); video.removeAttribute('src');
+        if (want) cpPreview(want, video, hero, () => moving);
+      }
+      if (video.isConnected) { if (node.offsetParent === null) video.pause(); else if (video.paused) video.play().catch(() => {}); }
       const key = JSON.stringify(c ? [c.plugged, c.slots, c.active, c.doing, Math.round((c.sent / (c.size || 1)) * 50), c.error, c.note] : null);
       if (key === shown) return;
       shown = key;
@@ -410,7 +606,68 @@ TYPES.centerpiece = {
   }
 };
 
-CATALOG_GROUPS.push(['Finalmouse', 'The Centerpiece keyboard and Finalmouse mice plugged into this PC: skins, key actuation and mouse settings']);
+// Just a Finalmouse mouse, for anyone without the keyboard. It reads the mouse once when it first shows and then every
+// ten minutes (for the battery); it never changes anything itself. Tapping it opens the mouse settings.
+let fmAskedAt = 0;
+function fmRead(c) {
+  if (!c || !c.mouse || !(c.mice || []).length || Date.now() - fmAskedAt < 10 * 60 * 1000) return;
+  fmAskedAt = Date.now();
+  api('do', { service: 'centerpiece', action: 'readMouse', args: { which: c.mice[0] } }).catch(() => {});
+}
+
+TYPES.fmmouse = {
+  fields: [['label', 'Title', 'text'], ['style', 'Show as', 'select', () => [['', 'A card'], ['line', 'One line'], ['button', 'A button']]]],
+  build(t, node, spot) {
+    const style = t.style || '';
+    node.classList.add('fmTileMouse', 'fmStyle-' + (style || 'card'));
+    cpSizeClasses(node, spot);
+    const title = h('b'), sub = h('span.sub');
+    const art = h('div.fmTileArt', { innerHTML: CP_MOUSE_SVG });
+    const cell = h('i'), level = h('span'), battery = h('div.fmTileBattery', null, h('div.fmTileCell', null, cell), level);
+    const stats = h('div.fmTileStats'), line = h('span.fmTileLine');
+    node.setAttribute('role', 'button');
+    node.addEventListener('click', (e) => { if (!e.target.closest('.top button')) cpMouse(); });
+    if (style === 'button') node.append(icon('mouse'), title, sub);
+    else if (style === 'line') node.append(icon('mouse'), title, line);
+    else node.append(h('div.top', null, icon('mouse'), title, sub, press('settings', 'Mouse settings', cpMouse)), h('div.fmTileBody', null, art, battery, stats));
+    let shown = '';
+    return (d) => {
+      const c = cpNow(d);
+      fmRead(c);
+      const m = c && c.mouseNow;
+      setText(title, t.label || (m ? m.family : 'Finalmouse'));
+      node.classList.toggle('missing', !c || !c.mouse);
+      const key = JSON.stringify([c && c.mouse, m]);
+      if (key === shown) return;
+      shown = key;
+      if (!c || !c.mouse) { setText(sub, 'No Finalmouse plugged in'); setText(line, 'No Finalmouse plugged in'); stats.replaceChildren(); level.textContent = ''; cell.style.height = '0%'; return; }
+      if (!m) { setText(sub, 'Reading the mouse...'); setText(line, 'Tap to see its settings'); return; }
+      const active = (m.profiles || []).find((p) => p.active);
+      setText(sub, style === 'button' ? (m.battery != null ? m.battery + '%' : 'Settings') : (active ? active.name : m.firmware || ''));
+      setText(line, cpMouseLine(m) + (active ? ' · ' + active.name : ''));
+      const b = m.battery != null ? m.battery : 0;
+      cell.style.height = b + '%';
+      cell.classList.toggle('low', b <= 20);
+      level.textContent = m.battery != null ? m.battery + '%' : '';
+      const stat = (label, value) => (value == null || value === '' ? null : h('div.fmTileStat', null, h('span', null, label), h('b', null, String(value))));
+      const click = m.clicks && (m.clicks.l || m.clicks.r);
+      stats.replaceChildren(...[
+        stat('DPI', m.dpi),
+        stat('LOD', m.lod != null ? m.lod + ' mm' : null),
+        m.polling ? stat('Polling', m.polling + ' Hz') : null,
+        click ? stat('Clicks', click.mode === 'mechanical' ? 'Mechanical' : click.mode === 'ultraclick' ? 'Ultraclick' : (click.depth != null ? click.depth.toFixed(2) + ' mm' : 'Analog')) : null,
+        stat('Bhop', CP_BHOP[m.bhop] || null)
+      ].filter(Boolean));
+    };
+  }
+};
+
+CATALOG_GROUPS.push(['Finalmouse', 'The Centerpiece keyboard and Finalmouse mice plugged into this PC: skins, key actuation and mouse settings. The mouse tiles work without the keyboard.']);
 CATALOG.push(
   ['Finalmouse', 'Finalmouse keyboard and mouse', 'keyboard', { type: 'centerpiece', w: 8, h: 5 }],
-  ['Finalmouse', 'Finalmouse (wide)', 'keyboard', { type: 'centerpiece', w: 14, h: 4 }]);
+  ['Finalmouse', 'Finalmouse (wide)', 'keyboard', { type: 'centerpiece', w: 14, h: 4 }],
+  ['Finalmouse', 'Centerpiece keyboard', 'keyboard', { type: 'centerpiece', style: 'keyboard', w: 6, h: 4 }],
+  ['Finalmouse', 'Centerpiece skin row', 'layers', { type: 'centerpiece', style: 'strip', w: 10, h: 2 }],
+  ['Finalmouse', 'Finalmouse mouse', 'mouse', { type: 'fmmouse', w: 6, h: 3 }],
+  ['Finalmouse', 'Finalmouse mouse (line)', 'mouse', { type: 'fmmouse', style: 'line', w: 8, h: 1 }],
+  ['Finalmouse', 'Finalmouse mouse button', 'mouse', { type: 'fmmouse', style: 'button', w: 2, h: 2 }]);

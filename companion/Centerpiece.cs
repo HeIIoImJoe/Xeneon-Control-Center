@@ -23,7 +23,7 @@ using System.Threading;
 //   keys    (pid 0200, 64-byte reports): [3, len+2, 240, command, payload]  replies [4, len, 241, command, payload]
 //     22 profile   24 [profile] its name   9/16/17 [start, count] actuation / rapid trigger / sensitivity tables
 //     10/13/14 [index, value] set one key   18 save to the keyboard
-class CenterpieceService : Service
+partial class CenterpieceService : Service
 {
     public static CenterpieceService Instance;
     const string ScreenId = "vid_361d&pid_0202", KeysId = "vid_361d&pid_0200";
@@ -45,7 +45,7 @@ class CenterpieceService : Service
 
     class Tables { public string Serial; public int Profile; public string Name; public int[][] T; }
 
-    public CenterpieceService() : base("centerpiece", 3000) { Instance = this; }
+    public CenterpieceService() : base("centerpiece", 3000) { Instance = this; OverlayInit(); }
 
     protected override object Read()
     {
@@ -54,8 +54,8 @@ class CenterpieceService : Service
         lock (gate)
             return J.O("plugged", plugged, "keys", Hid.Present(KeysId), "doing", doing, "sent", sent, "size", size, "error", error, "note", note,
                 "active", active, "slots", slots, "readAt", slots == null ? 0 : (readAt - new DateTime(1970, 1, 1)).TotalMilliseconds,
-                "library", Library(), "otherApp", OtherApp(), "tuning", tuning == null ? null : TuningView(tuning),
-                "mouse", slx.Concat(ulx).Concat(ulxCable).Any(Hid.Present), "mice", new[] { slx.Any(Hid.Present) ? "slx" : null, ulx.Concat(ulxCable).Any(Hid.Present) ? "ulx" : null }.Where(x => x != null).ToArray(), "mouseNow", mouseNow);
+                "library", Library(), "folders", SkinFolders().Length, "otherApp", OtherApp(), "tuning", tuning == null ? null : TuningView(tuning),
+                "mouse", slx.Concat(ulx).Concat(ulxCable).Any(Hid.Present), "mice", new[] { slx.Any(Hid.Present) ? "slx" : null, ulx.Concat(ulxCable).Any(Hid.Present) ? "ulx" : null }.Where(x => x != null).ToArray(), "mouseNow", mouseNow, "overlay", OverlayView());
     }
 
     // The Centerpiece Companion app uses the same screen connection; changes wait until it is closed.
@@ -81,9 +81,16 @@ class CenterpieceService : Service
             case "readKeys": RunKeys(link => { lock (gate) tuning = ReadTables(link); }); return TuningView(tuning);
             case "applyKeys": return ApplyKeys(args);
             case "dismiss": lock (gate) { error = ""; note = ""; } return null;
+            case "folders": return FolderList();
+            case "scanFolders": Scan(true); return null;
+            case "pickFolder": PickFolder(); return null;
+            case "addFolder": AddFolder(J.S(args, "path")); return FolderList();
+            case "removeFolder": SaveFolders(SkinFolders().Where(f => !f.Equals(J.S(args, "path"), StringComparison.OrdinalIgnoreCase))); return FolderList();
+            case "preview": return Preview(J.B(args, "mp4"), J.B(args, "av1"));
             case "readMouse": return MouseRead(J.S(args, "which"));
             case "setMouse": return MouseSet(J.S(args, "which"), J.S(args, "what"), J.N(args, "value"), J.S(args, "side"));
         }
+        if (action.StartsWith("overlay")) return OverlayDo(action, args);
         return base.Do(action, args);
     }
 
@@ -247,11 +254,26 @@ class CenterpieceService : Service
 
     void Install(string id, int slot, bool show, string replacing)
     {
-        var item = Find(id);
-        if (item == null) throw new ArgumentException("That skin is no longer in your library.");
         if (slot < 1 || slot > 5) throw new ArgumentException("Choose a skin slot from 1 to 5.");
-        var file = Path.Combine(libraryDir, id + "." + J.S(item, "ext"));
-        if (!File.Exists(file)) throw new ArgumentException("That skin's file is missing from the library.");
+        Dictionary<string, object> item; Func<byte[]> load;
+        if ((id ?? "").StartsWith("dir-"))
+        {
+            // Straight from a skin folder: checked (and pictures fitted) the same way as the library, without keeping a copy
+            var path = FolderPath(id);
+            if (path == null) throw new ArgumentException("That skin is no longer in your skin folder.");
+            var ext = Path.GetExtension(path).Trim('.').ToLowerInvariant();
+            if (ext == "jpeg") ext = "jpg";
+            item = J.O("name", Path.GetFileNameWithoutExtension(path), "ext", ext);
+            load = () => Prepare(File.ReadAllBytes(path), ext);
+        }
+        else
+        {
+            item = Find(id);
+            if (item == null) throw new ArgumentException("That skin is no longer in your library.");
+            var file = Path.Combine(libraryDir, id + "." + J.S(item, "ext"));
+            if (!File.Exists(file)) throw new ArgumentException("That skin's file is missing from the library.");
+            load = () => File.ReadAllBytes(file);
+        }
         Run("Installing " + J.S(item, "name"), true, link =>
         {
             // Look again: the panel's view may be old, and the slot on show is never written over.
@@ -260,7 +282,7 @@ class CenterpieceService : Service
             if (now == slot) throw new ArgumentException("Skin " + slot + " is the one on the keyboard now. Switch to another skin first, or choose another slot.");
             if (!J.B(before, "empty") && J.S(before, "id") != replacing)
                 throw new ArgumentException("Skin slot " + slot + " changed since it was shown. Look again before replacing it.");
-            var bytes = File.ReadAllBytes(file);
+            var bytes = load();
             Interlocked.Exchange(ref size, bytes.Length);
             var name = J.S(item, "name");
             if (name.Length > 100) name = name.Substring(0, 100);
@@ -272,7 +294,7 @@ class CenterpieceService : Service
             var after = SlotInfo(link, slot);
             if (J.S(after, "id") != fileId) throw new IOException("The keyboard did not keep the new skin in slot " + slot + ".");
             // A copy of the keyboard's own small picture comes from the library file for pictures.
-            if (imageTypes.Contains(J.S(item, "ext"))) try { Directory.CreateDirectory(thumbDir); File.Copy(file, Path.Combine(thumbDir, fileId + ".img"), true); } catch (Exception) { }
+            if (imageTypes.Contains(J.S(item, "ext"))) try { Directory.CreateDirectory(thumbDir); File.WriteAllBytes(Path.Combine(thumbDir, fileId + ".img"), bytes); } catch (Exception) { }
             if (show) { doing = "Switching skin"; Select(link, slot); }
             ReadSkins(link, true);
             lock (gate) note = "\"" + name + "\" is in skin slot " + slot + (show ? " and on the keyboard now." : ".");
@@ -335,17 +357,7 @@ class CenterpieceService : Service
     {
         ext = ext.Trim('.').ToLowerInvariant();
         if (ext == "jpeg") ext = "jpg";
-        if (bytes.Length == 0 || bytes.Length > MaxFile) throw new ArgumentException("Skins can be up to 128 MB.");
-        if (ext == "pak")
-        {
-            // An Unreal package ends with its footer, which holds this marker.
-            var tail = bytes.Skip(Math.Max(0, bytes.Length - 300)).ToArray();
-            bool marked = false;
-            for (int i = 0; i + 3 < tail.Length; i++) if (tail[i] == 0xE1 && tail[i + 1] == 0x12 && tail[i + 2] == 0x6F && tail[i + 3] == 0x5A) marked = true;
-            if (!marked) throw new ArgumentException("That is not an Unreal .pak skin.");
-        }
-        else if (imageTypes.Contains(ext)) bytes = FitPicture(bytes, ext);
-        else if (!videoTypes.Contains(ext)) throw new ArgumentException("Choose a .pak skin, an MP4, MOV or AVI video, or a PNG or JPEG picture.");
+        bytes = Prepare(bytes, ext);
         string id;
         using (var sha = SHA256.Create()) id = string.Concat(sha.ComputeHash(bytes).Take(8).Select(b => b.ToString("x2")));
         var items = Library().ToList();
@@ -431,12 +443,24 @@ class CenterpieceService : Service
         h["Access-Control-Allow-Private-Network"] = "true";
         if (c.Request.HttpMethod == "OPTIONS") { c.Response.StatusCode = 204; return; }
         if ((c.Request.Headers["X-Key"] ?? c.Request.QueryString["key"]) != Store.Token) { c.Response.StatusCode = 401; return; }
-        string file = null, thumb = c.Request.QueryString["thumb"] ?? "", item = c.Request.QueryString["item"] ?? "";
+        string file = null, thumb = c.Request.QueryString["thumb"] ?? "", item = c.Request.QueryString["item"] ?? "", folder = c.Request.QueryString["folder"] ?? "";
         if (thumb != "" && SafeId(thumb)) file = Path.Combine(thumbDir, thumb + ".img");
         else if (item != "" && SafeId(item))
         {
             var found = Instance.Find(item);
-            if (found != null && imageTypes.Contains(J.S(found, "ext"))) file = Path.Combine(libraryDir, item + "." + J.S(found, "ext"));
+            if (found != null && imageTypes.Concat(videoTypes).Contains(J.S(found, "ext"))) file = Path.Combine(libraryDir, item + "." + J.S(found, "ext"));
+        }
+        else if (folder != "" && folder.StartsWith("dir-")) file = Instance.FolderPath(folder);
+        if (file != null && (item != "" || folder != ""))
+        {
+            // Library and folder skins are shown small: pictures shrunk, videos by their Windows thumbnail
+            var small = File.Exists(file) ? Face(file) : null;
+            if (small == null) { c.Response.StatusCode = 404; return; }
+            c.Response.ContentType = "image/jpeg";
+            h["Cache-Control"] = "private, max-age=3600";
+            c.Response.ContentLength64 = small.Length;
+            c.Response.OutputStream.Write(small, 0, small.Length);
+            return;
         }
         if (file == null || !File.Exists(file)) { c.Response.StatusCode = 404; return; }
         var bytes = File.ReadAllBytes(file);
@@ -444,6 +468,186 @@ class CenterpieceService : Service
         h["Cache-Control"] = "private, max-age=31536000";
         c.Response.ContentLength64 = bytes.Length;
         c.Response.OutputStream.Write(bytes, 0, bytes.Length);
+    }
+
+    // ---------- Skin folders on the PC, looked through with their sub-folders (files stay where they are) ----------
+
+    static readonly string foldersFile = Path.Combine(dir, "folders.json");
+    static readonly string[] skinTypes = { "pak", "mp4", "mov", "avi", "png", "jpg", "jpeg" };
+    readonly object scanGate = new object();
+    object[] folderItems = new object[0];
+    Dictionary<string, string> folderPaths = new Dictionary<string, string>();
+    DateTime scannedAt = DateTime.MinValue;
+    volatile bool scanning;
+
+    static string[] SkinFolders()
+    {
+        try { return File.Exists(foldersFile) ? ((J.Parse(File.ReadAllText(foldersFile)) as object[]) ?? new object[0]).Select(x => x as string).Where(x => !string.IsNullOrEmpty(x)).ToArray() : new string[0]; }
+        catch (Exception) { return new string[0]; }
+    }
+
+    void SaveFolders(IEnumerable<string> list)
+    {
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(foldersFile, J.Text(list.Distinct(StringComparer.OrdinalIgnoreCase).Take(10).Cast<object>().ToArray()));
+        Scan(true);
+        Changes.Bump();
+    }
+
+    void AddFolder(string path)
+    {
+        path = (path ?? "").Trim().Trim('"');
+        if (path == "" || !Path.IsPathRooted(path) || !Directory.Exists(path)) throw new ArgumentException("That folder was not found on this PC.");
+        path = Path.GetFullPath(path).TrimEnd('\\');
+        SaveFolders(SkinFolders().Concat(new[] { path }));
+        Log.Write("centerpiece: added a skin folder");
+    }
+
+    void PickFolder()
+    {
+        if (picking) throw new ArgumentException("A window to choose a file is already open on your PC.");
+        picking = true;
+        var t = new Thread(() =>
+        {
+            try
+            {
+                using (var owner = new System.Windows.Forms.Form { TopMost = true, ShowInTaskbar = false, FormBorderStyle = System.Windows.Forms.FormBorderStyle.None,
+                    Opacity = 0, Width = 1, Height = 1, StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen })
+                using (var d = new System.Windows.Forms.FolderBrowserDialog { Description = "Choose a folder of keyboard skins (its sub-folders are included)", ShowNewFolderButton = false })
+                {
+                    owner.Show(); owner.Activate();
+                    if (d.ShowDialog(owner) == System.Windows.Forms.DialogResult.OK) AddFolder(d.SelectedPath);
+                }
+            }
+            catch (Exception e) { lock (gate) error = e.Message; }
+            finally { picking = false; Refresh(); Changes.Bump(); }
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.IsBackground = true;
+        t.Start();
+    }
+
+    // Looks through the folders again at most every five minutes, or straight away when asked; never more than 2000 files.
+    void Scan(bool now)
+    {
+        if (scanning || !now && (DateTime.UtcNow - scannedAt).TotalMinutes < 5) return;
+        scanning = true;
+        new Thread(() =>
+        {
+            try
+            {
+                var items = new List<object>();
+                var paths = new Dictionary<string, string>();
+                foreach (var root in SkinFolders())
+                {
+                    if (!Directory.Exists(root)) continue;
+                    var pending = new Stack<string>(); pending.Push(root);
+                    while (pending.Count > 0 && items.Count < 2000)
+                    {
+                        var folder = pending.Pop();
+                        try { foreach (var sub in Directory.GetDirectories(folder).OrderByDescending(x => x)) pending.Push(sub); } catch (Exception) { }
+                        string[] files;
+                        try { files = Directory.GetFiles(folder); } catch (Exception) { continue; }
+                        foreach (var f in files.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+                        {
+                            var ext = Path.GetExtension(f).Trim('.').ToLowerInvariant();
+                            if (!skinTypes.Contains(ext)) continue;
+                            var info = new FileInfo(f);
+                            if (info.Length == 0 || info.Length > MaxFile) continue;
+                            if (ext == "jpeg") ext = "jpg";
+                            string id;
+                            using (var sha = SHA256.Create()) id = "dir-" + string.Concat(sha.ComputeHash(Encoding.UTF8.GetBytes(f.ToLowerInvariant())).Take(8).Select(b => b.ToString("x2")));
+                            if (paths.ContainsKey(id)) continue;
+                            paths[id] = f;
+                            var where = folder.Length > root.Length ? folder.Substring(root.Length).Trim('\\') : "";
+                            items.Add(J.O("id", id, "name", Path.GetFileNameWithoutExtension(f), "ext", ext, "size", info.Length,
+                                "folder", Path.GetFileName(root) + (where == "" ? "" : "\\" + where)));
+                            if (items.Count >= 2000) break;
+                        }
+                    }
+                }
+                lock (scanGate) { folderItems = items.ToArray(); folderPaths = paths; scannedAt = DateTime.UtcNow; }
+            }
+            catch (Exception e) { Log.Write("centerpiece: looking through skin folders: " + e.Message); }
+            finally { scanning = false; Changes.Bump(); }
+        }) { IsBackground = true, Name = "centerpiece folders" }.Start();
+    }
+
+    string FolderPath(string id) { lock (scanGate) { string p; return folderPaths.TryGetValue(id ?? "", out p) && File.Exists(p) ? p : null; } }
+
+    object FolderList()
+    {
+        Scan(false);
+        lock (scanGate) return J.O("folders", SkinFolders(), "items", folderItems, "scanning", scanning);
+    }
+
+    // Small pictures for folder and library skins: pictures are shrunk, videos use Windows' own thumbnail; .pak skins have none.
+    static readonly Dictionary<string, byte[]> faces = new Dictionary<string, byte[]>();
+
+    static byte[] Face(string path)
+    {
+        var key = path + "|" + File.GetLastWriteTimeUtc(path).Ticks;
+        lock (faces) { byte[] had; if (faces.TryGetValue(key, out had)) return had; }
+        byte[] made = null;
+        var ext = Path.GetExtension(path).Trim('.').ToLowerInvariant();
+        try
+        {
+            if (imageTypes.Contains(ext))
+                using (var source = new Bitmap(path))
+                using (var small = new Bitmap(source, new Size(480, Math.Max(1, source.Height * 480 / Math.Max(1, source.Width)))))
+                using (var m = new MemoryStream()) { small.Save(m, ImageFormat.Jpeg); made = m.ToArray(); }
+            else if (videoTypes.Contains(ext))
+            {
+                var url = Captures.Thumbnail(path);
+                if (url != null && url.StartsWith("data:image/jpeg;base64,")) made = Convert.FromBase64String(url.Substring(23));
+            }
+        }
+        catch (Exception) { }
+        lock (faces) { if (faces.Count > 400) faces.Clear(); if (made != null) faces[key] = made; }
+        return made;
+    }
+
+    // The active skin's own video, when it came from the library or a skin folder (matched by type and size),
+    // ready to loop in the panel's preview: as it is where the screen plays H.264, else a WebM copy made once.
+    object Preview(bool mp4, bool av1)
+    {
+        Dictionary<string, object> now;
+        lock (gate) now = (slots ?? new object[0]).OfType<Dictionary<string, object>>().FirstOrDefault(s => J.N(s, "slot") == active && !J.B(s, "empty"));
+        if (now == null) return null;
+        var ext = J.S(now, "ext");
+        if (!videoTypes.Contains(ext)) return null;
+        long size = (long)J.N(now, "size");
+        string path = null;
+        foreach (var item in Library().OfType<Dictionary<string, object>>())
+            if (J.S(item, "ext") == ext && (long)J.N(item, "size") == size) { var f = Path.Combine(libraryDir, J.S(item, "id") + "." + ext); if (File.Exists(f)) { path = f; break; } }
+        if (path == null)
+        {
+            Scan(false);
+            lock (scanGate)
+                foreach (var item in folderItems.OfType<Dictionary<string, object>>())
+                    if (J.S(item, "ext") == ext && (long)J.N(item, "size") == size) { string f; if (folderPaths.TryGetValue(J.S(item, "id"), out f) && File.Exists(f)) { path = f; break; } }
+        }
+        if (path == null) return null;
+        if (mp4 && ext == "mp4") return J.O("src", Captures.Watch(path));
+        return ClipConvert.Get(path, av1);
+    }
+
+    // Checks a skin before it goes on the keyboard. Pictures are fitted to its 1920 x 550 screen, filling it.
+    static byte[] Prepare(byte[] bytes, string ext)
+    {
+        if (bytes.Length == 0 || bytes.Length > MaxFile) throw new ArgumentException("Skins can be up to 128 MB.");
+        if (ext == "pak")
+        {
+            // An Unreal package ends with its footer, which holds this marker.
+            var tail = bytes.Skip(Math.Max(0, bytes.Length - 300)).ToArray();
+            bool marked = false;
+            for (int i = 0; i + 3 < tail.Length; i++) if (tail[i] == 0xE1 && tail[i + 1] == 0x12 && tail[i + 2] == 0x6F && tail[i + 3] == 0x5A) marked = true;
+            if (!marked) throw new ArgumentException("That is not an Unreal .pak skin.");
+            return bytes;
+        }
+        if (imageTypes.Contains(ext)) return FitPicture(bytes, ext);
+        if (!videoTypes.Contains(ext)) throw new ArgumentException("Choose a .pak skin, an MP4, MOV or AVI video, or a PNG or JPEG picture.");
+        return bytes;
     }
 
     // ---------- Key actuation ----------

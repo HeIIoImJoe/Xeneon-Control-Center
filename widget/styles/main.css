@@ -1767,7 +1767,7 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .cpKeys { gap: 14px; }
 .cpChips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cpChips .chip { padding: 10px 18px; border-radius: 24px; font-weight: 600; background: var(--tile); }
-.cpBoard { position: relative; width: 100%; max-width: 1500px; aspect-ratio: 1800 / 500; align-self: center; flex: none; }
+.cpBoard { position: relative; align-self: stretch; flex: 0 0 auto; width: 100%; max-width: 1500px; aspect-ratio: 1800 / 500; align-self: center; flex: none; }
 .cpKey { position: absolute; margin: 3px; border-radius: 8px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 1px; overflow: hidden;
   background: linear-gradient(to top, color-mix(in srgb, var(--accent) 30%, transparent) calc(var(--depth, 0) * 100%), var(--tile) 0); font-size: clamp(9px, 1.05cqw, 16px); }
 .cpKey.on { box-shadow: inset 0 0 0 3px var(--accent); background: color-mix(in srgb, var(--accent) 28%, var(--tile)); }
@@ -1886,3 +1886,72 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .cpSlot .cpFace { position: absolute; top: 5px; left: 5px; right: 5px; bottom: 1.9em; min-height: 0; }
 .centerpiece.short .cpSlot .cpFace { bottom: 5px; }
 .cpSlotName { position: relative; }
+
+/* Finalmouse: the moving preview, skin folders, size versions and the mouse-only tile */
+.cpVideo { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; pointer-events: none; }
+.cpHero .cpHeroName { position: relative; z-index: 1; }
+.centerpiece.narrow.short .cpStrip { display: flex; }
+.centerpiece.stripOnly .cpStrip { flex: 1 1 0; min-height: 0; }
+.centerpiece.tiny .top .sub, .centerpiece.tiny .cpSlotName { display: none; }
+.centerpiece.tiny { padding: 8px; gap: 6px; }
+.cpFolders { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cpFolder { display: inline-flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: 18px; background: var(--line); max-width: 100%; }
+.cpFolder > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpFolder button { width: 30px; height: 30px; border-radius: 50%; }
+.cpPath { display: flex; gap: 8px; align-items: center; }
+.cpPath input { flex: 1; min-width: 0; min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: inherit; font: inherit; }
+.cpGroup { display: flex; flex-direction: column; gap: 8px; }
+.cpGroupHead { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; background: var(--line); text-align: left; }
+.cpGroupHead b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpGroupMore { font-size: 0.8em; opacity: 0.7; }
+.cpGroupHead.on { box-shadow: inset 0 0 0 2px var(--accent); }
+
+.fmTileMouse { cursor: pointer; }
+.fmStyle-card { flex-direction: column; padding: 12px 14px; gap: 10px; }
+.fmStyle-card .top .sub { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fmTileBody { flex: 1; min-height: 0; display: flex; align-items: center; gap: 14px; }
+.fmTileArt { flex: none; height: 100%; aspect-ratio: 200 / 320; display: grid; place-items: center; }
+.fmTileArt svg { height: 100%; width: auto; max-height: 100%; }
+.fmTileBattery { flex: none; height: 100%; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 0.75em; }
+.fmTileCell { flex: 1; width: 16px; min-height: 0; padding: 3px; border: 2px solid currentColor; border-radius: 9px; display: flex; align-items: flex-end; }
+.fmTileCell i { width: 100%; border-radius: 6px; background: #2ed12e; }
+.fmTileCell i.low { background: #ff5a4f; }
+.fmTileStats { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; align-content: center; }
+.fmTileStat { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 12px; background: var(--line); min-width: 0; }
+.fmTileStat span { font-size: 0.7em; opacity: 0.7; text-transform: uppercase; letter-spacing: 0.06em; }
+.fmTileStat b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fmTileMouse.short .fmTileArt { display: none; }
+.fmTileMouse.narrow .fmTileArt, .fmTileMouse.narrow .fmStyle-card .top .sub { display: none; }
+.fmTileMouse.tiny .fmTileBattery { display: none; }
+.fmStyle-line { flex-direction: row; align-items: center; gap: 10px; padding: 0 14px; white-space: nowrap; }
+.fmStyle-line .fmTileLine { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; opacity: 0.85; }
+.fmStyle-button { flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; padding: 8px; }
+.fmStyle-button > .icon { font-size: 1.8em; }
+.fmStyle-button b, .fmStyle-button .sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The row of skins on its own: a slimmer title so the previews get the height */
+.centerpiece.stripOnly { gap: 6px; padding: 8px 10px; }
+.centerpiece.stripOnly.short .top { min-height: 0; font-size: 0.85em; }
+.centerpiece.stripOnly .cpSlot { padding: 3px; }
+.centerpiece.stripOnly .cpSlot .cpFace { top: 3px; left: 3px; right: 3px; bottom: 3px; }
+/* Keyboard overlay editor: the keyboard to scale (1920 x 550), plugins dragged into place */
+.cpOverlay { display: grid; grid-template-columns: minmax(0, 63fr) minmax(0, 37fr); grid-template-rows: auto auto auto 1fr; align-items: start; gap: 12px 24px; width: 100%; box-sizing: border-box; }
+.cpOverlay > .cpBoardWrap { grid-column: 1; grid-row: 1 / span 4; }
+.cpOverlay > :not(.cpBoardWrap) { grid-column: 2; }
+.cpBoard { position: relative; align-self: stretch; flex: 0 0 auto; width: 100%; height: 0; padding-bottom: 28.646%; background: #101114; border-radius: 12px; box-shadow: 0 0 0 1px var(--fm-line); overflow: hidden; touch-action: none; }
+.cpBoardKey { position: absolute; box-sizing: border-box; border: 1px solid rgba(255, 255, 255, 0.10); border-radius: 6px; display: flex; align-items: center; justify-content: center; }
+.cpBoardKey span { font-size: 0.45em; opacity: 0.35; }
+.cpBoardPic { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.cpBoardFrames { position: absolute; inset: 0; }
+.cpFrame { position: absolute; box-sizing: border-box; border: 2px dashed rgba(255, 255, 255, 0.35); border-radius: 8px; cursor: move; touch-action: none; }
+.cpFrame.on { border: 2px solid #ffc400; box-shadow: 0 0 0 3px rgba(255, 196, 0, 0.25); }
+.cpFrameName { position: absolute; left: 4px; top: -1.5em; font-size: 0.45em; white-space: nowrap; opacity: 0; color: #ffc400; }
+.cpFrame.on .cpFrameName { opacity: 1; }
+.cpFrameSize { position: absolute; right: -10px; bottom: -10px; width: 28px; height: 28px; border-radius: 50%; background: #ffc400; border: 3px solid #101114; cursor: nwse-resize; display: none; touch-action: none; }
+.cpFrame.on .cpFrameSize { display: block; }
+.cpOvTools, .cpOvAdd, .cpOvOpts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cpOvTools b { font-size: 0.75em; }
+.cpOvHint { font-size: 0.55em; opacity: 0.6; margin-right: 8px; }
+.cpOvLabel { font-size: 0.55em; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.7; margin: 0 6px 0 10px; }
+.cpOvLabel:first-child { margin-left: 0; }
+.fmBox.danger { color: #ff7a70; border-color: rgba(255, 90, 80, 0.5); }
+.fmList.row { flex-direction: row; width: auto; margin-left: auto; }
