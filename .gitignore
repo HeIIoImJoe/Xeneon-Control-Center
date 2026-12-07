@@ -1,0 +1,9 @@
+# Built files: publish these on the Releases page, not in the source
+/Xeneon Control Center.exe
+/dist/
+*.icuewidget
+
+# Your own settings, key, sign-ins and logs: never upload these
+/data/
+widget/scripts/key.js
+*.log

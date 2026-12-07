@@ -1,0 +1,582 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Management;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+using Windows.Devices.Bluetooth;
+using Windows.Devices.Enumeration;
+using Windows.Devices.Radios;
+using Windows.Networking.Connectivity;
+using Windows.Networking.NetworkOperators;
+
+// ---------- Readings: CPU, memory, disks, network, ping, batteries, busiest apps ----------
+
+class SystemService : Service
+{
+    const string BatteryKey = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2";
+    readonly Stopwatch clock = Stopwatch.StartNew();
+    readonly Dictionary<int, long> cpuTimes = new Dictionary<int, long>();
+    long idle, busy, received, sent;
+    double netAt, slowAt = -1e9, pingAt = -1e9, procAt = -1e9;
+    object[] batteries = new object[0], top = new object[0];
+    double ping = -1;
+
+    public SystemService() : base("system", 1000) { }
+
+    [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+    [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MemoryStatus m);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr h, out long created, out long exited, out long kernel, out long user);
+    [StructLayout(LayoutKind.Sequential)]
+    struct MemoryStatus { public int Length, Load; public ulong Total, Free, A, B, C, D, E; }
+
+    static object Metric(string id, string name, double value, string unit, double max = 0)
+    {
+        return J.O("id", id, "name", name, "value", Math.Round(value, 1), "unit", unit, "max", Math.Round(max, 1));
+    }
+
+    protected override object Read()
+    {
+        var m = new List<object>();
+        double now = clock.Elapsed.TotalSeconds;
+
+        long i, k, u; GetSystemTimes(out i, out k, out u);
+        long total = k + u - busy, idled = i - idle;
+        if (busy != 0 && total > 0) m.Add(Metric("cpu", "CPU load", 100.0 * (total - idled) / total, "%", 100));
+        idle = i; busy = k + u;
+
+        var mem = new MemoryStatus { Length = 64 }; GlobalMemoryStatusEx(ref mem);
+        m.Add(Metric("ram", "Memory", mem.Load, "%", 100));
+        m.Add(Metric("ramGb", "Memory used", (mem.Total - mem.Free) / 1073741824.0, "GB", mem.Total / 1073741824.0));
+
+        long r = 0, s = 0;
+        foreach (var n in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (n.OperationalStatus != OperationalStatus.Up || n.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+            if (n.GetIPProperties().GatewayAddresses.Count == 0) continue;
+            var stats = n.GetIPStatistics(); r += stats.BytesReceived; s += stats.BytesSent;
+        }
+        if (netAt > 0 && r >= received && s >= sent)
+        {
+            m.Add(Metric("down", "Download", (r - received) * 8 / 1e6 / (now - netAt), "Mbps"));
+            m.Add(Metric("up", "Upload", (s - sent) * 8 / 1e6 / (now - netAt), "Mbps"));
+        }
+        received = r; sent = s; netAt = now;
+
+        if (now - pingAt > 3)
+        {
+            pingAt = now;
+            try { using (var p = new Ping()) { var reply = p.Send("1.1.1.1", 1000); ping = reply.Status == IPStatus.Success ? reply.RoundtripTime : -1; } }
+            catch (PingException) { ping = -1; }
+        }
+        if (ping >= 0) m.Add(Metric("ping", "Ping", ping, "ms"));
+        if (now - procAt > 3) { top = TopApps(now - procAt); procAt = now; }
+        if (now - slowAt > 60) { slowAt = now; batteries = Batteries(); }
+
+        foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady))
+            m.Add(Metric("disk:" + d.Name[0], d.Name[0] + ": used", (d.TotalSize - d.TotalFreeSpace) / 1e9, "GB", d.TotalSize / 1e9));
+        var buds = BudsService.Instance;
+        m.AddRange(buds == null ? batteries : batteries.Where(b => !buds.Owns(J.S(b, "name"))));
+        if (buds != null) m.AddRange(buds.Metrics());
+        m.Add(Metric("uptime", "Uptime", TimeSpan.FromMilliseconds(GetTickCount64()).TotalHours, "h"));
+        return J.O("metrics", m.ToArray(), "top", top);
+    }
+
+    [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
+
+    object[] TopApps(double seconds)
+    {
+        var used = new Dictionary<string, double>();
+        var alive = new HashSet<int>();
+        foreach (var p in Process.GetProcesses())
+            using (p)
+            {
+                if (p.Id == 0) continue;
+                var h = OpenProcess(0x1000, false, p.Id);
+                if (h == IntPtr.Zero) continue;
+                long a, b, k, u, before;
+                if (GetProcessTimes(h, out a, out b, out k, out u))
+                {
+                    alive.Add(p.Id);
+                    double sum; used.TryGetValue(p.ProcessName, out sum);
+                    if (cpuTimes.TryGetValue(p.Id, out before)) used[p.ProcessName] = sum + Math.Max(0, k + u - before) / 1e7;
+                    cpuTimes[p.Id] = k + u;
+                }
+                CloseHandle(h);
+            }
+        foreach (var gone in cpuTimes.Keys.Where(id => !alive.Contains(id)).ToList()) cpuTimes.Remove(gone);
+        return used.OrderByDescending(x => x.Value).Take(8)
+            .Select(x => J.O("name", x.Key, "value", Math.Round(100 * x.Value / seconds / Environment.ProcessorCount, 1))).ToArray();
+    }
+
+    static Finalmouse.Level mouse;
+
+    static void AddMouse(List<object> list)
+    {
+        try
+        {
+            bool connected;
+            mouse = Finalmouse.Read(out connected) ?? (connected ? mouse : null); // asleep: keep the last level
+        }
+        catch (Exception e) { Log.Write("mouse battery: " + e.Message); }
+        if (mouse != null) list.Add(Metric("bat:finalmouse", mouse.Charging ? "Finalmouse SLX (charging)" : "Finalmouse SLX", mouse.Percent, "%", 100));
+    }
+
+    static object[] Batteries()
+    {
+        var found = new Dictionary<string, double>();
+        var devices = Rt.Wait(DeviceInformation.FindAllAsync("System.Devices.ClassGuid:=\"{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}\" AND System.Devices.Present:=System.StructuredQueryType.Boolean#True",
+            new List<string> { BatteryKey }, DeviceInformationKind.Device), 20000);
+        foreach (var d in devices)
+        {
+            object v;
+            if (!d.Properties.TryGetValue(BatteryKey, out v) || v == null) continue;
+            double level = Convert.ToDouble(v), seen;
+            // Earbuds can report twice; show the lower one.
+            found[d.Name] = found.TryGetValue(d.Name, out seen) ? Math.Min(seen, level) : level;
+        }
+        var list = found.Select(f => Metric("bat:" + f.Key, f.Key, f.Value, "%", 100)).ToList();
+        AddMouse(list);
+        var pc = SystemInformation.PowerStatus;
+        if ((pc.BatteryChargeStatus & (BatteryChargeStatus.NoSystemBattery | BatteryChargeStatus.Unknown)) == 0)
+            list.Add(Metric("bat:pc", pc.PowerLineStatus == PowerLineStatus.Online ? "PC (charging)" : "PC", pc.BatteryLifePercent * 100, "%", 100));
+        return list.ToArray();
+    }
+
+}
+
+// ---------- Wi-Fi, Bluetooth and mobile hotspot ----------
+
+class NetworkService : Service
+{
+    public NetworkService() : base("network", 3000) { }
+
+    static Radio Find(RadioKind kind)
+    {
+        return Rt.Wait(Radio.GetRadiosAsync()).FirstOrDefault(r => r.Kind == kind);
+    }
+
+    static NetworkOperatorTetheringManager Hotspot()
+    {
+        var profile = NetworkInformation.GetInternetConnectionProfile();
+        return profile == null ? null : NetworkOperatorTetheringManager.CreateFromConnectionProfile(profile);
+    }
+
+    static object Status(Radio r) { return r == null ? null : (object)(r.State == RadioState.On); }
+
+    protected override object Read()
+    {
+        var profile = NetworkInformation.GetInternetConnectionProfile();
+        object hotspot = null; string hotspotName = "", clients = "";
+        try
+        {
+            var h = Hotspot();
+            if (h != null)
+            {
+                hotspot = h.TetheringOperationalState == TetheringOperationalState.On;
+                hotspotName = h.GetCurrentAccessPointConfiguration().Ssid;
+                clients = h.ClientCount.ToString();
+            }
+        }
+        catch (Exception) { } // no hotspot support on this connection
+        return J.O("wifi", Status(Find(RadioKind.WiFi)), "bluetooth", Status(Find(RadioKind.Bluetooth)), "hotspot", hotspot,
+            "hotspotName", hotspotName, "hotspotClients", clients, "connection", profile == null ? "Offline" : profile.ProfileName,
+            "viaWifi", profile != null && profile.IsWlanConnectionProfile);
+    }
+
+    static string Netsh(string args)
+    {
+        using (var p = Process.Start(new ProcessStartInfo("netsh", args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 }))
+        {
+            var text = p.StandardOutput.ReadToEnd();
+            p.WaitForExit();
+            return text;
+        }
+    }
+
+    public override object Do(string action, object a)
+    {
+        bool on = J.B(a, "value");
+        switch (action)
+        {
+            case "wifi":
+            case "bluetooth":
+                Rt.Wait(Radio.RequestAccessAsync());
+                var radio = Find(action == "wifi" ? RadioKind.WiFi : RadioKind.Bluetooth);
+                if (radio == null) throw new InvalidOperationException("This PC has no " + action + ".");
+                return Rt.Wait(radio.SetStateAsync(on ? RadioState.On : RadioState.Off)).ToString();
+            case "hotspot":
+                var h = Hotspot();
+                if (h == null) throw new InvalidOperationException("No internet connection to share.");
+                var result = Rt.Wait(on ? h.StartTetheringAsync() : h.StopTetheringAsync(), 20000);
+                if (result.Status != TetheringOperationStatus.Success) throw new InvalidOperationException("Hotspot: " + result.Status);
+                return null;
+            case "networks":
+                var known = new HashSet<string>(Regex.Matches(Netsh("wlan show profiles"), @"(?m)^\s+[^:\r\n]+ : (.+?)\r?$").Cast<Match>().Select(m => m.Groups[1].Value.Trim()));
+                return Regex.Matches(Netsh("wlan show networks"), @"(?m)^SSID \d+ : (.+?)\r?$").Cast<Match>().Select(m => m.Groups[1].Value.Trim())
+                    .Where(n => n != "").Distinct().OrderByDescending(n => known.Contains(n)).Select(n => J.O("name", n, "known", known.Contains(n))).ToArray();
+            case "join":
+                var name = J.S(a, "name");
+                if (name.IndexOfAny(new[] { '"', '\r', '\n' }) >= 0) throw new ArgumentException("Unsupported network name.");
+                Netsh("wlan connect name=\"" + name + "\"");
+                return null;
+            case "devices":
+                var props = new List<string> { "System.Devices.Aep.IsConnected" };
+                return new[] { BluetoothDevice.GetDeviceSelectorFromPairingState(true), BluetoothLEDevice.GetDeviceSelectorFromPairingState(true) }
+                    .SelectMany(q => Rt.Wait(DeviceInformation.FindAllAsync(q, props), 15000)).GroupBy(d => d.Name)
+                    .Select(g => J.O("name", g.Key, "connected", g.Any(d => { object v; return d.Properties.TryGetValue(props[0], out v) && v is bool && (bool)v; })))
+                    .OrderByDescending(d => J.B(d, "connected")).ToArray();
+        }
+        return base.Do(action, a);
+    }
+}
+
+// ---------- Monitor brightness, inputs and Night light ----------
+
+class DisplayService : Service
+{
+    const string NightKey = @"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate";
+    static readonly Dictionary<int, string> inputNames = new Dictionary<int, string> {
+        { 1, "VGA" }, { 3, "DVI 1" }, { 4, "DVI 2" }, { 15, "DisplayPort 1" }, { 16, "DisplayPort 2" }, { 17, "HDMI 1" }, { 18, "HDMI 2" }, { 27, "USB-C" } };
+    readonly Dictionary<string, string> names = new Dictionary<string, string>();
+    readonly Dictionary<string, int[]> inputs = new Dictionary<string, int[]>();
+    readonly object gate = new object(); // monitors answer one request at a time
+    object[] monitors = new object[0];
+    DateTime monitorsAt;
+
+    public DisplayService() : base("display", 2000) { }
+
+    delegate bool MonitorProc(IntPtr monitor, IntPtr dc, IntPtr rect, IntPtr data);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct Physical { public IntPtr Handle; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Text; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct MonitorInfo { public int Size; public int L, T, R, B, WL, WT, WR, WB; public int Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct DisplayDevice
+    {
+        public int Size;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Text;
+        public int Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Id;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Key;
+    }
+    [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorProc proc, IntPtr data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr m, ref MonitorInfo info);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevices(string device, int i, ref DisplayDevice d, int flags);
+    [DllImport("dxva2.dll")] static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(IntPtr m, out int count);
+    [DllImport("dxva2.dll")] static extern bool GetPhysicalMonitorsFromHMONITOR(IntPtr m, int count, [Out] Physical[] list);
+    [DllImport("dxva2.dll")] static extern bool DestroyPhysicalMonitors(int count, Physical[] list);
+    [DllImport("dxva2.dll")] static extern bool GetVCPFeatureAndVCPFeatureReply(IntPtr h, byte code, IntPtr type, out int value, out int max);
+    [DllImport("dxva2.dll")] static extern bool SetVCPFeature(IntPtr h, byte code, int value);
+    [DllImport("dxva2.dll")] static extern bool GetCapabilitiesStringLength(IntPtr h, out int length);
+    [DllImport("dxva2.dll", CharSet = CharSet.Ansi)] static extern bool CapabilitiesRequestAndCapabilitiesReply(IntPtr h, StringBuilder text, int length);
+
+    string NameOf(string device)
+    {
+        string name;
+        if (names.TryGetValue(device, out name)) return name;
+        name = device.TrimStart('\\', '.');
+        var d = new DisplayDevice { Size = Marshal.SizeOf(typeof(DisplayDevice)) };
+        if (EnumDisplayDevices(device, 0, ref d, 1))
+        {
+            var id = d.Id.Replace(@"\\?\", "").Split('{')[0].TrimEnd('#').Replace('#', '\\');
+            using (var search = new ManagementObjectSearcher(@"root\wmi", "SELECT InstanceName, UserFriendlyName FROM WmiMonitorID"))
+                foreach (ManagementObject o in search.Get())
+                {
+                    var chars = o["UserFriendlyName"] as ushort[];
+                    if (chars != null && ((string)o["InstanceName"]).StartsWith(id, StringComparison.OrdinalIgnoreCase))
+                        name = new string(chars.TakeWhile(c => c != 0).Select(c => (char)c).ToArray());
+                }
+        }
+        return names[device] = name;
+    }
+
+    void Each(Action<string, IntPtr> visit)
+    {
+        lock (gate)
+        {
+            var handles = new List<IntPtr>();
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (m, dc, r, x) => { handles.Add(m); return true; }, IntPtr.Zero);
+            foreach (var m in handles)
+            {
+                var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
+                int count;
+                if (!GetMonitorInfo(m, ref info) || !GetNumberOfPhysicalMonitorsFromHMONITOR(m, out count) || count == 0) continue;
+                var list = new Physical[count];
+                if (!GetPhysicalMonitorsFromHMONITOR(m, count, list)) continue;
+                try { visit(info.Device, list[0].Handle); }
+                finally { DestroyPhysicalMonitors(count, list); }
+            }
+        }
+    }
+
+    static byte[] Night() { using (var k = Registry.CurrentUser.OpenSubKey(NightKey)) return k == null ? null : k.GetValue("Data") as byte[]; }
+
+    protected override object Read()
+    {
+        // Rarely: asking monitors for their settings can cause a stutter in games.
+        if ((DateTime.Now - monitorsAt).TotalMinutes > 15)
+        {
+            var list = new List<object>();
+            Each((id, h) =>
+            {
+                int value, max;
+                bool ok = GetVCPFeatureAndVCPFeatureReply(h, 0x10, IntPtr.Zero, out value, out max) && max > 0;
+                list.Add(J.O("id", id, "name", NameOf(id), "brightness", ok ? (object)Math.Round(100.0 * value / max) : null));
+            });
+            monitors = list.ToArray();
+            monitorsAt = DateTime.Now;
+        }
+        var night = Night();
+        return J.O("monitors", monitors, "nightLight", night != null && night.Length > 18 ? (object)(night[18] == 0x15) : null);
+    }
+
+    public override object Do(string action, object a)
+    {
+        var target = J.S(a, "id"); // empty means every monitor
+        switch (action)
+        {
+            case "brightness":
+                var percent = Math.Max(0, Math.Min(100, J.N(a, "value")));
+                Each((id, h) =>
+                {
+                    int value, max;
+                    if (target != "" && id != target) return;
+                    if (!GetVCPFeatureAndVCPFeatureReply(h, 0x10, IntPtr.Zero, out value, out max)) return;
+                    SetVCPFeature(h, 0x10, (int)Math.Round(percent * max / 100));
+                    monitors = monitors.Select(m => J.S(m, "id") == id ? J.O("id", id, "name", NameOf(id), "brightness", percent) : m).ToArray();
+                });
+                return null;
+            case "inputs":
+                var found = new List<object>();
+                Each((id, h) =>
+                {
+                    int[] codes;
+                    if (!inputs.TryGetValue(id, out codes))
+                    {
+                        int length; codes = new int[0];
+                        if (GetCapabilitiesStringLength(h, out length) && length > 0)
+                        {
+                            var text = new StringBuilder(length);
+                            if (CapabilitiesRequestAndCapabilitiesReply(h, text, length))
+                            {
+                                var m = Regex.Match(text.ToString(), @"\b60\s*\(([0-9A-Fa-f ]+)\)");
+                                if (m.Success) codes = m.Groups[1].Value.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(c => Convert.ToInt32(c, 16)).ToArray();
+                                inputs[id] = codes;
+                            }
+                        }
+                    }
+                    int now, max;
+                    GetVCPFeatureAndVCPFeatureReply(h, 0x60, IntPtr.Zero, out now, out max);
+                    foreach (var code in codes)
+                        found.Add(J.O("id", id, "monitor", NameOf(id), "code", code, "name", inputNames.ContainsKey(code) ? inputNames[code] : "Input " + code, "active", (now & 255) == code));
+                });
+                return found.ToArray();
+            case "input":
+                Each((id, h) => { if (id == target) SetVCPFeature(h, 0x60, (int)J.N(a, "code")); });
+                return null;
+            case "nightLight": SetNight(J.B(a, "value")); return null;
+            case "screens":
+                // Asked for when the screen menu opens: each monitor's brightness and contrast now.
+                var each = new List<object>();
+                Each((id, h) =>
+                {
+                    int b, bMax, c, cMax;
+                    bool hasB = GetVCPFeatureAndVCPFeatureReply(h, 0x10, IntPtr.Zero, out b, out bMax) && bMax > 0;
+                    bool hasC = GetVCPFeatureAndVCPFeatureReply(h, 0x12, IntPtr.Zero, out c, out cMax) && cMax > 0;
+                    each.Add(J.O("id", id, "name", NameOf(id), "brightness", hasB ? (object)Math.Round(100.0 * b / bMax) : null,
+                        "contrast", hasC ? (object)Math.Round(100.0 * c / cMax) : null));
+                });
+                monitors = each.Select(m => J.O("id", J.S(m, "id"), "name", J.S(m, "name"), "brightness", J.Get(m, "brightness"))).ToArray();
+                monitorsAt = DateTime.Now;
+                return each.ToArray();
+            case "contrast":
+                var level = Math.Max(0, Math.Min(100, J.N(a, "value")));
+                Each((id, h) =>
+                {
+                    int value, max;
+                    if (target != "" && id != target) return;
+                    if (GetVCPFeatureAndVCPFeatureReply(h, 0x12, IntPtr.Zero, out value, out max) && max > 0) SetVCPFeature(h, 0x12, (int)Math.Round(level * max / 100));
+                });
+                return null;
+            case "hdr": Keys.Press(new ushort[] { 0x5B, 0x12, 0x42 }); return null; // Windows' own Win+Alt+B
+            case "sleep": PostMessage((IntPtr)0xFFFF, 0x0112, (IntPtr)0xF170, (IntPtr)2); return null; // every screen off until the mouse moves
+        }
+        return base.Do(action, a);
+    }
+
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, int message, IntPtr w, IntPtr l);
+
+    // Windows has no public Night light switch; this edits the setting the Settings app writes.
+    static void SetNight(bool on)
+    {
+        var data = Night();
+        if (data == null || data.Length < 41) throw new InvalidOperationException("Turn Night light on once in Windows Settings first.");
+        if ((data[18] == 0x15) == on) return;
+        byte[] next;
+        if (on)
+        {
+            next = new byte[data.Length + 2];
+            Array.Copy(data, 0, next, 0, 23);
+            next[23] = 0x10; next[24] = 0x00;
+            Array.Copy(data, 23, next, 25, data.Length - 23);
+            next[18] = 0x15;
+        }
+        else
+        {
+            next = new byte[data.Length - 2];
+            Array.Copy(data, 0, next, 0, 23);
+            Array.Copy(data, 25, next, 23, data.Length - 25);
+            next[18] = 0x13;
+        }
+        for (int i = 10; i < 15; i++) if (next[i] != 0xff) { next[i]++; break; }
+        using (var k = Registry.CurrentUser.OpenSubKey(NightKey, true)) k.SetValue("Data", next, RegistryValueKind.Binary);
+    }
+}
+
+// ---------- iCUE's own sensors, passed along by the widget so the editor can list them ----------
+
+class SensorService : Service
+{
+    object list;
+    DateTime at;
+    public SensorService() : base("sensors", 1000) { }
+    protected override object Read() { return (DateTime.Now - at).TotalSeconds < 15 ? list : null; }
+    public override object Do(string action, object a)
+    {
+        if (action != "push") return base.Do(action, a);
+        list = J.Get(a, "list"); at = DateTime.Now;
+        return null;
+    }
+}
+
+// ---------- Power and keep awake ----------
+
+class PowerService : Service
+{
+    volatile bool awake;
+    public override bool AlwaysOn { get { return true; } } // keep-awake is renewed here; it costs nothing
+
+    public PowerService() : base("power", 5000) { }
+
+    [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
+    [DllImport("user32.dll")] static extern bool LockWorkStation();
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, int message, IntPtr w, IntPtr l);
+
+    // The request belongs to the thread that makes it, so it is set on this service's own thread.
+    protected override object Read()
+    {
+        SetThreadExecutionState(awake ? 0x80000003 : 0x80000000);
+        return J.O("awake", awake);
+    }
+
+    static void Shutdown(string args) { Process.Start(new ProcessStartInfo("shutdown", args) { UseShellExecute = false, CreateNoWindow = true }); }
+
+    public override object Do(string action, object a)
+    {
+        switch (action)
+        {
+            case "awake": awake = J.B(a, "value"); return null;
+            case "lock": LockWorkStation(); return null;
+            case "screenOff": PostMessage(new IntPtr(0xffff), 0x112, new IntPtr(0xF170), new IntPtr(2)); return null;
+            case "sleep": Application.SetSuspendState(PowerState.Suspend, false, false); return null;
+            case "signOut": Shutdown("/l"); return null;
+            case "restart": Shutdown("/r /t 0"); return null;
+            case "shutDown": Shutdown("/s /t 0"); return null;
+        }
+        return base.Do(action, a);
+    }
+}
+
+// ---------- Custom buttons, sliders, sequences and rules ----------
+
+class ActionService : Service
+{
+    static readonly Dictionary<string, byte> keys = new Dictionary<string, byte> {
+        { "ctrl", 0x11 }, { "shift", 0x10 }, { "alt", 0x12 }, { "win", 0x5B }, { "enter", 0x0D }, { "esc", 0x1B }, { "tab", 0x09 }, { "space", 0x20 },
+        { "backspace", 0x08 }, { "delete", 0x2E }, { "insert", 0x2D }, { "home", 0x24 }, { "end", 0x23 }, { "pageup", 0x21 }, { "pagedown", 0x22 },
+        { "left", 0x25 }, { "up", 0x26 }, { "right", 0x27 }, { "down", 0x28 }, { "printscreen", 0x2C }, { "pause", 0x13 },
+        { "playpause", 0xB3 }, { "nexttrack", 0xB0 }, { "prevtrack", 0xB1 }, { "volumeup", 0xAF }, { "volumedown", 0xAE }, { "mute", 0xAD },
+        { "`", 0xC0 }, { "-", 0xBD }, { "=", 0xBB }, { "[", 0xDB }, { "]", 0xDD }, { "\\", 0xDC }, { ";", 0xBA }, { "'", 0xDE }, { ",", 0xBC }, { ".", 0xBE }, { "/", 0xBF } };
+    readonly Dictionary<string, DateTime> lastRun = new Dictionary<string, DateTime>();
+
+    public ActionService() : base("actions", 60000) { }
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, int flags, IntPtr extra);
+    protected override object Read() { return null; }
+
+    public override object Do(string action, object a)
+    {
+        if (action != "run") return base.Do(action, a);
+
+        // The same rule may be watched by several open panels; only the first one in each period counts.
+        var rule = J.S(a, "rule");
+        if (rule != "")
+            lock (lastRun)
+            {
+                DateTime last;
+                if (lastRun.TryGetValue(rule, out last) && (DateTime.Now - last).TotalSeconds < Math.Max(5, J.N(a, "cooldown"))) return false;
+                lastRun[rule] = DateTime.Now;
+            }
+        foreach (var step in J.A(a, "steps")) Run(step, J.S(a, "value"));
+        return true;
+    }
+
+    void Run(object step, string value)
+    {
+        var text = J.S(step, "text");
+        switch (J.S(step, "kind"))
+        {
+            case "open": Process.Start(new ProcessStartInfo(Environment.ExpandEnvironmentVariables(text.Trim().Trim('"')), J.S(step, "args")) { UseShellExecute = true }); break;
+            case "keys": Press(text); break;
+            case "wait": Thread.Sleep((int)(Math.Max(0, Math.Min(60, J.N(step, "seconds"))) * 1000)); break;
+            case "powershell":
+                var script = Convert.ToBase64String(Encoding.Unicode.GetBytes("$value = $env:CC_VALUE\n" + text));
+                var info = new ProcessStartInfo("powershell", "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + script) { UseShellExecute = false, CreateNoWindow = true };
+                info.EnvironmentVariables["CC_VALUE"] = value;
+                using (var p = Process.Start(info))
+                    if (p.WaitForExit(30000) && p.ExitCode != 0) throw new InvalidOperationException("The script ended with code " + p.ExitCode + ".");
+                break;
+            case "http":
+                var method = J.S(step, "method");
+                var body = J.S(step, "body").Replace("{value}", value);
+                Web.Send(method == "" ? "POST" : method, text.Replace("{value}", Uri.EscapeDataString(value)), method == "GET" || body == "" ? null : body, timeout: 15000);
+                break;
+            case "control": // any built-in control, e.g. "audio.mute"
+                var name = text.Split('.');
+                Service s;
+                if (name.Length != 2 || !Program.Services.TryGetValue(name[0], out s)) throw new ArgumentException("Unknown control: " + text);
+                var args = J.S(step, "body");
+                s.Do(name[1], J.Parse(args == "" ? "{}" : args.Replace("{value}", value)));
+                s.Refresh();
+                break;
+            default: throw new ArgumentException("Unknown step.");
+        }
+    }
+
+    static void Press(string combo)
+    {
+        var codes = combo.ToLowerInvariant().Split('+').Select(k => k.Trim()).Where(k => k != "").Select(k =>
+        {
+            byte code; int f;
+            if (keys.TryGetValue(k, out code)) return code;
+            if (k.Length == 1 && char.IsLetterOrDigit(k[0])) return (byte)char.ToUpperInvariant(k[0]);
+            if (k[0] == 'f' && int.TryParse(k.Substring(1), out f) && f >= 1 && f <= 24) return (byte)(0x6F + f);
+            throw new ArgumentException("Unknown key: " + k);
+        }).ToArray();
+        foreach (var c in codes) keybd_event(c, 0, Extended(c), IntPtr.Zero);
+        foreach (var c in codes.Reverse()) keybd_event(c, 0, Extended(c) | 2, IntPtr.Zero);
+    }
+
+    static int Extended(byte c) { return (c >= 0x21 && c <= 0x2E) || c == 0x5B || c >= 0xAD && c <= 0xB7 ? 1 : 0; }
+}

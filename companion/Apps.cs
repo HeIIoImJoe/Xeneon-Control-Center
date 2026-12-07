@@ -1,0 +1,198 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Net.WebSockets;
+using System.Text;
+using System.Threading;
+
+// ---------- YouTube Music Desktop App ----------
+
+class YtmService : Service
+{
+    const string Api = "http://localhost:9863/api/v1", Space = "/api/v1/realtime";
+    readonly object sending = new object();
+    DateTime sentAt;
+    readonly string recentFile = Path.Combine(Store.Dir, "recent.json");
+    List<object> recent;
+    object[] playlists = new object[0];
+    DateTime playlistsAt, retryAt;
+    ClientWebSocket socket;
+    volatile object state;
+    DateTime stateAt;
+    volatile string code = "";
+
+    public YtmService() : base("ytm", 1000) { }
+
+    static string Token { get { return Store.Secret("ytmToken"); } }
+
+    static object Call(string method, string path, object body = null, int timeout = 5000)
+    {
+        return J.Parse(Web.Send(method, Api + path, body == null ? null : J.Text(body), "application/json", Token == "" ? null : Token, timeout));
+    }
+
+    void Connect()
+    {
+        var ws = new ClientWebSocket();
+        try
+        {
+            state = Call("GET", "/state");
+            stateAt = DateTime.UtcNow;
+            if (!ws.ConnectAsync(new Uri("ws://localhost:9863/socket.io/?EIO=4&transport=websocket"), CancellationToken.None).Wait(5000)) throw new TimeoutException();
+        }
+        catch (Exception) { ws.Dispose(); throw; }
+        socket = ws;
+        new Thread(() =>
+        {
+            try { Listen(ws); } catch (Exception) { }
+            if (socket == ws) socket = null;
+            ws.Dispose();
+        }) { IsBackground = true, Name = "ytm-reader" }.Start();
+    }
+
+    static void Send(ClientWebSocket ws, string text)
+    {
+        ws.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(text)), WebSocketMessageType.Text, true, CancellationToken.None).Wait(5000);
+    }
+
+    // Socket.IO framing: "0" open, "2" ping, "3" pong, "40" join, "42" event, "41"/"44" refused.
+    void Listen(ClientWebSocket ws)
+    {
+        var buffer = new ArraySegment<byte>(new byte[65536]);
+        while (ws.State == WebSocketState.Open)
+        {
+            using (var m = new MemoryStream())
+            {
+                WebSocketReceiveResult r;
+                do { r = ws.ReceiveAsync(buffer, CancellationToken.None).Result; m.Write(buffer.Array, 0, r.Count); } while (!r.EndOfMessage);
+                if (r.MessageType == WebSocketMessageType.Close) return;
+                var text = Encoding.UTF8.GetString(m.ToArray());
+                if (text.StartsWith("0")) Send(ws, "40" + Space + "," + J.Text(J.O("token", Token)));
+                else if (text == "2") Send(ws, "3");
+                else if (text.StartsWith("41") || text.StartsWith("44")) return;
+                else if (text.StartsWith("42" + Space + ","))
+                {
+                    var e = J.Parse(text.Substring(3 + Space.Length));
+                    // Passed on straight away rather than at the next check.
+                    if (J.S(e, "0") == "state-update") { state = J.Get(e, "1"); stateAt = DateTime.UtcNow; Refresh(); }
+                }
+            }
+        }
+    }
+
+    static string Art(object o, int size)
+    {
+        var best = J.A(o, "thumbnails").OrderByDescending(t => J.N(t, "width")).FirstOrDefault();
+        return System.Text.RegularExpressions.Regex.Replace(J.S(best, "url"), @"=w\d+-h\d+", "=w" + size + "-h" + size);
+    }
+
+    protected override object Read()
+    {
+        if (code != "") return J.O("status", "pairing", "code", code);
+        if (Token == "") return J.O("status", "setup");
+        if (socket == null)
+        {
+            if (DateTime.Now < retryAt) return J.O("status", "closed");
+            retryAt = DateTime.Now.AddSeconds(6);
+            try { Connect(); }
+            catch (HttpFail e) { return J.O("status", e.Status == 401 ? "setup" : "closed"); }
+            catch (Exception) { return J.O("status", "closed"); }
+        }
+
+        var v = J.Get(state, "video");
+        var p = J.Get(state, "player");
+        if (v == null) return J.O("status", "connected", "title", "");
+        Remember(v);
+        var q = J.Get(p, "queue");
+        int first = (int)J.N(q, "selectedItemIndex") + 1;
+        var next = J.A(q, "items").Concat(J.A(q, "automixItems")).Skip(first).Take(20)
+            .Select((t, i) => J.O("index", first + i, "title", J.S(t, "title"), "artist", J.S(t, "author"), "art", Art(t, 120))).ToArray();
+        double playing = J.N(p, "trackState");
+
+        // A song and its music video are two versions of one queue entry.
+        var id = J.S(v, "id");
+        var entry = J.A(q, "items").ElementAtOrDefault(first - 1);
+        var other = new[] { entry }.Concat(J.A(entry, "counterparts")).FirstOrDefault(x => J.S(x, "videoId") != "" && J.S(x, "videoId") != id);
+        bool isVideo = J.S(v, "videoType") == "1";
+        bool paired = J.A(entry, "counterparts").Any(x => J.S(x, "videoId") == id) || J.S(entry, "videoId") == id;
+        return J.O("status", "connected", "title", J.S(v, "title"), "artist", J.S(v, "author"), "art", Art(v, 600),
+            "playing", playing == 1 || playing == 2, "position", J.N(p, "videoProgress"), "length", J.N(v, "durationSeconds"),
+            "liked", J.N(v, "likeStatus") == 2, "volume", J.N(p, "volume"), "muted", J.B(p, "muted"),
+            "video", isVideo ? id : paired ? J.S(other, "videoId") : "", "isVideo", isVideo, "videoLength", J.S(other, "duration"),
+            "at", (stateAt - new DateTime(1970, 1, 1)).TotalMilliseconds, "shuffle", J.B(q, "shuffleEnabled"), "repeat", J.N(q, "repeatMode"), "queue", next);
+    }
+
+    void Remember(object v)
+    {
+        if (recent == null)
+        {
+            try { recent = ((object[])J.Parse(File.ReadAllText(recentFile))).ToList(); }
+            catch (Exception) { recent = new List<object>(); }
+        }
+        var id = J.S(v, "id");
+        if (id == "" || recent.Count > 0 && J.S(recent[0], "id") == id && J.S(recent[0], "title") == J.S(v, "title")) return;
+        var list = recent.Where(r => J.S(r, "id") != id).ToList();
+        list.Insert(0, J.O("id", id, "title", J.S(v, "title"), "artist", J.S(v, "author"), "art", Art(v, 120)));
+        recent = list.Take(60).ToList();
+        File.WriteAllText(recentFile, J.Text(recent));
+    }
+
+    void Command(string name, object data = null)
+    {
+        var body = J.O("command", name);
+        if (data != null) body["data"] = data;
+        // The app accepts two commands per second: wait only when the last one was very recent.
+        lock (sending)
+        {
+            var wait = 510 - (int)(DateTime.UtcNow - sentAt).TotalMilliseconds;
+            if (wait > 0) Thread.Sleep(wait);
+            Call("POST", "/command", body);
+            sentAt = DateTime.UtcNow;
+        }
+    }
+
+    public override object Do(string action, object a)
+    {
+        switch (action)
+        {
+            case "pair":
+                var app = "xeneon-control-center";
+                try { code = J.S(Call("POST", "/auth/requestcode", J.O("appId", app, "appName", "Xeneon Control Center", "appVersion", "1.0.0")), "code"); }
+                catch (HttpFail e)
+                {
+                    if (e.Body.Contains("AUTHORIZATION_DISABLED")) throw new InvalidOperationException("In YouTube Music, open Settings > Integrations and turn on \"Enable companion authorization\", then try again.");
+                    throw;
+                }
+                catch (System.Net.WebException) { throw new InvalidOperationException("YouTube Music Desktop App is closed, or its companion server is off."); }
+                Refresh();
+                try { Store.SetSecret("ytmToken", J.S(Call("POST", "/auth/request", J.O("appId", app, "code", code), 45000), "token")); }
+                catch (HttpFail) { throw new InvalidOperationException("The request was declined or timed out."); }
+                finally { code = ""; retryAt = DateTime.MinValue; }
+                return null;
+            case "toggle": Command("playPause"); return null;
+            case "next": Command("next"); return null;
+            case "previous": Command("previous"); return null;
+            case "like": Command("toggleLike"); return null;
+            case "shuffle": Command("shuffle"); return null;
+            case "repeat": Command("repeatMode", (int)J.N(a, "value")); return null;
+            case "seek": Command("seekTo", J.N(a, "value")); return null;
+            case "volume": Command("setVolume", (int)J.N(a, "value")); return null;
+            case "queue": Command("playQueueIndex", (int)J.N(a, "value")); return null;
+            case "playSong": Command("changeVideo", J.O("videoId", J.S(a, "id"))); return null;
+            case "playPlaylist": Command("changeVideo", J.O("playlistId", J.S(a, "id"))); return null;
+            case "recent": return recent == null ? new object[0] : recent.ToArray();
+            case "playlists":
+                // Shared only while a song is loaded, and at most every 30 seconds.
+                if ((DateTime.Now - playlistsAt).TotalSeconds > 31)
+                {
+                    playlistsAt = DateTime.Now;
+                    try { var list = Call("GET", "/playlists", null, 15000) as object[]; if (list != null && list.Length > 0) playlists = list; }
+                    catch (HttpFail) { }
+                }
+                return playlists;
+        }
+        return base.Do(action, a);
+    }
+}

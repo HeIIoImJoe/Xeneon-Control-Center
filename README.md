@@ -1,0 +1,89 @@
+# Xeneon Control Center
+
+A touch dashboard for the Corsair Xeneon Edge. Control Windows audio, media, Spotify, YouTube Music, SteelSeries Sonar, Discord, Galaxy Buds, Bambu Lab 3D printers, SteelSeries Moments and NVIDIA game capture, Nanoleaf lights, cameras, your game library, live sports scores, a VPN, food deliveries, parcels and more from a widget in iCUE. You lay the panel out yourself, in an editor in your browser.
+
+Free to use, change and share under the MIT licence (see `LICENSE`). Download the ready-to-run zip from the **Releases** page, or build it yourself from this source (see *Building from source*).
+
+It comes in two parts:
+
+- **Xeneon Control Center.exe** is a small app that runs in the Windows tray. It does the actual work on your PC.
+- **Control Center.icuewidget** is the widget you add to the Xeneon Edge in iCUE. It talks only to the tray app on the same PC.
+
+## What you need
+
+- Windows 10 or 11 (64-bit)
+- Corsair iCUE with widget support, and a Xeneon Edge
+- .NET Framework 4.8, which comes with Windows 10 (1903 and later) and Windows 11
+
+## Install
+
+1. Unzip the download into a folder you will keep, for example `Documents\Xeneon Control Center`. The app stores your layout and settings in a `data` folder next to itself.
+2. Run **Xeneon Control Center.exe**. It has no window: look for its icon in the tray. Right-click it and tick **Start with Windows** if you want it to start by itself.
+3. In iCUE, add **Control Center.icuewidget** to your Xeneon Edge.
+4. The widget shows a 6-digit code. On your PC, click the notification that appears (or double-click the tray icon to open the editor). Check that the code matches, then choose **Allow**. You only need to do this once per screen.
+5. Click the tray icon to open the editor in your browser. There you can add, move and resize tiles, change the look, and set up connections. On the Xeneon itself, hold a finger on any tile to edit there.
+
+Windows SmartScreen may warn about the app because it is not code-signed. Choose **More info**, then **Run anyway**.
+
+## What works straight away
+
+- Speakers, microphone and per-app volume, including a Windows mixer with live level meters
+- Whatever is playing in Windows (play, pause, skip, seek, artwork)
+- CPU, memory, disks, network, ping, batteries, busiest apps and uptime, plus iCUE's own sensors and FPS
+- Monitor brightness and input switching (on monitors that support DDC/CI), Night light, Wi-Fi, Bluetooth and mobile hotspot
+- Lock, sleep, restart, shut down and keep awake
+- Custom buttons and sliders that press keys, open apps or websites, or run PowerShell, plus rules that run them when a reading crosses a value
+- Clock, weather, timer, stopwatch, countdown, world clocks, notes, a checklist and a sticky-notes board
+- A speed test, using Cloudflare's servers
+- Live sports scores, fixtures and pop-ups: football, F1 (with live track maps), golf, darts, MMA, boxing and more, as a full tile or a scrolling ticker
+- Backgrounds and themes, several pages you swipe between, folders, and separate layouts for more than one screen
+
+## Optional connections
+
+| Integration | What it needs |
+|---|---|
+| Spotify | The Spotify desktop app. No sign-in. Play something once after Spotify starts, then the tile can control it. |
+| YouTube Music | The free *YouTube Music Desktop App* (ytmdesktop). In its settings, turn on **Companion server** and **companion authorization**, then press **Connect** on the tile. |
+| SteelSeries Sonar | SteelSeries GG with Sonar turned on. |
+| Discord voice | The Discord desktop app, plus your own application from the Discord Developer Portal. Enter its application ID and client secret in the editor under **Connections**. They are stored encrypted on your PC. |
+| Galaxy Buds | Galaxy Buds connected to this PC over Bluetooth. Shows each earbud's battery and the case's, and controls noise control, the equaliser and Find my earbuds. Tested on Buds4 Pro; Buds+ and newer models are expected to work. |
+| Bambu Lab printers | Any Bambu Lab printer on your network (X1, P1, A1, H2, X2 series). In the editor under **Connections**, type the printer's **Access Code** (on the printer's screen under Settings, Network or WLAN). Shows progress, time left, layers, temperatures, fans and AMS filament. Pause, stop, print speed and the light work too; newer printer software only accepts those with **LAN only mode** and **Developer mode** on. On X1, H2 and X2 printers the camera shows on the printer tile (or its own Printer camera tile) once **LAN Only Liveview** is on (this turns off the camera in Bambu's cloud and app). The printer shows its camera to one viewer at a time, so close it on your phone first. Talks to the printer directly: no Bambu account or cloud. |
+| SteelSeries Moments | SteelSeries GG with Moments. Buttons for Clip it, Desktop capture, mic in clips and Moments on/off press the shortcuts set in GG (Settings, Shortcuts), so each one needs a key assigned there. Recent clips show with pictures from your Moments folder; tap one to play it on your PC. |
+| NVIDIA capture | NVIDIA App (or GeForce Experience) with the **in-game overlay** turned on. Buttons for Save replay, Instant Replay on/off, Record and Screenshot press your NVIDIA hotkeys. Recent captures show from your NVIDIA videos folder. |
+| Nanoleaf | Nanoleaf lights on your network, or the Nanoleaf Desktop app for Thread lights. Pair them in the editor under **Connections**. |
+| Cameras | VLC media player (64-bit) installed. Add each camera's RTSP address in the editor under **Cameras**. |
+| Tapo doorbell | Set it up in the editor under **Cameras**. It uses the bundled go2rtc to show the video and to talk back. |
+| Web clip | Microsoft Edge (built into Windows). It shows a live, cropped part of any web page, with its own saved sign-in. |
+| Finalmouse | Shows the battery of a Finalmouse Starlight X / SLX when it is plugged in. |
+| Game library | Finds games installed through Steam, Xbox / Game Pass, Epic and Battle.net and launches them. Optionally sign in to Xbox (in the editor under **Connections**) to include your Game Pass and owned Xbox games. |
+| VPN | Proton VPN (the Windows app) or NordVPN (the Windows app). Connect to the fastest server or pick a country, and disconnect. Proton VPN is tested; NordVPN uses its official command line but has not been tested. |
+| Food delivery | Follows Uber Eats and Deliveroo orders: sign in once from the tile (a separate Edge window opens; the app never sees your password), and/or let Phone Link pass on your phone's order notifications. Shows each stage, the arrival time and a pop-up as it changes. |
+| Parcels | Follows parcels from Shop (which finds orders in your e-mail), Amazon (UK), and tracking numbers you add (Royal Mail, Parcelforce, DPD, Evri, UPS, Yodel, DHL, InPost, FedEx). Sign in to Shop and Amazon once from the tile. Shows a list or a scrolling ticker, with pop-ups for each tracking update. Only the status is kept, never your address. |
+
+Tiles for apps you don't use simply say what they need. Nothing else is affected.
+
+## Privacy and security
+
+- Everything runs on your PC. The tray app only answers requests from this PC, and every request needs a private key that is created on first run.
+- The widget gets that key only after you choose **Allow** on the PC. The download itself contains no key.
+- Sign-ins (Discord, camera addresses, printer access codes, web clip) are encrypted with your Windows account and never leave your PC.
+- The only internet requests are the ones you would expect: weather (open-meteo.com), the speed test (Cloudflare), album art and avatars (YouTube, Discord), sports scores (ESPN, OpenF1, TheSportsDB, MultiViewer), game details (Steam, Microsoft, Epic), and the sites you choose to sign in to (Discord, Xbox, Uber Eats, Deliveroo, Shop, Amazon, carriers' tracking pages, your web clips).
+- Delivery and parcel sites are read in a separate, hidden Edge profile that lives in the `data` folder. Its sign-ins are yours alone, and deleting the folder signs it out.
+- Your layout, key and settings are in the `data` folder. Back it up to keep your setup; delete it to start over. Deleting it also means pairing the screen again.
+
+## Moving to a new version
+
+Close the tray app (right-click, then **Exit**). Replace every file except the `data` folder, then start it again. In iCUE, replace the widget with the new **Control Center.icuewidget**. If it asks to pair again, choose **Allow**.
+
+## Building from source
+
+Run `build.ps1` in PowerShell. It needs nothing beyond Windows itself: it uses the C# compiler that ships with the .NET Framework.
+
+- `.\build.ps1` builds the app and a widget for your own PC, with its key built in.
+- `.\build.ps1 -Release` builds a zip in `dist\` that is safe to share. It contains no key, layout, sign-ins or logs, and the build stops if your key turns up anywhere in it.
+
+## Credits
+
+Includes [go2rtc](https://github.com/AlexxIT/go2rtc) (MIT licence) for the doorbell's video. See `THIRD-PARTY-NOTICES.md`.
+
+Not affiliated with Corsair, SteelSeries, Samsung, Spotify, Google, Discord, Nanoleaf, Bambu Lab, NVIDIA, Microsoft, Valve, Epic Games, Proton, Nord Security, Uber, Deliveroo, Shopify, Amazon or any carrier. All product names are trademarks of their owners.

@@ -1,0 +1,456 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Win32;
+using Windows.Foundation;
+
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+[assembly: System.Reflection.AssemblyTitle("Xeneon Control Center")]
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+
+// ---------- JSON helpers (objects are Dictionary<string, object>, arrays are object[]) ----------
+
+static class J
+{
+    static JavaScriptSerializer New() { return new JavaScriptSerializer { MaxJsonLength = int.MaxValue, RecursionLimit = 200 }; }
+    public static string Text(object o) { return New().Serialize(o); }
+    public static object Parse(string s) { return string.IsNullOrEmpty(s) ? null : New().DeserializeObject(s); }
+
+    public static Dictionary<string, object> O(params object[] pairs)
+    {
+        var d = new Dictionary<string, object>();
+        for (int i = 0; i < pairs.Length; i += 2) d[(string)pairs[i]] = pairs[i + 1];
+        return d;
+    }
+
+    // Walks "a.b.0.c"; returns null when any step is missing.
+    public static object Get(object o, string path)
+    {
+        foreach (var key in path.Split('.'))
+        {
+            var d = o as IDictionary<string, object>;
+            if (d != null) { if (!d.TryGetValue(key, out o)) return null; continue; }
+            var a = o as object[];
+            int i;
+            if (a == null || !int.TryParse(key, out i) || i >= a.Length) return null;
+            o = a[i];
+        }
+        return o;
+    }
+
+    public static string S(object o, string path) { var v = Get(o, path); return v == null ? "" : Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture); }
+    public static double N(object o, string path) { var v = Get(o, path); return v == null ? 0 : Convert.ToDouble(v, System.Globalization.CultureInfo.InvariantCulture); }
+    public static bool B(object o, string path) { var v = Get(o, path); return v is bool && (bool)v; }
+    public static object[] A(object o, string path) { return Get(o, path) as object[] ?? new object[0]; }
+    public static string Num(double n) { return n.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture); }
+}
+
+static class Log
+{
+    static readonly object gate = new object();
+    public static void Write(string text)
+    {
+        lock (gate)
+        {
+            try
+            {
+                var file = Path.Combine(Store.Dir, "companion.log");
+                if (File.Exists(file) && new FileInfo(file).Length > 500000) File.Delete(file);
+                File.AppendAllText(file, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + text + Environment.NewLine);
+            }
+            catch (IOException) { }
+        }
+    }
+}
+
+// ---------- Files: layout, key and encrypted sign-ins, all in the project's data folder ----------
+
+static class Store
+{
+    public static readonly string Dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data");
+    public static string Token;
+    public static int Revision = 1;
+    public static bool FirstRun; // no key existed yet: this PC has never run the app
+    static readonly object gate = new object();
+    static object config;
+    static Dictionary<string, object> secrets;
+
+    public static void Load()
+    {
+        Directory.CreateDirectory(Dir);
+        var tokenFile = Path.Combine(Dir, "token.txt");
+        if (!File.Exists(tokenFile))
+        {
+            FirstRun = true;
+            var bytes = new byte[32];
+            using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes);
+            File.WriteAllText(tokenFile, BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant());
+        }
+        Token = File.ReadAllText(tokenFile).Trim();
+
+        var configFile = Path.Combine(Dir, "config.json");
+        if (File.Exists(configFile))
+        {
+            try { config = J.Parse(File.ReadAllText(configFile)); }
+            catch (Exception e)
+            {
+                File.Copy(configFile, configFile + ".broken", true);
+                Log.Write("config.json unreadable, kept as config.json.broken: " + e.Message);
+            }
+        }
+
+        secrets = new Dictionary<string, object>();
+        var secretFile = Path.Combine(Dir, "signins.bin");
+        if (File.Exists(secretFile))
+        {
+            try
+            {
+                var plain = ProtectedData.Unprotect(File.ReadAllBytes(secretFile), null, DataProtectionScope.CurrentUser);
+                secrets = (Dictionary<string, object>)J.Parse(Encoding.UTF8.GetString(plain));
+            }
+            catch (Exception e) { Log.Write("Saved sign-ins unreadable: " + e.Message); }
+        }
+    }
+
+    public static object Config { get { lock (gate) return config; } }
+
+    // ---------- Backups of the layout, in data\backups ----------
+    public static readonly string BackupDir = Path.Combine(Dir, "backups");
+
+    // Saves the current layout as a backup file and returns its name. Automatic ones are pruned to the newest 30.
+    public static string Backup(string label, bool automatic = false)
+    {
+        lock (gate)
+        {
+            if (config == null) return null;
+            Directory.CreateDirectory(BackupDir);
+            var clean = Regex.Replace(label ?? "", @"[^\w\- ]", "").Trim();
+            var name = (automatic ? "auto " : "") + DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss") + (clean.Length > 0 ? " " + clean : "") + ".json";
+            File.WriteAllText(Path.Combine(BackupDir, name), J.Text(config));
+            if (automatic)
+                foreach (var old in new DirectoryInfo(BackupDir).GetFiles("auto *.json").OrderByDescending(f => f.Name).Skip(30)) old.Delete();
+            return name;
+        }
+    }
+
+    public static object[] Backups()
+    {
+        if (!Directory.Exists(BackupDir)) return new object[0];
+        return new DirectoryInfo(BackupDir).GetFiles("*.json").OrderByDescending(f => f.LastWriteTimeUtc)
+            .Select(f => J.O("name", f.Name, "at", f.LastWriteTime.ToString("d MMM yyyy, HH:mm"), "kb", Math.Max(1, f.Length / 1024), "auto", f.Name.StartsWith("auto "))).ToArray();
+    }
+
+    // Reads a layout (from a backup or an uploaded file); keeps the current one as a backup first.
+    public static void Restore(object value)
+    {
+        var d = value as Dictionary<string, object>;
+        if (d == null || !(d.ContainsKey("panels") && d["panels"] is Dictionary<string, object>)) throw new ArgumentException("That is not a Control Center layout.");
+        Backup("before restore");
+        SaveConfig(value);
+    }
+
+    public static void RestoreBackup(string name)
+    {
+        var file = Path.Combine(BackupDir, Path.GetFileName(name ?? ""));
+        if (!file.EndsWith(".json") || !File.Exists(file)) throw new ArgumentException("That backup is gone.");
+        Restore(J.Parse(File.ReadAllText(file)));
+    }
+
+    static DateTime lastAuto = DateTime.MinValue;
+
+    public static void SaveConfig(object value)
+    {
+        lock (gate)
+        {
+            if (config != null && J.Text(value) == J.Text(config)) return; // nothing changed
+            // A copy of the layout as it was, at most once a day, so a bad change can always be undone.
+            if (config != null && DateTime.Now - lastAuto > TimeSpan.FromHours(24))
+            {
+                var newest = Directory.Exists(BackupDir) ? new DirectoryInfo(BackupDir).GetFiles("auto *.json").Select(f => f.LastWriteTime).DefaultIfEmpty(DateTime.MinValue).Max() : DateTime.MinValue;
+                lastAuto = newest;
+                if (DateTime.Now - newest > TimeSpan.FromHours(24)) { Backup("", true); lastAuto = DateTime.Now; }
+            }
+            config = value;
+            Revision++;
+            var file = Path.Combine(Dir, "config.json");
+            File.WriteAllText(file + ".new", J.Text(value));
+            if (File.Exists(file)) File.Replace(file + ".new", file, file + ".bak");
+            else File.Move(file + ".new", file);
+        }
+    }
+
+    public static string Secret(string key) { lock (gate) return J.S(secrets, key); }
+
+    public static void SetSecret(string key, string value)
+    {
+        lock (gate)
+        {
+            secrets[key] = value;
+            var data = ProtectedData.Protect(Encoding.UTF8.GetBytes(J.Text(secrets)), null, DataProtectionScope.CurrentUser);
+            File.WriteAllBytes(Path.Combine(Dir, "signins.bin"), data);
+        }
+    }
+}
+
+// ---------- Outgoing HTTP and Windows Runtime helpers ----------
+
+class HttpFail : Exception
+{
+    public int Status; public string Body;
+    public HttpFail(int status, string body) : base("HTTP " + status + " " + body) { Status = status; Body = body; }
+}
+
+static class Web
+{
+    public static string Send(string method, string url, string body = null, string type = "application/json", string auth = null, int timeout = 5000)
+    {
+        var r = (HttpWebRequest)WebRequest.Create(url);
+        r.Method = method;
+        r.Timeout = r.ReadWriteTimeout = timeout;
+        r.Proxy = r.RequestUri.IsLoopback ? null : r.Proxy;
+        r.UserAgent = "XeneonControlCenter/1.0";
+        if (auth != null) r.Headers["Authorization"] = auth;
+        // SteelSeries GG uses its own certificate on this PC.
+        if (r.RequestUri.IsLoopback) r.ServerCertificateValidationCallback = delegate { return true; };
+        if (body != null)
+        {
+            var data = Encoding.UTF8.GetBytes(body);
+            r.ContentType = type;
+            r.ContentLength = data.Length;
+            using (var s = r.GetRequestStream()) s.Write(data, 0, data.Length);
+        }
+        else if (method != "GET") r.ContentLength = 0;
+        try
+        {
+            using (var res = r.GetResponse())
+            using (var reader = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) return reader.ReadToEnd();
+        }
+        catch (WebException e)
+        {
+            var res = e.Response as HttpWebResponse;
+            if (res == null) throw;
+            using (res)
+            using (var reader = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) throw new HttpFail((int)res.StatusCode, reader.ReadToEnd());
+        }
+    }
+}
+
+static class Rt
+{
+    public static T Wait<T>(IAsyncOperation<T> op, int timeout = 8000)
+    {
+        for (int waited = 0; op.Status == AsyncStatus.Started; waited += 5)
+        {
+            if (waited > timeout) { op.Cancel(); throw new TimeoutException("Windows did not answer in time."); }
+            Thread.Sleep(5);
+        }
+        return op.GetResults();
+    }
+}
+
+// ---------- Services: each keeps a snapshot fresh while a dashboard is open ----------
+
+// Counts changes to any service's state, so the dashboard can wait for the next one instead of asking every second.
+static class Changes
+{
+    static readonly object gate = new object();
+    static long version;
+
+    public static long Version { get { lock (gate) return version; } }
+
+    public static void Bump() { lock (gate) { version++; Monitor.PulseAll(gate); } }
+
+    // Returns once something has changed since "after", or when the time is up.
+    public static long Wait(long after, int milliseconds)
+    {
+        var until = DateTime.UtcNow.AddMilliseconds(milliseconds);
+        lock (gate)
+        {
+            while (version <= after)
+            {
+                var left = (int)(until - DateTime.UtcNow).TotalMilliseconds;
+                if (left <= 0 || !Monitor.Wait(gate, left)) break;
+            }
+            return version;
+        }
+    }
+}
+
+abstract class Service
+{
+    public readonly string Name;
+    readonly int interval;
+    readonly AutoResetEvent wake = new AutoResetEvent(false);
+    volatile object snapshot;
+    string lastText;
+
+    protected Service(string name, int interval) { Name = name; this.interval = interval; }
+
+    public object Snapshot { get { return snapshot; } }
+    protected abstract object Read();
+    public virtual object Do(string action, object args) { throw new ArgumentException("Unknown action: " + action); }
+    public void Refresh() { wake.Set(); }
+
+    // Services keep reading only while a screen shows something that uses them, unless they must listen all the time
+    // (a doorbell ring, a call, a reminder shows whatever page is up).
+    public virtual bool AlwaysOn { get { return false; } }
+    long wantedAt = -60000;
+    static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+    public bool Wanted { get { return AlwaysOn || clock.ElapsedMilliseconds - Interlocked.Read(ref wantedAt) < 10000; } }
+    public void Want()
+    {
+        bool was = Wanted;
+        Interlocked.Exchange(ref wantedAt, clock.ElapsedMilliseconds);
+        if (!was) wake.Set(); // just came on screen: read now rather than at the next turn
+    }
+
+    // What reading costs: processor time used by this service's own thread, and how many reads.
+    public double CpuMs; public long Reads;
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern IntPtr GetCurrentThread();
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool GetThreadTimes(IntPtr thread, out long created, out long exited, out long kernel, out long user);
+    static double ThreadCpuMs() { long a, b, k, u; return GetThreadTimes(GetCurrentThread(), out a, out b, out k, out u) ? (k + u) / 10000.0 : 0; }
+
+    public void Start()
+    {
+        new Thread(Loop) { IsBackground = true, Name = Name }.Start();
+    }
+
+    void Loop()
+    {
+        string lastError = null;
+        while (true)
+        {
+            if (Server.Active && (Wanted || snapshot == null))
+            {
+                Reads++;
+                try { snapshot = Read(); lastError = null; }
+                catch (Exception e)
+                {
+                    snapshot = J.O("error", e.Message);
+                    if (e.Message != lastError) Log.Write(Name + ": " + e);
+                    lastError = e.Message;
+                }
+                var text = J.Text(snapshot);
+                if (text != lastText) { lastText = text; Changes.Bump(); }
+                CpuMs = ThreadCpuMs();
+            }
+            wake.WaitOne(Server.Active && Wanted ? interval : 1000);
+        }
+    }
+}
+
+// ---------- Tray app ----------
+
+static class Program
+{
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string RunName = "XeneonControlCenter";
+    public static readonly Dictionary<string, Service> Services = new Dictionary<string, Service>();
+
+    [STAThread]
+    static void Main()
+    {
+        bool first;
+        using (var mutex = new Mutex(true, "XeneonControlCenter", out first))
+        {
+            if (!first) { System.Diagnostics.Process.Start(Server.Url); return; }
+
+            Store.Load();
+            // So a start at sign-in (or the lack of one) shows in the log.
+            Log.Write("started" + (Environment.CurrentDirectory.Equals(Environment.SystemDirectory, StringComparison.OrdinalIgnoreCase) ? " with Windows" : ""));
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Write("Crash: " + e.ExceptionObject);
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            ServicePointManager.DefaultConnectionLimit = 20;
+            ServicePointManager.Expect100Continue = false;
+
+            Go2Rtc.Stop(); // one left over from an earlier run
+            ClipService.KillLeftovers();
+            SpeedService.KillBrowsers();
+            foreach (var s in new Service[] { new AudioService(), new MediaService(), new SonarService(), new SystemService(),
+                new NetworkService(), new DisplayService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService() })
+            {
+                Services[s.Name] = s;
+                s.Start();
+            }
+
+            try { Server.Start(); }
+            catch (Exception e)
+            {
+                Log.Write("Server: " + e);
+                MessageBox.Show("Control Center could not start its local server on port " + Server.Port + ".\n\n" + e.Message, "Xeneon Control Center");
+                return;
+            }
+
+            Application.EnableVisualStyles();
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("Open editor", null, (s, e) => System.Diagnostics.Process.Start(Server.Url));
+            var auto = new ToolStripMenuItem("Start with Windows") { CheckOnClick = true, Checked = StartsWithWindows };
+            auto.Click += (s, e) => StartsWithWindows = auto.Checked;
+            menu.Items.Add(auto);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Exit", null, (s, e) => Application.Exit());
+            using (var icon = new NotifyIcon { Text = "Xeneon Control Center", Icon = MakeIcon(), ContextMenuStrip = menu, Visible = true })
+            {
+                tray = icon;
+                icon.DoubleClick += (s, e) => System.Diagnostics.Process.Start(Server.Url);
+                icon.BalloonTipClicked += (s, e) => System.Diagnostics.Process.Start(Server.Url);
+                // First run: say where the app went, since it has no window.
+                if (Store.FirstRun) Notify("Xeneon Control Center is running", "It lives here in the tray. Click to open the editor, then add the widget in iCUE.");
+                Application.Run();
+                icon.Visible = false;
+                Go2Rtc.Stop();
+                ClipService.KillLeftovers();
+            }
+        }
+    }
+
+    static NotifyIcon tray;
+
+    // A Windows notification from the tray icon; clicking it opens the editor.
+    public static void Notify(string title, string text)
+    {
+        var t = tray;
+        if (t == null) return;
+        try { t.ShowBalloonTip(10000, title, text, ToolTipIcon.Info); }
+        catch (Exception e) { Log.Write("notify: " + e.Message); }
+    }
+
+    static bool StartsWithWindows
+    {
+        get { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue(RunName) != null; }
+        set
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+            {
+                if (value) k.SetValue(RunName, "\"" + Application.ExecutablePath + "\"");
+                else k.DeleteValue(RunName, false);
+            }
+        }
+    }
+
+    static Icon MakeIcon()
+    {
+        using (var b = new Bitmap(32, 32))
+        using (var g = Graphics.FromImage(b))
+        {
+            g.Clear(Color.Transparent);
+            using (var light = new SolidBrush(Color.FromArgb(255, 122, 69)))
+            {
+                g.FillRectangle(Brushes.White, 3, 8, 12, 16);
+                g.FillRectangle(light, 17, 8, 12, 7);
+                g.FillRectangle(Brushes.White, 17, 17, 12, 7);
+            }
+            return Icon.FromHandle(b.GetHicon());
+        }
+    }
+}

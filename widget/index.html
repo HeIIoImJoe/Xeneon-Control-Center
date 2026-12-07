@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>tr('Control Center')</title>
+  <link rel="icon" type="image/svg+xml" href="resources/icon.svg" />
+  <link rel="stylesheet" href="styles/main.css" />
+  <meta name="x-icue-property" content="panelName" data-label="tr('Panel Name')" data-type="textfield" data-default="'main'" />
+  <script type="application/json" id="x-icue-groups">
+  [
+    { "title": "tr('Control Center')", "properties": ["panelName"] }
+  ]
+  </script>
+</head>
+<body>
+  <div id="stage">
+    <div id="backdrop"></div>
+    <div id="grid"></div>
+    <div id="scrim"></div>
+    <div id="sheet" hidden></div>
+    <div id="door" hidden></div>
+    <div id="note" hidden></div>
+    <div id="toast" hidden></div>
+  </div>
+  <div id="bar" hidden></div>
+  <div id="drawer" hidden></div>
+
+  <script src="scripts/key.js"></script>
+  <script src="scripts/core.js"></script>
+  <script src="scripts/tiles.js"></script>
+  <script src="scripts/discord.js"></script>
+  <script src="scripts/home.js"></script>
+  <script src="scripts/lights.js"></script>
+  <script src="scripts/clip.js"></script>
+  <script src="scripts/buds.js"></script>
+  <script src="scripts/extras.js"></script>
+  <script src="scripts/notes.js"></script>
+  <script src="scripts/games.js"></script>
+  <script src="scripts/bambu.js"></script>
+  <script src="scripts/captures.js"></script>
+  <script src="scripts/sports.js"></script>
+  <script src="scripts/vpn.js"></script>
+  <script src="scripts/food.js"></script>
+  <script src="scripts/parcels.js"></script>
+  <script src="scripts/editor.js"></script>
+  <script>
+    function readSettings() {
+      setPanel(typeof panelName === 'undefined' || !panelName ? 'main' : panelName);
+    }
+    icueEvents = { onICUEInitialized: readSettings, onDataUpdated: readSettings };
+    pluginSensorsdataproviderEvents = { onInitialized: connectSensors };
+    pluginFpsdataproviderEvents = { onInitialized: connectFps };
+    if (typeof pluginSensorsdataprovider_initialized !== 'undefined' && pluginSensorsdataprovider_initialized) connectSensors();
+    if (typeof pluginFpsdataprovider_initialized !== 'undefined' && pluginFpsdataprovider_initialized) connectFps();
+    readSettings();
+    start();
+  </script>
+</body>
+</html>

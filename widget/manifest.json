@@ -1,0 +1,29 @@
+{
+  "author": "Xeneon Control Center",
+  "id": "com.local.controlcenter",
+  "name": "Control Center",
+  "description": "Touch controls for Windows audio, media, Spotify, YouTube Music, Sonar, Discord, Galaxy Buds, lights and more",
+  "version": "2.27.2",
+  "preview_icon": "resources/icon.svg",
+  "min_app_version": "5.54",
+  "min_framework_version": "1.0.0",
+  "os": [{ "platform": "windows" }],
+  "supported_devices": [
+    { "type": "dashboard_lcd", "features": ["sensor-screen"] }
+  ],
+  "interactive": true,
+  "required_plugins": [
+    "widgetbuilder.sensorsdataprovider:Sensors:1.0",
+    "widgetbuilder.fpsdataprovider:Fps:1.0"
+  ],
+  "permissions": [
+    { "type": "url", "domain": "localhost", "port": 47820 },
+    { "type": "url", "domain": "googleusercontent.com" },
+    { "type": "url", "domain": "ytimg.com" },
+    { "type": "url", "domain": "youtube.com" },
+    { "type": "url", "domain": "googlevideo.com" },
+    { "type": "url", "domain": "jnn-pa.googleapis.com" },
+    { "type": "url", "domain": "cdn.discordapp.com" },
+    { "type": "url", "domain": "open-meteo.com" }
+  ]
+}
