@@ -60,6 +60,7 @@ class FoodService : Service
                 lock (gate) if (seen.ContainsKey(n.Id)) continue;
                 var e = Parse(n);
                 lock (gate) seen[n.Id] = e; // null too, so each notification is looked at once
+                if (e != null && (DateTime.Now - e.At).TotalMinutes < 10) Web.Nudge(); // the websites say more, so look there now
             }
         }
         lock (gate)

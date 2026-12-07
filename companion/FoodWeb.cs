@@ -21,7 +21,7 @@ class FoodWeb
     static readonly string edge = new[] {
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) + @"\Microsoft\Edge\Application\msedge.exe",
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + @"\Microsoft\Edge\Application\msedge.exe" }.FirstOrDefault(File.Exists);
-    const string Flags = "--no-first-run --no-default-browser-check --disable-sync --disable-features=msImplicitSignin,msEdgeAutoSignIn,CalculateNativeWinOcclusion --mute-audio --disable-extensions";
+    const string Flags = "--no-first-run --no-default-browser-check --hide-crash-restore-bubble --disable-session-crashed-bubble --disable-sync --disable-features=msImplicitSignin,msEdgeAutoSignIn,CalculateNativeWinOcclusion --mute-audio --disable-extensions";
 
     class Site { public string Id, Name, Home, State = "off", Note; public DateTime Checked; public bool Enabled = true; }
     class Order
@@ -88,6 +88,14 @@ class FoodWeb
         lock (gate) { s.State = "signing"; s.Note = null; }
     }
 
+    // A delivery notification arrived: look at the sites now rather than at the next slow check.
+    public void Nudge()
+    {
+        if (!Sites.Any(s => s.Enabled)) return;
+        foodNext = DateTime.MinValue;
+        wake.Set();
+    }
+
     // Opens a normal Edge window on the companion's profile at a sign-in page; checking resumes once it is closed.
     public void SignInAt(string url)
     {
@@ -96,6 +104,7 @@ class FoodWeb
         CloseHidden();
         KillProfileBrowsers(); // a hidden one holding the profile
         Directory.CreateDirectory(profile);
+        MarkCleanExit(); // the sign-in window opens on the sign-in page alone, not last time's hidden pages
         var p = Process.Start(new ProcessStartInfo(edge, "--user-data-dir=\"" + profile + "\" " + Flags + " --new-window " + url) { UseShellExecute = false });
         lock (gate) signing = p;
         Changed();
@@ -167,7 +176,9 @@ class FoodWeb
                             Changed();
                             bool active;
                             lock (gate) active = orders.Values.Any(o => o.Stage != "delivered" && o.Gone == DateTime.MinValue);
-                            foodNext = DateTime.UtcNow.AddSeconds(active ? 20 : 60);
+                            // Gently: an order on its way is read every 45 seconds, otherwise every 10 minutes. A delivery
+                            // notification from the phone (Phone Link) asks for a look straight away (Nudge).
+                            foodNext = DateTime.UtcNow.AddSeconds(active ? 45 : 600);
                         }
                         foreach (var x in Extras.ToArray().Where(x => x.Wanted() && DateTime.UtcNow >= x.Next).ToList())
                         {
@@ -179,7 +190,8 @@ class FoodWeb
                         var due = new[] { Sites.Any(s => s.Enabled) ? foodNext : DateTime.MaxValue }.Concat(Extras.ToArray().Where(x => x.Wanted()).Select(x => x.Next)).Min();
                         wait = (int)Math.Max(2000, Math.Min(60000, (due - DateTime.UtcNow).TotalMilliseconds));
                         // Fresh pages now and then, so the sites keep the sign-in alive.
-                        if ((DateTime.UtcNow - openedAt).TotalMinutes > 30) CloseHidden();
+                        if ((DateTime.UtcNow - openedAt).TotalHours > 4) CloseHidden();
+                        else Hide();
                     }
                 }
             }
@@ -214,9 +226,22 @@ class FoodWeb
             KillProfileBrowsers();
             // The tabs rest on each site's tiny robots.txt page: same site, so the sign-in comes with every request, without a whole shop page in memory.
             // A real Edge window, placed off screen and hidden, rather than headless: the sites treat headless browsers as robots.
+            MarkCleanExit();
+            lock (ownTargets) ownTargets.Clear();
             browser = Process.Start(new ProcessStartInfo(edge, "--user-data-dir=\"" + profile + "\" " + Flags +
                 " --remote-debugging-address=127.0.0.1 --remote-debugging-port=" + Port + " --window-position=-32000,-32000 --window-size=1280,900 --no-startup-window") { UseShellExecute = false });
             openedAt = DateTime.UtcNow;
+            // For its first minute, keep hiding any window it shows, and close pages it brought back from last time.
+            var mine = browser;
+            new Thread(() =>
+            {
+                for (int i = 0; i < 300 && !mine.HasExited; i++)
+                {
+                    Hide(mine);
+                    if (i % 10 == 5) CloseStrays();
+                    Thread.Sleep(200);
+                }
+            }) { IsBackground = true, Name = "food hide" }.Start();
         }
         if (uber.Enabled && uberTab == null) { uberTab = Tab(uber.Home); }
         if (roo.Enabled && rooTab == null) { rooTab = Tab(roo.Home); rooOn = null; }
@@ -250,6 +275,15 @@ class FoodWeb
     Devtools Tab(string url)
     {
         var t = Devtools.Attach(Port);
+        lock (ownTargets) ownTargets.Add(t.Id);
+        // The new tab may have opened a window of its own on screen: move it off screen and hide it before it loads anything.
+        try
+        {
+            var win = J.Get(t.Call("Browser.getWindowForTarget"), "windowId");
+            if (win != null) t.Call("Browser.setWindowBounds", J.O("windowId", win, "bounds", J.O("left", -32000, "top", -32000, "windowState", "normal")));
+        }
+        catch (Exception) { }
+        Hide();
         t.Call("Page.enable");
         t.Call("Page.navigate", J.O("url", url));
         WaitLoaded(t, url.Split('/')[2]);
@@ -320,11 +354,49 @@ class FoodWeb
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr w, int cmd);
     delegate bool EnumProc(IntPtr w, IntPtr l);
 
+    // Edge brings back the last session's pages (in a window on screen) when it thinks it crashed, which a hard close
+    // looks like. Telling the profile it closed properly, and to open nothing at start, stops that.
+    static void MarkCleanExit()
+    {
+        try
+        {
+            var file = Path.Combine(profile, "Default", "Preferences");
+            if (!File.Exists(file)) return;
+            var text = File.ReadAllText(file);
+            var was = text;
+            text = System.Text.RegularExpressions.Regex.Replace(text, "\"exit_type\":\"[A-Za-z]+\"", "\"exit_type\":\"Normal\"");
+            text = text.Replace("\"exited_cleanly\":false", "\"exited_cleanly\":true");
+            text = System.Text.RegularExpressions.Regex.Replace(text, "\"restore_on_startup\":\\d+", "\"restore_on_startup\":5");
+            if (text != was) File.WriteAllText(file, text);
+        }
+        catch (Exception e) { Log.Write("food browser prefs: " + e.Message); }
+    }
+
+    // Pages the companion did not open (brought back from last time) are closed before they load more.
+    readonly HashSet<string> ownTargets = new HashSet<string>();
+    void CloseStrays()
+    {
+        try
+        {
+            var list = J.Parse(Web.Send("GET", "http://127.0.0.1:" + Port + "/json/list", null, null, null, 2000)) as object[];
+            foreach (var t in list ?? new object[0])
+            {
+                var id = J.S(t, "id");
+                bool own; lock (ownTargets) own = ownTargets.Contains(id);
+                if (J.S(t, "type") == "page" && !own && !J.S(t, "url").StartsWith("about:blank"))
+                    Web.Send("GET", "http://127.0.0.1:" + Port + "/json/close/" + id, null, null, null, 2000);
+            }
+        }
+        catch (Exception) { }
+    }
+
     // Keeps the browser's windows out of sight and off the taskbar.
-    void Hide()
+    void Hide() { Hide(browser); }
+    static void Hide(Process browser)
     {
         if (browser == null) return;
-        uint id = (uint)browser.Id;
+        uint id;
+        try { if (browser.HasExited) return; id = (uint)browser.Id; } catch (Exception) { return; }
         EnumWindows((w, l) => { uint pid; GetWindowThreadProcessId(w, out pid); if (pid == id && IsWindowVisible(w)) ShowWindow(w, 0); return true; }, IntPtr.Zero);
     }
 

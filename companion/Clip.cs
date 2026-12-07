@@ -347,6 +347,7 @@ class Devtools : IDisposable
 {
     readonly ClientWebSocket ws = new ClientWebSocket();
     int next;
+    public string Id; // the browser's id for this tab
 
     public static Devtools Attach(int port)
     {
@@ -359,7 +360,7 @@ class Devtools : IDisposable
                 var page = J.Parse(Web.Send("PUT", "http://127.0.0.1:" + port + "/json/new?about:blank", null, "application/json", null, 3000));
                 if (J.S(page, "webSocketDebuggerUrl") != "")
                 {
-                    var d = new Devtools();
+                    var d = new Devtools { Id = J.S(page, "id") };
                     if (!d.ws.ConnectAsync(new Uri(J.S(page, "webSocketDebuggerUrl")), CancellationToken.None).Wait(5000)) throw new TimeoutException("No answer from the browser.");
                     return d;
                 }
