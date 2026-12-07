@@ -349,7 +349,10 @@ partial class CenterpieceService
         var manifest = J.O("slot", target, "fileName", "Control Center overlay", "fileExtension", "png", "fileSize", png.Length, "fileID", Guid.NewGuid().ToString());
         Transfer(link, 1, Encoding.UTF8.GetBytes(J.Text(manifest)), false);
         Transfer(link, 4, png, false);
-        if (active != target) SelectOverlay(link, target); // choosing the slot already showing would turn it off
+        // The keyboard shows a finished overlay upload by itself; choosing the slot already showing would turn it off,
+        // so only choose it if the keyboard did not switch to it.
+        Thread.Sleep(100);
+        if (OverlaySlot(link) != target) SelectOverlay(link, target);
         // Native legends go off only once our own are on screen, and come back if ours are turned off.
         bool legends; lock (ovGate) legends = ovLegends;
         bool native = legends && !OwnLegends();
