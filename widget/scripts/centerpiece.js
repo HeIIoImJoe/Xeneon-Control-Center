@@ -4,15 +4,25 @@
 
 const CP_BASE = () => API.replace(/\/api$/, '') + '/media/keyboard';
 const cpPics = new Map(); // address -> blob URL, fetched once with the key
+const cpMiss = new Map(); // address -> when it last failed (the picture may not be saved yet, or the companion was still starting): tried again after a few seconds
 function cpPic(query, node) {
   const set = (url) => { node.style.backgroundImage = url ? 'url("' + url + '")' : ''; node.classList.toggle('pic', !!url); };
   if (!query) return set('');
   if (cpPics.has(query)) return set(cpPics.get(query));
   node.dataset.want = query;
-  fetch(CP_BASE() + '?' + query, { headers: { 'X-Key': window.CC_KEY || '' } })
-    .then((r) => (r.ok ? r.blob() : null))
-    .then((b) => { const url = b ? URL.createObjectURL(b) : ''; cpPics.set(query, url); if (node.dataset.want === query) set(url); })
-    .catch(() => {});
+  const tryNow = () => {
+    if (cpPics.has(query)) { if (node.dataset.want === query) set(cpPics.get(query)); return; }
+    if (Date.now() - (cpMiss.get(query) || 0) < 4000) return;
+    cpMiss.set(query, Date.now());
+    fetch(CP_BASE() + '?' + query, { headers: { 'X-Key': window.CC_KEY || '' } })
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((b) => { if (!b || !b.size) return; const url = URL.createObjectURL(b); cpPics.set(query, url); cpMiss.delete(query); if (node.dataset.want === query) set(url); })
+      .catch(() => {});
+  };
+  tryNow();
+  // Keep trying for a while if it failed, while this picture is still on screen
+  let tries = 0;
+  const again = setInterval(() => { if (cpPics.has(query) || !node.isConnected && tries > 0 || ++tries > 12) { clearInterval(again); if (cpPics.has(query) && node.dataset.want === query) set(cpPics.get(query)); return; } tryNow(); }, 5000);
 }
 const cpNow = (d) => (d || S.data).centerpiece;
 const cpKind = (ext) => (ext === 'pak' ? 'Skin' : ['mp4', 'mov', 'avi'].includes(ext) ? 'Video' : 'Picture');

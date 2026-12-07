@@ -1881,3 +1881,8 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .fmKnob { width: 26px; height: 26px; margin: -13px 0 0 -13px; }
 .fmDial { gap: 12px; }
 .fmValue { font-size: 1.15em; }
+/* Slot previews: pinned to fill each slot box, because iCUE's engine left a stretching face at zero height */
+.cpSlot { position: relative; justify-content: flex-end; }
+.cpSlot .cpFace { position: absolute; top: 5px; left: 5px; right: 5px; bottom: 1.9em; min-height: 0; }
+.centerpiece.short .cpSlot .cpFace { bottom: 5px; }
+.cpSlotName { position: relative; }
