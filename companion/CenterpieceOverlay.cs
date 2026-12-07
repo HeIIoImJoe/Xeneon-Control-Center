@@ -23,7 +23,7 @@ partial class CenterpieceService
     // id, name, default width, default height (screen pixels; a key is about 107 x 110)
     static readonly object[][] Plugins =
     {
-        new object[] { "media", "Now playing", 420, 104 }, new object[] { "clock", "Clock", 200, 104 }, new object[] { "timer", "Timer", 200, 104 },
+        new object[] { "caps", "Caps Lock light", 186, 110 }, new object[] { "media", "Now playing", 420, 104 }, new object[] { "clock", "Clock", 200, 104 }, new object[] { "timer", "Timer", 200, 104 },
         new object[] { "monitors", "PC monitors", 96, 397 }, new object[] { "network", "Network", 300, 104 }, new object[] { "game", "Game (FPS, temps)", 400, 104 },
         new object[] { "batteries", "Batteries", 300, 104 }, new object[] { "parcels", "Parcels", 300, 104 },
         new object[] { "cpu", "CPU graph", 200, 104 }, new object[] { "gpu", "GPU graph", 200, 104 }, new object[] { "ram", "RAM graph", 200, 104 },
@@ -52,7 +52,7 @@ partial class CenterpieceService
         0,300,225, 225,300,100, 325,300,100, 425,300,100, 525,300,100, 625,300,100, 725,300,100, 825,300,100, 925,300,100, 1025,300,100, 1125,300,100, 1225,300,275, 1600,300,100,
         0,400,125, 125,400,125, 250,400,125, 375,400,625, 1000,400,125, 1125,400,125, 1250,400,125, 1500,400,100, 1600,400,100, 1700,400,100 };
 
-    class OvItem { public string P; public int X, Y, W, H; }
+    class OvItem { public string P, S = ""; public int X, Y, W, H, C = 0xFFC400; }
 
     readonly object ovGate = new object();
     readonly AutoResetEvent ovWake = new AutoResetEvent(false);
@@ -60,8 +60,15 @@ partial class CenterpieceService
     uint ovKeysThreadId;
     volatile bool ovStop, ovForce;
     // Settings, kept in data/keyboard/overlay.json
-    bool ovOn, ovUk, ovLegends = true, ovShow = true, ovCaps = true;
-    List<OvItem> ovItems = new List<OvItem> { new OvItem { P = "media", X = Panel.X, Y = Panel.Y, W = Panel.Width, H = Panel.Height } };
+    bool ovOn, ovUk, ovLegends = true, ovShow = true;
+    List<OvItem> ovItems = new List<OvItem> { CapsItem(), new OvItem { P = "media", X = Panel.X, Y = Panel.Y, W = Panel.Width, H = Panel.Height } };
+
+    // The Caps Lock light starts on the Caps Lock key; it can be dragged, sized and restyled like any plugin.
+    static OvItem CapsItem()
+    {
+        var r = KeyRect(32);
+        return new OvItem { P = "caps", S = "glow", X = (int)r.X + 4, Y = (int)r.Y + 4, W = (int)r.Width - 8, H = (int)r.Height - 8 };
+    }
     long ovTimerEnd, ovTimerLength;   // unix ms; 0 = no timer
     // What the keyboard showed before, so turning off can put it back (saved in case the app closes first)
     int ovPrevSlot = -1, ovLegendsWere = -1;
@@ -82,8 +89,9 @@ partial class CenterpieceService
                 ovOn = J.B(s, "on"); ovUk = J.B(s, "uk");
                 ovLegends = J.Get(s, "legends") == null || J.B(s, "legends");
                 ovShow = J.Get(s, "show") == null || J.B(s, "show");
-                ovCaps = J.Get(s, "caps") == null || J.B(s, "caps");
                 if (J.Get(s, "items") != null) ovItems = ParseItems(J.Get(s, "items"));
+                // 2.31 kept the Caps Lock glow as a setting; it is now an item
+                if (J.Get(s, "caps") is bool && J.B(s, "caps") && !ovItems.Any(i => i.P == "caps")) ovItems.Insert(0, CapsItem());
                 ovTimerEnd = (long)J.N(s, "timerEnd"); ovTimerLength = (long)J.N(s, "timerLength");
                 ovPrevSlot = J.Get(s, "prevSlot") == null ? -1 : (int)J.N(s, "prevSlot");
                 ovLegendsWere = J.Get(s, "legendsWere") == null ? -1 : (int)J.N(s, "legendsWere");
@@ -101,13 +109,14 @@ partial class CenterpieceService
             var p = J.S(x, "p");
             if (!Plugins.Any(q => (string)q[0] == p)) continue;
             int w = Clamp((int)J.N(x, "w"), 48, ScreenW), h = Clamp((int)J.N(x, "h"), 48, ScreenH);
-            items.Add(new OvItem { P = p, W = w, H = h, X = Clamp((int)J.N(x, "x"), 0, ScreenW - w), Y = Clamp((int)J.N(x, "y"), 0, ScreenH - h) });
+            items.Add(new OvItem { P = p, W = w, H = h, X = Clamp((int)J.N(x, "x"), 0, ScreenW - w), Y = Clamp((int)J.N(x, "y"), 0, ScreenH - h),
+                S = J.S(x, "s"), C = J.Get(x, "c") == null ? 0xFFC400 : Clamp((int)J.N(x, "c"), 0, 0xFFFFFF) });
         }
         return items;
     }
 
     static int Clamp(int v, int lo, int hi) { return Math.Max(lo, Math.Min(hi, v)); }
-    object[] ItemsView() { return ovItems.Select(i => (object)J.O("p", i.P, "x", i.X, "y", i.Y, "w", i.W, "h", i.H)).ToArray(); }
+    object[] ItemsView() { return ovItems.Select(i => (object)J.O("p", i.P, "x", i.X, "y", i.Y, "w", i.W, "h", i.H, "s", i.S, "c", i.C)).ToArray(); }
 
     void OverlaySave()
     {
@@ -115,7 +124,7 @@ partial class CenterpieceService
             try
             {
                 Directory.CreateDirectory(dir);
-                File.WriteAllText(overlayFile, J.Text(J.O("on", ovOn, "uk", ovUk, "legends", ovLegends, "show", ovShow, "caps", ovCaps, "items", ItemsView(),
+                File.WriteAllText(overlayFile, J.Text(J.O("on", ovOn, "uk", ovUk, "legends", ovLegends, "show", ovShow, "items", ItemsView(),
                     "timerEnd", ovTimerEnd, "timerLength", ovTimerLength, "prevSlot", ovPrevSlot, "legendsWere", ovLegendsWere)));
             }
             catch (Exception e) { Log.Write("centerpiece overlay: save: " + e.Message); }
@@ -124,7 +133,7 @@ partial class CenterpieceService
     object OverlayView()
     {
         lock (ovGate)
-            return J.O("on", ovOn, "uk", ovUk, "legends", ovLegends, "show", ovShow, "caps", ovCaps, "items", ItemsView(), "status", ovStatus, "frames", ovFrames,
+            return J.O("on", ovOn, "uk", ovUk, "legends", ovLegends, "show", ovShow, "items", ItemsView(), "status", ovStatus, "frames", ovFrames,
                 "timerEnd", ovTimerEnd, "timerLength", ovTimerLength, "hotkeys", ovHotkeys,
                 "catalog", Plugins.Select(p => J.O("id", p[0], "name", p[1], "w", p[2], "h", p[3])).ToArray());
     }
@@ -142,7 +151,6 @@ partial class CenterpieceService
                         if (J.Get(args, "uk") is bool) ovUk = J.B(args, "uk");
                         if (J.Get(args, "legends") is bool) ovLegends = J.B(args, "legends");
                         if (J.Get(args, "show") is bool) ovShow = J.B(args, "show");
-                        if (J.Get(args, "caps") is bool) ovCaps = J.B(args, "caps");
                         if (J.Get(args, "items") != null) ovItems = ParseItems(J.Get(args, "items"));
                         if (J.Get(args, "on") is bool)
                         {
@@ -229,7 +237,7 @@ partial class CenterpieceService
                 ovWake.WaitOne(Math.Min(60000, 3000 * fails));
                 continue;
             }
-            ovWake.WaitOne(500);
+            ovWake.WaitOne(250);
         }
         try { OverlayRestore(); }
         catch (Exception e) { Log.Write("centerpiece overlay: putting back: " + e.Message); lock (ovGate) ovStatus = "Could not put the old overlay back: " + e.Message; }
@@ -247,17 +255,16 @@ partial class CenterpieceService
         if (ovBlocked != null) { ovReady = false; SetStatus(ovBlocked); return; }
         OvItem[] items;
         bool show;
-        lock (ovGate) { show = ovShow; items = show ? ovItems.ToArray() : new OvItem[0]; }
+        lock (ovGate) { show = ovShow; items = ovItems.Where(i => show || i.P == "caps").ToArray(); }
         foreach (var i in items) WantFor(i.P);
         Sample(true);
         bool caps = IsCaps();
         string model;
         lock (ovGate) model = string.Join(";", items.Select(i => i.P + "@" + i.X + "," + i.Y + "," + i.W + "," + i.H + "=" + PluginModel(i.P)))
-            + "|" + caps + ovCaps + ovUk + ovLegends;
+            + "|" + caps + ovUk + ovLegends;
         bool force = ovForce;
         if (model == ovModel && ovReady && !force) return;
-        bool busy = items.Any(i => Readings.ContainsKey(i.P) || Groups.ContainsKey(i.P));
-        if (!force && (DateTime.UtcNow - ovSentAt).TotalMilliseconds < (busy ? 3000 : 2000)) return;
+        if (!force && (DateTime.UtcNow - ovSentAt).TotalMilliseconds < 1000) return;
         if (doing != "") return; // a skin is being sent; wait
         if (!Monitor.TryEnter(device, 300)) return;
         try
@@ -272,7 +279,8 @@ partial class CenterpieceService
         }
         finally { Monitor.Exit(device); }
         ovModel = model; ovSentAt = DateTime.UtcNow; ovFrames++;
-        SetStatus(items.Length == 0 ? (show ? "On: legends only" : "On: plugins hidden (Ctrl+Alt+P)") : "On: " + items.Length + (items.Length == 1 ? " plugin" : " plugins"));
+        int n = items.Count(i => i.P != "caps");
+        SetStatus(n == 0 ? (show ? "On: legends only" : "On: plugins hidden (Ctrl+Alt+P)") : "On: " + n + (n == 1 ? " plugin" : " plugins"));
         Changes.Bump();
     }
 
@@ -340,7 +348,7 @@ partial class CenterpieceService
     }
 
     // Our own legends are drawn for UK, or when plugins sit under keys (so a key's label is hidden where a plugin covers it).
-    bool OwnLegends() { lock (ovGate) return ovLegends && (ovUk || ovShow && ovItems.Any(i => CoveredKeys(i).Any())); }
+    bool OwnLegends() { lock (ovGate) return ovLegends && (ovUk || ovShow && ovItems.Any(i => i.P != "caps" && CoveredKeys(i).Any())); }
 
     void OverlayShow(Link link, byte[] png)
     {
@@ -379,15 +387,22 @@ partial class CenterpieceService
 
     // ---------- Keys on the screen ----------
 
-    RectangleF KeyRect(int i)
+    // Where a key sits on the screen. Checked against Finalmouse's own overlay template (its space-bar logo lands on this grid);
+    // the positions the keyboard reports (cmd 55) are where its legend text goes, which is not the key's middle.
+    static RectangleF KeyRect(int i)
     {
-        float x = KeyGrid[i * 3] * ScreenW / 1800f, y = KeyGrid[i * 3 + 1] * ScreenH / 500f, w = KeyGrid[i * 3 + 2] * ScreenW / 1800f, h = 100 * ScreenH / 500f;
-        var keys = ovKeys;
-        if (keys != null && i < keys.Length && (keys[i].X != 0 || keys[i].Y != 0)) { x = keys[i].X - w / 2; y = keys[i].Y - h / 2; }
-        return new RectangleF(x, y, w, h);
+        return new RectangleF(KeyGrid[i * 3] * ScreenW / 1800f, KeyGrid[i * 3 + 1] * ScreenH / 500f, KeyGrid[i * 3 + 2] * ScreenW / 1800f, 100 * ScreenH / 500f);
     }
 
-    PointF KeyCentre(int i) { var r = KeyRect(i); return new PointF(r.X + r.Width / 2, r.Y + r.Height / 2); }
+    // Where a key's legend goes: the keyboard's own spot for it when known, else the key's middle.
+    PointF LegendPoint(int i)
+    {
+        var keys = ovKeys;
+        if (keys != null && i < keys.Length && (keys[i].X != 0 || keys[i].Y != 0)) return keys[i];
+        return KeyCentre(i);
+    }
+
+    static PointF KeyCentre(int i) { var r = KeyRect(i); return new PointF(r.X + r.Width / 2, r.Y + r.Height / 2); }
 
     IEnumerable<int> CoveredKeys(OvItem item)
     {
@@ -488,7 +503,7 @@ partial class CenterpieceService
                 {
                     var m = Svc("media") == null ? null : Svc("media").Snapshot;
                     double len = J.N(m, "length"), pos = J.N(m, "position");
-                    return J.S(m, "title") + "|" + J.S(m, "artist") + "|" + J.B(m, "playing") + "|" + J.S(m, "art") + "|" + (len > 0 ? (int)(30 * pos / len) : 0);
+                    return J.S(m, "title") + "|" + J.S(m, "artist") + "|" + J.B(m, "playing") + "|" + J.S(m, "art") + "|" + (int)pos;
                 }
             case "clock": return DateTime.Now.ToString("yyyyMMddHHmm");
             case "timer": return ovTimerEnd == 0 ? "none" : (TimerLeft() / 1000).ToString();
@@ -532,9 +547,10 @@ partial class CenterpieceService
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                OvItem[] items; bool capsGlow;
-                lock (ovGate) { items = ovShow ? ovItems.ToArray() : new OvItem[0]; capsGlow = ovCaps; }
-                if (caps && capsGlow) CapsGlow(g);
+                OvItem[] all, items;
+                lock (ovGate) { all = ovItems.ToArray(); items = ovShow ? all.Where(i => i.P != "caps").ToArray() : new OvItem[0]; }
+                // The Caps Lock light goes under the legends, so the key keeps its label; the editor always shows it
+                if (caps || forEditor) foreach (var i in all.Where(i => i.P == "caps")) DrawCaps(g, i);
                 if (OwnLegends()) DrawLegends(g, items);
                 foreach (var i in items) DrawItem(g, i);
             }
@@ -542,14 +558,41 @@ partial class CenterpieceService
         }
     }
 
-    void CapsGlow(Graphics g)
+    // Looks: glow (outline with a soft fill), fill, outline, bar (along the bottom), dot, text ("CAPS")
+    static void DrawCaps(Graphics g, OvItem item)
     {
-        var r = KeyRect(32);
-        r.Inflate(-5, -5);
-        using (var path = Rounded(r, 10))
+        var col = Color.FromArgb(255, (item.C >> 16) & 255, (item.C >> 8) & 255, item.C & 255);
+        var r = new RectangleF(item.X, item.Y, item.W, item.H);
+        float radius = Math.Min(12, Math.Min(r.Width, r.Height) / 4);
+        switch (item.S)
         {
-            using (var fill = new SolidBrush(Color.FromArgb(70, Accent))) g.FillPath(fill, path);
-            for (int n = 3; n >= 1; n--) using (var pen = new Pen(Color.FromArgb(n == 1 ? 255 : 60, Accent), n * 3)) g.DrawPath(pen, path);
+            case "fill":
+                using (var path = Rounded(r, radius)) using (var b = new SolidBrush(Color.FromArgb(190, col))) g.FillPath(b, path);
+                break;
+            case "outline":
+                r.Inflate(-2, -2);
+                using (var path = Rounded(r, radius)) using (var pen = new Pen(col, 4)) g.DrawPath(pen, path);
+                break;
+            case "bar":
+                using (var path = Rounded(new RectangleF(r.X, r.Bottom - Math.Min(10, r.Height), r.Width, Math.Min(10, r.Height)), 4)) using (var b = new SolidBrush(col)) g.FillPath(b, path);
+                break;
+            case "dot":
+                {
+                    float d = Math.Min(18, Math.Min(r.Width, r.Height));
+                    using (var b = new SolidBrush(col)) g.FillEllipse(b, r.X + (r.Width - d) / 2, r.Y + (r.Height - d) / 2, d, d);
+                    break;
+                }
+            case "text":
+                Text(g, "CAPS", Math.Max(9, Math.Min(r.Height * 0.5f, r.Width * 0.25f)), FontStyle.Bold, col, r, StringAlignment.Center, false, StringAlignment.Center);
+                break;
+            default: // glow
+                r.Inflate(-3, -3);
+                using (var path = Rounded(r, radius))
+                {
+                    using (var fill = new SolidBrush(Color.FromArgb(70, col))) g.FillPath(fill, path);
+                    for (int n = 3; n >= 1; n--) using (var pen = new Pen(Color.FromArgb(n == 1 ? 255 : 60, col), n * 3)) g.DrawPath(pen, path);
+                }
+                break;
         }
     }
 
@@ -600,7 +643,7 @@ partial class CenterpieceService
             for (int i = 0; i < 68; i++)
             {
                 if (hidden.Contains(i)) continue;
-                var p = KeyCentre(i);
+                var p = LegendPoint(i);
                 string text = LegendText(i), up = UkShift(i);
                 if (text == "") continue;
                 bool sym = text.Length == 1 && text[0] > 0x2000;

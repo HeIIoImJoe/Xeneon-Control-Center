@@ -405,6 +405,10 @@ function cpMouse() {
 // The board below is the keyboard to scale: add a plugin, drag it where you want it, pull its corner to size it.
 const CP_TIMERS = [[60, '1 min'], [300, '5 min'], [600, '10 min'], [1500, '25 min'], [3600, '1 hour']];
 const CP_SW = 1920, CP_SH = 550, CP_SNAP = 8;
+const CP_CAPS_LOOKS = [['glow', 'Glow'], ['fill', 'Fill'], ['outline', 'Outline'], ['bar', 'Bar'], ['dot', 'Dot'], ['text', 'CAPS']];
+const CP_CAPS_COLOURS = [0xffc400, 0xffffff, 0xff3b30, 0xff8a00, 0x2ed12e, 0x00d0ff, 0x2f6bff, 0xa24bff, 0xff3fbf];
+// The Caps Lock key on the screen (the same grid the companion uses), a little inside its edges
+const cpCapsSpot = () => { const [x, y, w] = CP_KEYS[32]; return { x: Math.round(x * CP_SW / 1800) + 4, y: Math.round(y * CP_SH / 500) + 4, w: Math.round(w * CP_SW / 1800) - 8, h: 102 }; };
 function cpOverlay() {
   const at = sheetLayer(true);
   at.node.classList.add('fmSheet');
@@ -476,6 +480,16 @@ function cpOverlay() {
   const drawTools = () => {
     if (picked < 0 || !items[picked]) { tools.replaceChildren(h('span.cpOvHint', null, 'Tap a plugin to choose it, drag it to move it, pull its corner to size it.')); return; }
     const it = items[picked];
+    const redo = () => { drawFrames(); drawTools(); saveItems(); };
+    if (it.p === 'caps') {
+      // The Caps Lock light: its look and colour, and a way back to the Caps Lock key
+      tools.replaceChildren(h('b', null, nameOf(it.p)),
+        ...CP_CAPS_LOOKS.map(([s, l]) => box(l, (it.s || 'glow') === s, () => { it.s = s; redo(); })),
+        ...CP_CAPS_COLOURS.map((c) => h('button.cpSwatch' + ((it.c == null ? 0xffc400 : it.c) === c ? '.on' : ''), { style: { background: '#' + c.toString(16).padStart(6, '0') }, onclick: () => { it.c = c; redo(); }, 'aria-label': 'Colour' })),
+        box('On Caps Lock', false, () => { Object.assign(it, cpCapsSpot()); redo(); }),
+        box('Remove', false, () => { items.splice(picked, 1); picked = -1; redo(); }, '.danger'));
+      return;
+    }
     tools.replaceChildren(h('b', null, nameOf(it.p)), h('span.cpOvHint', null, it.w + ' x ' + it.h),
       box('Key size', false, () => { it.w = 104; it.h = 104; it.x = clamp(it.x, 0, CP_SW - it.w); it.y = clamp(it.y, 0, CP_SH - it.h); drawFrames(); saveItems(); }),
       box('Wide', false, () => { it.w = 420; it.h = 104; it.x = clamp(it.x, 0, CP_SW - it.w); it.y = clamp(it.y, 0, CP_SH - it.h); drawFrames(); saveItems(); }),
@@ -489,15 +503,16 @@ function cpOverlay() {
     drawTools();
     add.replaceChildren(h('span.cpOvLabel', null, 'Add'), ...o.catalog.map((c) => box(c.name, false, () => {
       // New plugins start in the middle; drag them from there
-      const it = { p: c.id, w: c.w, h: c.h, x: snap((CP_SW - c.w) / 2), y: snap((CP_SH - c.h) / 2) };
+      const it = c.id === 'caps' ? { p: 'caps', s: 'glow', c: 0xffc400, ...cpCapsSpot() } : { p: c.id, w: c.w, h: c.h, x: snap((CP_SW - c.w) / 2), y: snap((CP_SH - c.h) / 2) };
       items.push(it); picked = items.length - 1; drawFrames(); drawTools(); saveItems();
     })));
     opts.replaceChildren(
-      h('span.cpOvLabel', null, 'Show'),
-      box('Plugins', o.show, () => send({ show: !o.show })),
-      box('Legends', o.legends, () => send({ legends: !o.legends })),
-      box('UK legends', o.uk, () => send({ uk: !o.uk })),
-      box('Caps Lock glow', o.caps, () => send({ caps: !o.caps })),
+      h('span.cpOvLabel', null, 'Legends'),
+      box('Keyboard\'s own', o.legends && !o.uk, () => send({ legends: true, uk: false })),
+      box('UK', o.legends && o.uk, () => send({ legends: true, uk: true })),
+      box('Hidden', !o.legends, () => send({ legends: false })),
+      h('span.cpOvLabel', null, 'Plugins'),
+      box(o.show ? 'Shown' : 'Hidden', o.show, () => send({ show: !o.show })),
       h('span.cpOvLabel', null, 'Timer'),
       ...CP_TIMERS.map(([s, l]) => box(l, false, () => send0('overlayTimer', { seconds: s }))),
       o.timerEnd ? box('Stop', false, () => send0('overlayTimer', { seconds: 0 })) : '');
@@ -516,7 +531,7 @@ function cpOverlay() {
     if (!board.isConnected) { clearInterval(tick); return; }
     if (dragging) return;
     const now = cpNow() && cpNow().overlay;
-    if (now && !pending) { o = now; draw(); }
+    if (now && !pending && JSON.stringify(now) !== JSON.stringify(o)) { o = now; draw(); }
     refresh();
   }, 3000);
 }
