@@ -622,6 +622,9 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 /* ---------- Pages ---------- */
 
 [data-place="widget"] #stage { touch-action: pan-y; }
+/* Every scrolling list restarts the browser's touch rules, so a list that scrolls up and down would take sideways
+   swipes too and cancel the page swipe. Say pan-y everywhere, at no specificity, so any control's own rule still wins. */
+:where([data-place="widget"] #stage *) { touch-action: pan-y; }
 #grid.fromRight { animation: pageFromRight 0.32s cubic-bezier(0.2, 0.8, 0.2, 1); }
 #grid.fromLeft { animation: pageFromLeft 0.32s cubic-bezier(0.2, 0.8, 0.2, 1); }
 #grid.edgeRight { animation: pageEdgeRight 0.3s ease-out; }
