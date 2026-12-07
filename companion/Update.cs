@@ -163,6 +163,13 @@ class UpdateService : Service
                 }
                 File.Copy(file, dest, true);
             }
+            // Widget files the new version no longer has would make the panel's widget look out of date, so they go.
+            var widgetNew = new HashSet<string>(Directory.GetFiles(Path.Combine(top, "widget"), "*", SearchOption.AllDirectories).Select(f => f.Substring(top.Length + 1)), StringComparer.OrdinalIgnoreCase);
+            foreach (var f in Directory.GetFiles(Path.Combine(appDir, "widget"), "*", SearchOption.AllDirectories))
+            {
+                var rel = f.Substring(appDir.Length + 1);
+                if (!widgetNew.Contains(rel) && !rel.EndsWith(@"\key.js", StringComparison.OrdinalIgnoreCase) && !rel.EndsWith(".old")) try { File.Delete(f); } catch (Exception) { }
+            }
             Log.Write("updated to " + version);
 
             // Start the new version once this one has closed, then close.
