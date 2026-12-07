@@ -261,9 +261,36 @@ class LightService : Service
         var on = Strip(0x06);
         var level = on == null ? null : Strip(0x08);
         usbSeen = level != null;
-        if (level != null) list.Add(J.O("id", Usb, "name", "Lightstrip", "on", on[0] == 1, "brightness", Math.Round(level[0] / 2.55), "effect", "", "effects", 0));
-        return J.O("list", list.ToArray(), "lamps", lamps, "app", app.Select(l => J.O("name", J.S(l, "name"), "room", J.S(l, "room"), "problem", J.S(l, "problem"))).ToArray(),
+        var usb = level == null ? null : J.O("id", Usb, "name", "Lightstrip", "on", on[0] == 1, "brightness", Math.Round(level[0] / 2.55), "effect", "", "effects", 0);
+        if (usb != null) list.Add(usb);
+        return J.O("list", list.ToArray(), "rooms", Rooms(lamps, app, usb), "lamps", lamps, "app", app.Select(l => J.O("name", J.S(l, "name"), "room", J.S(l, "room"), "problem", J.S(l, "problem"))).ToArray(),
             "appRunning", appRunning, "mirror", mirror, "pairing", pairing == 1, "waiting", waiting);
+    }
+
+    // Every light on its own, in the same rooms as Nanoleaf Desktop and in its order, for the lights menu.
+    // A Wi-Fi light takes its Nanoleaf Desktop room, unless that is the default room and it has a room of its own here.
+    // Each room has an id that switches all of it, when one exists.
+    object[] Rooms(object[] lamps, object[] app, object usb)
+    {
+        const string Default = "Default Room";
+        var known = appDevices.Where(d => J.S(d, "serial") != "").GroupBy(d => J.S(d, "serial")).ToDictionary(g => g.Key, g => J.S(g.First(), "room"));
+        Func<string, string> name = r => r == "" ? Default : r;
+        var each = new List<Tuple<string, string, object>>();
+        foreach (var l in lamps)
+        {
+            string theirs, room = J.S(l, "room");
+            if (known.TryGetValue(J.S(l, "serial"), out theirs) && theirs != "" && theirs != Default) room = theirs;
+            each.Add(Tuple.Create(name(room), room != "" && room == J.S(l, "room") ? "room:" + room : null, l));
+        }
+        foreach (var l in app) each.Add(Tuple.Create(name(J.S(l, "room")), J.S(l, "group").StartsWith("nlroom:") ? J.S(l, "group") : null, l));
+        if (usb != null) each.Add(Tuple.Create(Default, (string)null, usb));
+        var order = appDevices.Select(d => name(J.S(d, "room"))).Concat(each.Select(e => e.Item1)).Distinct().ToList();
+        return order.Where(n => each.Any(e => e.Item1 == n)).Select(n =>
+        {
+            var members = each.Where(e => e.Item1 == n).ToList();
+            var ids = members.Select(e => e.Item2).Distinct().ToList();
+            return (object)J.O("name", n, "id", ids.Count == 1 ? ids[0] : null, "lights", members.Select(e => e.Item3).ToArray());
+        }).ToArray();
     }
 
     static object Room(string id, string name, object[] members)
@@ -286,6 +313,8 @@ class LightService : Service
         public string Problem = "";
         public DateTime NextAt;
         public bool Busy, Answered;
+        public bool Ui;          // switched through Nanoleaf Desktop's window (its control interface refuses this light's firmware)
+        public DateTime UiUntil; // when to ask the control interface again, in case the light was updated
     }
     readonly Dictionary<string, AppLight> appLights = new Dictionary<string, AppLight>();
 
@@ -352,24 +381,47 @@ class LightService : Service
         string problem = "";
         Dictionary<string, object> fixture = null;
         double wait = 3;
+        bool firmware = false;
+        string version = "";
+        var name = J.S(Mine().FirstOrDefault(d => J.S(d, "serial") == serial), "name");
         try
         {
-            var r = NanoleafApp.Call("get_light_state", J.O("devices", new object[] { J.O("device", serial) }), 75000);
-            var s = r == null ? null : r.FirstOrDefault();
-            var f = J.Get(s, "data.fixtures.0") as Dictionary<string, object>;
-            if (r == null) { problem = "Nanoleaf Desktop is not running"; wait = 10; }
-            else if (s == null || !J.B(s, "ok") || f == null)
+            if (l.Ui && DateTime.Now < l.UiUntil) firmware = true; // known: read it from the window, not the control interface
+            else
             {
-                var why = J.S(s, "error");
-                if (why.Contains("firmware")) { problem = "Needs a firmware update in the Nanoleaf app"; wait = 1800; }
-                else { problem = "Not answering"; wait = 120; }
+                var r = NanoleafApp.Call("get_light_state", J.O("devices", new object[] { J.O("device", serial) }), 75000);
+                var s = r == null ? null : r.FirstOrDefault();
+                var f = J.Get(s, "data.fixtures.0") as Dictionary<string, object>;
+                if (r == null) { problem = "Nanoleaf Desktop is not running"; wait = 10; }
+                else if (s == null || !J.B(s, "ok") || f == null)
+                {
+                    var why = J.S(s, "error");
+                    // Nanoleaf Desktop's control interface only takes lights on firmware 3.0.2 or newer; some never get it.
+                    version = System.Text.RegularExpressions.Regex.Match(why, @"firmware (\d[\d.]*\d)").Groups[1].Value;
+                    if (why.Contains("firmware")) firmware = true;
+                    else { problem = "Not answering"; wait = 120; }
+                }
+                else fixture = f;
             }
-            else fixture = f;
+            if (firmware)
+            {
+                // Its switch in Nanoleaf Desktop's own window still works.
+                var seen = name == "" ? null : NanoleafWindow.Read(name) as Dictionary<string, object>;
+                if (seen != null) { fixture = seen; wait = 4; }
+                else
+                {
+                    problem = "Nanoleaf Desktop's control interface can't take firmware " + (version == "" ? "this old" : version) + ". " + (name == "" ? "" : NanoleafWindow.Problem);
+                    wait = 20;
+                }
+            }
         }
         catch (Exception) { problem = "Not answering"; wait = 120; }
         bool changed;
         lock (appLights)
         {
+            if (firmware && !(l.Ui && DateTime.Now < l.UiUntil)) l.UiUntil = DateTime.Now.AddMinutes(30);
+            l.Ui = firmware;
+            if (!firmware) l.UiUntil = DateTime.MinValue;
             changed = !l.Answered || l.Problem != problem || J.Text(l.Fixture) != J.Text(fixture);
             l.Problem = problem;
             if (fixture != null) l.Fixture = fixture;
@@ -408,7 +460,7 @@ class LightService : Service
                 if (!l.Answered) return J.O(basics.Concat(new object[] { "offline", true, "problem", "Connecting" }).ToArray());
                 if (l.Problem != "" || l.Fixture == null) return J.O(basics.Concat(new object[] { "offline", true, "problem", l.Problem }).ToArray());
                 var f = l.Fixture;
-                return J.O(basics.Concat(new object[] { "on", J.B(f, "power"), "brightness", J.N(f, "brightness"), "effect", J.S(f, "scene"), "effects", J.B(d, "scenes") ? 1 : 0, "offline", false }).ToArray());
+                return J.O(basics.Concat(new object[] { "on", J.B(f, "power"), "brightness", J.N(f, "brightness"), "effect", J.S(f, "scene"), "effects", J.B(d, "scenes") && !l.Ui ? 1 : 0, "offline", false, "windowOnly", l.Ui }).ToArray());
             }
         }).ToArray();
     }
@@ -420,9 +472,15 @@ class LightService : Service
     }
 
     // Lights that answered last time; asking one that does not answer would hold everything up for a minute.
-    object[] Reachable(object[] chosen)
+    // Lights switched through Nanoleaf Desktop's window are left out unless ui is set.
+    object[] Reachable(object[] chosen, bool ui = false)
     {
-        lock (appLights) return chosen.Where(d => { AppLight l; return appLights.TryGetValue(J.S(d, "serial"), out l) && l.Answered && l.Problem == ""; }).ToArray();
+        lock (appLights) return chosen.Where(d => { AppLight l; return appLights.TryGetValue(J.S(d, "serial"), out l) && l.Answered && l.Problem == "" && (ui || !l.Ui); }).ToArray();
+    }
+
+    bool IsUi(object d)
+    {
+        lock (appLights) { AppLight l; return appLights.TryGetValue(J.S(d, "serial"), out l) && l.Ui; }
     }
 
     // Sends one change to every chosen app light at once, and shows it straight away.
@@ -430,13 +488,30 @@ class LightService : Service
     {
         var chosen = AppChosen(id);
         if (chosen.Length == 0) return;
-        var live = Reachable(chosen);
-        if (live.Length == 0)
+        var all = Reachable(chosen, true);
+        if (all.Length == 0)
         {
             if (id == "") return;
             var l = LightOf(J.S(chosen[0], "serial"));
-            throw new InvalidOperationException(J.S(chosen[0], "name") + ": " + (l.Problem == "" ? "still connecting" : l.Problem.ToLowerInvariant()) + ".");
+            throw new InvalidOperationException(J.S(chosen[0], "name") + ": " + (l.Problem == "" ? "still connecting" : l.Problem.StartsWith("Nanoleaf") ? l.Problem : l.Problem.ToLowerInvariant()) + ".");
         }
+        var single = chosen.Length == 1;        // Lights on old firmware: only their on/off switch in Nanoleaf Desktop's window, set through accessibility (no mouse or keyboard).
+        foreach (var d in all.Where(IsUi))
+        {
+            var c = change(d);
+            if (single && c.Keys.Any(k => k != "power")) throw new InvalidOperationException(J.S(d, "name") + ": brightness and colour only in the Nanoleaf app (on/off works here).");
+            if (!c.ContainsKey("power")) continue;
+            try { NanoleafWindow.Set(J.S(d, "name"), (bool)c["power"]); }
+            catch (Exception e) { if (single) throw; Log.Write("lights: " + e.Message); continue; }
+            lock (appLights)
+            {
+                var l = appLights[J.S(d, "serial")];
+                if (l.Fixture != null) { var f = new Dictionary<string, object>(l.Fixture); f["power"] = c["power"]; l.Fixture = f; }
+                l.NextAt = DateTime.Now.AddSeconds(2);
+            }
+        }
+        var live = all.Where(d => !IsUi(d)).ToArray();
+        if (live.Length == 0) return;
         var changes = live.Select(d => { var c = change(d); c["device"] = J.S(d, "serial"); return c; }).ToArray();
         var results = NanoleafApp.Call("set_light_state", J.O("states", changes.Cast<object>().ToArray()), 15000);
         if (id != "") NanoleafApp.Check(results);

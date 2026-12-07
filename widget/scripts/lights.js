@@ -1,20 +1,29 @@
 // Nanoleaf lights.
 
 const lightList = () => (S.data.lights && S.data.lights.list) || [];
+// The rooms as Nanoleaf Desktop has them, each light on its own (older companions send none).
+const lightRooms = (d) => ((d || S.data).lights && (d || S.data).lights.rooms) || null;
+// A light by id, whether it is in the list (rooms as one) or only in a room.
+const lightById = (d, id) => { const x = (d || S.data).lights || {}; return (x.list || []).concat(...(x.rooms || []).map((r) => r.lights)).find((l) => l.id === id); };
 // Why a light can't be used right now, in a few words.
-const lightWhy = (l) => !l || !l.offline ? '' : /firmware/i.test(l.problem || '') ? 'Needs firmware update' : l.problem === 'Connecting' ? 'Connecting...' : 'Not answering';
+// Pressing their switch makes Nanoleaf Desktop jump to the front for a moment; focus is handed straight back.
+const WINDOW_ONLY = '⚠ On/off only. Switching flicks Nanoleaf Desktop to the front for a moment';
+// Lights on old firmware are switched through Nanoleaf Desktop's window, which has to be open on its Rooms page.
+const lightWhy = (l) => !l ? '' : !l.offline ? (l.windowOnly ? WINDOW_ONLY : '') : /minimised/i.test(l.problem || '') ? 'Restore Nanoleaf window'
+  : /Rooms page/i.test(l.problem || '') ? 'Open Nanoleaf Rooms page' : /Open Nanoleaf Desktop's window/i.test(l.problem || '') ? 'Open Nanoleaf Desktop'
+  : /firmware/i.test(l.problem || '') ? 'Nanoleaf app only' : l.problem === 'Connecting' ? 'Connecting...' : 'Not answering';
 function lightColumn(l, f, more) {
   const why = h('span.lightWhy');
   const node = h('div.column', null, f.node, why, more);
-  return { node, update(d) { f.update(d); setText(why, lightWhy(((d.lights && d.lights.list) || []).find((x) => x.id === l.id))); } };
+  return { node, update(d) { const now = lightById(d, l.id); f.update(d); setText(why, lightWhy(now)); why.classList.toggle('warn', !!(now && !now.offline && now.windowOnly)); } };
 }
 const COLORS = [['Warm white', '#ffc98a', 2700], ['Soft white', '#ffe3c4', 4000], ['Cool white', '#eef4ff', 6500], ['Red', '#ff1a1a'], ['Orange', '#ff6a00'], ['Yellow', '#ffd000'],
   ['Green', '#12d63a'], ['Teal', '#00c8b4'], ['Blue', '#1450ff'], ['Purple', '#8a2cff'], ['Pink', '#ff3fb0']];
 
 function lightSource(id) {
-  const of = (d) => ((d.lights && d.lights.list) || []).filter((l) => (!id || l.id === id) && !l.offline);
+  const of = (d) => id ? [lightById(d, id)].filter((l) => l && !l.offline) : ((d.lights && d.lights.list) || []).filter((l) => !l.offline);
   return {
-    label: id ? (lightList().find((l) => l.id === id) || { name: 'Light' }).name : 'All lights', icon: 'light', offText: 'Off', slow: 250,
+    label: id ? (lightById(null, id) || { name: 'Light' }).name : 'All lights', icon: 'light', offText: 'Off', slow: 250,
     get: (d) => { const l = of(d), on = l.filter((x) => x.on); return l.length ? { value: (on[0] || l[0]).brightness, muted: !on.length } : null; },
     set: (value) => act('lights', 'brightness', { id, value }),
     tap: (off) => act('lights', 'power', { id, value: !off })
@@ -37,13 +46,21 @@ function lightSheet(id, name) {
   ], true);
 }
 
+const lightRow = (l) => ({ title: l.name, sub: l.offline ? l.problem || 'Not answering' : l.windowOnly ? '⚠ On/off only. Nanoleaf flicks to front' : l.effects ? 'Scenes and colours' : 'Colours', icon: 'light', stay: true, tap: () => lightSheet(l.id, l.name) });
+
+// One room's lights switched together: the room's own id when it has one, otherwise each light that answers.
+function roomPower(r, value) {
+  if (r.id) return act('lights', 'power', { id: r.id, value });
+  return Promise.all(r.lights.filter((l) => !l.offline).map((l) => act('lights', 'power', { id: l.id, value })));
+}
+
 TOGGLES.lights = ['Nanoleaf', 'light', 'light', (d) => (d.lights && d.lights.list && d.lights.list.length ? d.lights.list.some((l) => l.on) : undefined), (on) => act('lights', 'power', { value: on }), () => menus.lights[2]()];
 
 menus.lights = ['Scenes and colours', 'palette', () => openSheet('Lights', async () => [
   ...(S.data.lights && S.data.lights.appRunning ? [{ heading: 'Screen sync', note: 'Nanoleaf Desktop matches your lights to the screen. Tap the running mode to stop' },
     ...MIRROR_MODES.map(([mode, sub]) => { const m = mirrorOf(S.data), on = !!(m && m.running && m.mode === mode); return { title: mode, sub: on ? 'Running' : sub, icon: 'screen', active: on, stay: true, tap: async () => { await setMirror(!on, mode); } }; })] : []),
-  { heading: 'Each light', note: 'Tap one for its scenes and colours' },
-  ...lightList().map((l) => ({ title: l.name, sub: l.offline ? l.problem || 'Not answering' : l.effects ? 'Scenes and colours' : 'Colours', icon: 'light', stay: true, tap: () => lightSheet(l.id, l.name) })),
+  ...(lightRooms() ? lightRooms().flatMap((r, i) => [{ heading: r.name, note: i ? '' : 'Rooms as in Nanoleaf Desktop. Tap a light for its scenes and colours' }, ...r.lights.map(lightRow)])
+    : [{ heading: 'Each light', note: 'Tap one for its scenes and colours' }, ...lightList().map(lightRow)]),
   ...(lightList().length > 1 ? [{ heading: 'All lights', note: 'One colour on every light' },
     ...COLORS.map(([title, hex, kelvin]) => ({ title, color: hex, stay: true, choice: true, tap: () => setLightColor('', hex, kelvin) }))] : [])
 ])];
@@ -74,16 +91,43 @@ TOGGLES.screenSync = ['Screen sync', 'screen', 'screen', (d) => { const m = mirr
 menus.lightwall = ['Nanoleaf', 'light', () => {
   const list = h('div.columns'), sheet = $('sheet'), sync = mirrorBar();
   let key = null, faders = [];
+  let switches = [];
+  const column = (l) => lightColumn(l, fader(lightSource(l.id)), press('palette', l.name + ' scenes and colours', () => lightSheet(l.id, l.name)));
   const refresh = () => {
     sync.update();
-    const lights = lightList(), next = lights.map((l) => l.id + l.name).join();
+    const rooms = lightRooms(), lights = lightList();
+    const next = rooms ? JSON.stringify(rooms.map((r) => [r.name, r.id, r.lights.map((l) => l.id + l.name)])) : lights.map((l) => l.id + l.name).join();
     if (next !== key) {
       key = next;
-      faders = lights.map((l) => lightColumn(l, fader(lightSource(l.id)), press('palette', l.name + ' scenes and colours', () => lightSheet(l.id, l.name))));
-      list.replaceChildren(...(lights.length ? faders.map((c) => c.node)
-        : [h('p.problem', null, 'No lights yet. Add them in the editor, under Connections.')]));
+      list.classList.toggle('lightRooms', !!rooms);
+      if (rooms && rooms.length) {
+        // A box per room, as in Nanoleaf Desktop, with a switch for the whole room.
+        faders = []; switches = [];
+        list.replaceChildren(...rooms.map((r) => {
+          const cols = r.lights.map(column);
+          faders.push(...cols);
+          const sw = h('button.pill.quiet', { onclick: () => roomPower(r, !r.lights.some((l) => !l.offline && l.on)) });
+          switches.push([sw, r]);
+          const box = h('section.lightRoom', null, h('div.lightRoomTop', null, h('b', null, r.name), sw), h('div.lightRoomCols', null, ...cols.map((c) => c.node)));
+          box.style.setProperty('--n', String(r.lights.length));
+          return box;
+        }));
+      } else {
+        faders = lights.map(column); switches = [];
+        list.replaceChildren(...(lights.length ? faders.map((c) => c.node)
+          : [h('p.problem', null, 'No lights yet. Add them in the editor, under Connections.')]));
+      }
     }
     faders.forEach((f) => f.update(S.data));
+    // Each room's switch says what tapping it does, from the room as it is now.
+    for (const [sw, r] of switches) {
+      const now = (lightRooms() || []).find((x) => x.name === r.name) || r;
+      Object.assign(r, now);
+      const up = now.lights.filter((l) => !l.offline);
+      sw.disabled = !up.length;
+      setText(sw, !up.length ? 'Offline' : (up.some((l) => l.on) ? 'Turn off' : 'Turn on') + (up.some((l) => l.windowOnly) ? ' ⚠' : ''));
+      sw.title = up.some((l) => l.windowOnly) ? 'Includes a light switched through Nanoleaf Desktop, which jumps to the front for a moment' : '';
+    }
   };
   sheet.replaceChildren(h('div.sheetTop', null, press('back', 'Back', closeSheet), h('b', null, 'Lights'),
     h('button.pill', { onclick: () => act('lights', 'power', { value: true }) }, 'All on'), h('button.pill', { onclick: () => act('lights', 'power', { value: false }) }, 'All off'), sync.node), list);

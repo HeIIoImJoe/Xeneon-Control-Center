@@ -401,7 +401,15 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .mirrorBar[hidden] { display: none; }
 .lightWhy { min-height: 1.2em; font-size: 0.72em; text-align: center; opacity: 0.65; }
 .lightWhy:empty { display: none; }
+.lightWhy.warn { opacity: 0.9; color: #ffc46b; line-height: 1.25; padding: 0 2px; }
 #sheet > .columns { min-height: 0; padding-bottom: 14px; }
+/* Lights menu: a box per room, as in Nanoleaf Desktop. Many lights scroll sideways. */
+.columns.lightRooms { gap: 12px; overflow-x: auto; }
+.lightRoom { flex: var(--n) 0 auto; min-width: calc(var(--n) * 96px + 20px); display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; border-radius: calc(var(--radius, 16px) * 0.9); background: color-mix(in srgb, var(--accent) 6%, rgb(255 255 255 / 4%)); }
+.lightRoomTop { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.lightRoomTop b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9em; }
+.lightRoomTop .pill { margin: 0; padding: 6px 14px; font-size: 0.75em; }
+.lightRoomCols { flex: 1; min-height: 0; display: flex; gap: 8px; }
 .swatch { flex: none; width: 44px; height: 44px; border-radius: 50%; box-shadow: inset 0 0 0 2px rgb(0 0 0 / 20%); }
 .row .icon { font-size: 1.5em; width: 44px; text-align: center; }
 .row img { width: 48px; height: 48px; border-radius: 8px; object-fit: cover; }
