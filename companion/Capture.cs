@@ -372,6 +372,24 @@ static class ClipConvert
         return J.O("progress", Math.Round(job.Progress, 3), "how", useAv1 ? "AV1" : "VP9");
     }
 
+    // One sharp frame from a video, as a JPEG. False when there is no converter or it fails.
+    public static bool Still(string input, string output)
+    {
+        var exe = Tool();
+        if (exe == null) return false;
+        try
+        {
+            var part = output + ".part.jpg";
+            using (var p = Process.Start(new ProcessStartInfo(exe, "-hide_banner -loglevel error -y -ss 1 -i \"" + input + "\" -frames:v 1 -q:v 3 \"" + part + "\"") { UseShellExecute = false, CreateNoWindow = true }))
+                if (!p.WaitForExit(20000)) { try { p.Kill(); } catch (Exception) { } return false; }
+            if (!File.Exists(part) || new FileInfo(part).Length == 0) return false;
+            if (File.Exists(output)) File.Delete(output);
+            File.Move(part, output);
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+
     // A WebM copy of a background video, which the iCUE screen can always play. False when there is no converter.
     public static bool Background(string input, string output)
     {

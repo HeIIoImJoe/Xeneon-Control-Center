@@ -28,18 +28,31 @@ partial class CenterpieceService
         string[][] own;
         var list = new List<string[]>(Options.TryGetValue(plugin, out own) ? own : new string[0][]);
         if (Readings.ContainsKey(plugin) || Groups.ContainsKey(plugin)) list.Add(OptGraph);
-        list.Add(OptBackground);
         return list.ToArray();
     }
 
     static object OptionsView(string plugin)
     {
-        return OptionsFor(plugin).Select(o => (object)J.O("key", o[0], "label", o[1],
-            "choices", Enumerable.Range(0, (o.Length - 2) / 2).Select(n => (object)new object[] { o[2 + n * 2], o[3 + n * 2] }).ToArray())).ToArray();
+        var list = OptionsFor(plugin).Select(o => (object)J.O("key", o[0], "label", o[1],
+            "choices", Enumerable.Range(0, (o.Length - 2) / 2).Select(n => (object)new object[] { o[2 + n * 2], o[3 + n * 2] }).ToArray())).ToList();
+        if (plugin != "caps") list.Add(J.O("key", "op", "label", "Background", "slider", new object[] { 0, 100, 5 }));
+        return list.ToArray();
     }
 
     // The item being drawn; Render draws one item at a time under its own lock.
     OvItem ovDrawing;
+
+    // How solid the plugin's background panel is, 0 to 100 per cent (kept as op=NN; the older box=off means 0).
+    static int Opacity(OvItem item)
+    {
+        if (item == null || item.P == "caps" || string.IsNullOrEmpty(item.S)) return 100;
+        foreach (var part in item.S.Split(';'))
+        {
+            int v;
+            if (part.StartsWith("op=") && int.TryParse(part.Substring(3), out v)) return Math.Max(0, Math.Min(100, v));
+        }
+        return item.S.Split(';').Contains("box=off") ? 0 : 100;
+    }
 
     string Opt(string key)
     {

@@ -1726,6 +1726,8 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .centerpiece .top .sub { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cpHero { position: relative; flex: 0.8 1 0; min-height: 0; border-radius: 14px; background: var(--line) center / cover no-repeat; display: flex; align-items: flex-end; overflow: hidden; }
 .cpHero.pic { aspect-ratio: auto; }
+.cpHero.cpPak { background: radial-gradient(ellipse at 30% 40%, color-mix(in srgb, var(--accent) 45%, transparent), transparent 60%), radial-gradient(ellipse at 75% 70%, rgb(80 120 255 / 45%), transparent 55%), #0b0d12; }
+.cpHero.cpPak::before { content: 'Interactive skin · the keyboard has not made a picture of it yet'; position: absolute; inset: 0; display: grid; place-items: center; font-size: 0.85em; opacity: 0.75; text-align: center; padding: 0 20px; }
 .cpHeroName { margin: 8px; padding: 6px 12px; border-radius: 18px; font-weight: 600; background: color-mix(in srgb, var(--bg) 70%, transparent); max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cpStrip { flex: 1 1 0; min-height: 0; display: flex; gap: 8px; }
 .cpStrip:empty { display: none; }
@@ -1791,6 +1793,20 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .cpMouse .cpControl { flex: 1 1 420px; }
 .cpControl .cpChips .chip.on, .cpChips .chip.on { color: var(--ink); background: var(--accent); }
 .cpSheet.busy { opacity: 0.6; pointer-events: none; }
+/* Key actuation: fits the screen without scrolling. Chips on top, the keyboard as large as fits on the left, controls on the right. */
+.cpSheet.cpKeys { display: grid; grid-template-columns: minmax(0, 1fr) clamp(240px, 22%, 340px); grid-template-rows: auto minmax(0, 1fr); gap: 12px; overflow: hidden; padding-bottom: 14px; }
+.cpKeys > .cpNote { grid-column: 1 / -1; }
+.cpKeysTop { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; }
+.cpProfiles .sub { margin-right: 2px; }
+.cpKeyWrap { min-width: 0; min-height: 0; container-type: size; display: grid; place-items: center; }
+.cpKeyBoard { position: relative; width: min(100cqw, 100cqh * 3.6); height: min(100cqh, 100cqw / 3.6); }
+.cpKeys .cpControls { flex-direction: column; flex-wrap: nowrap; gap: 8px; min-height: 0; overflow-y: auto; }
+.cpKeys .cpControl { flex: none; padding: 8px 12px; gap: 4px; }
+.cpKeys .cpControl .sub { font-size: 0.8em; }
+.cpKeys .cpStep .round { width: 40px; height: 40px; }
+.cpKeys .cpSeg button { height: 38px; }
+.cpKeys .cpApply { flex: none; align-self: stretch; min-height: 52px; margin-top: auto; }
+.cpKeyBoard .cpKey { font-size: clamp(10px, 3cqh, 19px); }
 
 /* The mouse sheet, styled after Finalmouse's XPANEL: near-black, thin white outlines, white for the choice, blue glow for depth */
 #sheet.fmSheet, .sheetLayer.fmSheet, .fmSheet { --fm-bg: #14171c; --fm-line: rgba(255, 255, 255, 0.38); --fm-blue: #1e9bff; background: var(--fm-bg); color: #e9eef4; font-family: "Roboto", "Segoe UI", sans-serif; }
@@ -1953,6 +1969,7 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .cpOvHint { font-size: 0.55em; opacity: 0.6; margin-right: 8px; }
 .cpOvLabel { font-size: 0.55em; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.7; margin: 0 6px 0 10px; }
 .cpOvLabel:first-child { margin-left: 0; }
+.cpOvSlider { width: 180px; accent-color: var(--fm-blue, #1e9bff); height: 32px; }
 .fmBox.danger { color: #ff7a70; border-color: rgba(255, 90, 80, 0.5); }
 .fmList.row { flex-direction: row; width: auto; margin-left: auto; }
 .cpSwatch { width: 40px; height: 40px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25); padding: 0; }

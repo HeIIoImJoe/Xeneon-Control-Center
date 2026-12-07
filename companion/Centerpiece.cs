@@ -43,7 +43,7 @@ partial class CenterpieceService : Service
     Tables tuning;                 // the key settings, as last read
     volatile bool picking;
 
-    class Tables { public string Serial; public int Profile; public string Name; public int[][] T; }
+    class Tables { public string Serial; public int Profile; public string Name; public int[][] T; public string[] Profiles; }
 
     public CenterpieceService() : base("centerpiece", 3000) { Instance = this; OverlayInit(); }
 
@@ -51,6 +51,7 @@ partial class CenterpieceService : Service
     {
         // Only asks Windows what is plugged in; the keyboard itself is not spoken to here.
         bool plugged = Hid.Present(ScreenId);
+        if (plugged) RetryThumbnails();
         lock (gate)
             return J.O("plugged", plugged, "keys", Hid.Present(KeysId), "doing", doing, "sent", sent, "size", size, "error", error, "note", note,
                 "active", active, "slots", slots, "readAt", slots == null ? 0 : (readAt - new DateTime(1970, 1, 1)).TotalMilliseconds,
@@ -58,6 +59,41 @@ partial class CenterpieceService : Service
                 "mouse", slx.Concat(ulx).Concat(ulxCable).Any(Hid.Present), "mice", new[] { slx.Any(Hid.Present) ? "slx" : null, ulx.Concat(ulxCable).Any(Hid.Present) ? "ulx" : null }.Where(x => x != null).ToArray(), "mouseNow", mouseNow, "overlay", OverlayView());
     }
 
+
+    // The keyboard can make a skin's small picture some time after it is installed (interactive .pak skins especially),
+    // so missing ones are asked for again now and then while the panel is open. Reading only.
+    DateTime thumbsTriedAt;
+    void RetryThumbnails()
+    {
+        object[] list;
+        lock (gate) list = slots;
+        if (list == null || doing != "" || (DateTime.UtcNow - thumbsTriedAt).TotalSeconds < 60) return;
+        var missing = list.OfType<Dictionary<string, object>>().Where(s => !J.B(s, "empty") && SafeId(J.S(s, "id")) && !File.Exists(Path.Combine(thumbDir, J.S(s, "id") + ".img"))).ToList();
+        if (missing.Count == 0) return;
+        thumbsTriedAt = DateTime.UtcNow;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (OtherApp() || !Hid.Present(ScreenId) || !Monitor.TryEnter(device, 500)) return;
+            bool got = false;
+            try
+            {
+                using (var link = Link.Open(ScreenId, 1, 3))
+                    if (link != null)
+                        foreach (var s in missing)
+                        {
+                            var bytes = Thumbnail(link, (int)J.N(s, "slot"));
+                            if (bytes == null) continue;
+                            Directory.CreateDirectory(thumbDir);
+                            File.WriteAllBytes(Path.Combine(thumbDir, J.S(s, "id") + ".img"), bytes);
+                            lock (gate) s["pic"] = true;
+                            got = true;
+                        }
+            }
+            catch (Exception e) { Log.Write("centerpiece: thumbnails again: " + e.Message); }
+            finally { Monitor.Exit(device); }
+            if (got) Changes.Bump();
+        });
+    }
     // The Centerpiece Companion app uses the same screen connection; changes wait until it is closed.
     static bool OtherApp() { try { return Process.GetProcessesByName("Centerpiece Companion").Length > 0; } catch (Exception) { return false; } }
 
@@ -78,7 +114,8 @@ partial class CenterpieceService : Service
             case "fromBackground": return FromBackground(J.S(args, "slot"));
             case "rename": Rename(J.S(args, "id"), J.S(args, "name")); return null;
             case "forget": Forget(J.S(args, "id")); return null;
-            case "readKeys": RunKeys(link => { lock (gate) tuning = ReadTables(link); }); return TuningView(tuning);
+            case "readKeys": RunKeys(link => { var t = ReadTables(link); t.Profiles = ReadProfiles(link); lock (gate) tuning = t; }); return TuningView(tuning);
+            case "keysProfile": return SwitchProfile((int)J.N(args, "value") - 1);
             case "applyKeys": return ApplyKeys(args);
             case "dismiss": lock (gate) { error = ""; note = ""; } return null;
             case "folders": return FolderList();
@@ -174,8 +211,83 @@ partial class CenterpieceService : Service
             }
             catch (Exception e) { Log.Write("centerpiece: thumbnail of slot " + s["slot"] + ": " + e.Message); }
         }
+        foreach (Dictionary<string, object> s in list) { s["big"] = File.Exists(Path.Combine(thumbDir, J.S(s, "id") + ".big")); s["pic"] = File.Exists(Path.Combine(thumbDir, J.S(s, "id") + ".img")); }
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            MakeBigPictures(list);
+            lock (gate) foreach (Dictionary<string, object> s in list) s["big"] = File.Exists(Path.Combine(thumbDir, J.S(s, "id") + ".big"));
+            Changes.Bump();
+        });
     }
 
+
+    // ---------- Full-size pictures and the live preview ----------
+    // The keyboard keeps only a 384 x 110 picture of each skin, so the PC finds the skin's own file where it can:
+    // remembered when it was installed from here, or a library or folder file of the same type and size.
+    static readonly string sourcesFile = Path.Combine(dir, "sources.json");
+    readonly object sourcesGate = new object();
+    Dictionary<string, object> sources;
+
+    void RememberSource(string skinId, string path)
+    {
+        lock (sourcesGate)
+        {
+            if (sources == null) sources = LoadSources();
+            sources[skinId] = path;
+            if (sources.Count > 200) sources.Remove(sources.Keys.First());
+            try { File.WriteAllText(sourcesFile, J.Text(sources)); } catch (Exception e) { Log.Write("centerpiece: sources: " + e.Message); }
+        }
+    }
+
+    static Dictionary<string, object> LoadSources()
+    {
+        try { if (File.Exists(sourcesFile)) return J.Parse(File.ReadAllText(sourcesFile)) as Dictionary<string, object> ?? new Dictionary<string, object>(); }
+        catch (Exception) { }
+        return new Dictionary<string, object>();
+    }
+
+    string Source(Dictionary<string, object> slot)
+    {
+        var id = J.S(slot, "id");
+        lock (sourcesGate)
+        {
+            if (sources == null) sources = LoadSources();
+            object known;
+            if (sources.TryGetValue(id, out known) && known is string && File.Exists((string)known)) return (string)known;
+        }
+        var ext = J.S(slot, "ext");
+        long size = (long)J.N(slot, "size");
+        foreach (var item in Library().OfType<Dictionary<string, object>>())
+            if (J.S(item, "ext") == ext && (long)J.N(item, "size") == size) { var f = Path.Combine(libraryDir, J.S(item, "id") + "." + ext); if (File.Exists(f)) return f; }
+        Scan(false);
+        lock (scanGate)
+            foreach (var item in folderItems.OfType<Dictionary<string, object>>())
+                if (J.S(item, "ext") == ext && (long)J.N(item, "size") == size) { string f; if (folderPaths.TryGetValue(J.S(item, "id"), out f) && File.Exists(f)) return f; }
+        return null;
+    }
+
+    // A full-size picture for each installed skin where its file is known: the picture itself, or a frame of the video.
+    void MakeBigPictures(object[] list)
+    {
+        foreach (Dictionary<string, object> s in list)
+        {
+            var id = J.S(s, "id");
+            if (id == "" || !SafeId(id) || J.B(s, "empty")) continue;
+            var big = Path.Combine(thumbDir, id + ".big");
+            if (File.Exists(big) || File.Exists(big + ".none")) continue;
+            var ext = J.S(s, "ext");
+            if (!imageTypes.Contains(ext) && !videoTypes.Contains(ext)) continue;
+            try
+            {
+                var src = Source(s);
+                bool made = false;
+                if (src != null && imageTypes.Contains(ext)) { File.Copy(src, big, true); made = true; }
+                else if (src != null) made = ClipConvert.Still(src, big);
+                if (!made) File.WriteAllText(big + ".none", ""); // no file to make it from: the keyboard's own picture is used
+            }
+            catch (Exception e) { Log.Write("centerpiece: full picture of slot " + s["slot"] + ": " + e.Message); }
+        }
+    }
     static bool SafeId(string id) { return id.Length <= 100 && id.All(ch => char.IsLetterOrDigit(ch) || ch == '-'); }
 
     static byte[] Thumbnail(Link link, int slot)
@@ -256,6 +368,7 @@ partial class CenterpieceService : Service
     {
         if (slot < 1 || slot > 5) throw new ArgumentException("Choose a skin slot from 1 to 5.");
         Dictionary<string, object> item; Func<byte[]> load;
+        string source = null;
         if ((id ?? "").StartsWith("dir-"))
         {
             // Straight from a skin folder: checked (and pictures fitted) the same way as the library, without keeping a copy
@@ -265,6 +378,7 @@ partial class CenterpieceService : Service
             if (ext == "jpeg") ext = "jpg";
             item = J.O("name", Path.GetFileNameWithoutExtension(path), "ext", ext);
             load = () => Prepare(File.ReadAllBytes(path), ext);
+            source = path;
         }
         else
         {
@@ -273,6 +387,7 @@ partial class CenterpieceService : Service
             var file = Path.Combine(libraryDir, id + "." + J.S(item, "ext"));
             if (!File.Exists(file)) throw new ArgumentException("That skin's file is missing from the library.");
             load = () => File.ReadAllBytes(file);
+            source = file;
         }
         Run("Installing " + J.S(item, "name"), true, link =>
         {
@@ -293,6 +408,7 @@ partial class CenterpieceService : Service
             Transfer(link, 0, bytes, true);
             var after = SlotInfo(link, slot);
             if (J.S(after, "id") != fileId) throw new IOException("The keyboard did not keep the new skin in slot " + slot + ".");
+            if (source != null) RememberSource(fileId, source);
             // A copy of the keyboard's own small picture comes from the library file for pictures.
             if (imageTypes.Contains(J.S(item, "ext"))) try { Directory.CreateDirectory(thumbDir); File.WriteAllBytes(Path.Combine(thumbDir, fileId + ".img"), bytes); } catch (Exception) { }
             if (show) { doing = "Switching skin"; Select(link, slot); }
@@ -324,14 +440,13 @@ partial class CenterpieceService : Service
 
     void Pick()
     {
-        if (picking) throw new ArgumentException("A window to choose a file is already open on your PC.");
+        if (picking) { PickerAgain(); return; }
         picking = true;
         var t = new Thread(() =>
         {
             try
             {
-                using (var owner = new System.Windows.Forms.Form { TopMost = true, ShowInTaskbar = false, FormBorderStyle = System.Windows.Forms.FormBorderStyle.None,
-                    Opacity = 0, Width = 1, Height = 1, StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen })
+                using (var owner = NewPickOwner())
                 using (var d = new System.Windows.Forms.OpenFileDialog { Title = "Choose a keyboard skin", CheckFileExists = true, Multiselect = true,
                     Filter = "Keyboard skins (*.pak, *.mp4, *.mov, *.avi, *.png, *.jpg)|*.pak;*.mp4;*.mov;*.avi;*.png;*.jpg;*.jpeg|All files|*.*" })
                 {
@@ -444,7 +559,7 @@ partial class CenterpieceService : Service
         if (c.Request.HttpMethod == "OPTIONS") { c.Response.StatusCode = 204; return; }
         if ((c.Request.Headers["X-Key"] ?? c.Request.QueryString["key"]) != Store.Token) { c.Response.StatusCode = 401; return; }
         string file = null, thumb = c.Request.QueryString["thumb"] ?? "", item = c.Request.QueryString["item"] ?? "", folder = c.Request.QueryString["folder"] ?? "";
-        if (thumb != "" && SafeId(thumb)) file = Path.Combine(thumbDir, thumb + ".img");
+        if (thumb != "" && SafeId(thumb)) file = c.Request.QueryString["big"] == "1" && File.Exists(Path.Combine(thumbDir, thumb + ".big")) ? Path.Combine(thumbDir, thumb + ".big") : Path.Combine(thumbDir, thumb + ".img");
         else if (item != "" && SafeId(item))
         {
             var found = Instance.Find(item);
@@ -503,16 +618,56 @@ partial class CenterpieceService : Service
         Log.Write("centerpiece: added a skin folder");
     }
 
+    System.Windows.Forms.Form pickOwner;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr pid);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    // The window a file or folder picker belongs to: on the screen the pointer is on (the one just tapped),
+    // on top, and brought to the front even though the companion is in the background.
+    System.Windows.Forms.Form NewPickOwner()
+    {
+        var screen = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
+        var owner = new System.Windows.Forms.Form { TopMost = true, ShowInTaskbar = false, FormBorderStyle = System.Windows.Forms.FormBorderStyle.None,
+            Opacity = 0, Width = 1, Height = 1, StartPosition = System.Windows.Forms.FormStartPosition.Manual,
+            Location = new Point(screen.X + screen.Width / 2, screen.Y + screen.Height / 2) };
+        owner.Shown += (s, e) => BringForward(owner);
+        pickOwner = owner;
+        return owner;
+    }
+
+    static void BringForward(System.Windows.Forms.Form f)
+    {
+        try
+        {
+            uint them = GetWindowThreadProcessId(GetForegroundWindow(), IntPtr.Zero), me = GetCurrentThreadId();
+            if (them != me) AttachThreadInput(me, them, true);
+            SetForegroundWindow(f.Handle); f.Activate();
+            if (them != me) AttachThreadInput(me, them, false);
+        }
+        catch (Exception) { }
+    }
+
+    // Tapping again while a picker is open brings it back to the front instead of refusing.
+    void PickerAgain()
+    {
+        var f = pickOwner;
+        if (f != null && !f.IsDisposed) try { f.BeginInvoke((Action)(() => BringForward(f))); } catch (Exception) { }
+        lock (gate) note = "The window to choose is already open on your PC.";
+        Changes.Bump();
+    }
+
     void PickFolder()
     {
-        if (picking) throw new ArgumentException("A window to choose a file is already open on your PC.");
+        if (picking) { PickerAgain(); return; }
         picking = true;
         var t = new Thread(() =>
         {
             try
             {
-                using (var owner = new System.Windows.Forms.Form { TopMost = true, ShowInTaskbar = false, FormBorderStyle = System.Windows.Forms.FormBorderStyle.None,
-                    Opacity = 0, Width = 1, Height = 1, StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen })
+                using (var owner = NewPickOwner())
                 using (var d = new System.Windows.Forms.FolderBrowserDialog { Description = "Choose a folder of keyboard skins (its sub-folders are included)", ShowNewFolderButton = false })
                 {
                     owner.Show(); owner.Activate();
@@ -616,18 +771,8 @@ partial class CenterpieceService : Service
         if (now == null) return null;
         var ext = J.S(now, "ext");
         if (!videoTypes.Contains(ext)) return null;
-        long size = (long)J.N(now, "size");
-        string path = null;
-        foreach (var item in Library().OfType<Dictionary<string, object>>())
-            if (J.S(item, "ext") == ext && (long)J.N(item, "size") == size) { var f = Path.Combine(libraryDir, J.S(item, "id") + "." + ext); if (File.Exists(f)) { path = f; break; } }
-        if (path == null)
-        {
-            Scan(false);
-            lock (scanGate)
-                foreach (var item in folderItems.OfType<Dictionary<string, object>>())
-                    if (J.S(item, "ext") == ext && (long)J.N(item, "size") == size) { string f; if (folderPaths.TryGetValue(J.S(item, "id"), out f) && File.Exists(f)) { path = f; break; } }
-        }
-        if (path == null) return null;
+        var path = Source(now);
+        if (path == null) return J.O("missing", true); // installed from a file this PC does not have
         if (mp4 && ext == "mp4") return J.O("src", Captures.Watch(path));
         return ClipConvert.Get(path, av1);
     }
@@ -696,9 +841,46 @@ partial class CenterpieceService : Service
         return t;
     }
 
+
+    // The keyboard's own profiles (each keeps its own key settings): 21 = how many, 24 = a name, 22 = which is on, 23 = switch.
+    // XPANEL switches with 23 [profile] and saves nothing else; the keyboard keeps the choice.
+    static string[] ReadProfiles(Link link)
+    {
+        int count = Math.Max(1, Math.Min(8, (int)KeyAsk(link, 21)[0]));
+        var names = new string[count];
+        for (int p = 0; p < count; p++)
+        {
+            var n = KeyAsk(link, 24, (byte)p);
+            names[p] = n.Length > 1 ? Encoding.UTF8.GetString(n.Skip(1).ToArray()).Split('\0')[0].Trim() : "";
+        }
+        return names;
+    }
+
+    object SwitchProfile(int profile)
+    {
+        if (profile < 0 || profile > 7) throw new ArgumentException("Choose a profile.");
+        RunKeys(link =>
+        {
+            var names = ReadProfiles(link);
+            if (profile >= names.Length) throw new ArgumentException("The keyboard has no such profile.");
+            if (KeyAsk(link, 22)[0] != profile)
+            {
+                link.Drain();
+                link.Keys(23, new[] { (byte)profile });
+                link.Wait(x => x[2] == 241 && (x[3] == 23 || x[3] == 22), 1800);
+                Thread.Sleep(150);
+                if (KeyAsk(link, 22)[0] != profile) throw new IOException("The keyboard did not change profile.");
+            }
+            var t = ReadTables(link);
+            t.Profiles = names;
+            lock (gate) tuning = t;
+        });
+        Changes.Bump();
+        lock (gate) return TuningView(tuning);
+    }
     static object TuningView(Tables t)
     {
-        return J.O("profile", t.Profile + 1, "name", t.Name, "keys", Codes.Select(code => (object)J.O(
+        return J.O("profile", t.Profile + 1, "name", t.Name, "profiles", t.Profiles == null ? new object[0] : t.Profiles.Select((n, i) => (object)J.O("n", i + 1, "name", n)).ToArray(), "keys", Codes.Select(code => (object)J.O(
             "a", t.T[0][code - 1] / 10.0, "rt", t.T[1][code - 1] == 1, "s", t.T[2][code - 1] / 10.0)).ToArray());
     }
 

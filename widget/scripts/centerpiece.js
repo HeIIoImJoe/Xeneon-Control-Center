@@ -203,7 +203,8 @@ function cpKeys() {
     draw();
   };
 
-  const board = h('div.cpBoard');
+  const board = h('div.cpKeyBoard');
+  const boardWrap = h('div.cpKeyWrap', null, board);
   const keyNodes = CP_KEYS.map(([x, y, w], i) => {
     const n = h('button.cpKey', { style: { left: x / 18 + '%', top: y / 5 + '%', width: 'calc(' + w / 18 + '% - 6px)', height: 'calc(20% - 6px)' },
       onclick: () => { if (picked.has(i)) picked.delete(i); else picked.add(i); draw(); } },
@@ -248,10 +249,24 @@ function cpKeys() {
       draw();
     } }, changes ? 'Apply to ' + changes + (changes === 1 ? ' key' : ' keys') : sel.length ? 'Choose a new value' : 'Tap keys to choose them');
 
+    // The keyboard's own profiles: each keeps its own key settings, and a tap switches the keyboard to it
+    const profiles = (tuning.profiles || []).length > 1 ? h('div.cpChips.cpProfiles', null, h('span.sub', null, 'Profile'),
+      tuning.profiles.map((p) => h('button.chip' + (p.n === tuning.profile ? '.on' : ''), { onclick: async () => {
+        if (p.n === tuning.profile) return;
+        body.classList.add('busy');
+        const t = await act('centerpiece', 'keysProfile', { value: p.n });
+        body.classList.remove('busy');
+        if (!body.isConnected) return;
+        if (t) { tuning = t; picked.clear(); want.actuation = want.rapid = want.sensitivity = null; toast('Keyboard on profile ' + p.n + (p.name ? ' (' + p.name + ')' : '') + '.'); }
+        draw();
+      } }, p.n + (p.name ? ' · ' + p.name : '')))) : null;
+
     body.replaceChildren(
-      h('div.cpChips', null, CP_GROUPS.map(([name, keys]) => h('button.chip', { onclick: () => { picked.clear(); keys().forEach((i) => picked.add(i)); draw(); } }, name)),
-        h('span.sub', null, sel.length ? sel.length + ' chosen' : 'Nothing chosen')),
-      board,
+      h('div.cpKeysTop', null,
+        h('div.cpChips', null, CP_GROUPS.map(([name, keys]) => h('button.chip', { onclick: () => { picked.clear(); keys().forEach((i) => picked.add(i)); draw(); } }, name)),
+          h('span.sub', null, sel.length ? sel.length + ' chosen' : 'Nothing chosen')),
+        profiles),
+      boardWrap,
       h('div.cpControls', null,
         h('div.cpControl', null, h('b', null, 'Actuation'), h('span.sub', null, 'How far down a key goes before it counts'), step('actuation', 0.2, 3.9, nowA)),
         h('div.cpControl', null, h('b', null, 'Rapid trigger'), h('span.sub', null, 'Lets go as soon as the key starts rising'),
@@ -412,6 +427,16 @@ const cpCapsSpot = () => { const [x, y, w] = CP_KEYS[32]; return { x: Math.round
 // A plugin's small choices live in its "s" as key=value;key=value (the first choice of each is the default)
 const cpOptGet = (it, op) => { const m = (it.s || '').split(';').map((x) => x.split('=')).find(([k]) => k === op.key); return m ? m[1] : op.choices[0][0]; };
 const cpOptSet = (it, key, value) => { const kept = (it.s || '').split(';').filter((x) => x && x.split('=')[0] !== key); it.s = [...kept, key + '=' + value].join(';'); };
+// A slider option (such as opacity): saved when let go, so the keyboard is not redrawn on every step
+const cpOptSlider = (it, op, redo) => {
+  const [min, max, step] = op.slider;
+  const m = (it.s || '').split(';').map((x) => x.split('=')).find(([k]) => k === op.key);
+  const now = m ? Number(m[1]) : (it.s || '').split(';').includes('box=off') ? min : max; // older 'no background' = 0
+  const value = h('span.cpOvHint', null, now + '%');
+  const input = h('input.cpOvSlider', { type: 'range', min, max, step, value: now, 'aria-label': op.label,
+    oninput: () => { value.textContent = input.value + '%'; }, onchange: () => { cpOptSet(it, op.key, input.value); redo(); } });
+  return [h('span.cpOvLabel', null, op.label), input, value];
+};
 function cpOverlay() {
   const at = sheetLayer(true);
   at.node.classList.add('fmSheet');
@@ -498,7 +523,7 @@ function cpOverlay() {
       box('Wide', false, () => { it.w = 420; it.h = 104; it.x = clamp(it.x, 0, CP_SW - it.w); it.y = clamp(it.y, 0, CP_SH - it.h); drawFrames(); saveItems(); }),
       box('Tall', false, () => { it.w = 96; it.h = 397; it.x = clamp(it.x, 0, CP_SW - it.w); it.y = clamp(it.y, 0, CP_SH - it.h); drawFrames(); saveItems(); }),
       box('Remove', false, () => { items.splice(picked, 1); picked = -1; drawFrames(); drawTools(); saveItems(); }, '.danger'),
-      ...(((o.catalog.find((c) => c.id === it.p) || {}).options) || []).flatMap((op) => [h('span.cpOvLabel', null, op.label),
+      ...(((o.catalog.find((c) => c.id === it.p) || {}).options) || []).flatMap((op) => op.slider ? cpOptSlider(it, op, redo) : [h('span.cpOvLabel', null, op.label),
         ...op.choices.map(([v, l]) => box(l, cpOptGet(it, op) === v, () => { cpOptSet(it, op.key, v); redo(); }))]));
   };
 
@@ -545,7 +570,7 @@ async function cpPreview(id, video, hero, still) {
   for (let i = 0; i < 400; i++) {
     let r;
     try { r = (await api('do', { service: 'centerpiece', action: 'preview', args: { mp4: playsMp4, av1: playsAv1 } })).result; } catch (e) { return; }
-    if (still() !== id || !r) return;
+    if (still() !== id || !r || r.missing) return;
     if (r.src) {
       video.src = r.src.startsWith('/') ? API.replace(/\/api$/, '') + r.src : r.src;
       hero.prepend(video);
@@ -614,7 +639,9 @@ TYPES.centerpiece = {
       const slots = c.slots || [], now = slots.find((s) => s.slot === c.active);
       setText(status, c.doing ? c.doing + (c.size ? ' ' + Math.round((c.sent / c.size) * 100) + '%' : '...') : now ? 'Slot ' + now.slot + ' · ' + cpKind(now.ext) : '');
       heroName.textContent = now ? now.name : c.doing ? 'Reading the keyboard...' : 'Tap Skins to see what is on the keyboard';
-      cpPic(now ? 'thumb=' + now.id : '', hero);
+      cpPic(now ? 'thumb=' + now.id + (now.big ? '&big=1' : '') : '', hero);
+      // An interactive .pak skin the keyboard has no picture of yet: a placeholder, not an empty box
+      hero.classList.toggle('cpPak', !!now && now.ext === 'pak' && now.pic === false);
       strip.replaceChildren(...slots.map((s) => {
         const on = s.slot === c.active;
         return h('button.cpSlot' + (on ? '.on' : '') + (s.empty ? '.empty' : ''), { disabled: s.empty || !!c.doing, 'aria-label': 'Show ' + (s.empty ? 'slot ' + s.slot : s.name),

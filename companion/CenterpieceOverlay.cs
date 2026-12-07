@@ -800,11 +800,12 @@ partial class CenterpieceService
     {
         var r = new RectangleF(item.X, item.Y, item.W, item.H);
         ovDrawing = item;
-        if (Opt("box") != "off")
+        int op = Opacity(item); // only the panel behind the plugin fades; its words and pictures stay solid
+        if (op > 0)
             using (var p = Rounded(r, 12))
             {
-                using (var b = new SolidBrush(Color.FromArgb(240, 12, 12, 16))) g.FillPath(b, p);
-                using (var pen = new Pen(Color.FromArgb(60, 255, 255, 255), 1)) g.DrawPath(pen, p);
+                using (var b = new SolidBrush(Color.FromArgb(240 * op / 100, 12, 12, 16))) g.FillPath(b, p);
+                using (var pen = new Pen(Color.FromArgb(60 * op / 100, 255, 255, 255), 1)) g.DrawPath(pen, p);
             }
         var state = g.Save();
         using (var clip = Rounded(r, 12)) g.SetClip(clip);
