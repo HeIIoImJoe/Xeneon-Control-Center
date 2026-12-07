@@ -651,32 +651,28 @@ function drawDots() {
 function watchSwipes() {
   const stage = $('stage'), grid = $('grid');
   let from = null, swipedAt = 0;
+  // Tiles only take taps, so a sideways swipe anywhere turns the page. The exceptions are controls that are
+  // themselves dragged sideways (a sideways slider, a seek bar) and layers marked noSwipe. Up and down is left
+  // to vertical sliders and scrolling lists; a vertical slider lets go as soon as the finger heads sideways.
   stage.addEventListener('pointerdown', (e) => {
     from = null;
-    // A sideways strip (like Discord's tabs) with more than fits scrolls under the finger; one that fits lets the page swipe.
-    const strip = e.target.closest('.hStrip');
-    if (strip && strip.scrollWidth > strip.clientWidth + 2) { from = { x: e.clientX, y: e.clientY, id: e.pointerId, live: false, strip, left: strip.scrollLeft }; return; }
-    // A strip that fits never stops the page swiping, even one marked not to swipe.
-    const blocker = e.target.closest('.fader, input, textarea, select, #dots, .noSwipe');
-    if (S.editing || S.folder || pageCount() < 2 || !$('sheet').hidden || (blocker && !blocker.classList.contains('hStrip'))) return;
+    if (S.editing || S.folder || pageCount() < 2 || !$('sheet').hidden) return;
+    if (e.target.closest('.fader.across, input, textarea, select, #dots, .noSwipe')) return;
     from = { x: e.clientX, y: e.clientY, id: e.pointerId, live: false };
   });
   stage.addEventListener('pointermove', (e) => {
     if (!from || e.pointerId !== from.id) return;
     const dx = e.clientX - from.x, dy = e.clientY - from.y;
-    if (from.strip) {
-      if (!from.live && Math.abs(dx) > 8) from.live = true;
-      if (from.live) from.strip.scrollLeft = from.left - dx / (S.scale || 1);
-      return;
-    }
-    if (!from.live && Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(dy) * 1.5) from.live = true;
+    // A vertical slider already being dragged keeps the gesture.
+    if (!from.live && S.faderDrag === e.pointerId) { from = null; return; }
+    if (!from.live && Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(dy) * 1.2) { from.live = true; S.pageSwipe = e.pointerId; }
     if (from.live) grid.style.transform = 'translateX(' + dx * 0.45 / (S.scale || 1) + 'px)';
   });
   const end = (e) => {
+    if (S.pageSwipe === e.pointerId) setTimeout(() => { S.pageSwipe = null; });
     if (!from || e.pointerId !== from.id) return;
-    const dx = e.clientX - from.x, live = from.live, strip = from.strip;
+    const dx = e.clientX - from.x, live = from.live;
     from = null;
-    if (strip) { if (live) swipedAt = Date.now(); return; }
     grid.style.transform = '';
     if (!live) return;
     swipedAt = Date.now();
@@ -699,7 +695,35 @@ function update() {
       try { run(S.data); } catch (e) { console.error(e); }
     }
   });
+  armStrips();
   if (!inWidget) showPairing();
+}
+
+// A sideways strip with more than fits gets an arrow at each end to tap, so dragging sideways stays a page swipe.
+function armStrips() {
+  for (const strip of document.querySelectorAll('#stage .hStrip')) {
+    if (!strip.arrows) {
+      const go = (dir) => (e) => { e.stopPropagation(); strip.scrollBy({ left: dir * strip.clientWidth * 0.75, behavior: 'smooth' }); };
+      const left = h('button.stripArrow.left', { onclick: go(-1), 'aria-label': 'Scroll back', hidden: true }, icon('back'));
+      const right = h('button.stripArrow.right', { onclick: go(1), 'aria-label': 'Scroll on', hidden: true }, icon('back'));
+      const show = () => {
+        const more = strip.scrollWidth > strip.clientWidth + 2;
+        left.hidden = !more || strip.scrollLeft <= 2;
+        right.hidden = !more || strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 2;
+      };
+      // The tile may refill the strip at any time; put the arrows back at its ends straight away.
+      const place = () => {
+        if (strip.firstChild !== left) strip.prepend(left);
+        if (strip.lastChild !== right) strip.append(right);
+        show();
+      };
+      strip.arrows = { show };
+      new MutationObserver(place).observe(strip, { childList: true });
+      strip.addEventListener('scroll', show, { passive: true });
+      place();
+    }
+    strip.arrows.show();
+  }
 }
 
 // In the editor on the PC: a screen asking to connect, with its code to compare, and Allow.
@@ -758,12 +782,17 @@ function fader(o) {
     const touch = e.pointerType !== 'mouse';
     // A second touch soon after a tap, near the same spot, is the second half of a double tap.
     const second = !!(o.double && lastTap && Date.now() - lastTap.at < 650 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < (touch ? 90 : 30));
+    let gone = false;
     const move = (m) => {
+      // Heading sideways on an upright slider is a page swipe: hand it over and do nothing here.
+      if (gone || S.pageSwipe === e.pointerId) { gone = true; return; }
       const travel = o.across ? (m.clientX - from.x) / box.width : (from.y - m.clientY) / box.height;
       // A fingertip wobbles during a tap, more so on the second tap of a double tap; that is still a tap.
       const wobble = Math.hypot(m.clientX - from.x, m.clientY - from.y) < (touch ? (second ? 60 : o.double ? 30 : 18) : 4);
       if (!moved && (Math.abs(travel) < 0.03 || wobble)) return;
+      if (!moved && !o.across && Math.abs(m.clientX - from.x) > Math.abs(m.clientY - from.y)) return;
       moved = true;
+      S.faderDrag = e.pointerId;
       held = clamp(Math.round(from.value + travel * max), 0, max);
       heldUntil = Infinity;
       draw(held, false);
@@ -773,6 +802,8 @@ function fader(o) {
       node.removeEventListener('pointermove', move);
       node.removeEventListener('pointerup', up);
       node.removeEventListener('pointercancel', up);
+      if (S.faderDrag === e.pointerId) S.faderDrag = null;
+      if (gone || S.pageSwipe === e.pointerId) return;
       if (moved) { lastTap = null; heldUntil = Date.now() + (o.slow ? 2500 : 1200); return; }
       if (!o.double) { if (o.tap) o.tap(!current.muted); return; }
       if (second) {

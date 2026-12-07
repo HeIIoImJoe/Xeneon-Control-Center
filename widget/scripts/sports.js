@@ -416,6 +416,75 @@ function sortGames(list, mine) {
 
 /* ---------- The tile ---------- */
 
+// The tile's own choices, ticked on the panel: which sports have tabs, which competitions and tours, and alerts.
+function sportsOptions(t) {
+  const at = sheetLayer();
+  const rows = h('div.rows');
+  const change = (f) => { f(); save(); layout(); draw(); };
+  // An empty list means "all", as in the editor; ticking turns it into an explicit list.
+  const tick = (key, all, id) => change(() => {
+    const now = t[key] && t[key].length ? t[key] : all.slice();
+    const next = now.includes(id) ? now.filter((x) => x !== id) : all.filter((x) => x === id || now.includes(x));
+    if (!next.length) return toast('Keep at least one ticked.');
+    t[key] = next;
+  });
+  const box = (on, title, sub, tap) => h('button.row' + (on ? '.active' : ''), { onclick: tap }, icon(on ? 'check' : 'add'), h('div', null, h('span', null, title), h('span.sub', null, sub || '')));
+  const head = (title, note) => h('div.rowHead', null, h('b', null, title), h('span.sub', null, note));
+  const draw = () => {
+    const keys = tileSports(t);
+    rows.replaceChildren(
+      head('Sports', 'Each ticked sport gets a tab'),
+      ...SPORT_KEYS.map((k) => box(keys.includes(k), SPORTS[k].mark + '  ' + SPORTS[k].name, '', () => tick('sports', SPORT_KEYS, k))),
+      ...(keys.includes('football') ? [head('Football competitions', 'What the football tab shows'),
+        ...FOOTBALL_LEAGUES.map(([id, name]) => box((t.leagues || []).includes(id), name, '', () => tick('leagues', FOOTBALL_LEAGUES.map((l) => l[0]), id)))] : []),
+      ...(keys.includes('golf') ? [head('Golf tours', 'What the golf tab shows'),
+        ...GOLF_TOURS.map(([id, name]) => box((t.tours || []).includes(id), name, '', () => tick('tours', GOLF_TOURS.map((g) => g[0]), id)))] : []),
+      head('Alerts', 'Pop-ups for goals and scores in live games'),
+      ...[['', 'Every goal and score'], ['mine', 'Only your teams and players'], ['off', 'No alerts']].map(([v, name]) =>
+        box((t.alerts || '') === v, name, v === 'mine' ? 'Your teams are set in the editor' : '', () => change(() => { if (v) t.alerts = v; else delete t.alerts; }))),
+      box(!!t.sound, 'Play a sound with alerts', '', () => change(() => { if (t.sound) delete t.sound; else t.sound = true; })));
+  };
+  draw();
+  at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, 'Sports options')), rows);
+}
+
+// The background, in the weather tile's style: a glow of the sport's colour (CSS) with a few faint things
+// drifting slowly behind the scores: the sport's gear, and the badges of teams playing (live and yours first).
+const SPORT_GEAR = { football: ['⚽', '🥅', '👟'], nfl: ['🏈', '🏟️', '🏆'], nba: ['🏀', '👟', '🏆'], mlb: ['⚾', '🧢', '🏟️'], nhl: ['🏒', '🥅', '🏆'],
+  f1: ['🏎️', '🏁', '🏆'], golf: ['⛳', '🏌️', '🏆'], mma: ['🥋', '🏆', '🔔'], boxing: ['🥊', '🔔', '🏆'], darts: ['🎯', '🏆', '🍺'] };
+// Where each floating thing sits, in percent of the tile, and its size in cqmin.
+const SPORT_SLOTS = [[78, 18, 26], [8, 66, 20], [58, 70, 17], [32, 22, 14], [90, 62, 15], [46, 44, 12]];
+
+function sportsFloat(fx, tab, events, mine) {
+  const sides = events.slice().sort((a, b) => (b.state === 'in') - (a.state === 'in'))
+    .flatMap((e) => [e.home, e.away]).filter((s) => s && s.logo);
+  const ours = sides.filter((s) => mine.some((m) => (s.full || s.name || '').toLowerCase().includes(m)));
+  const logos = [...new Set([...ours, ...sides].map((s) => s.logo))].slice(0, 3);
+  const gear = SPORT_GEAR[tab] || [SPORTS[tab].mark];
+  const things = SPORT_SLOTS.map((_, i) => (i % 2 && logos[i >> 1] ? { logo: logos[i >> 1] } : { mark: gear[i % gear.length] }));
+  const key = tab + things.map((x) => x.logo || x.mark).join();
+  if (fx.dataset.key === key) return;
+  fx.dataset.key = key;
+  fx.replaceChildren(...things.map((x, i) => {
+    const [left, top, size] = SPORT_SLOTS[i];
+    const style = { left: left + '%', top: top + '%', fontSize: size + 'cqmin', width: x.logo ? size + 'cqmin' : '', animationDuration: 26 + i * 7 + 's', animationDelay: -i * 5 + 's' };
+    return x.logo ? h('img.spFloat.logo', { src: spPic(x.logo), alt: '', style, onerror: (e) => e.target.remove() }) : h('span.spFloat', { style }, x.mark);
+  }));
+}
+
+// Tabs fit the tile however many there are: tighter first, then two rows on a tall tile, then just the
+// sport marks. Only a small tile that still cannot fit them all is left with tap arrows (armStrips).
+function fitSportTabs(tabs, spot) {
+  if (!tabs.isConnected || !tabs.clientWidth) return false;
+  const over = () => tabs.scrollWidth > tabs.clientWidth + 2;
+  tabs.classList.remove('tight', 'wrap', 'marks');
+  for (const step of ['tight', spot.h >= 6 ? 'wrap' : null, 'marks']) {
+    if (!over()) break;
+    if (step) tabs.classList.add(step);
+  }
+  return true;
+}
+
 TYPES.sports = {
   fields: [
     ['sports', 'Tabs', 'checks', () => SPORT_KEYS.map((k) => [k, SPORTS[k].mark + ' ' + SPORTS[k].name])],
@@ -435,8 +504,9 @@ TYPES.sports = {
     let tab = localStorage.getItem('sportsTab:' + t.id);
     if (!keys.includes(tab)) tab = keys[0];
     const tabs = h('div.spTabs.hStrip'), body = h('div.spBody');
-    if (keys.length > 1) node.append(tabs);
-    node.append(body);
+    tabs.hidden = keys.length < 2;
+    const fx = h('div.spFx', { 'aria-hidden': 'true' });
+    node.append(fx, h('div.spBar', null, tabs, press('settings', 'Choose sports and alerts', () => sportsOptions(t))), body);
     let drawn = '';
     const pick = (k) => { tab = k; localStorage.setItem('sportsTab:' + t.id, k); drawn = ''; draw(); body.scrollTop = 0; };
     const draw = () => {
@@ -447,10 +517,14 @@ TYPES.sports = {
       const tabKey = tab + liveIn.join();
       if (tabs.dataset.key !== tabKey) {
         tabs.dataset.key = tabKey;
-        tabs.replaceChildren(...keys.map((k, i) => h('button.spTab' + (k === tab ? '.on' : '') + (liveIn[i] ? '.live' : ''), { onclick: () => pick(k), 'data-sport': k },
-          h('span.spMark', null, SPORTS[k].mark), h('span', null, SPORTS[k].name), liveIn[i] ? h('i.spDot') : null)));
+        tabs.replaceChildren(...keys.map((k, i) => h('button.spTab' + (k === tab ? '.on' : '') + (liveIn[i] ? '.live' : ''), { onclick: () => pick(k), 'data-sport': k, 'aria-label': SPORTS[k].name },
+          h('span.spMark', null, SPORTS[k].mark), h('span.spName', null, SPORTS[k].name), liveIn[i] ? h('i.spDot') : null)));
+        tabs.dataset.fit = '';
       }
+      // Measured once the tile is on screen.
+      if (!tabs.dataset.fit && fitSportTabs(tabs, spot)) tabs.dataset.fit = '1';
       const events = sportEvents(t, tab), feeds = feedsFor(t, tab);
+      sportsFloat(fx, tab, events, mine);
       const key = tab + ':' + sportsRev + ':' + spot.w + 'x' + spot.h + ':' + Math.floor(Date.now() / 60000);
       if (key === drawn) return;
       drawn = key;

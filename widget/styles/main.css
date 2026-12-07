@@ -190,7 +190,7 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .dcMode { height: 52px; min-width: 64px; padding: 0 14px; border-radius: 26px; font-weight: 700; background: var(--line); }
 .dcMode.on { color: var(--ink); background: var(--accent); }
 .dcTabs, .dcChips { flex: none; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
-.dcTabs:empty, .dcChips:empty { display: none; }
+.dcTabs:empty, .dcChips:empty, .hStrip:not(:has(> :not(.stripArrow))) { display: none; }
 .dcTabs button { position: relative; flex: none; display: flex; align-items: center; gap: 8px; max-width: 220px; height: 44px; padding: 0 14px; border-radius: 22px; background: var(--line); }
 .dcTabs button span:not(.icon) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dcTabs button.on { color: var(--ink); background: var(--accent); }
@@ -762,8 +762,14 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .dcServerName .dcPin { width: 34px; height: 34px; }
 /* Background video: fills the screen behind the tiles, on its own layer so tiles redraw without touching it */
 #backdropVideo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; transform: translateZ(0); }
-/* Sideways strips: the page-swipe code scrolls them, so the browser must not take the sideways drag */
+/* Sideways strips: a sideways drag over them is a page swipe; long ones scroll with their tap arrows */
 [data-place="widget"] .hStrip { touch-action: pan-y; }
+/* Tap arrows at the ends of a sideways strip with more than fits (core.js armStrips). */
+.stripArrow { position: sticky; z-index: 2; flex: none; align-self: stretch; display: grid; place-items: center; width: 46px; min-height: 40px; margin: 0; padding: 0; border-radius: 0; color: var(--text); font-size: 1.1em; }
+.stripArrow.left { left: 0; margin-right: -10px; background: linear-gradient(to right, var(--tile) 55%, transparent); }
+.stripArrow.right { right: 0; margin-left: -10px; background: linear-gradient(to left, var(--tile) 55%, transparent); }
+.stripArrow.right .icon { transform: scaleX(-1); }
+.stripArrow:active .icon { color: var(--accent); }
 /* ---------- Weather sky: a light tint of the weather over the tile, with fine moving details ---------- */
 /* The tile keeps its own colour; the weather only adds a glow from the top corner, a hairline along the top,
    and drawn details: sun rays, cloud outlines, fine rain, snow, mist, stars and a lightning bolt. */
@@ -1284,20 +1290,29 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .foodLost .sub { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- Sports scores ---------- */
-
+/* Each sport brings its own colour: a glow, a hairline and drifting gear, in the weather tile's style. */
 /* Each sport brings its own colour and a faint picture of where it is played. */
-.sports { --spA: var(--accent); --spB: color-mix(in srgb, var(--spA) 30%, transparent); --spPattern: none; flex-direction: column; isolation: isolate; }
-.sports::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--spPattern); opacity: 0.16; pointer-events: none; transition: opacity 0.3s; }
-.sports[data-sport="football"] { --spA: #3ddc84; --spPattern: repeating-linear-gradient(90deg, #1f8a45 0 46px, #176f37 46px 92px); }
-.sports[data-sport="nfl"] { --spA: #ff6b3d; --spPattern: repeating-linear-gradient(90deg, transparent 0 56px, rgb(255 255 255 / 70%) 56px 59px), linear-gradient(#2c7a2c, #23662a); }
-.sports[data-sport="nba"] { --spA: #ff8a1f; --spPattern: repeating-linear-gradient(90deg, #c98447 0 26px, #b47238 26px 52px), repeating-linear-gradient(0deg, transparent 0 140px, rgb(0 0 0 / 25%) 140px 143px); }
-.sports[data-sport="mlb"] { --spA: #ff4d5e; --spPattern: radial-gradient(circle at 50% 120%, #b5793f 0 30%, #2f8a3a 30% 62%, #26762f 62%); }
-.sports[data-sport="nhl"] { --spA: #5fd3ff; --spPattern: linear-gradient(90deg, transparent 0 32%, #2a6cff 32% 33%, transparent 33% 49.5%, #e53935 49.5% 50.5%, transparent 50.5% 67%, #2a6cff 67% 68%, transparent 68%), linear-gradient(#e9f6ff, #bfe1f5); }
-.sports[data-sport="f1"] { --spA: #ff2d2d; --spPattern: conic-gradient(#fff 25%, #111 0 50%, #fff 0 75%, #111 0) 0 0 / 34px 34px; }
-.sports[data-sport="golf"] { --spA: #8ee06a; --spPattern: radial-gradient(ellipse at 70% 40%, #57b84a 0 22%, #3c9a3b 22% 48%, #2b7c2f 48%); }
-.sports[data-sport="mma"] { --spA: #ff3b3b; --spPattern: repeating-conic-gradient(from 22.5deg, #3a0d0d 0 45deg, #240808 45deg 90deg); }
-.sports[data-sport="darts"] { --spA: #2fd16b; --spPattern: radial-gradient(circle at 94% 50%, #d42b2b 0 18px, #1f9a4a 18px 44px, transparent 44px 210px, #1f9a4a 210px 226px, transparent 226px 330px, #d42b2b 330px 346px, transparent 346px), linear-gradient(#141414, #0b0b0b); }
-.sports[data-sport="boxing"] { --spA: #ffc23d; --spPattern: repeating-linear-gradient(0deg, transparent 0 88px, rgb(214 43 43 / 55%) 88px 91px), radial-gradient(#3a2a1a, #1a120a); }
+.sports { --spA: var(--accent); --spB: color-mix(in srgb, var(--spA) 30%, transparent); flex-direction: column; isolation: isolate; }
+/* Like the weather sky: the tile keeps its own colour, with a glow of the sport from the top corner and a hairline along the top. */
+.sports::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; transition: background 0.6s;
+  background: radial-gradient(120% 150% at 100% 0%, color-mix(in srgb, var(--spA) 22%, transparent), transparent 62%), radial-gradient(90% 120% at 0% 100%, color-mix(in srgb, var(--spA) 8%, transparent), transparent 60%); }
+.sports::after { content: ""; position: absolute; inset: 0 8% auto; height: 1px; z-index: -1; pointer-events: none; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--spA) 70%, transparent), transparent); }
+/* Faint gear and team badges drifting behind the scores (sports.js sportsFloat). */
+.spFx { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.spFloat { position: absolute; line-height: 1; opacity: 0.11; filter: saturate(0.6); translate: -50% -50%; animation: spDrift 30s ease-in-out infinite alternate; will-change: transform; }
+.spFloat.logo { aspect-ratio: 1; object-fit: contain; opacity: 0.09; filter: grayscale(0.25); }
+@keyframes spDrift { 0% { transform: translate(0, 0) rotate(-8deg); } 50% { transform: translate(3cqmin, -4cqmin) rotate(6deg); } 100% { transform: translate(-3cqmin, 2cqmin) rotate(-3deg); } }
+@media (prefers-reduced-motion: reduce) { .spFloat { animation: none; } }
+.sports[data-sport="football"] { --spA: #3ddc84; }
+.sports[data-sport="nfl"] { --spA: #ff6b3d; }
+.sports[data-sport="nba"] { --spA: #ff8a1f; }
+.sports[data-sport="mlb"] { --spA: #ff4d5e; }
+.sports[data-sport="nhl"] { --spA: #5fd3ff; }
+.sports[data-sport="f1"] { --spA: #ff2d2d; }
+.sports[data-sport="golf"] { --spA: #8ee06a; }
+.sports[data-sport="mma"] { --spA: #ff3b3b; }
+.sports[data-sport="darts"] { --spA: #2fd16b; }
+.sports[data-sport="boxing"] { --spA: #ffc23d; }
 
 .spMark { font-family: "Segoe UI Emoji", sans-serif; line-height: 1; }
 .spMark.big { font-size: 3.4em; margin: auto; }
@@ -1310,6 +1325,15 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .spTab .spMark { font-size: 1.25em; }
 .spTab.on { color: #111; background: var(--spA); box-shadow: 0 4px 16px color-mix(in srgb, var(--spA) 40%, transparent); }
 .spTab.live:not(.on) { color: var(--text); }
+/* The tab row with its options button; tabs tighten, wrap or shrink to their marks to fit (sports.js fitSportTabs). */
+.spBar { flex: none; display: flex; align-items: flex-start; gap: 6px; padding: 10px 10px 0; }
+.spBar > .spTabs { flex: 1; min-width: 0; padding: 0; }
+.spBar > .round { width: 48px; height: 48px; margin-left: auto; color: var(--muted); background: color-mix(in srgb, var(--text) 7%, transparent); }
+.spTabs.tight { gap: 4px; }
+.spTabs.tight .spTab { gap: 6px; padding: 0 12px; font-size: 0.86em; }
+.spTabs.wrap { flex-wrap: wrap; overflow: visible; row-gap: 6px; }
+.spTabs.marks .spTab:not(.on) .spName { display: none; }
+.spTabs.marks .spTab:not(.on) { padding: 0 12px; }
 .spBody { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 10px; }
 .spBody > * { animation: spIn 0.25s ease-out; }
 @keyframes spIn { from { opacity: 0; transform: translateY(6px); } }
