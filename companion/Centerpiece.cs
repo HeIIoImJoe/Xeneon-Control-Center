@@ -787,9 +787,40 @@ class CenterpieceService : Service
                 default: throw new ArgumentException("Unknown mouse setting.");
             }
             Log.Write("centerpiece: mouse " + what + (sideName == "" ? "" : " " + sideName) + " set to " + J.Num(value));
-            MouseAsk(m, command, payload);
-            Thread.Sleep(150);
-            return mouseNow = MouseView(m);
+            // A sleeping mouse never gets the change: the dongle just answers with the old value. So read it back,
+            // send again for a few seconds, and say so if it still has not taken.
+            Func<bool> took = () =>
+            {
+                byte readCmd = command == 16 && !m.Slx ? (byte)3 : command == 17 ? (byte)4 : command;
+                var r = MouseAsk(m, readCmd, command == 61 ? new[] { payload[0] } : new byte[0]);
+                if (r == null) return false;
+                if (command == 57) return r.Length >= 1 && r[0] == payload[0];
+                for (int i = 0; i < payload.Length; i++)
+                    if ((command != 53 || payload[i] != 0) && (i >= r.Length || r[i] != payload[i])) return false; // on 53, 0 means leave it
+                return true;
+            };
+            bool ok = false;
+            for (int attempt = 0; attempt < 6 && !ok; attempt++)
+            {
+                MouseAsk(m, command, payload);
+                for (int w = 0; w < 3 && !ok; w++) { Thread.Sleep(200); ok = took(); }
+            }
+            mouseNow = MouseView(m);
+            if (ok && command == 57)
+            {
+                // The mouse loads the new profile's values a moment after switching: read until two readings agree (up to 3 s)
+                var last = J.Text(mouseNow);
+                for (int i = 0; i < 6; i++)
+                {
+                    Thread.Sleep(500);
+                    mouseNow = MouseView(m);
+                    var now = J.Text(mouseNow);
+                    if (now == last && i > 0) break;
+                    last = now;
+                }
+            }
+            if (!ok) { Log.Write("centerpiece: mouse " + what + " did not take (asleep?)"); throw new ArgumentException("The mouse didn't take that change. It may be asleep: move or click it, then try again."); }
+            return mouseNow;
         });
     }
 

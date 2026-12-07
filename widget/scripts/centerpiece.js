@@ -277,6 +277,12 @@ function cpMouse() {
     if (!body.isConnected) return;
     if (r) { m = r; dpi = m.dpi || dpi; }
     draw();
+    // A new profile's values can arrive a moment late: read once more, quietly
+    if (r && what === 'profile') setTimeout(async () => {
+      if (!body.isConnected || busy) return;
+      const again = await act('centerpiece', 'readMouse', { which });
+      if (again && body.isConnected && !busy) { m = again; dpi = m.dpi || dpi; draw(); }
+    }, 2500);
   };
   const box = (label, on, tap, cls) => h('button.fmBox' + (cls || '') + (on ? '.on' : ''), { onclick: tap }, label);
   const seg = (list, now, tap, disabled) => h('div.fmSeg', null, list.map(([v, label]) => h('button' + (now === v ? '.on' : ''), { disabled: !!disabled, onclick: () => { if (now !== v) tap(v); } }, label)));
