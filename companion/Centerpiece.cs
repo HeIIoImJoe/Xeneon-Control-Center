@@ -82,7 +82,7 @@ class CenterpieceService : Service
             case "applyKeys": return ApplyKeys(args);
             case "dismiss": lock (gate) { error = ""; note = ""; } return null;
             case "readMouse": return MouseRead(J.S(args, "which"));
-            case "setMouse": return MouseSet(J.S(args, "which"), J.S(args, "what"), J.N(args, "value"));
+            case "setMouse": return MouseSet(J.S(args, "which"), J.S(args, "what"), J.N(args, "value"), J.S(args, "side"));
         }
         return base.Do(action, args);
     }
@@ -462,9 +462,11 @@ class CenterpieceService : Service
 
     static byte[] KeyAsk(Link link, byte command, params byte[] payload)
     {
+        // The keyboard answers a key setter (10, 13, 14) with its matching read (9, 16, 17), echoing the key and new value
+        byte answer = command == 10 ? (byte)9 : command == 13 ? (byte)16 : command == 14 ? (byte)17 : command;
         link.Drain();
         link.Keys(command, payload);
-        var r = link.Wait(x => x[2] == 241 && x[3] == command, 1800);
+        var r = link.Wait(x => x[2] == 241 && (x[3] == answer || x[3] == command), 1800);
         if (r == null) throw new TimeoutException("The keyboard did not answer. Close XPANEL if it is open, and try again.");
         int n = r[1];
         return r.Skip(4).Take(Math.Max(0, Math.Min(n - 2, r.Length - 4))).ToArray();
@@ -535,7 +537,8 @@ class CenterpieceService : Service
                 {
                     if (KeyAsk(link, 22)[0] != before.Profile) throw new IOException("The keyboard profile changed while saving.");
                     done.Add(e);
-                    KeyAsk(link, setters[e[0]], (byte)e[1], (byte)e[2]);
+                    var echo = KeyAsk(link, setters[e[0]], (byte)e[1], (byte)e[2]);
+                    if (echo.Length < 2 || echo[0] != e[1] || echo[1] != e[2]) throw new IOException("The keyboard did not take the new setting.");
                 }
                 var check = ReadTables(link);
                 foreach (var e in edits) if (check.T[e[0]][e[1]] != e[2]) throw new IOException("The keyboard did not keep the new settings.");
@@ -629,7 +632,63 @@ class CenterpieceService : Service
             "lod", lod == null ? null : (object)(lod <= 3 ? lodCodes[lod.Value] : lod.Value / 10.0),
             "bhop", u8(23), "bhopMs", u8(24) * 100,
             "polling", m.Slx ? null : u16(4), "motionSync", m.Slx ? null : u8(18),
-            "battery", battery != null && battery.Length >= 1 && battery[0] <= 100 ? (object)battery[0] : null);
+            "battery", battery != null && battery.Length >= 1 && battery[0] <= 100 ? (object)battery[0] : null,
+            "clicks", m.Slx ? Clicks(m) : null, "profiles", m.Slx ? Profiles(m) : null, "led", m.Slx ? Led(m) : null);
+    }
+
+    // The dongle's light for the active profile: 61 [profile] -> [profile, mode, brightness, red, green, blue];
+    // mode 0 off, 1 battery level, 2 custom colour, 4 TMR-DS. Set with the same six bytes.
+    static byte[] LedRaw(Mouse m)
+    {
+        var p = MouseAsk(m, 57);
+        if (p == null || p.Length < 1) return null;
+        var d = MouseAsk(m, 61, p[0]);
+        return d != null && d.Length >= 6 && d[0] == p[0] ? d.Take(6).ToArray() : null;
+    }
+
+    static object Led(Mouse m)
+    {
+        var d = LedRaw(m);
+        return d == null ? null : J.O("mode", d[1], "brightness", d[2], "color", (d[3] << 16) | (d[4] << 8) | d[5]);
+    }
+
+    // TMR-DS (Starlight X): each click's mode, depth, release point, intent trigger and rapid-trigger sensitivity.
+    //   53 → [depth R, depth L, sensitivity R, sensitivity L] as 16-bit numbers; depth in hundredths of a mm, sensitivity in µm.
+    //   31 → [mode R, mode L, release R, release L, intent R, intent L]: mode 0 mechanical, 1 analog; release 0 normal,
+    //        1 early, 2 late; intent bit 1 = off, bit 2 = Ultraclick. 28 → calibration; a side without it cannot go analog.
+    static object Clicks(Mouse m)
+    {
+        var a = MouseAsk(m, 53);
+        var c = MouseAsk(m, 31);
+        var cal = MouseAsk(m, 28);
+        if (a == null || a.Length < 8 || c == null || c.Length < 6) return null;
+        Func<int, int, int> u16 = (i, _) => a[i] | a[i + 1] << 8;
+        Func<int, object> side = s => // s: 0 right, 1 left
+        {
+            int mode = c[s], intent = c[4 + s], depth = u16(s * 2, 0), sens = u16(4 + s * 2, 0);
+            bool calibrated = cal != null && cal.Length >= 18 && cal[s == 0 ? 4 : 9] != 0;
+            return J.O("mode", mode == 0 ? "mechanical" : (intent & 2) != 0 ? "ultraclick" : "analog",
+                "depth", depth >= 10 && depth <= 40 ? (object)(depth / 100.0) : null, "release", c[2 + s], "intent", (intent & 1) == 0,
+                "sens", sens >= 150 && sens <= 250 ? (object)sens : null, "calibrated", calibrated);
+        };
+        return J.O("r", side(0), "l", side(1));
+    }
+
+    static object Profiles(Mouse m)
+    {
+        var p = MouseAsk(m, 57);
+        var en = MouseAsk(m, 63);
+        if (p == null || p.Length < 2) return null;
+        int mask = en != null && en.Length >= 3 ? en[2] : (1 << p[1]) - 1;
+        var list = new List<object>();
+        for (int i = 0; i < Math.Min((int)p[1], 8); i++)
+        {
+            if ((mask & 1 << i) == 0) continue;
+            var n = MouseAsk(m, 62, (byte)i);
+            var name = n != null && n.Length > 1 ? Encoding.UTF8.GetString(n, 1, n.Length - 1).Split('\0')[0] : "";
+            list.Add(J.O("index", i, "name", name == "" ? "Profile " + (i + 1) : name, "active", i == p[0]));
+        }
+        return list.ToArray();
     }
 
     object mouseNow; // the mouse settings as last read, shown on the tile
@@ -637,14 +696,67 @@ class CenterpieceService : Service
     object MouseRead(string which) { return mouseNow = WithMouse(which, m => MouseView(m)); }
 
     // One setting, then read back to show what the mouse kept. Values are checked against what XPANEL offers.
-    object MouseSet(string which, string what, double value)
+    object MouseSet(string which, string what, double value, string sideName)
     {
         return WithMouse(which, m =>
         {
             byte command; byte[] payload;
             int v = (int)Math.Round(value);
+            int s = sideName == "l" ? 1 : 0; // 0 right, 1 left, as the mouse orders them
+            if (what.StartsWith("click") && !m.Slx) throw new ArgumentException("Only the Starlight X has TMR-DS clicks.");
+            if (what.StartsWith("click") && sideName != "l" && sideName != "r") throw new ArgumentException("Choose the left or right click.");
             switch (what)
             {
+                case "clickDepth":
+                    {
+                        int depth = (int)Math.Round(value * 100);
+                        if (depth < 10 || depth > 40) throw new ArgumentException("Click depth goes from 0.10 to 0.40 mm.");
+                        payload = new byte[4]; // the other click's 0 leaves it as it is
+                        payload[s * 2] = (byte)depth;
+                        command = 53; break;
+                    }
+                case "clickSens":
+                    if (v < 150 || v > 250) throw new ArgumentException("Rapid trigger sensitivity goes from 150 to 250 µm.");
+                    payload = new byte[8];
+                    payload[4 + s * 2] = (byte)v; payload[5 + s * 2] = (byte)(v >> 8);
+                    command = 53; break;
+                case "clickMode": case "clickRelease": case "clickIntent":
+                    {
+                        var c = MouseAsk(m, 31);
+                        if (c == null || c.Length < 6) throw new IOException("The mouse did not report its click settings.");
+                        var p = c.Take(6).ToArray();
+                        if (what == "clickMode")
+                        {
+                            if (v < 0 || v > 2) throw new ArgumentException("Choose Mechanical, TMR Analog or Ultraclick.");
+                            if (v > 0)
+                            {
+                                var cal = MouseAsk(m, 28);
+                                if (cal == null || cal.Length < 18 || cal[s == 0 ? 4 : 9] == 0) throw new ArgumentException("This click has no TMR calibration, so analog modes are unavailable. Calibrate it in XPANEL first.");
+                            }
+                            p[s] = (byte)(v == 0 ? 0 : 1);
+                            p[4 + s] = (byte)(v == 2 ? p[4 + s] | 2 : p[4 + s] & ~2);
+                        }
+                        else if (what == "clickRelease") { if (v < 0 || v > 2) throw new ArgumentException("Choose Normal, Early or Late."); p[2 + s] = (byte)v; }
+                        else p[4 + s] = (byte)(v != 0 ? p[4 + s] & ~1 : p[4 + s] | 1); // 1 = on, sent as bit 1 clear
+                        command = 31; payload = p; break;
+                    }
+                case "ledMode": case "ledBrightness": case "ledColor":
+                    {
+                        if (!m.Slx) throw new ArgumentException("Only the Starlight X dongle has this light.");
+                        var d = LedRaw(m);
+                        if (d == null) throw new IOException("The dongle did not report its light.");
+                        if (what == "ledMode") { if (!new[] { 0, 1, 2, 4 }.Contains(v)) throw new ArgumentException("Choose a light mode."); d[1] = (byte)v; }
+                        else if (what == "ledBrightness") { if (v < 0 || v > 100) throw new ArgumentException("Brightness goes from 0 to 100."); d[2] = (byte)v; }
+                        else { if (v < 0 || v > 0xFFFFFF) throw new ArgumentException("Choose a colour."); d[3] = (byte)(v >> 16); d[4] = (byte)(v >> 8); d[5] = (byte)v; }
+                        command = 61; payload = d; break;
+                    }
+                case "profile":
+                    {
+                        var p = MouseAsk(m, 57);
+                        var en = MouseAsk(m, 63);
+                        if (p == null || p.Length < 2 || v < 0 || v >= p[1] || en != null && en.Length >= 3 && (en[2] & 1 << v) == 0) throw new ArgumentException("Choose one of the mouse's profiles.");
+                        command = 57; payload = new[] { (byte)v }; break;
+                    }
                 case "dpi":
                     if (v < 100 || v > 12800 || v % 50 != 0) throw new ArgumentException("DPI goes from 100 to 12800.");
                     command = 16; payload = new[] { (byte)v, (byte)(v >> 8) }; break;
@@ -671,7 +783,7 @@ class CenterpieceService : Service
                     command = 18; payload = new[] { (byte)(v != 0 ? 1 : 0) }; break;
                 default: throw new ArgumentException("Unknown mouse setting.");
             }
-            Log.Write("centerpiece: mouse " + what + " set to " + J.Num(value));
+            Log.Write("centerpiece: mouse " + what + (sideName == "" ? "" : " " + sideName) + " set to " + J.Num(value));
             MouseAsk(m, command, payload);
             Thread.Sleep(150);
             return mouseNow = MouseView(m);

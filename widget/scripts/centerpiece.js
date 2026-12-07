@@ -221,53 +221,125 @@ function cpKeys() {
 const CP_BHOP = ['Off', 'Scroll up', 'Scroll down', 'Both'];
 const cpMouseLine = (m) => (m ? [m.family, m.dpi ? m.dpi + ' DPI' : '', m.lod ? 'LOD ' + m.lod.toFixed(1) + ' mm' : '', m.polling ? m.polling + ' Hz' : '', m.battery != null ? m.battery + '%' : ''].filter(Boolean).join(' · ') : '');
 
-// Each setting changes when tapped, then shows what the mouse kept.
+// A plain top-down mouse in outline, drawn here (not Finalmouse's artwork), in XPANEL's pale blue.
+const CP_MOUSE_SVG = '<svg viewBox="0 0 200 320" class="fmMouse" aria-hidden="true"><defs><linearGradient id="fmGlow" x1="0" y1="0" x2="0" y2="1">'
+  + '<stop offset="0" stop-color="#cfe9ff" stop-opacity=".22"/><stop offset="1" stop-color="#cfe9ff" stop-opacity=".04"/></linearGradient></defs>'
+  + '<path d="M100 8C52 8 22 40 20 104c-2 60 4 120 16 160 12 38 36 48 64 48s52-10 64-48c12-40 18-100 16-160C178 40 148 8 100 8Z" fill="url(#fmGlow)" stroke="#cfe9ff" stroke-width="2.5"/>'
+  + '<path d="M100 8v118M22 120c30 8 126 8 156 0" fill="none" stroke="#cfe9ff" stroke-opacity=".7" stroke-width="2"/>'
+  + '<rect x="92" y="40" width="16" height="40" rx="8" fill="none" stroke="#cfe9ff" stroke-width="2"/>'
+  + '<path d="M20 150h-6M20 190h-6" stroke="#cfe9ff" stroke-width="5" stroke-linecap="round"/>'
+  + '<g stroke="#cfe9ff" stroke-opacity=".18" fill="none">' + [150, 180, 210, 240, 270].map((y) => '<path d="M40 ' + y + 'h120"/>').join('') + '</g></svg>';
+const CP_TABS = [['dpi', 'DPI'], ['clicks', 'TMR-DS™ Actuation', (m) => !!m.clicks], ['lod', 'LOD'], ['polling', 'Polling Rate', (m) => !!m.polling],
+  ['motion', 'Motion Sync', (m) => m.motionSync !== null && m.motionSync !== undefined], ['bhop', 'Bhop Mode', (m) => m.bhop !== null && m.bhop !== undefined], ['profiles', 'Profiles', (m) => m.profiles && m.profiles.length], ['led', 'Dongle LED', (m) => !!m.led]];
+const CP_LED_MODES = [[0, 'OFF'], [1, 'BATTERY LEVEL'], [2, 'CUSTOM COLOR'], [4, 'TMR-DS']];
+const CP_LED_COLORS = [0xffffff, 0xff2a2a, 0xff8a00, 0xffe000, 0x2ed12e, 0x00d0ff, 0x0050ff, 0x8a2be2, 0xff3fbf];
+
+// Each setting changes when tapped, then shows what the mouse kept. Styled after Finalmouse's XPANEL.
 function cpMouse() {
   const at = sheetLayer(true);
-  const body = h('div.cpSheet', null, h('p.cpNote', null, 'Reading the mouse...'));
+  at.node.classList.add('fmSheet');
+  const body = h('div.fmBody', null, h('p.fmNote', null, 'Reading the mouse...'));
   const title = h('b', null, 'Mouse');
-  at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), title, h('button.pill.quiet', { onclick: () => load() }, 'Read again')), body);
-  let m = null, dpi = 0, busy = false;
   const mice = (cpNow() && cpNow().mice) || [];
-  let which = mice[0] || '';
-  const chooser = () => (mice.length > 1 ? h('div.cpChips', null, mice.map((x) => h('button.chip' + (x === which ? '.on' : ''), { onclick: () => { if (x !== which) { which = x; load(); } } }, x === 'slx' ? 'Starlight X' : 'ULX'))) : '');
+  let which = mice[0] || '', m = null, tab = 'dpi', busy = false, custom = false, dpi = 800;
+  const head = h('div.sheetTop.fmTop');
+  const drawHead = () => head.replaceChildren(press('back', 'Back', at.close), title,
+    ...(mice.length > 1 ? mice.map((x) => h('button.fmBox.small' + (x === which ? '.on' : ''), { onclick: () => { if (x !== which) { which = x; load(); } } }, x === 'slx' ? 'Starlight X' : 'ULX')) : []),
+    h('button.fmBox.small', { onclick: () => load() }, 'Read again'));
+  drawHead();
+  at.node.replaceChildren(head, body);
+
   const load = async () => {
-    body.replaceChildren(h('p.cpNote', null, 'Reading the mouse...'));
+    drawHead();
+    body.replaceChildren(h('p.fmNote', null, 'Reading the mouse...'));
     const r = await act('centerpiece', 'readMouse', { which });
     if (!body.isConnected) return;
-    if (!r) { body.replaceChildren(chooser(), h('p.cpNote', null, 'The mouse did not answer. Wake it with a click, then tap Read again.')); return; }
-    m = r; dpi = m.dpi || 800; draw();
+    if (!r) { body.replaceChildren(h('p.fmNote', null, 'The mouse did not answer. Wake it with a click, then tap Read again.')); return; }
+    m = r; dpi = m.dpi || 800;
+    if (!CP_TABS.some(([k, , ok]) => k === tab && (!ok || ok(m)))) tab = 'dpi';
+    draw();
   };
-  const set = async (what, value) => {
+  const set = async (what, value, side) => {
     if (busy) return;
     busy = true; body.classList.add('busy');
-    const r = await act('centerpiece', 'setMouse', { which, what, value });
+    const r = await act('centerpiece', 'setMouse', { which, what, value, side });
     busy = false; body.classList.remove('busy');
     if (!body.isConnected) return;
     if (r) { m = r; dpi = m.dpi || dpi; }
     draw();
   };
-  const chips = (list, now, what, label) => h('div.cpChips', null, list.map((v) =>
-    h('button.chip' + (now === v ? '.on' : ''), { onclick: () => { if (now !== v) set(what, v); } }, label ? label(v) : String(v))));
-  const section = (name, sub, ...kids) => h('div.cpControl', null, h('b', null, name), h('span.sub', null, sub), ...kids);
+  const box = (label, on, tap, cls) => h('button.fmBox' + (cls || '') + (on ? '.on' : ''), { onclick: tap }, label);
+  const seg = (list, now, tap, disabled) => h('div.fmSeg', null, list.map(([v, label]) => h('button' + (now === v ? '.on' : ''), { disabled: !!disabled, onclick: () => { if (now !== v) tap(v); } }, label)));
+  const battery = () => (m.battery == null ? h('div') : h('div.fmBattery', null, h('span', null, m.battery + '%'), h('div.fmCell', null, h('i', { style: { height: m.battery + '%' } }))));
+  const stage = (left, right) => h('div.fmStage', null, h('div.fmSide', null, left), h('div.fmMouseBox', { innerHTML: CP_MOUSE_SVG }), h('div.fmSide.right', null, right));
+
+  // One click's TMR-DS panel: mode, a depth gauge (tap or drag), intent trigger, rapid trigger sensitivity and release point.
+  const clickPanel = (side, c) => {
+    if (!c) return h('p.fmNote', null, 'Not reported');
+    const analog = c.mode !== 'mechanical';
+    const gauge = h('div.fmGauge.noSwipe' + (analog ? '' : '.off'));
+    const ticks = [];
+    for (let v = 10; v <= 40; v += 1) ticks.push(h('i' + (v % 10 === 0 ? '.major' : v % 5 === 0 ? '.mid' : '') + (c.depth != null && v / 100 <= c.depth + 1e-6 ? '.lit' : ''), { style: { top: (v - 10) / 30 * 100 + '%' } }, v % 10 === 0 ? h('span', null, (v / 100).toFixed(2)) : null));
+    gauge.append(...ticks, h('b.fmKnob', { style: { top: ((c.depth || 0.1) - 0.1) / 0.3 * 100 + '%' } }));
+    let preview = null;
+    const pick = (e) => { const r = gauge.getBoundingClientRect(); return Math.round(clamp((e.clientY - r.top) / r.height, 0, 1) * 30 + 10) / 100; };
+    gauge.addEventListener('pointerdown', (e) => {
+      if (!analog || c.mode === 'ultraclick' || busy) return;
+      gauge.setPointerCapture(e.pointerId);
+      const show = (v) => { preview = v; gauge.lastChild.style.top = (v - 0.1) / 0.3 * 100 + '%'; value.textContent = v.toFixed(2); };
+      show(pick(e));
+      const move = (ev) => show(pick(ev));
+      const up = () => { gauge.removeEventListener('pointermove', move); gauge.removeEventListener('pointerup', up); gauge.removeEventListener('pointercancel', up); if (preview != null && preview !== c.depth) set('clickDepth', preview, side); };
+      gauge.addEventListener('pointermove', move); gauge.addEventListener('pointerup', up); gauge.addEventListener('pointercancel', up);
+    });
+    const value = h('span', null, c.mode === 'ultraclick' ? '0.10' : c.depth != null ? c.depth.toFixed(2) : '-');
+    const nudge = (d) => { const v = Math.round(clamp((c.depth || 0.1) + d, 0.1, 0.4) * 100) / 100; if (v !== c.depth) set('clickDepth', v, side); };
+    return h('div.fmClick' + (side === 'r' ? '.right' : ''), null,
+      h('div.fmDial', null,
+      h('h3', null, side === 'l' ? 'Left Click' : 'Right Click'),
+      seg([['mechanical', 'MECHANICAL'], ['analog', 'TMR ANALOG'], ['ultraclick', 'ULTRACLICK ⚡']], c.mode, (v) => set('clickMode', v === 'mechanical' ? 0 : v === 'analog' ? 1 : 2, side)),
+      !c.calibrated ? h('p.fmNote.small', null, 'This click has no TMR calibration. Analog mode needs calibrating in XPANEL first.') : null,
+      h('div.fmDepth', null,
+        h('button.fmStep', { disabled: !analog || c.mode === 'ultraclick', onclick: () => nudge(-0.01), 'aria-label': 'Shallower' }, '−'),
+        gauge,
+        h('button.fmStep', { disabled: !analog || c.mode === 'ultraclick', onclick: () => nudge(0.01), 'aria-label': 'Deeper' }, '+')),
+      h('div.fmValue', null, value, h('small', null, 'mm'))),
+      h('div.fmOpts', null,
+      h('button.fmIntent' + (c.intent ? '.on' : ''), { disabled: !analog, onclick: () => set('clickIntent', c.intent ? 0 : 1, side) },
+        h('b', null, 'INTENT TRIGGER'), h('span.fmToggle', null, h('em', null, c.intent ? 'ON' : 'OFF'), h('i'))),
+      h('div.fmRow', null, h('b.fmLabel', null, 'SMART RAPID TRIGGER™'), h('span.fmAlways', null, 'ALWAYS ON')),
+      c.sens != null ? h('div.fmRow', null, h('span', null, 'Sensitivity'),
+        h('div.fmMini', null, h('button.fmStep', { onclick: () => { if (c.sens > 150) set('clickSens', Math.max(150, c.sens - 10), side); } }, '−'),
+          h('span', null, c.sens + ' µm'), h('button.fmStep', { onclick: () => { if (c.sens < 250) set('clickSens', Math.min(250, c.sens + 10), side); } }, '+'))) : null,
+      h('div.fmRow', null, h('b', null, 'Release Point'), h('span.fmHint', null, 'Normal is default')),
+      seg([[0, 'Normal'], [1, 'Early'], [2, 'Late']], c.release, (v) => set('clickRelease', v, side), !analog),
+      h('p.fmHint', null, ['Releases at the physical release point of the switch.', 'Releases earlier, allowing for faster resets of your actuation.', 'Releases later, for a firmer hold.'][c.release] || '')));
+  };
+
   const draw = () => {
-    title.textContent = m.family + (m.firmware ? ' · firmware ' + m.firmware : '') + (m.battery != null ? ' · ' + m.battery + '%' : '');
-    const lods = m.family === 'ULX' ? [0.7, 1, 2] : [1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 2];
-    const step = (d) => { dpi = clamp(dpi + d, 100, 12800); draw(); };
-    body.replaceChildren(chooser(), h('div.cpControls.cpMouse', null,
-      section('DPI', 'Tap a preset, or fine-tune and tap Set',
-        chips([400, 800, 1600, 3200, 6400], m.dpi, 'dpi'),
-        h('div.cpStep', null, h('button.round', { onclick: () => step(-50), 'aria-label': 'Less' }, icon('remove')),
-          h('span.cpValue' + (dpi !== m.dpi ? '.set' : ''), null, dpi),
-          h('button.round', { onclick: () => step(50), 'aria-label': 'More' }, icon('add')),
-          dpi !== m.dpi ? h('button.pill', { onclick: () => set('dpi', dpi) }, 'Set ' + dpi) : null)),
-      section('Lift-off distance', 'How high the mouse can lift before it stops tracking',
-        chips(lods, m.lod === null ? null : Math.round(m.lod * 10) / 10, 'lod', (v) => v.toFixed(1) + ' mm')),
-      m.bhop !== null && m.bhop !== undefined ? section('Bhop mode', 'Scrolling that keeps repeating, for bunny hopping',
-        chips([0, 1, 2, 3], m.bhop, 'bhop', (v) => CP_BHOP[v]),
-        m.bhop ? chips([100, 500, 1000, 1500], m.bhopMs, 'bhopMs', (v) => v + ' ms') : null) : null,
-      m.polling ? section('Polling rate', 'Higher is smoother but uses more battery', chips([500, 1000, 2000, 4000, 8000], m.polling, 'polling', (v) => v + ' Hz')) : null,
-      m.motionSync !== null && m.motionSync !== undefined ? section('Motion sync', 'Lines sensor readings up with polling', chips([1, 0], m.motionSync, 'motionSync', (v) => (v ? 'On' : 'Off'))) : null));
+    title.textContent = m.family + (m.firmware ? ' · ' + m.firmware : '');
+    const tabs = h('div.fmTabs', null, CP_TABS.filter(([, , ok]) => !ok || ok(m)).map(([k, label]) => box(label, tab === k, () => { tab = k; custom = false; draw(); }, '.tab')));
+    let content;
+    if (tab === 'clicks') content = h('div.fmStage.clicks', null, clickPanel('l', m.clicks.l), h('div.fmMouseBox', { innerHTML: CP_MOUSE_SVG }), clickPanel('r', m.clicks.r));
+    else if (tab === 'dpi') content = stage(h('div.fmList', null, [400, 800, 1600, 3200, 6400].map((v) => box(String(v), !custom && m.dpi === v, () => { custom = false; if (m.dpi !== v) set('dpi', v); })),
+      box('CUSTOM', custom || ![400, 800, 1600, 3200, 6400].includes(m.dpi), () => { custom = true; draw(); }),
+      custom || ![400, 800, 1600, 3200, 6400].includes(m.dpi) ? h('div.fmCustom', null,
+        h('div.fmMini', null, h('button.fmStep', { onclick: () => { dpi = clamp(dpi - 50, 100, 12800); draw(); } }, '−'), h('span', null, dpi), h('button.fmStep', { onclick: () => { dpi = clamp(dpi + 50, 100, 12800); draw(); } }, '+')),
+        box('APPLY', false, () => set('dpi', dpi), '.apply')) : null), battery());
+    else if (tab === 'lod') {
+      const opts = m.family === 'ULX' ? [0.7, 1, 2] : [1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 2];
+      const now = m.lod == null ? null : Math.round(m.lod * 10) / 10;
+      content = stage(h('div.fmList' + (opts.length > 4 ? '.grid' : ''), null, opts.map((v) => box((v % 1 ? v.toFixed(1) : v) + 'mm', now === v, () => { if (now !== v) set('lod', v); }))), battery());
+    } else if (tab === 'polling') content = stage(h('div.fmList', null, [500, 1000, 2000, 4000, 8000].map((v) => box(v + ' Hz', m.polling === v, () => { if (m.polling !== v) set('polling', v); }))), battery());
+    else if (tab === 'motion') content = stage(h('div.fmList', null, [[1, 'ON'], [0, 'OFF']].map(([v, l]) => box(l, m.motionSync === v, () => { if (m.motionSync !== v) set('motionSync', v); }))), battery());
+    else if (tab === 'bhop') content = stage(h('div.fmList', null, CP_BHOP.map((l, v) => box(l.toUpperCase(), m.bhop === v, () => { if (m.bhop !== v) set('bhop', v); })),
+      m.bhop ? h('div.fmSub', null, h('b.fmLabel', null, 'TIMEOUT'), seg([[100, '100 ms'], [500, '500 ms'], [1000, '1000 ms'], [1500, '1500 ms']], m.bhopMs, (v) => set('bhopMs', v))) : null), battery());
+    else if (tab === 'led') content = stage(h('div.fmList', null, CP_LED_MODES.map(([v, l]) => box(l, m.led.mode === v, () => { if (m.led.mode !== v) set('ledMode', v); })),
+      h('div.fmSub', null, h('b.fmLabel', null, 'BRIGHTNESS'), seg([[10, '10%'], [25, '25%'], [50, '50%'], [75, '75%'], [100, '100%']], m.led.brightness, (v) => set('ledBrightness', v))),
+      m.led.mode === 2 ? h('div.fmSub', null, h('b.fmLabel', null, 'COLOR'), h('div.fmSwatches', null, CP_LED_COLORS.map((c) => h('button' + (m.led.color === c ? '.on' : ''), { style: { background: '#' + c.toString(16).padStart(6, '0') }, 'aria-label': 'Colour', onclick: () => set('ledColor', c) })))) : null), battery());
+    else content = stage(h('div.fmList.wide', null, m.profiles.map((p) => box(p.name, p.active, () => { if (!p.active) set('profile', p.index); }, '.profile')),
+      h('p.fmHint', null, 'All mouse settings are stored in the active profile. Add or rename profiles in XPANEL.')), battery());
+    body.replaceChildren(tabs, content);
   };
   load();
 }

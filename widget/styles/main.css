@@ -1724,15 +1724,15 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .centerpiece { flex-direction: column; padding: 12px 14px; gap: 10px; }
 .centerpiece .top > .icon { font-size: 1.3em; padding-left: 4px; }
 .centerpiece .top .sub { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cpHero { position: relative; flex: 1 1 0; min-height: 0; border-radius: 14px; background: var(--line) center / cover no-repeat; display: flex; align-items: flex-end; overflow: hidden; }
+.cpHero { position: relative; flex: 0.8 1 0; min-height: 0; border-radius: 14px; background: var(--line) center / cover no-repeat; display: flex; align-items: flex-end; overflow: hidden; }
 .cpHero.pic { aspect-ratio: auto; }
 .cpHeroName { margin: 8px; padding: 6px 12px; border-radius: 18px; font-weight: 600; background: color-mix(in srgb, var(--bg) 70%, transparent); max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cpStrip { flex: none; display: flex; gap: 8px; }
+.cpStrip { flex: 1 1 0; min-height: 0; display: flex; gap: 8px; }
 .cpStrip:empty { display: none; }
-.cpSlot { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 4px; border-radius: 12px; background: var(--line); font-size: 0.8em; }
+.cpSlot { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 4px; padding: 5px; border-radius: 12px; background: var(--line); font-size: 0.8em; }
 .cpSlot.on { box-shadow: 0 0 0 3px var(--accent); }
 .cpSlot.empty { opacity: 0.45; }
-.cpSlot .cpFace { aspect-ratio: 1920 / 550; border-radius: 8px; }
+.cpSlot .cpFace { flex: 1; min-height: 28px; border-radius: 8px; }
 .cpSlotName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .centerpiece.short .cpSlotName { display: none; }
 .centerpiece.short .cpHero { display: none; }
@@ -1791,3 +1791,80 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .cpMouse .cpControl { flex: 1 1 420px; }
 .cpControl .cpChips .chip.on, .cpChips .chip.on { color: var(--ink); background: var(--accent); }
 .cpSheet.busy { opacity: 0.6; pointer-events: none; }
+
+/* The mouse sheet, styled after Finalmouse's XPANEL: near-black, thin white outlines, white for the choice, blue glow for depth */
+#sheet.fmSheet, .sheetLayer.fmSheet, .fmSheet { --fm-bg: #14171c; --fm-line: rgba(255, 255, 255, 0.38); --fm-blue: #1e9bff; background: var(--fm-bg); color: #e9eef4; font-family: "Roboto", "Segoe UI", sans-serif; }
+.fmTop { gap: 12px; }
+.fmBody { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 0 18px 18px; }
+.fmBody.busy { opacity: 0.6; pointer-events: none; }
+.fmNote { opacity: 0.7; text-align: center; padding: 20px; }
+.fmNote.small { padding: 4px 0; font-size: 0.8em; color: #ffb347; }
+.fmBox { min-height: 58px; padding: 0 22px; border: 1px solid var(--fm-line); border-radius: 6px; color: #e9eef4; background: transparent; font-size: 1em; letter-spacing: 0.02em; }
+.fmBox.on { color: #1b1e23; background: #e6e7e9; box-shadow: inset 0 0 0 4px var(--fm-bg); }
+.fmBox.small { min-height: 44px; padding: 0 16px; font-size: 0.6em; }
+.fmBox.tab { min-height: 48px; font-size: 0.85em; }
+.fmTabs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.fmStage { flex: 1; min-height: 340px; display: grid; grid-template-columns: 1fr minmax(170px, 260px) 1fr; align-items: center; gap: 32px; }
+.fmSide { justify-self: end; }
+.fmSide.right { justify-self: start; }
+.fmMouseBox { align-self: stretch; display: grid; place-items: center; }
+.fmMouse { width: 100%; max-height: 420px; filter: drop-shadow(0 0 14px rgba(150, 210, 255, 0.35)); }
+.fmList { display: flex; flex-direction: column; gap: 10px; width: 260px; }
+.fmList.grid { display: grid; grid-template-columns: repeat(3, 1fr); width: 360px; }
+.fmList.grid .fmBox { padding: 0; }
+.fmList.wide { width: 360px; }
+.fmList .fmBox.profile { min-height: 66px; font-size: 1.1em; }
+.fmCustom { display: flex; gap: 10px; align-items: center; }
+.fmCustom .apply { flex: 1; }
+.fmSub { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.fmMini { display: flex; align-items: center; gap: 10px; }
+.fmMini span { min-width: 80px; text-align: center; font-variant-numeric: tabular-nums; }
+.fmStep { width: 44px; height: 44px; border: 1px solid var(--fm-line); border-radius: 6px; font-size: 1.3em; color: #e9eef4; background: transparent; }
+.fmStep:disabled, .fmSeg button:disabled, .fmIntent:disabled { opacity: 0.35; }
+.fmBattery { display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 0.9em; }
+.fmCell { width: 30px; height: 220px; padding: 5px; border: 3px solid #f2f2f2; border-radius: 16px; display: flex; align-items: flex-end; }
+.fmCell i { width: 100%; border-radius: 10px; background: #2ed12e; }
+.fmSeg { display: flex; padding: 4px; gap: 2px; border: 1px solid var(--fm-line); border-radius: 22px; }
+.fmSeg button { flex: 1; min-height: 38px; padding: 0 12px; border-radius: 18px; font-size: 0.72em; font-weight: 600; color: #9aa3ad; white-space: nowrap; }
+.fmSeg button.on { color: #16191d; background: #fff; }
+.fmStage.clicks { grid-template-columns: minmax(300px, 380px) minmax(160px, 240px) minmax(300px, 380px); justify-content: center; align-items: start; }
+.fmClick { display: flex; flex-direction: column; gap: 12px; }
+.fmClick h3 { margin: 0; text-align: center; font-weight: 400; font-size: 1.3em; }
+.fmDepth { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.fmGauge { position: relative; width: 120px; height: 230px; margin: 10px 0; touch-action: none; cursor: ns-resize; }
+.fmGauge::before { content: ""; position: absolute; left: 50%; top: 0; bottom: -40px; width: 6px; margin-left: -3px; border-radius: 3px; background: #2a2f36; }
+.fmGauge i { position: absolute; left: 50%; width: 28px; height: 3px; margin-left: -14px; background: #2a5c87; }
+.fmGauge i.mid { width: 36px; margin-left: -18px; }
+.fmGauge i.major { width: 44px; margin-left: -22px; }
+.fmGauge i.lit { background: var(--fm-blue); box-shadow: 0 0 8px var(--fm-blue); }
+.fmGauge i span { position: absolute; right: 52px; top: -8px; font-size: 0.65em; color: #a9c4dc; font-style: normal; }
+.fmGauge.off i { background: #3a3f46; box-shadow: none; }
+.fmKnob { position: absolute; left: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: #fff; box-shadow: 0 0 10px rgba(30, 155, 255, 0.9); }
+.fmGauge.off .fmKnob { display: none; }
+.fmValue { align-self: center; display: flex; gap: 10px; align-items: baseline; padding: 8px 14px; border: 1px solid var(--fm-line); border-radius: 6px; font-variant-numeric: tabular-nums; }
+.fmIntent { display: flex; align-items: center; justify-content: space-between; min-height: 64px; padding: 0 16px; border-radius: 8px; border: 1px solid #2c3a52; background: #121a29; color: #fff; }
+.fmIntent.on { border-color: #3d8bff; background: linear-gradient(180deg, #0d2a5c, #0b1d3d); box-shadow: 0 0 18px rgba(61, 139, 255, 0.45); }
+.fmIntent b { letter-spacing: 0.06em; font-size: 0.85em; }
+.fmToggle { display: flex; align-items: center; gap: 6px; padding: 4px; border-radius: 16px; background: #3a3f46; }
+.fmIntent.on .fmToggle { background: #2d7bff; }
+.fmToggle em { font-style: normal; font-size: 0.65em; font-weight: 700; padding-left: 8px; }
+.fmToggle i { width: 22px; height: 22px; border-radius: 50%; background: #fff; }
+.fmRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.fmLabel { font-size: 0.72em; letter-spacing: 0.08em; color: #c5ccd4; }
+.fmAlways { padding: 6px 12px; border: 1px solid #2ed12e; font-size: 0.7em; font-weight: 700; color: #fff; }
+.fmAlways::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; background: #2ed12e; }
+.fmHint { margin: 0; font-size: 0.72em; color: #a3abb5; }
+.fmSwatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.fmSwatches button { width: 40px; height: 40px; border-radius: 6px; border: 2px solid transparent; }
+.fmSwatches button.on { border-color: #fff; box-shadow: 0 0 0 2px var(--fm-bg) inset; }
+/* TMR-DS: each click spreads sideways, its gauge on the outer edge and its options beside the mouse, so nothing needs scrolling */
+.fmStage.clicks { grid-template-columns: 1fr minmax(120px, 190px) 1fr; align-items: center; justify-content: stretch; gap: 20px; min-height: 0; }
+.fmClick { flex-direction: row; align-items: center; justify-content: space-between; gap: 22px; }
+.fmClick.right { flex-direction: row-reverse; }
+.fmDial { flex: none; width: 250px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.fmDial .fmSeg { align-self: stretch; }
+.fmOpts { flex: 1; min-width: 220px; max-width: 320px; display: flex; flex-direction: column; gap: 12px; }
+.fmStage.clicks .fmMouse { max-height: 300px; }
+.fmStage.clicks { grid-template-columns: auto minmax(120px, 190px) auto; justify-content: center; gap: 60px; }
+.fmClick { justify-content: flex-start; gap: 44px; }
+.fmOpts { width: 300px; flex: none; }
