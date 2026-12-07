@@ -434,7 +434,7 @@ TYPES.sports = {
     node.classList.add('spBoard');
     let tab = localStorage.getItem('sportsTab:' + t.id);
     if (!keys.includes(tab)) tab = keys[0];
-    const tabs = h('div.spTabs.hStrip.noSwipe'), body = h('div.spBody');
+    const tabs = h('div.spTabs.hStrip'), body = h('div.spBody');
     if (keys.length > 1) node.append(tabs);
     node.append(body);
     let drawn = '';
@@ -645,7 +645,7 @@ function seasonRail(list, current, t) {
         h('i.spTeamBar', { style: { background: team ? '#' + team.colour : 'var(--muted)' } }), h('span', null, lastName(d.name))); }))
         : h('span.sub', null, e.when.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: e.when.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined }) + (e.city ? ' · ' + e.city.split(',')[0] : '')));
   };
-  return h('div.spSeasonRail.noSwipe', null,
+  return h('div.spSeasonRail', null,
     past.length ? h('div.spHead', null, h('b', null, 'Recent races')) : null, ...past.map(card),
     next.length ? h('div.spHead', null, h('b', null, 'Coming up')) : null, ...next.map(card));
 }
@@ -661,7 +661,7 @@ function raceChips(list, each) {
       h('span', null, short(e)), h('small', null, win ? '🏆 ' + lastName(win.name) : e.state === 'in' ? 'LIVE' : dayLabel(e.when)));
   };
   return h('div.spSeason', null, h('span.sub', null, past.length && next.length ? 'Recent and next races' : past.length ? 'Recent races' : 'Next races'),
-    h('div.spSeasonList.hStrip.noSwipe', null, [...past, ...next].map(chip)));
+    h('div.spSeasonList.hStrip', null, [...past, ...next].map(chip)));
 }
 
 function driverRow(d, mine) {
@@ -773,7 +773,7 @@ function golfRow(p, ev, mine) {
 
 // Other events of the same sport (the last one, the next one, other tours), each a chip to open it.
 function eventChips(list, sub) {
-  return h('div.spSeasonList.spEventChips.hStrip.noSwipe', null, list.slice(0, 6).map((e) => h('button.spChip.' + e.state, { onclick: () => openGame(e) },
+  return h('div.spSeasonList.spEventChips.hStrip', null, list.slice(0, 6).map((e) => h('button.spChip.' + e.state, { onclick: () => openGame(e) },
     h('span', null, e.state === 'post' ? 'Last: ' : e.state === 'in' ? 'Live: ' : 'Next: '), h('b', null, e.name), h('small', null, sub(e)))));
 }
 
@@ -1277,7 +1277,7 @@ function seasonStrip(ev) {
   const known = new Set(others.map((e) => raceName(e).toLowerCase() + e.when.getFullYear()));
   const later = f1Upcoming().filter((m) => m.when > Date.now() && !known.has(raceName(m).toLowerCase() + m.when.getFullYear()) && raceName(m) !== raceName(ev)).slice(0, 12);
   const strip = others.length ? raceChips(others, 4) : null;
-  return h('div.spSeasonBox', null, strip, later.length ? h('div.spSeason', null, h('span.sub', null, 'Later on the calendar'), h('div.spSeasonList.hStrip.noSwipe', null, later.map((m) =>
+  return h('div.spSeasonBox', null, strip, later.length ? h('div.spSeason', null, h('span.sub', null, 'Later on the calendar'), h('div.spSeasonList.hStrip', null, later.map((m) =>
     h('button.spChip', { onclick: () => openGame(f1StubOf(m)) }, raceName(m).replace(/ Grand Prix$/i, ' GP'), h('small', null, m.when.toLocaleDateString([], { day: 'numeric', month: 'short', year: m.when.getFullYear() !== new Date().getFullYear() ? '2-digit' : undefined })))))) : null);
 }
 

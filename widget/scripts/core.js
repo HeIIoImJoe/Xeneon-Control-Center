@@ -656,7 +656,9 @@ function watchSwipes() {
     // A sideways strip (like Discord's tabs) with more than fits scrolls under the finger; one that fits lets the page swipe.
     const strip = e.target.closest('.hStrip');
     if (strip && strip.scrollWidth > strip.clientWidth + 2) { from = { x: e.clientX, y: e.clientY, id: e.pointerId, live: false, strip, left: strip.scrollLeft }; return; }
-    if (S.editing || S.folder || pageCount() < 2 || !$('sheet').hidden || e.target.closest('.fader, input, textarea, select, #dots, .noSwipe')) return;
+    // A strip that fits never stops the page swiping, even one marked not to swipe.
+    const blocker = e.target.closest('.fader, input, textarea, select, #dots, .noSwipe');
+    if (S.editing || S.folder || pageCount() < 2 || !$('sheet').hidden || (blocker && !blocker.classList.contains('hStrip'))) return;
     from = { x: e.clientX, y: e.clientY, id: e.pointerId, live: false };
   });
   stage.addEventListener('pointermove', (e) => {
