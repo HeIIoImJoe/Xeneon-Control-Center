@@ -28,7 +28,7 @@ const cpNow = (d) => (d || S.data).centerpiece;
 const cpKind = (ext) => (ext === 'pak' ? 'Skin' : ['mp4', 'mov', 'avi'].includes(ext) ? 'Video' : 'Picture');
 const cpKindIcon = (ext) => (ext === 'pak' ? 'palette' : ['mp4', 'mov', 'avi'].includes(ext) ? 'video' : 'picture');
 const cpSize = (n) => (n >= 1 << 20 ? (n / (1 << 20)).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
-let cpAsked = false; // the keyboard is read once when a tile first shows; after that only on Refresh or a change
+let cpAsked = false; // the keyboard is read once when a tile first shows (and once more if the companion restarts and forgets it); after that only on Refresh or a change
 
 // A skin's face: its picture when there is one, else its kind.
 function cpFace(cls, item, thumb) {
@@ -378,7 +378,8 @@ TYPES.centerpiece = {
       mouseRow.hidden = !c || !c.mouse;
       setText(mouseText, c && c.mouseNow ? cpMouseLine(c.mouseNow) : 'Mouse: tap to see its settings');
       node.classList.toggle('missing', !c || !c.plugged);
-      if (c && c.plugged && !c.slots && !c.doing && !cpAsked) { cpAsked = true; act('centerpiece', 'refresh'); }
+      if (c && c.slots) cpAsked = false; // it knows the keyboard: if that is ever forgotten (a companion restart), read it once more
+      else if (c && c.plugged && !c.doing && !cpAsked) { cpAsked = true; act('centerpiece', 'refresh'); }
       const key = JSON.stringify(c ? [c.plugged, c.slots, c.active, c.doing, Math.round((c.sent / (c.size || 1)) * 50), c.error, c.note] : null);
       if (key === shown) return;
       shown = key;
