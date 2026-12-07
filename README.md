@@ -2,7 +2,24 @@
 
 A touch dashboard for the Corsair Xeneon Edge. Control Windows audio, media, Spotify, YouTube Music, SteelSeries Sonar, Discord, Galaxy Buds, Bambu Lab 3D printers, SteelSeries Moments and NVIDIA game capture, Nanoleaf lights, cameras, your game library, live sports scores, a VPN, food deliveries, parcels and more from a widget in iCUE. You lay the panel out yourself, in an editor in your browser.
 
-Free to use, change and share under the MIT licence (see `LICENSE`). Download the ready-to-run zip from the **Releases** page, or build it yourself from this source (see *Building from source*).
+Free to use, change and share under the MIT licence (see `LICENSE`). Download the ready-to-run zip from the **[Releases page](https://github.com/HeIIoImJoe/Xeneon-Control-Center/releases/latest)**, or build it yourself from this source (see *Building from source*).
+
+📖 **[Feature guide (PDF)](docs/Xeneon-Control-Center-Feature-Guide.pdf)**: every tile and menu, with screenshots.
+
+![The main page](docs/screenshots/main-page.jpg)
+
+## Features
+
+![Everything Xeneon Control Center can do](docs/features.jpg)
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Parcels, food orders and VPN](docs/screenshots/parcels-food-vpn.jpg) Parcels, food orders and VPN | ![Live sports scores](docs/screenshots/sports.jpg) Live sports scores |
+| ![Game library](docs/screenshots/games.jpg) Game library | ![Cameras, doorbell and game clips](docs/screenshots/cameras-clips.jpg) Cameras, doorbell and game clips |
+| ![Bambu Lab printer](docs/screenshots/printer.jpg) Bambu Lab printer | ![Synthwave theme](docs/screenshots/theme-synthwave.jpg) Themes |
+| ![Updates](docs/screenshots/updates.jpg) One-tap updates | |
 
 It comes in two parts:
 
@@ -71,9 +88,13 @@ Tiles for apps you don't use simply say what they need. Nothing else is affected
 - Delivery and parcel sites are read in a separate, hidden Edge profile that lives in the `data` folder. Its sign-ins are yours alone, and deleting the folder signs it out.
 - Your layout, key and settings are in the `data` folder. Back it up to keep your setup; delete it to start over. Deleting it also means pairing the screen again.
 
-## Moving to a new version
+## Updates
 
-Close the tray app (right-click, then **Exit**). Replace every file except the `data` folder, then start it again. In iCUE, replace the widget with the new **Control Center.icuewidget**. If it asks to pair again, choose **Allow**.
+The app looks for a new version on GitHub every few hours. When one is out, a bar at the top of the panel offers **Install** (also in the tray menu as **Check for updates**, and the editor's **Updates** button). It downloads the zip, checks it against GitHub's fingerprint, installs it and restarts by itself. Your `data` folder (layout, settings and sign-ins) is kept.
+
+If the new version also changes the widget, the panel says **New panel widget**. Tap **How**: it opens the app folder with **Control Center.icuewidget** selected. In iCUE, remove the old widget and add the new one. Your layout is kept on the PC.
+
+To update by hand instead: close the tray app (right-click, then **Exit**), replace every file except the `data` folder, then start it again and import the new widget in iCUE.
 
 ## Building from source
 
