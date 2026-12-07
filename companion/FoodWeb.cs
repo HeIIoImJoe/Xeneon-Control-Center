@@ -105,8 +105,11 @@ class FoodWeb
         KillProfileBrowsers(); // a hidden one holding the profile
         Directory.CreateDirectory(profile);
         MarkCleanExit(); // the sign-in window opens on the sign-in page alone, not last time's hidden pages
-        var p = Process.Start(new ProcessStartInfo(edge, "--user-data-dir=\"" + profile + "\" " + Flags + " --new-window " + url) { UseShellExecute = false });
+        // Placed on the main monitor: the hidden browser is kept off screen, and Edge would otherwise open where that one was.
+        var at = Screens.Centred(1280, 900);
+        var p = Process.Start(new ProcessStartInfo(edge, "--user-data-dir=\"" + profile + "\" " + Flags + " --window-position=" + at.X + "," + at.Y + " --window-size=" + at.Width + "," + at.Height + " --new-window " + url) { UseShellExecute = false });
         lock (gate) signing = p;
+        new Thread(() => PlaceOnScreen(p, at)) { IsBackground = true, Name = "food sign-in window" }.Start();
         Changed();
         new Thread(() =>
         {
@@ -346,6 +349,30 @@ class FoodWeb
                         try { using (var gone = Process.GetProcessById(Convert.ToInt32(p["ProcessId"]))) { gone.Kill(); gone.WaitForExit(3000); } } catch (Exception) { }
         }
         catch (Exception) { }
+    }
+
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr w);
+
+    // Edge may still open the sign-in window where it last was (off screen, as the hidden one is kept there): move it to the main monitor.
+    static void PlaceOnScreen(Process p, System.Drawing.Rectangle at)
+    {
+        for (int i = 0; i < 40; i++)
+        {
+            Thread.Sleep(250);
+            try
+            {
+                if (p.HasExited) return;
+                p.Refresh();
+                var w = p.MainWindowHandle;
+                if (w == IntPtr.Zero) continue;
+                ShowWindow(w, 9); // SW_RESTORE
+                SetWindowPos(w, IntPtr.Zero, at.X, at.Y, at.Width, at.Height, 0x0004 | 0x0040); // NOZORDER, SHOWWINDOW
+                SetForegroundWindow(w);
+                return;
+            }
+            catch (Exception) { return; }
+        }
     }
 
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);

@@ -490,3 +490,28 @@ static class Program
         }
     }
 }
+
+// ---------- Where windows for you go ----------
+// Pickers and sign-in windows open on the main monitor, never on the Xeneon Edge (iCUE holds that screen,
+// so a window there cannot be used) and never off the edge of a screen.
+static class Screens
+{
+    static bool Strip(System.Drawing.Rectangle r) { return r.Height > 0 && r.Width >= r.Height * 3; } // the Edge is 2560 x 720
+
+    public static System.Drawing.Rectangle Main()
+    {
+        var all = System.Windows.Forms.Screen.AllScreens;
+        var primary = System.Windows.Forms.Screen.PrimaryScreen;
+        if (primary != null && !Strip(primary.Bounds)) return primary.WorkingArea;
+        var best = all.Where(s => !Strip(s.Bounds)).OrderByDescending(s => s.Bounds.Width * s.Bounds.Height).FirstOrDefault();
+        return (best ?? primary ?? all[0]).WorkingArea;
+    }
+
+    // A window of about this size, centred on the main monitor and inside it.
+    public static System.Drawing.Rectangle Centred(int width, int height)
+    {
+        var m = Main();
+        int w = Math.Min(width, m.Width - 40), h = Math.Min(height, m.Height - 40);
+        return new System.Drawing.Rectangle(m.X + (m.Width - w) / 2, m.Y + (m.Height - h) / 2, w, h);
+    }
+}

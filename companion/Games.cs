@@ -440,7 +440,7 @@ class GamesService : Service
             try
             {
                 using (var owner = new System.Windows.Forms.Form { TopMost = true, ShowInTaskbar = false, FormBorderStyle = System.Windows.Forms.FormBorderStyle.None,
-                    Opacity = 0, Width = 1, Height = 1, StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen })
+                    Opacity = 0, Width = 1, Height = 1, StartPosition = System.Windows.Forms.FormStartPosition.Manual, Location = Screens.Centred(1, 1).Location })
                 using (var d = new System.Windows.Forms.OpenFileDialog { Title = title, Filter = filter, CheckFileExists = true, Multiselect = false })
                 {
                     owner.Show(); owner.Activate();

@@ -625,11 +625,11 @@ partial class CenterpieceService : Service
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
 
-    // The window a file or folder picker belongs to: on the screen the pointer is on (the one just tapped),
+    // The window a file or folder picker belongs to: on the main monitor (not the Xeneon Edge, which iCUE holds),
     // on top, and brought to the front even though the companion is in the background.
     System.Windows.Forms.Form NewPickOwner()
     {
-        var screen = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
+        var screen = Screens.Main();
         var owner = new System.Windows.Forms.Form { TopMost = true, ShowInTaskbar = false, FormBorderStyle = System.Windows.Forms.FormBorderStyle.None,
             Opacity = 0, Width = 1, Height = 1, StartPosition = System.Windows.Forms.FormStartPosition.Manual,
             Location = new Point(screen.X + screen.Width / 2, screen.Y + screen.Height / 2) };
