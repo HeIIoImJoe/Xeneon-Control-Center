@@ -80,7 +80,8 @@ partial class CenterpieceService
             return;
         }
         var users = J.A(d, "users");
-        var notes = RecentNotes(d);
+        var notes = Opt("notes") == "off" ? new object[0] : RecentNotes(d);
+        string side = Opt("heads");
         bool voice = J.S(d, "channel.id") != "";
         if (!voice && notes.Length == 0)
         {
@@ -95,7 +96,14 @@ partial class CenterpieceService
             else
             {
                 float w = Math.Min(inner.Width * 0.55f, Math.Max(1, users.Length) * (inner.Height + 4) + 4);
-                heads = new RectangleF(inner.X, inner.Y, w, inner.Height); list = new RectangleF(heads.Right + 12, inner.Y, inner.Right - heads.Right - 12, inner.Height);
+                if (side == "right") { heads = new RectangleF(inner.Right - w, inner.Y, w, inner.Height); list = new RectangleF(inner.X, inner.Y, inner.Width - w - 12, inner.Height); }
+                else if (side == "split")
+                {
+                    // Heads at both ends, notifications in the middle
+                    float each = (users.Length + 1) / 2 * (Math.Min(64, inner.Height - 18) + 8);
+                    heads = inner; list = new RectangleF(inner.X + each + 8, inner.Y, inner.Width - each * 2 - 16, inner.Height);
+                }
+                else { heads = new RectangleF(inner.X, inner.Y, w, inner.Height); list = new RectangleF(heads.Right + 12, inner.Y, inner.Right - heads.Right - 12, inner.Height); }
             }
         }
         else if (!voice) { heads = RectangleF.Empty; list = inner; }
@@ -110,7 +118,7 @@ partial class CenterpieceService
         if (users.Length == 0) { Text(g, "Nobody else here", 10, FontStyle.Regular, Dim, r, StringAlignment.Center, false, StringAlignment.Center); return; }
         // Names under the heads when there is room for them
         float size = Math.Min(64, r.Height), gap = 8;
-        bool names = r.Height >= size + 18 && r.Height >= 70;
+        bool names = Opt("names") != "off" && r.Height >= size + 18 && r.Height >= 70;
         if (names) size = Math.Min(64, r.Height - 18);
         int fits = Math.Max(1, (int)((r.Width + gap) / (size + gap)));
         while (fits < users.Length && size > 28) { size -= 4; fits = Math.Max(1, (int)((r.Width + gap) / (size + gap))); }
@@ -120,20 +128,25 @@ partial class CenterpieceService
         bool more = shown.Length > fits;
         if (more) count = Math.Max(0, fits - 1);
         float total = (count + (more ? 1 : 0)) * (size + gap) - gap;
-        float x = r.X + (r.Width - total) / 2, y = r.Y + (r.Height - size - (names ? 18 : 0)) / 2;
+        float y = r.Y + (r.Height - size - (names ? 18 : 0)) / 2, step = size + gap;
+        int slots = count + (more ? 1 : 0), half = (slots + 1) / 2;
+        string side = Opt("heads");
+        // Where each head sits: centred, from the left or right edge, or half at each end with the middle kept clear
+        Func<int, float> at = i => side == "left" ? r.X + i * step : side == "right" ? r.Right - total + i * step
+            : side == "split" ? (i < half ? r.X + i * step : r.Right - (slots - i) * step + gap) : r.X + (r.Width - total) / 2 + i * step;
         using (var nameFont = new Font(FontFace, 10, FontStyle.Regular, GraphicsUnit.Pixel))
         using (var dim = new SolidBrush(Dim))
         using (var centre = new StringFormat { Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
             for (int n = 0; n < count; n++)
             {
                 var u = shown[n];
-                var box = new RectangleF(x + n * (size + gap), y, size, size);
+                var box = new RectangleF(at(n), y, size, size);
                 DrawHead(g, box, u);
                 if (names) g.DrawString(J.S(u, "name"), nameFont, dim, new RectangleF(box.X - gap / 2, box.Bottom + 3, size + gap, 14), centre);
             }
         if (more)
         {
-            var box = new RectangleF(x + count * (size + gap), y, size, size);
+            var box = new RectangleF(at(count), y, size, size);
             using (var b = new SolidBrush(Color.FromArgb(50, 255, 255, 255))) g.FillEllipse(b, box);
             Text(g, "+" + (shown.Length - count), size * 0.3f, FontStyle.Bold, Color.White, box, StringAlignment.Center, false, StringAlignment.Center);
         }

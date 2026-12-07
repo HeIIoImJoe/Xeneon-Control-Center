@@ -135,7 +135,7 @@ partial class CenterpieceService
         lock (ovGate)
             return J.O("on", ovOn, "uk", ovUk, "legends", ovLegends, "show", ovShow, "items", ItemsView(), "status", ovStatus, "frames", ovFrames,
                 "timerEnd", ovTimerEnd, "timerLength", ovTimerLength, "hotkeys", ovHotkeys,
-                "catalog", Plugins.Select(p => J.O("id", p[0], "name", p[1], "w", p[2], "h", p[3])).ToArray());
+                "catalog", Plugins.Select(p => J.O("id", p[0], "name", p[1], "w", p[2], "h", p[3], "options", OptionsView((string)p[0]))).ToArray());
     }
 
     object OverlayDo(string action, object args)
@@ -261,7 +261,7 @@ partial class CenterpieceService
         Sample(true);
         bool caps = IsCaps();
         string model;
-        lock (ovGate) model = string.Join(";", items.Select(i => i.P + "@" + i.X + "," + i.Y + "," + i.W + "," + i.H + "=" + PluginModel(i.P)))
+        lock (ovGate) model = string.Join(";", items.Select(i => i.P + "@" + i.X + "," + i.Y + "," + i.W + "," + i.H + "~" + i.S + "=" + PluginModel(i.P)))
             + "|" + caps + ovUk + ovLegends + "|L" + ovLayer + "@" + ovKeymapAt.Ticks + "|F" + (ovFocus == null ? "" : ovFocus.P + ovFocus.X + "," + ovFocus.Y);
         bool force = ovForce;
         if (model == ovModel && ovReady && !force) return;
@@ -762,15 +762,16 @@ partial class CenterpieceService
         float value = Clamp((int)Math.Min(inner.Height * 0.36f, inner.Width * 0.24f), 12, 44);
         bool wideCell = inner.Width > inner.Height * 1.7f;
         Color tone = fraction >= 0 ? Heat(fraction) : Color.FromArgb(255, 90, 200, 255);
-        var hist = History(key);
+        bool graphs = Opt("graph") != "off";
+        var hist = graphs ? History(key) : new double[0];
         if (wideCell && inner.Height < 120)
         {
             // Short and wide: words on the left, graph on the right
-            float textW = Math.Min(inner.Width * 0.45f, value * 3.6f);
+            float textW = graphs ? Math.Min(inner.Width * 0.45f, value * 3.6f) : inner.Width;
             Text(g, (string)info[0], label, FontStyle.Bold, Dim, new RectangleF(inner.X, inner.Y, textW, label + 4), StringAlignment.Near);
             Text(g, Show(key, v) + (v == null ? "" : (string)info[1]), value, FontStyle.Bold, Color.White, new RectangleF(inner.X - 2, inner.Y + label + 2, textW + 4, value * 1.4f), StringAlignment.Near);
             var gr = new RectangleF(inner.X + textW + 6, inner.Y + 2, inner.Width - textW - 6, inner.Height - 4);
-            if (hist.Length >= 2) Spark(g, gr, hist, scale, tone); else if (fraction >= 0) Bar(g, gr.X, gr.Bottom - 5, gr.Width, fraction, tone);
+            if (hist.Length >= 2) Spark(g, gr, hist, scale, tone); else if (fraction >= 0 && graphs) Bar(g, gr.X, gr.Bottom - 5, gr.Width, fraction, tone);
             return;
         }
         Text(g, (string)info[0], label, FontStyle.Bold, Dim, new RectangleF(inner.X, inner.Y, inner.Width, label + 4), StringAlignment.Near);
@@ -778,7 +779,7 @@ partial class CenterpieceService
         float below = inner.Y + label + value * 1.35f + 4;
         var graph = new RectangleF(inner.X, below, inner.Width, inner.Bottom - below);
         if (graph.Height >= 18 && hist.Length >= 2) Spark(g, graph, hist, scale, tone);
-        else if (fraction >= 0) Bar(g, inner.X, inner.Bottom - 5, inner.Width, fraction, tone);
+        else if (fraction >= 0 && graphs) Bar(g, inner.X, inner.Bottom - 5, inner.Width, fraction, tone);
     }
 
     // Cells for n things in a box: a column when tall, a row when wide, a grid when square.
@@ -798,11 +799,13 @@ partial class CenterpieceService
     void DrawItem(Graphics g, OvItem item)
     {
         var r = new RectangleF(item.X, item.Y, item.W, item.H);
-        using (var p = Rounded(r, 12))
-        {
-            using (var b = new SolidBrush(Color.FromArgb(240, 12, 12, 16))) g.FillPath(b, p);
-            using (var pen = new Pen(Color.FromArgb(60, 255, 255, 255), 1)) g.DrawPath(pen, p);
-        }
+        ovDrawing = item;
+        if (Opt("box") != "off")
+            using (var p = Rounded(r, 12))
+            {
+                using (var b = new SolidBrush(Color.FromArgb(240, 12, 12, 16))) g.FillPath(b, p);
+                using (var pen = new Pen(Color.FromArgb(60, 255, 255, 255), 1)) g.DrawPath(pen, p);
+            }
         var state = g.Save();
         using (var clip = Rounded(r, 12)) g.SetClip(clip);
         try
@@ -834,10 +837,11 @@ partial class CenterpieceService
         float pad = 8;
         if (J.S(m, "title") == "") { Text(g, "Nothing playing", 12, FontStyle.Bold, Dim, r, StringAlignment.Center, true, StringAlignment.Center); return; }
         var art = Art(J.S(m, "art"));
-        double len = J.N(m, "length"), pos = J.N(m, "position");
+        double len = Opt("bar") == "off" ? 0 : J.N(m, "length"), pos = J.N(m, "position");
         bool playing = J.B(m, "playing");
         RectangleF box, text;
-        if (r.Height >= r.Width * 1.3f)
+        if (Opt("art") == "off") { box = RectangleF.Empty; text = new RectangleF(r.X + pad + 4, r.Y + pad, r.Width - pad * 2 - 8, r.Height - pad * 2); }
+        else if (r.Height >= r.Width * 1.3f)
         {
             box = new RectangleF(r.X + pad, r.Y + pad, r.Width - pad * 2, r.Width - pad * 2);
             text = new RectangleF(r.X + pad, box.Bottom + 8, r.Width - pad * 2, r.Bottom - box.Bottom - 16);
@@ -848,7 +852,8 @@ partial class CenterpieceService
             box = new RectangleF(r.X + pad, r.Y + (r.Height - s) / 2, s, s);
             text = new RectangleF(box.Right + 10, r.Y + pad, r.Right - box.Right - 10 - pad, r.Height - pad * 2);
         }
-        if (art != null)
+        if (box.Width <= 0) { }
+        else if (art != null)
         {
             var st = g.Save();
             using (var clip = Rounded(box, 8)) g.SetClip(clip, CombineMode.Intersect);
@@ -880,15 +885,15 @@ partial class CenterpieceService
         {
             float s = Math.Min(r.Width * 0.45f, r.Height * 0.14f);
             float y = r.Y + (r.Height - s * 2.6f - 40) / 2;
-            Text(g, now.ToString("HH"), s, FontStyle.Bold, Color.White, new RectangleF(r.X, y, r.Width, s * 1.3f));
+            Text(g, now.ToString(Opt("hours") == "12" ? "%h" : "HH"), s, FontStyle.Bold, Color.White, new RectangleF(r.X, y, r.Width, s * 1.3f));
             Text(g, now.ToString("mm"), s, FontStyle.Bold, Accent, new RectangleF(r.X, y + s * 1.25f, r.Width, s * 1.3f));
-            Text(g, now.ToString("ddd d MMM"), 12, FontStyle.Bold, Dim, new RectangleF(r.X + 4, y + s * 2.6f + 8, r.Width - 8, 32), StringAlignment.Center, true);
+            if (Opt("date") != "off") Text(g, now.ToString("ddd d MMM"), 12, FontStyle.Bold, Dim, new RectangleF(r.X + 4, y + s * 2.6f + 8, r.Width - 8, 32), StringAlignment.Center, true);
             return;
         }
         float big = Math.Min(r.Height * 0.48f, r.Width * 0.26f), date = Math.Max(10, big * 0.3f);
-        float top = r.Y + (r.Height - big * 1.25f - date * 1.4f) / 2;
-        Text(g, now.ToString("HH:mm"), big, FontStyle.Bold, Color.White, new RectangleF(r.X, top, r.Width, big * 1.35f));
-        Text(g, now.ToString("dddd d MMM"), date, FontStyle.Bold, Dim, new RectangleF(r.X + 6, top + big * 1.25f, r.Width - 12, date * 1.5f));
+        float top = r.Y + (r.Height - big * 1.25f - (Opt("date") != "off" ? date * 1.4f : 0)) / 2;
+        Text(g, now.ToString(Opt("hours") == "12" ? "h:mm" : "HH:mm"), big, FontStyle.Bold, Color.White, new RectangleF(r.X, top, r.Width, big * 1.35f));
+        if (Opt("date") != "off") Text(g, now.ToString("dddd d MMM"), date, FontStyle.Bold, Dim, new RectangleF(r.X + 6, top + big * 1.25f, r.Width - 12, date * 1.5f));
     }
 
     void DrawTimer(Graphics g, RectangleF r)

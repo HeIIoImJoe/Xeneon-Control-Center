@@ -409,6 +409,9 @@ const CP_CAPS_LOOKS = [['glow', 'Glow'], ['fill', 'Fill'], ['outline', 'Outline'
 const CP_CAPS_COLOURS = [0xffc400, 0xffffff, 0xff3b30, 0xff8a00, 0x2ed12e, 0x00d0ff, 0x2f6bff, 0xa24bff, 0xff3fbf];
 // The Caps Lock key on the screen (the same grid the companion uses), a little inside its edges
 const cpCapsSpot = () => { const [x, y, w] = CP_KEYS[32]; return { x: Math.round(x * CP_SW / 1800) + 4, y: Math.round(y * CP_SH / 500) + 4, w: Math.round(w * CP_SW / 1800) - 8, h: 102 }; };
+// A plugin's small choices live in its "s" as key=value;key=value (the first choice of each is the default)
+const cpOptGet = (it, op) => { const m = (it.s || '').split(';').map((x) => x.split('=')).find(([k]) => k === op.key); return m ? m[1] : op.choices[0][0]; };
+const cpOptSet = (it, key, value) => { const kept = (it.s || '').split(';').filter((x) => x && x.split('=')[0] !== key); it.s = [...kept, key + '=' + value].join(';'); };
 function cpOverlay() {
   const at = sheetLayer(true);
   at.node.classList.add('fmSheet');
@@ -494,7 +497,9 @@ function cpOverlay() {
       box('Key size', false, () => { it.w = 104; it.h = 104; it.x = clamp(it.x, 0, CP_SW - it.w); it.y = clamp(it.y, 0, CP_SH - it.h); drawFrames(); saveItems(); }),
       box('Wide', false, () => { it.w = 420; it.h = 104; it.x = clamp(it.x, 0, CP_SW - it.w); it.y = clamp(it.y, 0, CP_SH - it.h); drawFrames(); saveItems(); }),
       box('Tall', false, () => { it.w = 96; it.h = 397; it.x = clamp(it.x, 0, CP_SW - it.w); it.y = clamp(it.y, 0, CP_SH - it.h); drawFrames(); saveItems(); }),
-      box('Remove', false, () => { items.splice(picked, 1); picked = -1; drawFrames(); drawTools(); saveItems(); }, '.danger'));
+      box('Remove', false, () => { items.splice(picked, 1); picked = -1; drawFrames(); drawTools(); saveItems(); }, '.danger'),
+      ...(((o.catalog.find((c) => c.id === it.p) || {}).options) || []).flatMap((op) => [h('span.cpOvLabel', null, op.label),
+        ...op.choices.map(([v, l]) => box(l, cpOptGet(it, op) === v, () => { cpOptSet(it, op.key, v); redo(); }))]));
   };
 
   const draw = () => {
