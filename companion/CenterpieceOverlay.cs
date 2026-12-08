@@ -418,7 +418,7 @@ partial class CenterpieceService
     static void WantFor(string plugin)
     {
         var names = plugin == "media" ? new[] { "media" } : plugin == "discord" ? new[] { "discord" } : plugin == "parcels" ? new[] { "parcels" } : plugin == "batteries" ? new[] { "system" }
-            : Groups.ContainsKey(plugin) || Readings.ContainsKey(plugin) ? new[] { "system", "sensors" } : new string[0];
+            : Groups.ContainsKey(plugin) || Readings.ContainsKey(plugin) ? new[] { "system", "sensors", "hardware" } : new string[0];
         foreach (var name in names) { var s = Svc(name); if (s != null) s.Want(); }
     }
 
@@ -428,7 +428,13 @@ partial class CenterpieceService
         return s == null ? null : J.A(s.Snapshot, "metrics").FirstOrDefault(m => J.S(m, "id") == id);
     }
 
-    static object[] Sensors() { var s = Svc("sensors"); return s == null ? new object[0] : (s.Snapshot as object[] ?? new object[0]); }
+    // iCUE's readings (pushed by the widget in iCUE) and the companion's own (Hardware.cs), for when iCUE is not used.
+    static object[] Sensors()
+    {
+        var s = Svc("sensors"); var h = Svc("hardware");
+        var icue = s == null ? new object[0] : (s.Snapshot as object[] ?? new object[0]);
+        return icue.Concat(h == null ? new object[0] : J.A(h.Snapshot, "list")).ToArray();
+    }
 
     static double? Sensor(Func<string, string, string, bool> match)
     {
@@ -475,7 +481,7 @@ partial class CenterpieceService
     static double? GpuLoad() { return Sensor((id, name, unit) => IsGpu(name) && unit == "%" && !Side(name) && (name.Contains("load") || name.Contains("usage") || name.Contains("util"))) ?? Sensor((id, name, unit) => IsGpu(name) && unit == "%" && !Side(name)); }
     static double? GpuTemp() { return Sensor((id, name, unit) => IsGpu(name) && IsTemp(unit) && !Side(name)) ?? Sensor((id, name, unit) => IsGpu(name) && IsTemp(unit)); }
     static double? CpuTemp() { return Sensor((id, name, unit) => IsCpu(name) && IsTemp(unit) && (name.Contains("package") || name.Contains("tctl"))) ?? Sensor((id, name, unit) => IsCpu(name) && IsTemp(unit)); }
-    static double? Fps() { return Sensor((id, name, unit) => id == "icue:fps"); }
+    static double? Fps() { return Sensor((id, name, unit) => id == "icue:fps") ?? Sensor((id, name, unit) => id == "fps"); }
     static double? SystemValue(string id) { var m = Metric(id); return m == null ? (double?)null : J.N(m, "value"); }
 
     static double? Reading(string key)
