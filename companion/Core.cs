@@ -360,6 +360,10 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        // The sensor helper and its setup (Hardware.cs) run as separate processes with admin rights.
+        if (args.Length >= 1 && args[0] == "--sensors") { SensorHelper.Run(); return; }
+        if (args.Length >= 2 && args[0] == "--sensor-setup") { Environment.Exit(SensorHelper.Setup(args[1])); }
+        if (args.Length >= 1 && args[0] == "--sensor-remove") { Environment.Exit(SensorHelper.Remove()); }
         // After an update the new version waits for the old one to close before it starts.
         int after;
         if (args.Length == 2 && args[0] == "--after" && int.TryParse(args[1], out after))
@@ -383,7 +387,7 @@ static class Program
             ClipService.KillLeftovers();
             SpeedService.KillBrowsers();
             foreach (var s in new Service[] { new AudioService(), new MediaService(), new SonarService(), new SystemService(),
-                new NetworkService(), new DisplayService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService(), new CenterpieceService(), new SoundService(), new UpdateService() })
+                new NetworkService(), new DisplayService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService(), new CenterpieceService(), new SoundService(), new HardwareService(), new UpdateService() })
             {
                 Services[s.Name] = s;
                 s.Start();
@@ -397,6 +401,7 @@ static class Program
                 return;
             }
 
+            Standalone.Start();
             Application.EnableVisualStyles();
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open editor", null, (s, e) => System.Diagnostics.Process.Start(Server.Url));
@@ -414,6 +419,8 @@ static class Program
             }) { IsBackground = true }.Start();
             menu.Items.Add(updateItem);
             menu.Items.Add(new ToolStripSeparator());
+            Standalone.AddMenu(menu);
+            menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit", null, (s, e) => Application.Exit());
             using (var icon = new NotifyIcon { Text = "Xeneon Control Center", Icon = MakeIcon(), ContextMenuStrip = menu, Visible = true })
             {
@@ -426,6 +433,7 @@ static class Program
                 if (Store.FirstRun) Notify("Xeneon Control Center is running", "It lives here in the tray. Click to open the editor, then add the widget in iCUE.");
                 Application.Run();
                 icon.Visible = false;
+                Standalone.Close();
                 Go2Rtc.Stop();
                 ClipService.KillLeftovers();
             }

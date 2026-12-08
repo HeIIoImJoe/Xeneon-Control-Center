@@ -1,6 +1,9 @@
 // Connection to the companion app, shared state, layout and the reusable touch controls.
 const API = 'http://localhost:47820/api';
-const inWidget = location.port !== '47820'; // otherwise this is the editor page in a browser
+// ?panel=<name> on the companion's own address: the full-screen window the companion opens on the Xeneon Edge
+// when iCUE is not used (companion\Standalone.cs). It behaves exactly like the widget in iCUE.
+const standalone = location.port === '47820' && new URLSearchParams(location.search).has('panel');
+const inWidget = location.port !== '47820' || standalone; // otherwise this is the editor page in a browser
 
 const S = {
   data: {}, online: null, problem: '',
@@ -166,8 +169,7 @@ async function poll() {
     SEEN.clear();
     const data = await api(S.online && S.data.version !== undefined ? 'state?after=' + S.data.version + (want ? '&' + want : '') : 'state' + (want ? '?' + want : ''));
     S.data = watched(data);
-    if (!inWidget && S.pages && S.pages !== data.pages && !saveTimer) return location.reload();
-    S.pages = data.pages;
+    if ((!inWidget || standalone) && S.pages && S.pages !== data.pages && !saveTimer) return location.reload();    S.pages = data.pages;
     const wasOffline = !S.online;
     S.online = true;
     if (!S.config) await loadConfig();
@@ -291,12 +293,17 @@ function connectFps() {
 }
 
 // Every reading from this PC and from iCUE, as { id: { name, value, unit, max } }
+// 'hardware' (companion\Hardware.cs) adds NVIDIA readings, and with the optional extra sensors the CPU, fans and FPS,
+// so the panel has them without iCUE too.
 function metrics() {
   const all = {};
   const local = Object.values(S.sensors);
-  for (const m of [...((S.data.system && S.data.system.metrics) || []), ...(local.length ? local : S.data.sensors || [])]) {
+  for (const m of [...((S.data.system && S.data.system.metrics) || []), ...((S.data.hardware && S.data.hardware.list) || []),
+    ...(local.length ? local : S.data.sensors || [])]) {
     if (Number.isFinite(m.value)) all[m.id] = m;
   }
+  // FPS from the helper stands in for iCUE's, so FPS tiles work either way.
+  if (all.fps) { if (!all['icue:fps']) all['icue:fps'] = { ...all.fps, id: 'icue:fps' }; delete all.fps; }
   return all;
 }
 
@@ -989,6 +996,10 @@ function popup(title, extra) {
 function start() {
   document.documentElement.dataset.place = inWidget ? 'widget' : 'editor';
   if (!inWidget) document.title = 'Control Center editor';
+  if (standalone) {
+    document.title = 'Control Center panel';
+    setTimeout(() => toast('Running without iCUE. Turn off iCUE\'s own dashboard on the Edge, or close iCUE, so it is not running underneath this.'), 1500);
+  }
   applyTheme();
   layout();
   window.addEventListener('resize', () => {

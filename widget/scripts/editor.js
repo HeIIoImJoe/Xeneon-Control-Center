@@ -130,7 +130,7 @@ function drawBar() {
   const tool = (name, label, onclick, disabled) => h('button.tool', { onclick, disabled: !!disabled }, icon(name), h('span', null, label));
   $('bar').hidden = false;
   $('bar').replaceChildren(
-    tool('add', 'Add', openAdd), tool('apps', 'Pages', openPages), tool('palette', 'Look', openLook), tool('rule', 'Rules', openRules), tool('bell', 'Sounds', openSounds), tool('download', 'Backups', openBackups), tool('restart', 'Updates', () => updateSheet()),
+    tool('add', 'Add', openAdd), tool('apps', 'Pages', openPages), tool('palette', 'Look', openLook), tool('rule', 'Rules', openRules), tool('bell', 'Sounds', openSounds), tool('gauge', 'Sensors', () => sensorsSheet()), tool('download', 'Backups', openBackups), tool('restart', 'Updates', () => updateSheet()),
     ...(inWidget ? [] : [tool('plug', 'Connections', openConnections), tool('video', 'Cameras', openCameras), tool('screen', 'Panels', openPanels)]),
     tool('undo', 'Undo', undoLast, !undo.length),
     ...(inWidget ? [tool('check', 'Done', stopEditing)] : []),

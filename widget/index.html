@@ -48,6 +48,7 @@
   <script src="scripts/editor.js"></script>
   <script>
     function readSettings() {
+      if (standalone) return setPanel(new URLSearchParams(location.search).get('panel') || 'main');
       setPanel(typeof panelName === 'undefined' || !panelName ? 'main' : panelName);
     }
     icueEvents = { onICUEInitialized: readSettings, onDataUpdated: readSettings };

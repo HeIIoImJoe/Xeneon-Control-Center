@@ -1,0 +1,244 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Windows.Forms;
+
+// ---------- The panel on the Xeneon Edge without iCUE: a full-screen Edge app window the companion keeps open ----------
+// Settings live in data\standalone.json ({ "on": true, "panel": "main", "monitor": "\\.\DISPLAY3" }), apart from the
+// layout in config.json, which the screens save whole. The page is the normal widget page with ?panel=<name>, which
+// makes it behave exactly as it does inside iCUE (see `standalone` in widget\scripts\core.js).
+
+static class Standalone
+{
+    static readonly string edge = new[] {
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) + @"\Microsoft\Edge\Application\msedge.exe",
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + @"\Microsoft\Edge\Application\msedge.exe" }.FirstOrDefault(File.Exists);
+    static readonly string profile = Path.Combine(Store.Dir, "panel-browser");
+    static readonly string file = Path.Combine(Store.Dir, "standalone.json");
+    static readonly object gate = new object();
+    static readonly AutoResetEvent wake = new AutoResetEvent(false);
+    static object settings;
+    static Process browser;
+    static string lastProblem;
+
+    public static bool On { get { return J.B(Settings, "on"); } }
+    public static string Panel { get { var p = J.S(Settings, "panel"); return p == "" ? "main" : p; } }
+
+    static object Settings
+    {
+        get
+        {
+            lock (gate)
+            {
+                if (settings == null)
+                    try { settings = File.Exists(file) ? J.Parse(File.ReadAllText(file)) : null; }
+                    catch (Exception e) { Log.Write("standalone.json unreadable: " + e.Message); }
+                return settings ?? (settings = J.O("on", false));
+            }
+        }
+    }
+
+    static void Save(string key, object value)
+    {
+        lock (gate)
+        {
+            var d = Settings as System.Collections.Generic.Dictionary<string, object> ?? J.O();
+            d[key] = value;
+            settings = d;
+            File.WriteAllText(file, J.Text(d));
+        }
+    }
+
+    public static void Start()
+    {
+        KillLeftovers(); // one left over from a run that ended badly
+        new Thread(Watch) { IsBackground = true, Name = "standalone" }.Start();
+    }
+
+    public static void Set(bool on) { Save("on", on); if (!on) { Close(); desktop = false; } wake.Set(); }
+
+    // Desktop mode: the panel is hidden (not closed) so the Edge works as an ordinary screen; unticking brings it straight back.
+    static volatile bool desktop;
+    static readonly System.Collections.Generic.List<IntPtr> hidden = new System.Collections.Generic.List<IntPtr>();
+    public static bool Desktop { get { return desktop; } }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(IntPtr w, int how);
+
+    public static void SetDesktop(bool on)
+    {
+        lock (gate)
+        {
+            desktop = on;
+            if (on)
+            {
+                hidden.Clear();
+                if (browser != null && !browser.HasExited)
+                {
+                    int id = browser.Id;
+                    EnumWindows((w, l) => { int pid; GetWindowThreadProcessId(w, out pid); if (pid == id && IsWindowVisible(w)) hidden.Add(w); return true; }, IntPtr.Zero);
+                }
+                foreach (var w in hidden) ShowWindow(w, 0); // hide; Edge also stops drawing it
+            }
+            else
+            {
+                foreach (var w in hidden) ShowWindow(w, 8); // show again without taking the focus
+                hidden.Clear();
+            }
+        }
+        wake.Set(); // back on top (or reopened) straight away
+    }
+    public static void SetPanel(string name) { Save("panel", name); Close(); wake.Set(); } // reopens on the new panel
+
+    // Keeps the window open while the option is on; it comes back if it is closed or Edge crashes.
+    static void Watch()
+    {
+        int failures = 0;
+        while (true)
+        {
+            if (On)
+            {
+                bool gone;
+                lock (gate) gone = browser == null || browser.HasExited;
+                if (Desktop) { } // the screen is a normal desktop for now: leave the panel hidden (or closed)
+                else if (gone)
+                {
+                    var started = DateTime.Now;
+                    Open();
+                    // Edge that closes straight away again: wait longer each time rather than open windows in a loop.
+                    failures = DateTime.Now - started < TimeSpan.FromSeconds(1) && browser == null ? failures + 1 : 0;
+                }
+                else NoFocus();
+            }
+            wake.WaitOne(Math.Min(60000, 3000 * (1 + failures)));
+        }
+    }
+
+    // Taps on the panel must not take the focus from the window in front (a game would lose it, or minimise),
+    // so its windows are marked as never activating, like iCUE's own.
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+    delegate bool EnumProc(IntPtr w, IntPtr l);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out int pid);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetWindowLongPtr(IntPtr w, int index);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SetWindowLongPtr(IntPtr w, int index, IntPtr value);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    const int ExStyle = -20; const long NoActivate = 0x08000000, TopMost = 0x8;
+
+    static void NoFocus()
+    {
+        int id;
+        lock (gate) { if (browser == null) return; id = browser.Id; }
+        EnumWindows((w, l) =>
+        {
+            int pid;
+            GetWindowThreadProcessId(w, out pid);
+            if (pid == id && IsWindowVisible(w))
+            {
+                var style = GetWindowLongPtr(w, ExStyle).ToInt64();
+                if ((style & NoActivate) == 0) SetWindowLongPtr(w, ExStyle, new IntPtr(style | NoActivate));
+                // Always on top, and back in front every few seconds: iCUE's own dashboard on the Edge is an on-top window too.
+                SetWindowPos(w, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // no size, no move, no activate
+            }
+            return true;
+        }, IntPtr.Zero);
+    }
+
+    // The Xeneon Edge: a 2560x720 screen (or 720x2560 turned), told apart by its shape, since Windows may scale the numbers.
+    public static Screen EdgeScreen()
+    {
+        var chosen = J.S(Settings, "monitor");
+        var screens = Screen.AllScreens;
+        var named = screens.FirstOrDefault(s => s.DeviceName == chosen);
+        if (named != null) return named;
+        return screens.FirstOrDefault(s =>
+        {
+            double r = (double)Math.Max(s.Bounds.Width, s.Bounds.Height) / Math.Min(s.Bounds.Width, s.Bounds.Height);
+            return Math.Abs(r - 2560.0 / 720) < 0.05;
+        });
+    }
+
+    static void Problem(string text)
+    {
+        if (text != lastProblem) Log.Write("standalone: " + text);
+        lastProblem = text;
+    }
+
+    static void Open()
+    {
+        if (edge == null) { Problem("Microsoft Edge is not installed."); return; }
+        var screen = EdgeScreen();
+        if (screen == null) { Problem("no Xeneon Edge screen found"); return; }
+        KillLeftovers();
+        var b = screen.Bounds;
+        var url = Server.Url.TrimEnd('/') + "/?panel=" + Uri.EscapeDataString(Panel);
+        // No sign-in, sync or pop-ups on this profile (Edge signs new profiles in to the Windows account otherwise).
+        var args = "--kiosk \"" + url + "\" --edge-kiosk-type=fullscreen --user-data-dir=\"" + profile + "\" --no-first-run --no-default-browser-check" +
+            " --hide-crash-restore-bubble --disable-session-crashed-bubble --disable-sync --disable-features=msImplicitSignin,msEdgeAutoSignIn,Translate" +
+            " --autoplay-policy=no-user-gesture-required --window-position=" + b.X + "," + b.Y + " --window-size=" + b.Width + "," + b.Height;
+        try
+        {
+            var p = Process.Start(new ProcessStartInfo(edge, args) { UseShellExecute = false });
+            lock (gate) browser = p;
+            lastProblem = null;
+            Log.Write("standalone: panel '" + Panel + "' opened on " + screen.DeviceName + " " + b);
+        }
+        catch (Exception e) { Problem(e.Message); }
+    }
+
+    public static void Close()
+    {
+        lock (gate)
+        {
+            if (browser != null) { try { if (!browser.HasExited) browser.Kill(); } catch (Exception) { } browser = null; }
+        }
+        KillLeftovers();
+    }
+
+    // Every Edge running on the panel's own profile (only this feature uses it).
+    static void KillLeftovers()
+    {
+        try
+        {
+            using (var s = new System.Management.ManagementObjectSearcher("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'msedge.exe'"))
+                foreach (System.Management.ManagementObject p in s.Get())
+                {
+                    var line = Convert.ToString(p["CommandLine"]);
+                    if (line.Contains(profile) && !line.Contains("--type="))
+                        try { Process.GetProcessById(Convert.ToInt32(p["ProcessId"])).Kill(); } catch (Exception) { }
+                }
+        }
+        catch (Exception e) { Log.Write("standalone cleanup: " + e.Message); }
+    }
+
+    // ---------- Tray menu ----------
+
+    public static void AddMenu(ContextMenuStrip menu)
+    {
+        var item = new ToolStripMenuItem("Run the panel on the Xeneon Edge without iCUE") { CheckOnClick = true, Checked = On,
+            ToolTipText = "Turn off iCUE's own dashboard on the Edge, or close iCUE, so it does not draw over this window." };
+        var pick = new ToolStripMenuItem("Panel on the Edge");
+        pick.DropDownItems.Add("main"); // filled in when opened
+        pick.DropDownOpening += (s, e) =>
+        {
+            pick.DropDownItems.Clear();
+            var panels = J.Get(Store.Config, "panels") as System.Collections.Generic.IDictionary<string, object>;
+            var names = panels == null ? new[] { "main" } : panels.Keys.ToArray();
+            foreach (var name in names)
+            {
+                var n = name;
+                var choice = new ToolStripMenuItem(n) { Checked = n == Panel };
+                choice.Click += (s2, e2) => new Thread(() => SetPanel(n)) { IsBackground = true }.Start();
+                pick.DropDownItems.Add(choice);
+            }
+        };
+        var desk = new ToolStripMenuItem("Desktop mode (hide the panel)") { CheckOnClick = true,
+            ToolTipText = "Use the Xeneon Edge as a normal screen. Untick to bring the panel back." };
+        desk.Click += (s, e) => SetDesktop(desk.Checked);
+        menu.Opening += (s, e) => { desk.Enabled = pick.Enabled = item.Checked; desk.Checked = Desktop; };
+        item.Click += (s, e) => { var on = item.Checked; new Thread(() => Set(on)) { IsBackground = true }.Start(); };
+        menu.Items.Add(item);
+        menu.Items.Add(desk);
+        menu.Items.Add(pick);
+    }
+}
