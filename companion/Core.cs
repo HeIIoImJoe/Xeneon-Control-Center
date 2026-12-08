@@ -422,6 +422,7 @@ static class Program
             }) { IsBackground = true }.Start();
             menu.Items.Add(updateItem);
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Choose how to use it...", null, (s, e) => Welcome.Show());
             Standalone.AddMenu(menu);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit", null, (s, e) => Application.Exit());
@@ -432,8 +433,8 @@ static class Program
                 if (latestOffered != null) updateItem.Text = "Install update " + latestOffered;
                 icon.DoubleClick += (s, e) => System.Diagnostics.Process.Start(Server.Url);
                 icon.BalloonTipClicked += (s, e) => System.Diagnostics.Process.Start(Server.Url);
-                // First run: say where the app went, since it has no window.
-                if (Store.FirstRun) Notify("Xeneon Control Center is running", "It lives here in the tray. Click to open the editor, then add the widget in iCUE.");
+                // First run: ask how it is to be used (iCUE, the Edge without iCUE, another screen, floating); the tray changes it later.
+                if (Store.FirstRun || args.Contains("--welcome")) Welcome.Show();
                 Application.Run();
                 icon.Visible = false;
                 Standalone.Close();

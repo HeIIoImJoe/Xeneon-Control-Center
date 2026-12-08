@@ -97,6 +97,21 @@ static class Standalone
     public static void SetOnTop(bool on) { Save("ontop", on); wake.Set(); }
     static volatile bool floating;
 
+    // A choice from the welcome window: on or off, which screen, and for a floating window which screen it starts on.
+    public static void Use(bool on, string monitor, Screen floatOn)
+    {
+        if (floatOn != null)
+        {
+            var a = floatOn.WorkingArea;
+            int width = Math.Min(1400, a.Width - 80), height = Math.Min(460, a.Height - 80);
+            Save("window", new object[] { (double)(a.X + (a.Width - width) / 2), (double)(a.Y + (a.Height - height) / 2), (double)width, (double)height });
+        }
+        Save("monitor", monitor);
+        Close();
+        desktop = false;
+        Set(on);
+    }
+
     // Keeps the window open while the option is on; it comes back if it is closed or Edge crashes.
     static void Watch()
     {
@@ -194,7 +209,7 @@ static class Standalone
     }
 
     // "Screen 2, 1920 x 1080 (main)": the number Windows shows in its display settings.
-    static string Describe(Screen s)
+    public static string Describe(Screen s)
     {
         var digits = new string(s.DeviceName.Where(char.IsDigit).ToArray());
         return "Screen " + (digits == "" ? "?" : digits) + ", " + s.Bounds.Width + " x " + s.Bounds.Height +
