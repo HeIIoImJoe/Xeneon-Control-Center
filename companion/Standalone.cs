@@ -90,6 +90,13 @@ static class Standalone
     }
     public static void SetPanel(string name) { Save("panel", name); Close(); wake.Set(); } // reopens on the new panel
 
+    // Which screen: "" finds the Xeneon Edge, a device name (\\.\DISPLAY2) is that screen, "floating" is a normal window.
+    public static string ScreenChoice { get { return J.S(Settings, "monitor"); } }
+    public static bool OnTop { get { return J.B(Settings, "ontop"); } }
+    public static void SetMonitor(string device) { Save("monitor", device); Close(); wake.Set(); }
+    public static void SetOnTop(bool on) { Save("ontop", on); wake.Set(); }
+    static volatile bool floating;
+
     // Keeps the window open while the option is on; it comes back if it is closed or Edge crashes.
     static void Watch()
     {
@@ -125,6 +132,11 @@ static class Standalone
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
     const int ExStyle = -20; const long NoActivate = 0x08000000, TopMost = 0x8;
 
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct Rect { public int Left, Top, Right, Bottom; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w, out Rect r);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsIconic(IntPtr w);
+
     static void NoFocus()
     {
         int id;
@@ -133,7 +145,21 @@ static class Standalone
         {
             int pid;
             GetWindowThreadProcessId(w, out pid);
-            if (pid == id && IsWindowVisible(w))
+            if (pid == id && IsWindowVisible(w) && floating)
+            {
+                // A floating panel is an ordinary window: it takes the focus like one (so it can be typed in and moved),
+                // stays on top only if asked, and opens next time where it was left.
+                var style = GetWindowLongPtr(w, ExStyle).ToInt64();
+                bool top = (style & TopMost) != 0;
+                if (top != OnTop) SetWindowPos(w, new IntPtr(OnTop ? -1 : -2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                Rect r;
+                if (!IsIconic(w) && GetWindowRect(w, out r) && r.Right - r.Left > 150 && r.Bottom - r.Top > 100)
+                {
+                    var now = new object[] { (double)r.Left, (double)r.Top, (double)(r.Right - r.Left), (double)(r.Bottom - r.Top) };
+                    if (J.Text(now) != J.Text(J.Get(Settings, "window"))) Save("window", now);
+                }
+            }
+            else if (pid == id && IsWindowVisible(w))
             {
                 var style = GetWindowLongPtr(w, ExStyle).ToInt64();
                 if ((style & NoActivate) == 0) SetWindowLongPtr(w, ExStyle, new IntPtr(style | NoActivate));
@@ -145,17 +171,41 @@ static class Standalone
     }
 
     // The Xeneon Edge: a 2560x720 screen (or 720x2560 turned), told apart by its shape, since Windows may scale the numbers.
-    public static Screen EdgeScreen()
+    public static bool EdgeShaped(Screen s)
     {
-        var chosen = J.S(Settings, "monitor");
+        double r = (double)Math.Max(s.Bounds.Width, s.Bounds.Height) / Math.Min(s.Bounds.Width, s.Bounds.Height);
+        return Math.Abs(r - 2560.0 / 720) < 0.05;
+    }
+
+    // The screen chosen in the tray, else the Xeneon Edge; null means a floating window (also when neither is plugged in).
+    public static Screen ChosenScreen()
+    {
+        var chosen = ScreenChoice;
+        if (chosen == "floating") return null;
         var screens = Screen.AllScreens;
-        var named = screens.FirstOrDefault(s => s.DeviceName == chosen);
-        if (named != null) return named;
-        return screens.FirstOrDefault(s =>
+        return screens.FirstOrDefault(s => s.DeviceName == chosen) ?? screens.FirstOrDefault(EdgeShaped);
+    }
+
+    // "Screen 2, 1920 x 1080 (main)": the number Windows shows in its display settings.
+    static string Describe(Screen s)
+    {
+        var digits = new string(s.DeviceName.Where(char.IsDigit).ToArray());
+        return "Screen " + (digits == "" ? "?" : digits) + ", " + s.Bounds.Width + " x " + s.Bounds.Height +
+            (EdgeShaped(s) ? " (Xeneon Edge)" : "") + (s.Primary ? " (main)" : "");
+    }
+
+    // Where the floating window was left, if that is still on a screen; otherwise a strip across the middle of the main one.
+    static System.Drawing.Rectangle FloatingPlace()
+    {
+        var w = J.Get(Settings, "window") as System.Collections.IList;
+        if (w != null && w.Count == 4)
         {
-            double r = (double)Math.Max(s.Bounds.Width, s.Bounds.Height) / Math.Min(s.Bounds.Width, s.Bounds.Height);
-            return Math.Abs(r - 2560.0 / 720) < 0.05;
-        });
+            var r = new System.Drawing.Rectangle((int)Convert.ToDouble(w[0]), (int)Convert.ToDouble(w[1]), (int)Convert.ToDouble(w[2]), (int)Convert.ToDouble(w[3]));
+            if (Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(new System.Drawing.Rectangle(r.X + 40, r.Y + 10, Math.Max(1, r.Width - 80), 30)))) return r;
+        }
+        var a = Screen.PrimaryScreen.WorkingArea;
+        int width = Math.Min(1400, a.Width - 80), height = Math.Min(460, a.Height - 80);
+        return new System.Drawing.Rectangle(a.X + (a.Width - width) / 2, a.Y + (a.Height - height) / 2, width, height);
     }
 
     static void Problem(string text)
@@ -167,22 +217,25 @@ static class Standalone
     static void Open()
     {
         if (edge == null) { Problem("Microsoft Edge is not installed."); return; }
-        var screen = EdgeScreen();
-        if (screen == null) { Problem("no Xeneon Edge screen found"); return; }
+        var screen = ChosenScreen();
+        bool floats = screen == null;
         KillLeftovers();
-        var b = screen.Bounds;
-        var url = Server.Url.TrimEnd('/') + "/?panel=" + Uri.EscapeDataString(Panel);
+        var b = floats ? FloatingPlace() : screen.Bounds;
+        // On the Edge the panel keeps iCUE's sizes; anywhere else it takes the shape of its screen or window.
+        var url = Server.Url.TrimEnd('/') + "/?panel=" + Uri.EscapeDataString(Panel) + (floats || !EdgeShaped(screen) ? "&fit=1" : "");
         // No sign-in, sync or pop-ups on this profile (Edge signs new profiles in to the Windows account otherwise).
-        var args = "--kiosk \"" + url + "\" --edge-kiosk-type=fullscreen --user-data-dir=\"" + profile + "\" --no-first-run --no-default-browser-check" +
+        var args = (floats ? "--app=\"" + url + "\"" : "--kiosk \"" + url + "\" --edge-kiosk-type=fullscreen") +
+            " --user-data-dir=\"" + profile + "\" --no-first-run --no-default-browser-check" +
             " --hide-crash-restore-bubble --disable-session-crashed-bubble --disable-sync --disable-features=msImplicitSignin,msEdgeAutoSignIn,Translate" +
             " --autoplay-policy=no-user-gesture-required --window-position=" + b.X + "," + b.Y + " --window-size=" + b.Width + "," + b.Height;
+        floating = floats;
         try
         {
             var p = Process.Start(new ProcessStartInfo(edge, args) { UseShellExecute = false });
             p = Relaunched(p);
             lock (gate) browser = p;
             lastProblem = null;
-            Log.Write("standalone: panel '" + Panel + "' opened on " + screen.DeviceName + " " + b);
+            Log.Write("standalone: panel '" + Panel + "' opened " + (floats ? "floating" : "on " + screen.DeviceName) + " " + b);
         }
         catch (Exception e) { Problem(e.Message); }
     }
@@ -240,9 +293,35 @@ static class Standalone
 
     public static void AddMenu(ContextMenuStrip menu)
     {
-        var item = new ToolStripMenuItem("Run the panel on the Xeneon Edge without iCUE") { CheckOnClick = true, Checked = On,
-            ToolTipText = "Turn off iCUE's own dashboard on the Edge, or close iCUE, so it does not draw over this window." };
-        var pick = new ToolStripMenuItem("Panel on the Edge");
+        var item = new ToolStripMenuItem("Run the panel without iCUE") { CheckOnClick = true, Checked = On,
+            ToolTipText = "On the Xeneon Edge, any other screen (touch or not), or in a floating window.\nOn the Edge, turn off iCUE's own dashboard, or close iCUE, so it does not draw over this window." };
+        var where = new ToolStripMenuItem("Show it on");
+        where.DropDownItems.Add("Xeneon Edge"); // filled in when opened
+        where.DropDownOpening += (s, e) =>
+        {
+            where.DropDownItems.Clear();
+            var chosen = ScreenChoice;
+            var auto = new ToolStripMenuItem("The Xeneon Edge (found by itself)") { Checked = chosen == "" };
+            auto.Click += (s2, e2) => new Thread(() => SetMonitor("")) { IsBackground = true }.Start();
+            where.DropDownItems.Add(auto);
+            foreach (var screen in Screen.AllScreens.OrderBy(x => x.Bounds.X).ThenBy(x => x.Bounds.Y))
+            {
+                var device = screen.DeviceName;
+                var choice = new ToolStripMenuItem(Describe(screen)) { Checked = chosen == device,
+                    ToolTipText = EdgeShaped(screen) ? null : "The panel fills this screen. If you also use iCUE on the Edge, give this screen its own panel (New panel in the editor), as one panel takes one shape." };
+                choice.Click += (s2, e2) => new Thread(() => SetMonitor(device)) { IsBackground = true }.Start();
+                where.DropDownItems.Add(choice);
+            }
+            where.DropDownItems.Add(new ToolStripSeparator());
+            var floatIt = new ToolStripMenuItem("A floating window") { Checked = chosen == "floating",
+                ToolTipText = "A normal window you can move and resize; the panel fits itself to it." };
+            floatIt.Click += (s2, e2) => new Thread(() => SetMonitor("floating")) { IsBackground = true }.Start();
+            where.DropDownItems.Add(floatIt);
+            var top = new ToolStripMenuItem("Keep the floating window on top") { Checked = OnTop, Enabled = chosen == "floating" };
+            top.Click += (s2, e2) => { var on = !OnTop; new Thread(() => SetOnTop(on)) { IsBackground = true }.Start(); };
+            where.DropDownItems.Add(top);
+        };
+        var pick = new ToolStripMenuItem("Panel to show");
         pick.DropDownItems.Add("main"); // filled in when opened
         pick.DropDownOpening += (s, e) =>
         {
@@ -258,11 +337,12 @@ static class Standalone
             }
         };
         var desk = new ToolStripMenuItem("Desktop mode (hide the panel)") { CheckOnClick = true,
-            ToolTipText = "Use the Xeneon Edge as a normal screen. Untick to bring the panel back." };
+            ToolTipText = "Use the panel's screen as a normal screen. Untick to bring the panel back." };
         desk.Click += (s, e) => SetDesktop(desk.Checked);
-        menu.Opening += (s, e) => { desk.Enabled = pick.Enabled = item.Checked; desk.Checked = Desktop; };
+        menu.Opening += (s, e) => { desk.Enabled = pick.Enabled = where.Enabled = item.Checked; desk.Checked = Desktop; };
         item.Click += (s, e) => { var on = item.Checked; new Thread(() => Set(on)) { IsBackground = true }.Start(); };
         menu.Items.Add(item);
+        menu.Items.Add(where);
         menu.Items.Add(desk);
         menu.Items.Add(pick);
     }

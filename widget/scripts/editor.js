@@ -592,7 +592,9 @@ function openPanels() {
           commit();
           go(name);
         } }, 'New panel'))),
-      field(size, ['value', 'Size', 'select', () => SLOTS.map(([w, h2], i) => [w + 'x' + h2, ['Small', 'Medium', 'Large', 'Extra large'][i % 4] + (i < 4 ? '' : ', vertical')])], () => { [panel().w, panel().h] = size.value.split('x').map(Number); S.folder = null; commit(); }),
+      field(size, ['value', 'Size', 'select', () => SLOTS.map(([w, h2], i) => [w + 'x' + h2, ['Small', 'Medium', 'Large', 'Extra large'][i % 4] + (i < 4 ? '' : ', vertical')])
+        // A panel shown on another screen, or floating, takes that window's own shape (see fitScreen).
+        .concat(SLOTS.some(([w, h2]) => w === panel().w && h2 === panel().h) ? [] : [[panel().w + 'x' + panel().h, 'Its own screen (' + Math.round(panel().w / CELL) + ' x ' + Math.round(panel().h / CELL) + ' cells)']])], () => { [panel().w, panel().h] = size.value.split('x').map(Number); S.folder = null; commit(); }),
       h('div.field.wide', null, h('div.chips', null,
         h('button', { onclick: () => { panel().tiles = defaultTiles(gridSize()); S.folder = null; commit(); } }, 'Start again with the suggested layout'),
         names.length > 1 && h('button', { onclick: () => { delete S.config.panels[S.panel]; S.panel = Object.keys(S.config.panels)[0]; commit(); go(S.panel); } }, 'Remove this panel'))));

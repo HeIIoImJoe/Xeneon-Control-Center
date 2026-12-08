@@ -4,6 +4,8 @@ const API = 'http://localhost:47820/api';
 // when iCUE is not used (companion\Standalone.cs). It behaves exactly like the widget in iCUE.
 const standalone = location.port === '47820' && new URLSearchParams(location.search).has('panel');
 const inWidget = location.port !== '47820' || standalone; // otherwise this is the editor page in a browser
+// On a screen other than the Xeneon Edge (or in a floating window) the panel takes the window's own shape, in whole cells.
+const fitScreen = standalone && new URLSearchParams(location.search).has('fit');
 
 const S = {
   data: {}, online: null, problem: '',
@@ -531,10 +533,11 @@ function useBackground(item) {
 const SLOTS = [[840, 344], [840, 696], [1688, 696], [2536, 696], [696, 416], [696, 840], [696, 1688], [696, 2536]];
 const CELL = 85;
 const view = () => [document.documentElement.clientWidth, document.documentElement.clientHeight];
-const slotIsReal = () => view()[0] >= 600; // iCUE also draws small previews
+const slotIsReal = () => fitScreen || view()[0] >= 600; // iCUE also draws small previews
 
 function nativeSize() {
   const [w, h] = view();
+  if (fitScreen) return [Math.max(4, Math.round(w / CELL)) * CELL, Math.max(2, Math.round(h / CELL)) * CELL];
   const score = ([a, b]) => Math.abs(Math.log((a / b) / (w / h))) * 10 + Math.abs(Math.log(a / w));
   return SLOTS.slice().sort((a, b) => score(a) - score(b))[0];
 }
