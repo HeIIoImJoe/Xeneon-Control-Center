@@ -1,6 +1,6 @@
 # Xeneon Control Center
 
-A touch dashboard for the Corsair Xeneon Edge. Control Windows audio, media, Spotify, YouTube Music, SteelSeries Sonar, Discord, Galaxy Buds, Bambu Lab 3D printers, SteelSeries Moments and NVIDIA game capture, Nanoleaf lights, cameras, your game library, live sports scores, a VPN, food deliveries, parcels and more from a widget in iCUE. You lay the panel out yourself, in an editor in your browser.
+A touch dashboard for the Corsair Xeneon Edge. Control Windows audio, media, Spotify, YouTube Music, SteelSeries Sonar, Discord, Galaxy Buds, Bambu Lab 3D printers, SteelSeries Moments and NVIDIA game capture, Nanoleaf lights, the Finalmouse Centerpiece keyboard and Finalmouse mice, cameras, your game library, live sports scores, a VPN, food deliveries, parcels and more from a widget in iCUE. You lay the panel out yourself, in an editor in your browser.
 
 Free to use, change and share under the MIT licence (see `LICENSE`). Download the ready-to-run zip from the **[Releases page](https://github.com/HeIIoImJoe/Xeneon-Control-Center/releases/latest)**, or build it yourself from this source (see *Building from source*).
 
@@ -16,10 +16,12 @@ Free to use, change and share under the MIT licence (see `LICENSE`). Download th
 
 | | |
 |---|---|
-| ![Parcels, food orders and VPN](docs/screenshots/parcels-food-vpn.jpg) Parcels, food orders and VPN | ![Live sports scores](docs/screenshots/sports.jpg) Live sports scores |
-| ![Game library](docs/screenshots/games.jpg) Game library | ![Cameras, doorbell and game clips](docs/screenshots/cameras-clips.jpg) Cameras, doorbell and game clips |
-| ![Bambu Lab printer](docs/screenshots/printer.jpg) Bambu Lab printer | ![Synthwave theme](docs/screenshots/theme-synthwave.jpg) Themes |
-| ![Updates](docs/screenshots/updates.jpg) One-tap updates | |
+| ![Keyboard overlay on the Centerpiece](docs/screenshots/keyboard-overlay.jpg) Live plugins on the Centerpiece keyboard's screen | ![Keyboard overlay editor](docs/screenshots/keyboard-overlay-editor.jpg) Keyboard overlay editor |
+| ![Finalmouse tiles](docs/screenshots/finalmouse-tiles.jpg) Keyboard skins and mouse tiles | ![Key actuation](docs/screenshots/key-actuation.jpg) Key actuation and keyboard profiles |
+| ![Mouse settings](docs/screenshots/mouse-settings.jpg) Finalmouse mouse settings | ![Parcels, food orders and VPN](docs/screenshots/parcels-food-vpn.jpg) Parcels, food orders and VPN |
+| ![Live sports scores](docs/screenshots/sports.jpg) Live sports scores | ![Game library](docs/screenshots/games.jpg) Game library |
+| ![Cameras, doorbell and game clips](docs/screenshots/cameras-clips.jpg) Cameras, doorbell and game clips | ![Bambu Lab printer](docs/screenshots/printer.jpg) Bambu Lab printer |
+| ![Synthwave theme](docs/screenshots/theme-synthwave.jpg) Themes | ![Updates](docs/screenshots/updates.jpg) One-tap updates |
 
 It comes in two parts:
 
@@ -71,7 +73,7 @@ Windows SmartScreen may warn about the app because it is not code-signed. Choose
 | Cameras | VLC media player (64-bit) installed. Add each camera's RTSP address in the editor under **Cameras**. |
 | Tapo doorbell | Set it up in the editor under **Cameras**. It uses the bundled go2rtc to show the video and to talk back. |
 | Web clip | Microsoft Edge (built into Windows). It shows a live, cropped part of any web page, with its own saved sign-in. |
-| Finalmouse | Shows the battery of a Finalmouse Starlight X / SLX when it is plugged in. |
+| Finalmouse | Centerpiece keyboard: switch, preview and install skins (.pak, MP4, MOV, AVI, PNG, JPEG) from a library or skin folders, change key actuation, rapid trigger and the keyboard's profiles, and put live plugins on the keyboard's own screen (now playing, Discord voice with speaking rings and notifications, clock, timer, PC readings and graphs, a Caps Lock light, UK and layer-aware legends). **Ctrl+Up** picks now playing, Discord or the timer, then Left, Right and Space control it and Esc lets go; **Ctrl+Alt+P** and **Ctrl+Alt+F11** show or hide the plugins and legends. Close Centerpiece Companion while the overlay is on. Mice (Starlight X, ULX): DPI, lift-off, TMR-DS clicks, Bhop mode, profiles, dongle LED, and polling rate and motion sync on a ULX. The keyboard and mice are only changed when you tap. |
 | Game library | Finds games installed through Steam, Xbox / Game Pass, Epic and Battle.net and launches them. Optionally sign in to Xbox (in the editor under **Connections**) to include your Game Pass and owned Xbox games. |
 | VPN | Proton VPN (the Windows app) or NordVPN (the Windows app). Connect to the fastest server or pick a country, and disconnect. Proton VPN is tested; NordVPN uses its official command line but has not been tested. |
 | Food delivery | Follows Uber Eats and Deliveroo orders: sign in once from the tile (a separate Edge window opens; the app never sees your password), and/or let Phone Link pass on your phone's order notifications. Shows each stage, the arrival time and a pop-up as it changes. |
@@ -107,4 +109,4 @@ Run `build.ps1` in PowerShell. It needs nothing beyond Windows itself: it uses t
 
 Includes [go2rtc](https://github.com/AlexxIT/go2rtc) (MIT licence) for the doorbell's video. See `THIRD-PARTY-NOTICES.md`.
 
-Not affiliated with Corsair, SteelSeries, Samsung, Spotify, Google, Discord, Nanoleaf, Bambu Lab, NVIDIA, Microsoft, Valve, Epic Games, Proton, Nord Security, Uber, Deliveroo, Shopify, Amazon or any carrier. All product names are trademarks of their owners.
+Not affiliated with Corsair, Finalmouse, SteelSeries, Samsung, Spotify, Google, Discord, Nanoleaf, Bambu Lab, NVIDIA, Microsoft, Valve, Epic Games, Proton, Nord Security, Uber, Deliveroo, Shopify, Amazon or any carrier. All product names are trademarks of their owners.
