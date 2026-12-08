@@ -539,12 +539,37 @@ function openSounds() {
   openDrawer('Sounds', (body) => {
     const s = S.config.sounds = S.config.sounds || {};
     if (s.volume == null) s.volume = 70;
-    body.append(h('p', null, 'Play a sound on this PC when a pop-up shows on the panel. Sports tiles with "Play a sound with alerts" ticked use a chime until you choose one here. Sticky-note reminders keep their own chime (set in a notes tile).'));
+    body.append(h('p', null, 'Play a sound on this PC when a pop-up shows on the panel. Sports tiles with "Play a sound with alerts" ticked use a chime until you choose one here. Sticky-note reminders keep their own chime (set in a notes tile), but follow the switch and speaker here.'));
+    const on = { value: !s.off };
+    body.append(field(on, ['value', 'Alert sounds on', 'check'], () => { if (on.value) delete s.off; else s.off = true; commit(); drawer(); }));
+    // The speaker: Windows' default, or one playback device (if it is unplugged, the default plays instead)
+    const speakers = [['', "Windows' default speaker"]];
+    if (s.device) speakers.push([s.device, s.deviceName || 'The chosen speaker']);
+    const where = field(s, ['device', 'Play on', 'select', () => speakers], () => { const got = speakers.find(([id]) => id === s.device); if (s.device) s.deviceName = got ? got[1] : ''; else delete s.deviceName; commit(); });
+    body.append(where);
+    act('audio', 'devices', { flow: 'out' }).then((list) => {
+      if (!list || !where.isConnected) return;
+      speakers.length = 1;
+      for (const d of list) speakers.push([d.id, d.name]);
+      if (s.device && !list.some((d) => d.id === s.device)) speakers.push([s.device, (s.deviceName || 'The chosen speaker') + ' (not connected)']);
+      const sel = where.querySelector('select');
+      if (sel) sel.replaceChildren(...speakers.map(([v, l]) => h('option', { value: v, selected: v === (s.device || '') }, l)));
+    });
     body.append(field(s, ['volume', 'Volume', 'range', [5, 100]], commit));
     for (const [kind, label] of SOUND_KINDS) {
       body.append(h('div.soundRow', null,
         field(s, [kind, label, 'select', () => SOUND_CHOICES], commit),
         h('button', { onclick: () => playSound(s[kind] && s[kind] !== 'off' ? s[kind] : 'chime', 'test:' + Date.now(), true) }, 'Test')));
+      if (kind !== 'sports') continue;
+      // Each sports moment can have its own sound, or follow the Sports alerts one
+      const group = h('div.soundGroup', null, h('b', null, 'Sports moments'), h('small', null, 'Your side means a team or player you follow in a sports tile. Goals include touchdowns, runs and birdies.'));
+      body.append(group);
+      for (const [moment, label2] of SPORT_MOMENTS) {
+        const id = 'sport_' + moment;
+        group.append(h('div.soundRow', null,
+          field(s, [id, label2, 'select', () => [['', 'Same as Sports alerts'], ...SOUND_CHOICES]], () => { if (!s[id]) delete s[id]; commit(); }),
+          h('button', { onclick: () => { const pick = s[id] || s.sports; playSound(pick && pick !== 'off' ? pick : 'chime', 'test:' + Date.now(), true); } }, 'Test')));
+      }
     }
   });
 }

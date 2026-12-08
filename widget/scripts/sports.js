@@ -408,6 +408,13 @@ function isMine(ev, mine) {
   return mine.some((m) => low.some((n) => n === m || n.includes(m)));
 }
 
+// Whether one side (a team) is one you follow
+function sideMine(side, mine) {
+  const names = side ? [side.name, side.full, side.abbr].filter(Boolean).map((n) => n.toLowerCase()) : [];
+  return mine.some((m) => names.some((n) => n === m || n.includes(m)));
+}
+const nameMine = (name, mine) => !!name && mine.some((m) => name.toLowerCase().includes(m));
+
 // Live first, then results (newest first), then what is coming (soonest first); your teams first in each.
 function sortGames(list, mine) {
   const rank = (e) => (e.state === 'in' ? 0 : e.state === 'post' ? 1 : 2);
@@ -1451,7 +1458,7 @@ function sportsCheck(f) {
     if (ev.kind === 'team') {
       const first = SPORTS[ev.sport].homeFirst ? [ev.home, ev.away] : [ev.away, ev.home];
       const line = first[0].name + ' ' + (first[0].score || 0) + ' – ' + (first[1].score || 0) + ' ' + first[1].name;
-      if (was.state === 'pre' && ev.state === 'in' && mine) say({ word: SPORTS[ev.sport].start, line, small: true });
+      if (was.state === 'pre' && ev.state === 'in' && mine) say({ word: SPORTS[ev.sport].start, line, small: true, moment: 'start' });
       for (const [side, before] of [[ev.home, was.h], [ev.away, was.a]]) {
         const gained = (side.score || 0) - (before || 0);
         if (gained <= 0 || ev.state !== 'in' || !all || ev.sport === 'nba') continue;
@@ -1469,52 +1476,52 @@ function sportsCheck(f) {
           sub = (ev.situation && ev.situation.last) || side.name;
         }
         ev.flashUntil = Date.now() + 9000;
-        say({ word, line, sub, team: side, big: gained >= 3 || ev.sport === 'football' || ev.sport === 'nhl' || /HOME RUN/.test(word) });
+        say({ word, line, sub, team: side, moment: sideMine(side, pref.mine) || !mine ? 'goal' : 'against', big: gained >= 3 || ev.sport === 'football' || ev.sport === 'nhl' || /HOME RUN/.test(word) });
       }
       // Basketball scores too often for an alert each time: a lead change late on is the moment.
       if (ev.sport === 'nba' && ev.state === 'in' && all && ev.period >= 4) {
         const lead = (x, y) => (x > y ? 'h' : y > x ? 'a' : '');
         const before = lead(was.h, was.a), after = lead(ev.home.score, ev.away.score);
-        if (before && after && before !== after) { const side = after === 'h' ? ev.home : ev.away; ev.flashUntil = Date.now() + 9000; say({ word: 'LEAD CHANGE!', line, sub: side.name + ' go in front', team: side, big: true }); }
+        if (before && after && before !== after) { const side = after === 'h' ? ev.home : ev.away; ev.flashUntil = Date.now() + 9000; say({ word: 'LEAD CHANGE!', line, sub: side.name + ' go in front', team: side, big: true, moment: 'lead' }); }
       }
       if (was.state === 'in' && ev.state === 'post' && mine) {
         const win = ev.home.winner ? ev.home : ev.away.winner ? ev.away : null;
-        say({ word: SPORTS[ev.sport].end, line, sub: win ? win.name + ' win' : 'A draw', team: win || first[0], small: !win });
+        say({ word: SPORTS[ev.sport].end, line, sub: win ? win.name + ' win' : 'A draw', team: win || first[0], small: !win, moment: !win ? 'end' : sideMine(win, pref.mine) ? 'win' : 'loss' });
       }
     }
     if (ev.kind === 'race') {
       const live = (ev.sessions || []).find((x) => x.state === 'in');
-      if (live && was.session !== live.id) say({ word: /race|sprint/i.test(live.name) ? 'LIGHTS OUT!' : live.name + ' IS ON', line: raceName(ev), sub: live.name, big: /race|sprint/i.test(live.name), lights: /race|sprint/i.test(live.name) });
-      else if (live && all && was.lead && live.drivers[0] && was.lead !== live.drivers[0].name) say({ word: 'NEW LEADER', line: raceName(ev), sub: live.drivers[0].name + ' leads' });
+      if (live && was.session !== live.id) say({ word: /race|sprint/i.test(live.name) ? 'LIGHTS OUT!' : live.name + ' IS ON', line: raceName(ev), sub: live.name, big: /race|sprint/i.test(live.name), lights: /race|sprint/i.test(live.name), moment: 'start' });
+      else if (live && all && was.lead && live.drivers[0] && was.lead !== live.drivers[0].name) say({ word: 'NEW LEADER', line: raceName(ev), sub: live.drivers[0].name + ' leads', moment: 'lead' });
       const ended = (ev.sessions || []).filter((x) => x.state === 'post' && !String(was.done).split(',').includes(x.id));
-      for (const x of ended) if (was.state !== 'pre' || was.session) say({ word: 'CHEQUERED FLAG', line: raceName(ev) + ', ' + x.name, sub: x.drivers[0] ? x.drivers[0].name + (/race|sprint/i.test(x.name) ? ' wins' : ' fastest') : '', flag: true, big: /race/i.test(x.name) });
+      for (const x of ended) if (was.state !== 'pre' || was.session) say({ word: 'CHEQUERED FLAG', line: raceName(ev) + ', ' + x.name, sub: x.drivers[0] ? x.drivers[0].name + (/race|sprint/i.test(x.name) ? ' wins' : ' fastest') : '', flag: true, big: /race/i.test(x.name), moment: x.drivers[0] && /race|sprint/i.test(x.name) && nameMine(x.drivers[0].name, pref.mine) ? 'win' : 'end' });
     }
     if (ev.kind === 'golf' && ev.state === 'in') {
-      if (all && was.lead && now.lead && was.lead !== now.lead) say({ word: 'NEW LEADER', line: ev.name, sub: now.lead + ' ' + (ev.players[0] || {}).score });
+      if (all && was.lead && now.lead && was.lead !== now.lead) say({ word: 'NEW LEADER', line: ev.name, sub: now.lead + ' ' + (ev.players[0] || {}).score, moment: 'lead' });
       for (const p of (ev.players || []).slice(0, 80)) {
         if (!pref.mine.some((m) => p.name.toLowerCase().includes(m))) continue;
         const gained = toPar(was.scores && was.scores[p.name]) - toPar(p.score);
         if (was.scores && was.scores[p.name] !== undefined && gained > 0) {
           p.flash = Date.now() + 9000;
-          say({ word: gained >= 3 ? 'ALBATROSS!' : gained === 2 ? 'EAGLE!' : 'BIRDIE!', line: ev.name, sub: p.name + ' goes to ' + p.score + (p.thru ? ' thru ' + p.thru : ''), big: gained >= 2, putt: true });
+          say({ word: gained >= 3 ? 'ALBATROSS!' : gained === 2 ? 'EAGLE!' : 'BIRDIE!', line: ev.name, sub: p.name + ' goes to ' + p.score + (p.thru ? ' thru ' + p.thru : ''), big: gained >= 2, putt: true, moment: 'goal' });
         }
       }
     }
     if (ev.kind === 'fights') {
       for (const b of ev.bouts || []) {
         const winner = b.a.winner ? b.a.name : b.b.winner ? b.b.name : '';
-        if (winner && was.won && was.won[b.id] === '' && (all || pref.mine.some((m) => winner.toLowerCase().includes(m)))) say({ word: 'WINNER!', line: b.a.short + ' vs ' + b.b.short, sub: winner + (b.status ? ', ' + b.status : ''), big: b === ev.bouts[0], punch: true });
+        if (winner && was.won && was.won[b.id] === '' && (all || pref.mine.some((m) => winner.toLowerCase().includes(m)))) say({ word: 'WINNER!', line: b.a.short + ' vs ' + b.b.short, sub: winner + (b.status ? ', ' + b.status : ''), big: b === ev.bouts[0], punch: true, moment: nameMine(winner, pref.mine) ? 'win' : 'end' });
       }
-      if (now.live && now.live !== was.live && ev.bouts[0] && ev.bouts[0].id === now.live && all) say({ word: 'MAIN EVENT', line: ev.name, sub: ev.bouts[0].a.short + ' vs ' + ev.bouts[0].b.short, big: true, punch: true });
+      if (now.live && now.live !== was.live && ev.bouts[0] && ev.bouts[0].id === now.live && all) say({ word: 'MAIN EVENT', line: ev.name, sub: ev.bouts[0].a.short + ' vs ' + ev.bouts[0].b.short, big: true, punch: true, moment: 'start' });
     }
-    if (ev.kind === 'boxing' && ev.result && !was.result && all) say({ word: 'RESULT', line: ev.name, sub: ev.result.slice(0, 120), punch: true });
+    if (ev.kind === 'boxing' && ev.result && !was.result && all) say({ word: 'RESULT', line: ev.name, sub: ev.result.slice(0, 120), punch: true, moment: 'end' });
     if (ev.kind === 'darts' && was.played) {
       for (const r of ev.rounds || []) for (const m of r.matches) {
         if (!m.played || was.played.includes(m.a + '|' + m.b)) continue;
         const winner = m.winner === 'a' ? m.a : m.winner === 'b' ? m.b : '';
         if (!all && !pref.mine.some((x) => (m.a + ' ' + m.b).toLowerCase().includes(x))) continue;
         const final = /^final$/i.test(r.name);
-        say({ word: final ? 'CHAMPION!' : 'GAME SHOT!', line: dartsLine(m), sub: (winner ? winner + ' wins' : 'Drawn') + (r.name ? ', ' + r.name : ''), big: final || /semi/i.test(r.name), dart: true });
+        say({ word: final ? 'CHAMPION!' : 'GAME SHOT!', line: dartsLine(m), sub: (winner ? winner + ' wins' : 'Drawn') + (r.name ? ', ' + r.name : ''), big: final || /semi/i.test(r.name), dart: true, moment: nameMine(winner, pref.mine) ? 'win' : 'end' });
       }
     }
   }
@@ -1542,7 +1549,11 @@ function nextAlert() {
   const close = () => { if (gone) return; gone = true; box.classList.add('out'); setTimeout(() => { box.remove(); nextAlert(); }, 350); };
   $('stage').append(box);
   const kind = a.sport === 'parcels' || a.sport === 'food' ? a.sport : 'sports';
-  alertSound(kind, a.word + '|' + a.line + '|' + (a.sub || ''), kind === 'sports' && a.sound ? (a.big ? 'fanfare' : 'chime') : '');
+  // A sports moment (goal, win, kick-off...) can have its own sound under Sounds; otherwise the Sports alerts one
+  const own = kind === 'sports' && a.moment && soundSettings()['sport_' + a.moment];
+  const key = a.word + '|' + a.line + '|' + (a.sub || '');
+  if (own) playSound(own, 'sports:' + key);
+  else alertSound(kind, key, kind === 'sports' && a.sound ? (a.big ? 'fanfare' : 'chime') : '');
   setTimeout(close, a.small ? 5000 : 9000);
 }
 

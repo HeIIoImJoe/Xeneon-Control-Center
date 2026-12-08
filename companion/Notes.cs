@@ -158,9 +158,9 @@ class NotesService : Service
         {
             Thread.Sleep(500);
             bool ring;
-            lock (gate) ring = notes.Any(Ringing) && !(settings.ContainsKey("sound") && settings["sound"] is bool && !(bool)settings["sound"]);
+            lock (gate) ring = notes.Any(Ringing) && !SoundService.Muted && !(settings.ContainsKey("sound") && settings["sound"] is bool && !(bool)settings["sound"]);
             if (!ring) continue;
-            try { using (var ms = new MemoryStream(sound)) using (var p = new SoundPlayer(ms)) p.PlaySync(); }
+            try { SoundService.Out(sound); }
             catch (Exception e) { Log.Write("notes: chime: " + e.Message); Thread.Sleep(10000); }
             Thread.Sleep(2200);
         }

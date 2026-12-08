@@ -1978,3 +1978,6 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .cpSwatch { width: 40px; height: 40px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25); padding: 0; }
 .cpSwatch.on { border-color: #fff; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.35); }
 .fmWhy { max-width: 260px; margin: 0; text-align: center; } .fmWhy.flash { animation: fmWhy 0.9s ease; } @keyframes fmWhy { 0%, 60% { color: #fff; text-shadow: 0 0 8px var(--fm-blue); } }
+.form .soundGroup { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; padding: 10px 14px; border-left: 3px solid var(--accent); background: rgba(255, 255, 255, 0.03); border-radius: 6px; }
+.form .soundGroup > b, .form .soundGroup > small { grid-column: 1 / -1; }
+.form .soundGroup > small { opacity: 0.7; margin-top: -6px; }

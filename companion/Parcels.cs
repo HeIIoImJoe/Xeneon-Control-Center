@@ -131,8 +131,9 @@ class ParcelService : Service
     void Poll(Site s, Action poll)
     {
         try { poll(); }
-        catch (Exception e)
+        catch (Exception e0)
         {
+            var e = e0.GetBaseException(); // the real cause, not "One or more errors occurred"
             lock (gate) { s.State = "error"; s.Note = e.Message; }
             FoodService.Web.DropTab(s.Id);
             Log.Write("parcels " + s.Id + ": " + e.Message);

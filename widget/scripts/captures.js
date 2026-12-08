@@ -122,9 +122,11 @@ menus.nvidia = ['NVIDIA capture', 'camera', () => captureSheet('nvidia')];
 // A strip of the newest clips, refreshed every half minute while on screen.
 function clipStrip(service, count, node) {
   const strip = h('div.clipStrip');
-  let shown = '';
+  let shown = null, started = Date.now();
   const load = async () => {
-    if (!strip.isConnected && shown) return clearInterval(timer);
+    // A strip that was redrawn away stops asking; one on another page waits until it shows
+    if (!strip.isConnected) { if (Date.now() - started > 5000) clearInterval(timer); return; }
+    if (shown !== null && strip.offsetParent === null) return;
     const clips = await capClips(service, count);
     const key = clips.map((c) => c.path).join('|');
     if (key === shown) return;

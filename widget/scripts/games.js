@@ -8,10 +8,11 @@ const GM_LABEL = { steam: 'STEAM', xbox: 'XBOX', pass: 'GAME PASS', epic: 'EPIC'
 const gmData = () => S.data.games || {};
 
 async function gmLoad() {
-  if (GM.loading) return;
+  if (GM.loading || Date.now() < (GM.retryAt || 0)) return;
   GM.loading = true;
   const r = await act('games', 'library');
   GM.loading = false;
+  if (!r || !r.games) GM.retryAt = Date.now() + 15000; // it failed: ask again in a while, not on every refresh
   if (r && r.games) { GM.games = r.games; GM.rev = r.rev; GM.avatar = r.avatar || ''; if (r.building) setTimeout(() => { GM.rev = -1; }, 3000); update(); }
 }
 
@@ -64,7 +65,7 @@ function gmArt(url) {
   if (had) return typeof had === 'string' ? Promise.resolve(had) : had;
   const p = new Promise((done, fail) => gmArtWaiting.push({ url, done, fail }));
   GM_ART.set(url, p);
-  p.then((u) => GM_ART.set(url, u), () => GM_ART.set(url, Promise.reject(new Error('no picture'))));
+  p.then((u) => GM_ART.set(url, u), () => { const none = Promise.reject(new Error('no picture')); none.catch(() => {}); GM_ART.set(url, none); });
   gmArtNext();
   return p;
 }

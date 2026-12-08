@@ -962,10 +962,12 @@ setTimeout(() => panelLog('video support: H.264 ' + playsMp4 + ', AV1 ' + playsA
 // Alert sounds: each kind of pop-up can play a sound on the PC (the panel itself has no speaker), chosen under Sounds.
 // Only the panel on the Edge asks for them (not the editor in a browser), and the PC plays one key once if two screens ask.
 const SOUND_KINDS = [['parcels', 'Parcels'], ['food', 'Food orders'], ['door', 'Doorbell'], ['timer', 'Timers'], ['sports', 'Sports alerts'], ['discord', 'Discord messages and calls']];
-const SOUND_CHOICES = [['off', 'Off'], ['chime', 'Chime'], ['bell', 'Bell'], ['doorbell', 'Ding-dong'], ['fanfare', 'Fanfare'], ['pop', 'Pop'], ['alarm', 'Alarm beeps'], ['windows', 'Windows notification']];
+const SOUND_CHOICES = [['off', 'Off'], ['chime', 'Chime'], ['bell', 'Bell'], ['doorbell', 'Ding-dong'], ['fanfare', 'Fanfare'], ['pop', 'Pop'], ['alarm', 'Alarm beeps'], ['marimba', 'Marimba'], ['harp', 'Harp sweep'], ['ping', 'Ping'], ['arcade', 'Arcade coin'], ['horn', 'Goal horn'], ['whistle', 'Referee whistle'], ['crowd', 'Crowd cheer'], ['charge', 'Stadium organ'], ['buzzer', 'Final buzzer'], ['sad', 'Sad trombone'], ['windows', 'Windows notification']];
+// Sports moments that can each have their own sound; empty means the Sports alerts sound
+const SPORT_MOMENTS = [['goal', 'Your side scores'], ['against', 'Other side scores'], ['win', 'Your side wins'], ['loss', 'Your side loses'], ['start', 'Kick-off, lights out'], ['lead', 'Lead change'], ['end', 'Full time, result, flag']];
 const soundSettings = () => (S.config && S.config.sounds) || {};
 function playSound(name, key, evenHere) {
-  if (!name || name === 'off' || (!evenHere && !inWidget)) return;
+  if (!name || name === 'off' || (!evenHere && (!inWidget || soundSettings().off))) return;
   const volume = soundSettings().volume == null ? 70 : soundSettings().volume;
   api('do', { service: 'sounds', action: 'play', args: { sound: name, volume, key: key || '' } }).catch(() => {});
 }

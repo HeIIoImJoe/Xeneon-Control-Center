@@ -131,7 +131,9 @@ static class Go2Rtc
 
 static class SecureRelay
 {
-    const int ApiPort = 47824, RtspPort = 47825;
+    // Ports in use: 47820 panel, 47822-3 doorbell relay, 47824 clip browser, 47825 speed browser, 47826 Studio browser,
+    // 47827 food browser, 47828-9 this relay. Keep them apart: a clash stops the hidden browsers starting.
+    const int ApiPort = 47828, RtspPort = 47829;
     static readonly string exe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"go2rtc\go2rtc_windows_amd64.exe");
     static readonly string pass = Guid.NewGuid().ToString("N");
     static readonly object gate = new object();

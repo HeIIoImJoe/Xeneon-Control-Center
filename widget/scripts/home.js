@@ -336,6 +336,11 @@ function openCameras() {
         const on = (o.cams || []).includes(c.id);
         return h('button' + (on ? '.on' : ''), { onclick: () => { o.cams = on ? o.cams.filter((id) => id !== c.id) : [...(o.cams || []), c.id]; commit(); drawer(); } }, c.name);
       })))] : []),
+      // The same setting as Doorbell under Sounds, here too so it is easy to find
+      (() => { const s = S.config.sounds = S.config.sounds || {}; return h('div.soundRow', null,
+        field(s, ['door', 'Sound when it rings (plays on the PC)', 'select', () => SOUND_CHOICES], commit),
+        h('button', { onclick: () => playSound(s.door && s.door !== 'off' ? s.door : 'doorbell', 'test:' + Date.now(), true) }, 'Test')); })(),
+      soundSettings().off ? h('p.hint', null, 'All alert sounds are switched off under Sounds.') : null,
       field(o, ['seconds', 'Seconds on screen (45 if empty)', 'number'], commit),
       field(o, ['steps', 'Also do this when it rings', 'steps'], commit));
   });
