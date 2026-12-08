@@ -308,7 +308,7 @@ static class ClipConvert
     static DateTime lookedAt;
 
     // A full ffmpeg and what it can make; looked for again a minute after not finding one.
-    static string Tool()
+    public static string Tool()
     {
         lock (gate)
         {

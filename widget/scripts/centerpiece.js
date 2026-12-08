@@ -741,15 +741,17 @@ TYPES.centerpiece = {
       // A video skin on show moves in the preview while this page is on screen
       const now0 = c && c.slots && c.slots.find((s) => s.slot === c.active);
       const roomy = style !== 'strip' && !node.classList.contains('short') && now0 && !now0.empty;
-      const want = roomy && ['mp4', 'mov', 'avi'].includes(now0.ext) ? now0.id : '';
+      // Video skins, and on the panel Studio skins too (as the looping video the companion records of each)
+      const studioHere = roomy && now0.ext === 'pak' && c.studio && c.studio[now0.slot];
+      const want = roomy && (['mp4', 'mov', 'avi'].includes(now0.ext) || inWidget && studioHere) ? now0.id : '';
       if (want !== moving) {
         moving = want;
         video.remove(); video.removeAttribute('src');
         if (want) cpPreview(want, video, hero, () => moving);
       }
-      // A Skin Studio skin on show is drawn live
-      // Only in the editor for now: drawn live inside iCUE it crashed iCUE every hour or so (2.36.0 and 2.36.1)
-      const studio = roomy && !inWidget && now0.ext === 'pak' && c.studio && c.studio[now0.slot] || '';
+      // In the editor a Studio skin is drawn live (taps make it react). Not inside iCUE: drawn live there it crashed
+      // iCUE every hour or so (2.36.0 and 2.36.1), so the panel plays the recorded video instead.
+      const studio = !inWidget && studioHere || '';
       if (studio !== drawing) {
         drawing = studio;
         if (stopDrawing) stopDrawing();
