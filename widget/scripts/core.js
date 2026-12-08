@@ -21,6 +21,9 @@ function h(spec, props, ...kids) {
   const [tag, ...classes] = spec.split('.');
   const node = document.createElement(tag || 'div');
   if (classes.length) node.className = classes.join(' ');
+  // Pictures from other sites go without the page's address: Google's image servers (YouTube Music covers) refuse
+  // localhost, which the panel window and the editor send (inside iCUE no address is sent). Not page-wide: YouTube players need it.
+  if (node.tagName === 'IMG') node.referrerPolicy = 'no-referrer';
   for (const [key, value] of Object.entries(props || {})) {
     if (key === 'style') for (const [k, v] of Object.entries(value)) { if (k.startsWith('--')) node.style.setProperty(k, v); else node.style[k] = v; }
     else if (key in node) node[key] = value;
