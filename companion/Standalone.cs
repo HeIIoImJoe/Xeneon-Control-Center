@@ -179,11 +179,36 @@ static class Standalone
         try
         {
             var p = Process.Start(new ProcessStartInfo(edge, args) { UseShellExecute = false });
+            p = Relaunched(p);
             lock (gate) browser = p;
             lastProblem = null;
             Log.Write("standalone: panel '" + Panel + "' opened on " + screen.DeviceName + " " + b);
         }
         catch (Exception e) { Problem(e.Message); }
+    }
+
+    // Edge can start itself again straight away (its "compat layer relaunch"), ending the process we started. Take over
+    // the new one; otherwise the panel looked closed, was opened again, and the new one closed, every few seconds.
+    static Process Relaunched(Process started)
+    {
+        for (int i = 0; i < 25; i++)
+        {
+            bool gone = true;
+            try { gone = started.HasExited; } catch (Exception) { }
+            if (gone)
+                try
+                {
+                    using (var s = new System.Management.ManagementObjectSearcher("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'msedge.exe'"))
+                        foreach (System.Management.ManagementObject m in s.Get())
+                        {
+                            var line = Convert.ToString(m["CommandLine"]);
+                            if (line.Contains(profile) && !line.Contains("--type=")) return Process.GetProcessById(Convert.ToInt32(m["ProcessId"]));
+                        }
+                }
+                catch (Exception) { }
+            Thread.Sleep(200);
+        }
+        return started;
     }
 
     public static void Close()

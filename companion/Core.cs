@@ -360,6 +360,9 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        // A Windows compatibility marker inherited from whatever started this app makes Edge restart itself on every
+        // launch (its "compat layer relaunch"), which lost track of the hidden browsers and the panel. Children do not need it.
+        Environment.SetEnvironmentVariable("__COMPAT_LAYER", null);
         // The sensor helper and its setup (Hardware.cs) run as separate processes with admin rights.
         if (args.Length >= 1 && args[0] == "--sensors") { SensorHelper.Run(); return; }
         if (args.Length >= 2 && args[0] == "--sensor-setup") { Environment.Exit(SensorHelper.Setup(args[1])); }
