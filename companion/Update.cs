@@ -151,6 +151,9 @@ class UpdateService : Service
 
             // Swap the files in. A running program can be renamed but not overwritten, so the old ones step aside first.
             Go2Rtc.Stop();
+            // The sensor helper (Hardware.cs) runs this program too; stop it so it comes back on the new version. The new
+            // companion starts its task again.
+            HardwareService.Run("schtasks", "/end /tn \"" + HardwareService.TaskName + "\"");
             foreach (var file in Directory.GetFiles(top, "*", SearchOption.AllDirectories))
             {
                 var rel = file.Substring(top.Length + 1);
@@ -159,7 +162,13 @@ class UpdateService : Service
                 if (File.Exists(dest))
                 {
                     try { File.Copy(file, dest, true); continue; }
-                    catch (IOException) { var old = dest + ".old"; if (File.Exists(old)) File.Delete(old); File.Move(dest, old); }
+                    catch (IOException)
+                    {
+                        // An older ".old" can still be in use (the sensor helper runs with admin rights): step aside under another name.
+                        var old = dest + ".old";
+                        if (File.Exists(old)) try { File.Delete(old); } catch (Exception) { old = dest + "." + DateTime.Now.Ticks + ".old"; }
+                        File.Move(dest, old);
+                    }
                 }
                 File.Copy(file, dest, true);
             }
@@ -215,7 +224,9 @@ class UpdateService : Service
     // Files left behind by an update (the old program, renamed while it was running).
     public static void Tidy()
     {
-        try { foreach (var f in Directory.GetFiles(appDir, "*.old", SearchOption.AllDirectories)) try { File.Delete(f); } catch (Exception) { } } catch (Exception) { }
+        // Not in data: browser profiles there keep their own LOG.old files.
+        var data = Path.Combine(appDir, "data") + Path.DirectorySeparatorChar;
+        try { foreach (var f in Directory.GetFiles(appDir, "*.old", SearchOption.AllDirectories)) if (!f.StartsWith(data, StringComparison.OrdinalIgnoreCase)) try { File.Delete(f); } catch (Exception) { } } catch (Exception) { }
     }
 
     // ---------- Versions and fingerprints ----------

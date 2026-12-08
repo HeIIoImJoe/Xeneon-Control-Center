@@ -233,6 +233,7 @@ class FoodWeb
             lock (ownTargets) ownTargets.Clear();
             browser = Process.Start(new ProcessStartInfo(edge, "--user-data-dir=\"" + profile + "\" " + Flags +
                 " --remote-debugging-address=127.0.0.1 --remote-debugging-port=" + Port + " --window-position=-32000,-32000 --window-size=1280,900 --no-startup-window") { UseShellExecute = false });
+            browser = Relaunched(browser);
             openedAt = DateTime.UtcNow;
             // For its first minute, keep hiding any window it shows, and close pages it brought back from last time.
             var mine = browser;
@@ -418,6 +419,31 @@ class FoodWeb
     }
 
     // Keeps the browser's windows out of sight and off the taskbar.
+    // Edge sometimes starts itself again straight away (its "compat layer relaunch") and the process we started ends.
+    // Without this the new one's window was never hidden and its robots.txt pages showed on screen.
+    static Process Relaunched(Process started)
+    {
+        for (int i = 0; i < 20; i++)
+        {
+            bool gone = true;
+            try { gone = started.HasExited; } catch (Exception) { }
+            if (gone)
+                try
+                {
+                    using (var s = new System.Management.ManagementObjectSearcher("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'msedge.exe'"))
+                        foreach (System.Management.ManagementObject p in s.Get())
+                        {
+                            var line = Convert.ToString(p["CommandLine"]);
+                            if (line.Contains(profile) && line.Contains("--remote-debugging-port=" + Port) && !line.Contains("--type="))
+                                return Process.GetProcessById(Convert.ToInt32(p["ProcessId"]));
+                        }
+                }
+                catch (Exception) { }
+            Thread.Sleep(200);
+        }
+        return started;
+    }
+
     void Hide() { Hide(browser); }
     static void Hide(Process browser)
     {
