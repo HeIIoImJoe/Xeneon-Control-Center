@@ -457,7 +457,38 @@ class SensorService : Service
     {
         if (action != "push") return base.Do(action, a);
         list = J.Get(a, "list"); at = DateTime.Now;
+        Remember(list as object[]);
         return null;
+    }
+
+    // iCUE's sensor names, kept in data\icue-sensors.json, so tiles made with iCUE readings can be matched to the
+    // companion's own readings once the panel runs without iCUE (aliases in metrics(), core.js).
+    static readonly string namesFile = System.IO.Path.Combine(Store.Dir, "icue-sensors.json");
+    static Dictionary<string, object> names;
+    public static Dictionary<string, object> Copy() { lock (namesFile) return new Dictionary<string, object>(Names); }
+    public static Dictionary<string, object> Names
+    {
+        get
+        {
+            if (names == null)
+                try { names = System.IO.File.Exists(namesFile) ? J.Parse(System.IO.File.ReadAllText(namesFile)) as Dictionary<string, object> : null; } catch (Exception) { }
+            return names ?? (names = new Dictionary<string, object>());
+        }
+    }
+
+    static void Remember(object[] pushed)
+    {
+        if (pushed == null) return;
+        lock (namesFile) {
+        bool changed = false;
+        foreach (var m in pushed)
+        {
+            var id = J.S(m, "id"); var label = J.S(m, "name") + " " + J.S(m, "unit");
+            if (id == "" || (Names.ContainsKey(id) && (string)Names[id] == label)) continue;
+            Names[id] = label; changed = true;
+        }
+        if (changed) try { System.IO.File.WriteAllText(namesFile, J.Text(Names)); } catch (Exception) { }
+        }
     }
 }
 

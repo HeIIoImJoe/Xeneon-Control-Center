@@ -50,7 +50,7 @@ class HardwareService : Service
         var list = new List<object>(Nvml.Read());
         if (Running) list.AddRange(pushed);
         return J.O("available", list.Count > 0, "list", list.ToArray(), "nvidia", Nvml.Available,
-            "extras", J.O("installed", installed == 1, "running", Running, "state", state, "problem", problem));
+            "extras", J.O("installed", installed == 1, "running", Running, "state", state, "problem", problem), "icueNames", SensorService.Copy());
     }
 
     public override object Do(string action, object a)

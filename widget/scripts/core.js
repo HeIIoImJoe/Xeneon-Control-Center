@@ -304,7 +304,54 @@ function metrics() {
   }
   // FPS from the helper stands in for iCUE's, so FPS tiles work either way.
   if (all.fps) { if (!all['icue:fps']) all['icue:fps'] = { ...all.fps, id: 'icue:fps' }; delete all.fps; }
+  // Tiles and rules made with iCUE's readings keep working without iCUE: each stands in for the matching reading here.
+  for (const [id, hint] of Object.entries(icueHints())) {
+    if (all[id]) continue;
+    const m = standIn(readingKind(hint), all);
+    if (m) all[id] = { ...m, id, alias: true };
+  }
   return all;
+}
+
+// What each 'icue:<id>' in the layout measured: iCUE's own name for it (the companion remembers these while the
+// widget runs in iCUE) plus the name the tile or rule gives it.
+let hintsKey = '', hintsConfig = null, hints = {};
+function icueHints() {
+  const known = (S.data.hardware && S.data.hardware.icueNames) || {};
+  const key = S.rev + ':' + Object.keys(known).length;
+  if (key === hintsKey && S.config === hintsConfig) return hints;
+  const found = {};
+  const add = (id, text) => { if (id && id.startsWith('icue:') && id !== 'icue:fps') found[id] = (found[id] || known[id] || '') + ' ' + (text || ''); };
+  const walk = (t) => { for (const id of t.ids || []) add(id, (t.names || {})[id] || t.label || t.title); (t.tiles || []).forEach(walk); };
+  for (const p of Object.values((S.config && S.config.panels) || {})) (p.tiles || []).forEach(walk);
+  for (const r of (S.config && S.config.rules) || []) add(r.metric, r.name);
+  hintsKey = key; hintsConfig = S.config;
+  hints = found;
+  return hints;
+}
+
+// Which part and which measure a name is about: "4080 Super Temp" is the graphics card's temperature, "14900k Load" the CPU's load.
+function readingKind(text) {
+  const s = (text || '').toLowerCase();
+  const gpu = /gpu|graphics|geforce|rtx|gtx|radeon|nvidia|arc a\d|\b[2-9]0[5-9]0\b|\bsuper\b|\bti\b|\brx ?\d{4}/.test(s);
+  const cpu = !gpu && /cpu|processor|ryzen|intel|core i|\bi[3579]\b|\d{4,5}k[fs]?\b|package|tctl|tdie/.test(s);
+  const what = /temp|°c/.test(s) ? 'temp' : /fan|rpm/.test(s) ? 'fan' : /power|watt/.test(s) ? 'power' : /clock|mhz|freq/.test(s) ? 'clock'
+    : /load|usage|util|%/.test(s) ? 'load' : /memory|\bram\b/.test(s) ? 'memory' : '';
+  return { part: gpu ? 'gpu' : cpu ? 'cpu' : '', what };
+}
+
+function standIn({ part, what }, all) {
+  const list = Object.values(all).filter((m) => !m.alias && !m.id.startsWith('icue:'));
+  const named = (re, unit) => list.find((m) => re.test(m.name) && (!unit || m.unit === unit));
+  if (part === 'cpu') {
+    if (what === 'load') return all.cpu;
+    if (what === 'temp') return named(/^CPU Package$/, '°C') || named(/^CPU Core Max$/, '°C') || named(/^CPU/, '°C');
+    if (what === 'power') return named(/^CPU Package$/, 'W');
+    return null;
+  }
+  if (part === 'gpu') return what ? list.find((m) => /gpu/i.test(m.name) && readingKind(m.name + ' ' + m.unit).what === what) : null;
+  if (what === 'memory') return all.ram;
+  return null;
 }
 
 function recordHistory() {

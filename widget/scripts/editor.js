@@ -363,7 +363,8 @@ async function toWebm(file) {
 
 function metricsField(target, label, done) {
   const ids = target.ids || [];
-  const all = [{ id: 'disk:*', name: 'All drives' }, { id: 'bat:*', name: 'All batteries' }, ...Object.values(metrics())];
+  // Stand-ins for iCUE readings show only where they are already chosen.
+  const all = [{ id: 'disk:*', name: 'All drives' }, { id: 'bat:*', name: 'All batteries' }, ...Object.values(metrics()).filter((m) => !m.alias || ids.includes(m.id))];
   for (const id of ids) if (!all.some((m) => m.id === id)) all.unshift({ id, name: id.replace('icue:', '') + ' (not available now)' });
   const rename = ids.filter((id) => !id.endsWith('*')).map((id) => {
     const m = all.find((x) => x.id === id);
