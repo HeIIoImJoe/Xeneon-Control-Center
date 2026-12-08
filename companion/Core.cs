@@ -383,7 +383,7 @@ static class Program
             ClipService.KillLeftovers();
             SpeedService.KillBrowsers();
             foreach (var s in new Service[] { new AudioService(), new MediaService(), new SonarService(), new SystemService(),
-                new NetworkService(), new DisplayService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService(), new CenterpieceService(), new UpdateService() })
+                new NetworkService(), new DisplayService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService(), new CenterpieceService(), new SoundService(), new UpdateService() })
             {
                 Services[s.Name] = s;
                 s.Start();

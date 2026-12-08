@@ -83,6 +83,7 @@ New-Item -ItemType Directory "$stage\speed" | Out-Null
 Copy-Item "$root\speed\engine.js" "$stage\speed"
 New-Item -ItemType Directory "$stage\go2rtc" | Out-Null
 Copy-Item "$root\go2rtc\go2rtc_windows_amd64.exe" "$stage\go2rtc"
+Copy-Item "$root\studio" "$stage\studio" -Recurse
 foreach ($doc in 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md') { if (Test-Path "$root\$doc") { Copy-Item "$root\$doc" $stage } }
 New-WidgetPackage "$stage\Control Center.icuewidget" "window.CC_KEY='';"
 

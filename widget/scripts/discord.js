@@ -292,6 +292,7 @@ function checkDiscordCalls() {
 }
 
 function dcShowCall(c) {
+  alertSound('discord', 'call:' + c.channel);
   const box = $('note');
   const close = () => { box.hidden = true; box.dataset.count = 0; clearTimeout(dcNoteTimer); };
   const img = h('img', { alt: '' });
@@ -686,6 +687,7 @@ function checkDiscordNotes() {
 }
 
 function dcShowNote(n, more) {
+  alertSound('discord', 'note:' + n.at);
   const box = $('note');
   const shown = box.hidden ? 0 : Number(box.dataset.count || 0);
   box.dataset.count = shown + more + 1;

@@ -56,7 +56,7 @@ partial class CenterpieceService : Service
             return J.O("plugged", plugged, "keys", Hid.Present(KeysId), "doing", doing, "sent", sent, "size", size, "error", error, "note", note,
                 "active", active, "slots", slots, "readAt", slots == null ? 0 : (readAt - new DateTime(1970, 1, 1)).TotalMilliseconds,
                 "library", Library(), "folders", SkinFolders().Length, "otherApp", OtherApp(), "tuning", tuning == null ? null : TuningView(tuning),
-                "mouse", slx.Concat(ulx).Concat(ulxCable).Any(Hid.Present), "mice", new[] { slx.Any(Hid.Present) ? "slx" : null, ulx.Concat(ulxCable).Any(Hid.Present) ? "ulx" : null }.Where(x => x != null).ToArray(), "mouseNow", mouseNow, "overlay", OverlayView());
+                "mouse", slx.Concat(ulx).Concat(ulxCable).Any(Hid.Present), "mice", new[] { slx.Any(Hid.Present) ? "slx" : null, ulx.Concat(ulxCable).Any(Hid.Present) ? "ulx" : null }.Where(x => x != null).ToArray(), "mouseNow", mouseNow, "overlay", OverlayView(), "studio", StudioView(slots));
     }
 
 

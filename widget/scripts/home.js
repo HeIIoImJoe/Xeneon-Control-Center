@@ -277,6 +277,7 @@ function checkDoorbell() {
 function showDoorbell(at, from) {
   const o = S.config.doorbell || {};
   showDoor('Someone is at the door', at, o.seconds || 45);
+  if (!inWidget || slotIsReal()) alertSound('door', String(at));
   if (inWidget && slotIsReal() && from !== 'test' && (o.steps || []).length) act('actions', 'run', { rule: 'doorbell', cooldown: 15, steps: o.steps });
 }
 /* ---------- Setup, in the editor on the PC ---------- */

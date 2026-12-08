@@ -943,6 +943,21 @@ const canPlay = (type) => { try { return document.createElement('video').canPlay
 const playsMp4 = canPlay('video/mp4; codecs="avc1.640028"'), playsAv1 = canPlay('video/webm; codecs="av01.0.08M.08"');
 setTimeout(() => panelLog('video support: H.264 ' + playsMp4 + ', AV1 ' + playsAv1 + ', VP9 ' + canPlay('video/webm; codecs="vp9"')), 3000);
 
+// Alert sounds: each kind of pop-up can play a sound on the PC (the panel itself has no speaker), chosen under Sounds.
+// Only the panel on the Edge asks for them (not the editor in a browser), and the PC plays one key once if two screens ask.
+const SOUND_KINDS = [['parcels', 'Parcels'], ['food', 'Food orders'], ['door', 'Doorbell'], ['timer', 'Timers'], ['sports', 'Sports alerts'], ['discord', 'Discord messages and calls']];
+const SOUND_CHOICES = [['off', 'Off'], ['chime', 'Chime'], ['bell', 'Bell'], ['doorbell', 'Ding-dong'], ['fanfare', 'Fanfare'], ['pop', 'Pop'], ['alarm', 'Alarm beeps'], ['windows', 'Windows notification']];
+const soundSettings = () => (S.config && S.config.sounds) || {};
+function playSound(name, key, evenHere) {
+  if (!name || name === 'off' || (!evenHere && !inWidget)) return;
+  const volume = soundSettings().volume == null ? 70 : soundSettings().volume;
+  api('do', { service: 'sounds', action: 'play', args: { sound: name, volume, key: key || '' } }).catch(() => {});
+}
+// fallback: the sound when this kind has not been chosen yet (a sports tile with "Play a sound with alerts" ticked)
+function alertSound(kind, key, fallback) {
+  playSound(soundSettings()[kind] || fallback || 'off', kind + ':' + (key || ''));
+}
+
 // A small card over the tiles for quick controls, closed by tapping outside it.
 function popup(title, extra) {
   const at = sheetLayer();

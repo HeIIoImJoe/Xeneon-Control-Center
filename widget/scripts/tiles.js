@@ -233,7 +233,7 @@ function fitFlow(list, style, n, spot, titled) {
 
 /* ---------- A finished timer pops up whatever page is showing ---------- */
 
-let timerRingKey = '';
+let timerRingKey = '', timerSoundAt = 0;
 function checkTimers() {
   if (inWidget && !slotIsReal()) return;
   const done = [];
@@ -246,6 +246,11 @@ function checkTimers() {
     if (v && v.end && v.end <= Date.now() && Date.now() - v.end < 6 * 3600000) done.push([key, v]);
   }
   const ringKey = done.map(([k]) => k).join();
+  // A sound when a timer runs out, then again every 10 seconds for two minutes until it is answered
+  if (done.length && Date.now() - timerSoundAt >= 10000 && Date.now() - Math.max(...done.map(([, v]) => v.end)) < 120000) {
+    timerSoundAt = Date.now();
+    alertSound('timer', ringKey + ':' + Math.floor(Date.now() / 10000));
+  }
   if (ringKey === timerRingKey) return;
   timerRingKey = ringKey;
   let box = $('timerRing');

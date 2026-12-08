@@ -130,7 +130,7 @@ function drawBar() {
   const tool = (name, label, onclick, disabled) => h('button.tool', { onclick, disabled: !!disabled }, icon(name), h('span', null, label));
   $('bar').hidden = false;
   $('bar').replaceChildren(
-    tool('add', 'Add', openAdd), tool('apps', 'Pages', openPages), tool('palette', 'Look', openLook), tool('rule', 'Rules', openRules), tool('download', 'Backups', openBackups), tool('restart', 'Updates', () => updateSheet()),
+    tool('add', 'Add', openAdd), tool('apps', 'Pages', openPages), tool('palette', 'Look', openLook), tool('rule', 'Rules', openRules), tool('bell', 'Sounds', openSounds), tool('download', 'Backups', openBackups), tool('restart', 'Updates', () => updateSheet()),
     ...(inWidget ? [] : [tool('plug', 'Connections', openConnections), tool('video', 'Cameras', openCameras), tool('screen', 'Panels', openPanels)]),
     tool('undo', 'Undo', undoLast, !undo.length),
     ...(inWidget ? [tool('check', 'Done', stopEditing)] : []),
@@ -531,6 +531,21 @@ function openRules() {
         h('button', { onclick: () => { S.config.rules = rules.filter((r) => r !== rule); commit(); drawer(); } }, 'Remove rule')));
     }
     body.append(h('div.field.wide', null, h('div.chips', null, h('button', { onclick: () => { rules.push({ id: newId(), on: false, metric: 'cpu', op: 'above', value: 90, cooldown: 60, steps: [] }); commit(); drawer(); } }, 'Add rule'))));
+  });
+}
+
+// A sound on the PC for each kind of pop-up, the same on every panel
+function openSounds() {
+  openDrawer('Sounds', (body) => {
+    const s = S.config.sounds = S.config.sounds || {};
+    if (s.volume == null) s.volume = 70;
+    body.append(h('p', null, 'Play a sound on this PC when a pop-up shows on the panel. Sports tiles with "Play a sound with alerts" ticked use a chime until you choose one here. Sticky-note reminders keep their own chime (set in a notes tile).'));
+    body.append(field(s, ['volume', 'Volume', 'range', [5, 100]], commit));
+    for (const [kind, label] of SOUND_KINDS) {
+      body.append(h('div.soundRow', null,
+        field(s, [kind, label, 'select', () => SOUND_CHOICES], commit),
+        h('button', { onclick: () => playSound(s[kind] && s[kind] !== 'off' ? s[kind] : 'chime', 'test:' + Date.now(), true) }, 'Test')));
+    }
   });
 }
 

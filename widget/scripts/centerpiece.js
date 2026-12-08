@@ -581,6 +581,94 @@ async function cpPreview(id, video, hero, still) {
   }
 }
 
+// Skin Studio skins, drawn live. Centerpiece Companion's Skin Studio makes .pak skins from project files it ships with;
+// when the skin on show is one of those, the companion hands over the project and Studio's own renderer (read from the
+// copy of Centerpiece Companion on this PC), and the preview draws it full size and moving. Tapping it splashes, like a
+// key press does on the keyboard. Nothing here talks to the keyboard.
+const CP_STUDIO = () => API.replace(/\/api$/, '') + '/media/studio';
+const CP_STUDIO_JS = ['model.js', 'space-effects.js', 'collection-v2-effects.js', 'games.js', 'collection-effects.js', 'motion.js', 'render.js'];
+let cpStudioJs = null;
+const cpStudioSkins = new Map(); // project id -> promise of the project, images ready
+function cpStudioGet(query, how) {
+  return fetch(CP_STUDIO() + '?' + query, { headers: { 'X-Key': window.CC_KEY || '' } }).then((r) => { if (!r.ok) throw Error('missing'); return r[how](); });
+}
+function cpStudioReady() {
+  if (window.StudioRender) return Promise.resolve();
+  if (!cpStudioJs) cpStudioJs = (async () => {
+    for (const f of CP_STUDIO_JS) {
+      const code = await cpStudioGet('js=' + f, 'text');
+      const s = document.createElement('script');
+      s.textContent = code;
+      document.head.append(s);
+    }
+    if (!window.StudioRender || !window.StudioModel) throw Error('renderer');
+  })().catch((e) => { cpStudioJs = null; throw e; });
+  return cpStudioJs;
+}
+function cpStudioSkin(id) {
+  if (!cpStudioSkins.has(id)) {
+    const p = cpStudioReady().then(() => cpStudioGet('skin=' + encodeURIComponent(id), 'json')).then(async (raw) => {
+      const project = window.StudioModel.validate(raw);
+      await window.StudioRender.prepareImages(project);
+      return project;
+    });
+    p.catch(() => cpStudioSkins.delete(id));
+    if (cpStudioSkins.size > 3) cpStudioSkins.delete(cpStudioSkins.keys().next().value);
+    cpStudioSkins.set(id, p);
+  }
+  return cpStudioSkins.get(id);
+}
+
+// Starts drawing project <id> in the hero; returns a stop function.
+function cpStudioLive(id, hero, still) {
+  let stopped = false, frame = 0;
+  const canvas = h('canvas.cpVideo.cpLive', { width: 1920, height: 550, 'aria-hidden': 'true' });
+  const stop = () => { stopped = true; cancelAnimationFrame(frame); canvas.remove(); };
+  cpStudioSkin(id).then((project) => {
+    if (stopped || still() !== id) return;
+    const R = window.StudioRender, ctx = canvas.getContext('2d');
+    const duration = project.duration > 0 ? project.duration : 60, fps = Math.min(24, project.fps || 24); // 24 a second: smooth, and light on the PC
+    let clock = 0, last = 0, painted = 0, seq = 0, down = null;
+    const events = [];
+    const at = () => clock % duration;
+    const opts = () => ({ rules: project.rules, motionTime: clock, duration, loop: true, toggleBase: {}, gameTime: clock,
+      gameEvents: events.map((e) => ({ ...e, time: e.clock })) });
+    const live = () => events.map((e) => ({ ...e, time: at() - (clock - e.clock) }));
+    const press = (type, ev) => {
+      const box = canvas.getBoundingClientRect();
+      // The canvas fills the hero as a cover picture: work back from the tap to the skin's own 1920 x 550 points
+      const scale = Math.max(box.width / 1920, box.height / 550);
+      const x = Math.max(0, Math.min(1920, 960 + (ev.clientX - box.left - box.width / 2) / scale));
+      const y = Math.max(0, Math.min(550, 275 + (ev.clientY - box.top - box.height / 2) / scale));
+      let origins;
+      try { origins = R.captureMotionOrigins(project, at(), live(), opts()); } catch (e) { origins = undefined; }
+      events.push({ id: ++seq, type, key: 'KeyA', x, y, clock, timelineTime: at(), origins, strength: 1 });
+      while (events.length > 64 || events.length && clock - events[0].clock > 30) events.shift();
+    };
+    canvas.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); down = ev; press('keyDown', ev); press('pointer', ev); });
+    canvas.addEventListener('pointerup', (ev) => { if (down) press('keyUp', ev); down = null; });
+    canvas.addEventListener('pointerleave', (ev) => { if (down) press('keyUp', ev); down = null; });
+    const tick = (now) => {
+      if (stopped) return;
+      frame = requestAnimationFrame(tick);
+      if (!canvas.isConnected || hero.offsetParent === null || document.hidden) { last = 0; return; }
+      if (last) clock += Math.min(0.1, (now - last) / 1000);
+      last = now;
+      if (now - painted < 1000 / fps - 2) return;
+      painted = now;
+      // Drawn at the size it shows on screen (as sharp as the panel can show, and far less work than 1920 x 550)
+      const shown = Math.max(canvas.clientWidth, canvas.clientHeight * 1920 / 550) * (window.devicePixelRatio || 1);
+      const want = Math.max(320, Math.min(1920, Math.round(shown)));
+      if (Math.abs(canvas.width - want) > 8) { canvas.width = want; canvas.height = Math.round(want * 550 / 1920); }
+      try { ctx.setTransform(canvas.width / 1920, 0, 0, canvas.height / 550, 0, 0); R.draw(ctx, project, at(), live(), opts()); }
+      catch (e) { stop(); } // a skin this renderer cannot draw: the keyboard's picture shows instead
+    };
+    hero.prepend(canvas);
+    frame = requestAnimationFrame(tick);
+  }).catch(() => {});
+  return stop;
+}
+
 // Sizes: the tile fits what it shows to its space. Under 4 high the big preview and slot names go;
 // under 6 wide the slot strip goes. "Show as" picks less to show: just the keyboard, or just the row of skins.
 const cpSizeClasses = (node, spot) => {
@@ -609,7 +697,7 @@ TYPES.centerpiece = {
       h('div.top', null, ...[icon('keyboard'), title, status,
         style === '' ? press('mouse', 'Mouse settings', cpMouse) : null, press('gauge', 'Key actuation', cpKeys), press('screen', 'Keyboard overlay', cpOverlay), press('layers', 'Skins', cpSkins)].filter(Boolean)),
       style === 'strip' ? null : hero, strip, style === '' ? mouseRow : null, msg].filter(Boolean));
-    let shown = '', moving = '';
+    let shown = '', moving = '', drawing = '', stopDrawing = null;
     return (d) => {
       const c = cpNow(d);
       setText(title, t.label || 'Finalmouse');
@@ -620,11 +708,19 @@ TYPES.centerpiece = {
       else if (c && c.plugged && !c.doing && !cpAsked) { cpAsked = true; act('centerpiece', 'refresh'); }
       // A video skin on show moves in the preview while this page is on screen
       const now0 = c && c.slots && c.slots.find((s) => s.slot === c.active);
-      const want = style !== 'strip' && !node.classList.contains('short') && now0 && !now0.empty && ['mp4', 'mov', 'avi'].includes(now0.ext) ? now0.id : '';
+      const roomy = style !== 'strip' && !node.classList.contains('short') && now0 && !now0.empty;
+      const want = roomy && ['mp4', 'mov', 'avi'].includes(now0.ext) ? now0.id : '';
       if (want !== moving) {
         moving = want;
         video.remove(); video.removeAttribute('src');
         if (want) cpPreview(want, video, hero, () => moving);
+      }
+      // A Skin Studio skin on show is drawn live
+      const studio = roomy && now0.ext === 'pak' && c.studio && c.studio[now0.slot] || '';
+      if (studio !== drawing) {
+        drawing = studio;
+        if (stopDrawing) stopDrawing();
+        stopDrawing = studio ? cpStudioLive(studio, hero, () => drawing) : null;
       }
       if (video.isConnected) { if (node.offsetParent === null) video.pause(); else if (video.paused) video.play().catch(() => {}); }
       const key = JSON.stringify(c ? [c.plugged, c.slots, c.active, c.doing, Math.round((c.sent / (c.size || 1)) * 50), c.error, c.note] : null);

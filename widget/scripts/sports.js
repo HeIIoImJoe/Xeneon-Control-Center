@@ -1541,28 +1541,9 @@ function nextAlert() {
   let gone = false;
   const close = () => { if (gone) return; gone = true; box.classList.add('out'); setTimeout(() => { box.remove(); nextAlert(); }, 350); };
   $('stage').append(box);
-  if (a.sound) spSound(a.big);
+  const kind = a.sport === 'parcels' || a.sport === 'food' ? a.sport : 'sports';
+  alertSound(kind, a.word + '|' + a.line + '|' + (a.sub || ''), kind === 'sports' && a.sound ? (a.big ? 'fanfare' : 'chime') : '');
   setTimeout(close, a.small ? 5000 : 9000);
-}
-
-// A short chime, louder and longer for the big moments.
-function spSound(big) {
-  try {
-    const ac = spSound.ac || (spSound.ac = new (window.AudioContext || window.webkitAudioContext)());
-    if (ac.state === 'suspended') ac.resume();
-    const t0 = ac.currentTime;
-    (big ? [523, 659, 784, 1047] : [784, 1047]).forEach((f, i) => {
-      const o = ac.createOscillator(), g = ac.createGain();
-      o.type = 'triangle';
-      o.frequency.value = f;
-      g.gain.setValueAtTime(0.0001, t0 + i * 0.11);
-      g.gain.exponentialRampToValueAtTime(0.22, t0 + i * 0.11 + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + i * 0.11 + 0.45);
-      o.connect(g).connect(ac.destination);
-      o.start(t0 + i * 0.11);
-      o.stop(t0 + i * 0.11 + 0.5);
-    });
-  } catch (e) { /* no sound on this screen */ }
 }
 
 CATALOG_GROUPS.splice(3, 0, ['Sports', 'Live scores, results and fixtures: no setup needed']);
