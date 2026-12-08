@@ -130,7 +130,7 @@ static class Standalone
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetWindowLongPtr(IntPtr w, int index);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SetWindowLongPtr(IntPtr w, int index, IntPtr value);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
-    const int ExStyle = -20; const long NoActivate = 0x08000000, TopMost = 0x8;
+    const int ExStyle = -20; const long NoActivate = 0x08000000, TopMost = 0x8, ToolWindow = 0x80, AppWindow = 0x40000;
 
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
     struct Rect { public int Left, Top, Right, Bottom; }
@@ -162,7 +162,14 @@ static class Standalone
             else if (pid == id && IsWindowVisible(w))
             {
                 var style = GetWindowLongPtr(w, ExStyle).ToInt64();
-                if ((style & NoActivate) == 0) SetWindowLongPtr(w, ExStyle, new IntPtr(style | NoActivate));
+                // Not on the taskbar or in Alt+Tab either (a tool window): it is part of the screen, not an app to switch to.
+                // The taskbar only notices once the window is hidden and shown again, which is done once, without the focus.
+                long want = (style | NoActivate | ToolWindow) & ~AppWindow;
+                if (style != want)
+                {
+                    SetWindowLongPtr(w, ExStyle, new IntPtr(want));
+                    if ((style & ToolWindow) == 0 && !Desktop) { ShowWindow(w, 0); ShowWindow(w, 8); }
+                }
                 // Always on top, and back in front every few seconds: iCUE's own dashboard on the Edge is an on-top window too.
                 SetWindowPos(w, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // no size, no move, no activate
             }
