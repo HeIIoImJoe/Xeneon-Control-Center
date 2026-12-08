@@ -345,14 +345,16 @@ function cpMouse() {
   const clickPanel = (side, c) => {
     if (!c) return h('p.fmNote', null, 'Not reported');
     const analog = c.mode !== 'mechanical';
-    const gauge = h('div.fmGauge.noSwipe' + (analog ? '' : '.off'));
+    const locked = !analog || c.mode === 'ultraclick'; // Ultraclick fires at the top of the press, so its depth is fixed
+    const gauge = h('div.fmGauge.noSwipe' + (locked ? '.off' : ''));
     const ticks = [];
     for (let v = 10; v <= 40; v += 1) ticks.push(h('i' + (v % 10 === 0 ? '.major' : v % 5 === 0 ? '.mid' : '') + (c.depth != null && v / 100 <= c.depth + 1e-6 ? '.lit' : ''), { style: { top: (v - 10) / 30 * 100 + '%' } }, v % 10 === 0 ? h('span', null, (v / 100).toFixed(2)) : null));
     gauge.append(...ticks, h('b.fmKnob', { style: { top: ((c.depth || 0.1) - 0.1) / 0.3 * 100 + '%' } }));
     let preview = null;
     const pick = (e) => { const r = gauge.getBoundingClientRect(); return Math.round(clamp((e.clientY - r.top) / r.height, 0, 1) * 30 + 10) / 100; };
     gauge.addEventListener('pointerdown', (e) => {
-      if (!analog || c.mode === 'ultraclick' || busy) return;
+      if (locked) { why.classList.remove('flash'); void why.offsetWidth; why.classList.add('flash'); return; }
+      if (busy) return;
       gauge.setPointerCapture(e.pointerId);
       const show = (v) => { preview = v; gauge.lastChild.style.top = (v - 0.1) / 0.3 * 100 + '%'; value.textContent = v.toFixed(2); };
       show(pick(e));
@@ -361,6 +363,7 @@ function cpMouse() {
       gauge.addEventListener('pointermove', move); gauge.addEventListener('pointerup', up); gauge.addEventListener('pointercancel', up);
     });
     const value = h('span', null, c.mode === 'ultraclick' ? '0.10' : c.depth != null ? c.depth.toFixed(2) : '-');
+    const why = h('p.fmHint.fmWhy', null, c.mode === 'ultraclick' ? 'Ultraclick fires at the very top of the press, so the depth is fixed. Choose TMR ANALOG to set it.' : c.mode === 'mechanical' ? 'Mechanical clicks use the switch itself. Choose TMR ANALOG to set a depth.' : '');
     const nudge = (d) => { const v = Math.round(clamp((c.depth || 0.1) + d, 0.1, 0.4) * 100) / 100; if (v !== c.depth) set('clickDepth', v, side); };
     return h('div.fmClick' + (side === 'r' ? '.right' : ''), null,
       h('div.fmDial', null,
@@ -368,10 +371,10 @@ function cpMouse() {
       seg([['mechanical', 'MECHANICAL'], ['analog', 'TMR ANALOG'], ['ultraclick', 'ULTRACLICK ⚡']], c.mode, (v) => set('clickMode', v === 'mechanical' ? 0 : v === 'analog' ? 1 : 2, side)),
       !c.calibrated ? h('p.fmNote.small', null, 'This click has no TMR calibration. Analog mode needs calibrating in XPANEL first.') : null,
       h('div.fmDepth', null,
-        h('button.fmStep', { disabled: !analog || c.mode === 'ultraclick', onclick: () => nudge(-0.01), 'aria-label': 'Shallower' }, '−'),
+        h('button.fmStep', { disabled: locked, onclick: () => nudge(-0.01), 'aria-label': 'Shallower' }, '−'),
         gauge,
-        h('button.fmStep', { disabled: !analog || c.mode === 'ultraclick', onclick: () => nudge(0.01), 'aria-label': 'Deeper' }, '+')),
-      h('div.fmValue', null, value, h('small', null, 'mm'))),
+        h('button.fmStep', { disabled: locked, onclick: () => nudge(0.01), 'aria-label': 'Deeper' }, '+')),
+      h('div.fmValue', null, value, h('small', null, 'mm')), locked ? why : null),
       h('div.fmOpts', null,
       h('button.fmIntent' + (c.intent ? '.on' : ''), { disabled: !analog, onclick: () => set('clickIntent', c.intent ? 0 : 1, side) },
         h('b', null, 'INTENT TRIGGER'), h('span.fmToggle', null, h('em', null, c.intent ? 'ON' : 'OFF'), h('i'))),
@@ -720,7 +723,9 @@ TYPES.centerpiece = {
     const mouseText = h('span'), mouseRow = h('button.cpMouseRow', { onclick: cpMouse }, icon('mouse'), mouseText);
     const video = h('video.cpVideo', { loop: true, autoplay: true, playsInline: true, preload: 'auto', disablePictureInPicture: true, 'aria-hidden': 'true' });
     video.muted = true;
-    video.addEventListener('error', () => video.remove());
+    video.addEventListener('error', () => { video.remove(); holdBackdrop(video, false); });
+    video.addEventListener('playing', () => holdBackdrop(video, node.offsetParent !== null));
+    video.addEventListener('pause', () => holdBackdrop(video, false));
     node.classList.add('centerpiece');
     node.classList.toggle('stripOnly', style === 'strip');
     cpSizeClasses(node, spot);
@@ -741,16 +746,16 @@ TYPES.centerpiece = {
       // A video skin on show moves in the preview while this page is on screen
       const now0 = c && c.slots && c.slots.find((s) => s.slot === c.active);
       const roomy = style !== 'strip' && !node.classList.contains('short') && now0 && !now0.empty;
-      // Video skins, and on the panel Studio skins too (as the looping video the companion records of each)
       const studioHere = roomy && now0.ext === 'pak' && c.studio && c.studio[now0.slot];
-      const want = roomy && (['mp4', 'mov', 'avi'].includes(now0.ext) || inWidget && studioHere) ? now0.id : '';
+      const want = roomy && ['mp4', 'mov', 'avi'].includes(now0.ext) ? now0.id : '';
       if (want !== moving) {
         moving = want;
         video.remove(); video.removeAttribute('src');
         if (want) cpPreview(want, video, hero, () => moving);
       }
       // In the editor a Studio skin is drawn live (taps make it react). Not inside iCUE: drawn live there it crashed
-      // iCUE every hour or so (2.36.0 and 2.36.1), so the panel plays the recorded video instead.
+      // iCUE (2.36.0-2.36.1), and as a looping video it made the panel flicker (2.37.0), so the panel shows the
+      // full-size picture the companion draws of it.
       const studio = !inWidget && studioHere || '';
       if (studio !== drawing) {
         drawing = studio;
@@ -758,6 +763,8 @@ TYPES.centerpiece = {
         stopDrawing = studio ? cpStudioLive(studio, hero, () => drawing) : null;
       }
       if (video.isConnected) { if (node.offsetParent === null) video.pause(); else if (video.paused) video.play().catch(() => {}); }
+      // While the skin moves here, the panel's background video holds still (two videos at once made the page flicker)
+      holdBackdrop(video, video.isConnected && !video.paused && node.offsetParent !== null);
       const key = JSON.stringify(c ? [c.plugged, c.slots, c.active, c.doing, Math.round((c.sent / (c.size || 1)) * 50), c.error, c.note] : null);
       if (key === shown) return;
       shown = key;

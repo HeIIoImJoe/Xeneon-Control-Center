@@ -55,7 +55,7 @@ partial class CenterpieceService : Service
         object[] known;
         lock (gate) known = slots;
         var studio = StudioView(known);
-        StudioVideosWanted(studio); // a Studio skin new to the keyboard gets its video made, in the background
+        StudioStillsWanted(known, studio); // a Studio skin new to the keyboard gets its full-size picture made, in the background
         lock (gate)
             return J.O("plugged", plugged, "keys", Hid.Present(KeysId), "doing", doing, "sent", sent, "size", size, "error", error, "note", note,
                 "active", active, "slots", slots, "readAt", slots == null ? 0 : (readAt - new DateTime(1970, 1, 1)).TotalMilliseconds,
@@ -774,13 +774,6 @@ partial class CenterpieceService : Service
         lock (gate) now = (slots ?? new object[0]).OfType<Dictionary<string, object>>().FirstOrDefault(s => J.N(s, "slot") == active && !J.B(s, "empty"));
         if (now == null) return null;
         var ext = J.S(now, "ext");
-        if (ext == "pak")
-        {
-            // A Studio skin: its recorded video once made (until then the tile keeps asking, and shows the picture)
-            object id;
-            if (!StudioView(new object[] { now }).TryGetValue(((int)J.N(now, "slot")).ToString(), out id)) return null;
-            return StudioVideoReady((string)id) ? J.O("src", Captures.Watch(StudioVideo((string)id))) : J.O("waiting", true);
-        }
         if (!videoTypes.Contains(ext)) return null;
         var path = Source(now);
         if (path == null) return J.O("missing", true); // installed from a file this PC does not have

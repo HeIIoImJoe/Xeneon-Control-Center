@@ -1977,3 +1977,4 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .fmList.row { flex-direction: row; width: auto; margin-left: auto; }
 .cpSwatch { width: 40px; height: 40px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25); padding: 0; }
 .cpSwatch.on { border-color: #fff; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.35); }
+.fmWhy { max-width: 260px; margin: 0; text-align: center; } .fmWhy.flash { animation: fmWhy 0.9s ease; } @keyframes fmWhy { 0%, 60% { color: #fff; text-shadow: 0 0 8px var(--fm-blue); } }

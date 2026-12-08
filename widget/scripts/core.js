@@ -393,8 +393,8 @@ async function backdropVideo(version) {
       if (code === 4) toast('This screen cannot play that video. Choose it again in the editor so it is converted to WebM.');
     });
     v.addEventListener('playing', () => { if (!v.dataset.told) { v.dataset.told = 1; panelLog('background video playing ' + v.videoWidth + 'x' + v.videoHeight); } });
-    // Kept going if something pauses it (a sleeping screen waking, for one).
-    v.addEventListener('pause', () => { if (v.isConnected && v.src && !document.hidden) v.play().catch(() => {}); });
+    // Kept going if something pauses it (a sleeping screen waking, for one), unless a tile's video has the screen.
+    v.addEventListener('pause', () => { if (v.isConnected && v.src && !document.hidden && !backdropHeld()) v.play().catch(() => {}); });
     $('backdrop').append(v);
   }
   v.dataset.version = version;
@@ -409,7 +409,7 @@ async function backdropVideo(version) {
       v.src = URL.createObjectURL(blob);
       if (old.startsWith('blob:')) URL.revokeObjectURL(old);
       delete v.dataset.told;
-      v.play().catch((e) => panelLog('background video would not start: ' + e.message));
+      if (!backdropHeld()) v.play().catch((e) => panelLog('background video would not start: ' + e.message));
       return;
     } catch (e) {
       panelLog('background video download failed: ' + e.message);
@@ -418,6 +418,22 @@ async function backdropVideo(version) {
     }
   }
 }
+// One video at a time. Two playing at once (the background, and a skin moving in the keyboard tile) made squares of the
+// page flicker away on some PCs: Windows' video overlays misbehave with several monitors and other apps open. So while
+// a tile's video is on screen the background holds still on its frame, and it carries on when that video goes.
+const backdropHolders = new Set();
+const backdropHeld = () => { for (const el of backdropHolders) if (!el.isConnected || el.paused || el.offsetParent === null) backdropHolders.delete(el); return backdropHolders.size > 0; };
+function holdBackdrop(el, on) {
+  if (on) backdropHolders.add(el); else backdropHolders.delete(el);
+  applyBackdropHold();
+}
+function applyBackdropHold() {
+  const v = $('backdropVideo');
+  if (!v || !v.src) return;
+  if (backdropHeld()) { if (!v.paused) v.pause(); } else if (v.paused && !document.hidden) v.play().catch(() => {});
+}
+setInterval(applyBackdropHold, 1000); // also notices a tile video that went away with its page
+
 // A picture behind the tiles from the background library, fetched once with the key and shown from memory.
 let pictureWant = '', pictureUrl = '';
 async function backdropPicture(version) {
