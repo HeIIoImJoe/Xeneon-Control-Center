@@ -431,7 +431,8 @@ const TYPES = {
       const spotify = t.from === 'spotify', ytm = t.from !== 'windows' && !spotify, service = ytm ? 'ytm' : spotify ? 'spotify' : 'media';
       const art = h('img', { alt: '' }), title = h('b'), artist = h('span.sub');
       const seek = h('input', { type: 'range', min: 0, value: 0, 'aria-label': 'Seek' }), now = h('span'), total = h('span');
-      const play = press('play', 'Play or pause', () => act(service, 'toggle'));
+      // While a music video plays with its own sound, play, pause and seek steer the video (musicVideo).
+      const play = press('play', 'Play or pause', () => { if (!(movie && movie.toggle())) act(service, 'toggle'); });
       play.classList.add('main');
       const like = ytm && press('like', 'Like', () => act('ytm', 'like'));
       const shuffle = (ytm || spotify) && press('shuffle', 'Shuffle', () => act(service, 'shuffle'));
@@ -445,7 +446,7 @@ const TYPES = {
       const movie = ytm && musicVideo(t, node);
       let held = false, artKey = '';
       seek.addEventListener('input', () => { held = true; setText(now, clock(seek.value)); paint(); });
-      seek.addEventListener('change', () => { act(service, 'seek', { value: Number(seek.value) }); setTimeout(() => { held = false; }, 1500); });
+      seek.addEventListener('change', () => { if (!(movie && movie.command('seek', Number(seek.value)))) act(service, 'seek', { value: Number(seek.value) }); setTimeout(() => { held = false; }, 1500); });
       const paint = () => seek.style.setProperty('--level', seek.max > 0 ? seek.value / seek.max : 0);
 
       // Shapes: short (one row), narrow (no art), tall (art on top), and with room to spare YouTube Music also lists what plays next.
@@ -461,6 +462,15 @@ const TYPES = {
         h('div.controls', null, shuffle, press('previous', 'Previous', () => act(service, 'previous')), play, press('next', 'Next', () => act(service, 'next')), like || repeat),
         queue
       ].filter(Boolean)); // only YouTube Music has a video screen
+      // Time, length and play button: from the music video while it leads with its own sound, else from the player.
+      let lastM = {};
+      const showTime = () => {
+        const v = movie && movie.timing(), x = v ? { ...lastM, ...v } : lastM;
+        setIcon(play.firstChild, x.playing ? 'pause' : 'play');
+        if (!held) { seek.max = Math.round(x.length || 0); seek.value = Math.round(x.position || 0); setText(now, clock(x.position)); paint(); }
+        setText(total, clock(x.length));
+      };
+      if (movie) movie.ticks(showTime);
       const drawQueue = (m) => {
         const list = (m.queue || []).slice(0, 15);
         const key = list.map((q) => q.index + q.title).join();
@@ -484,12 +494,11 @@ const TYPES = {
         node.classList.toggle('empty', !m.title);
         if (movie) movie.update(m);
         if (queue) drawQueue(m);
-        setIcon(play.firstChild, m.playing ? 'pause' : 'play');
+        lastM = m;
+        showTime();
         if (ytm) like.classList.toggle('lit', !!m.liked);
         if (shuffle) shuffle.classList.toggle('lit', !!m.shuffle);
         if (repeat) { repeat.classList.toggle('lit', m.repeat === 'list' || m.repeat === 'track'); setIcon(repeat.firstChild, m.repeat === 'track' ? 'repeatOne' : 'repeat'); }
-        if (!held) { seek.max = Math.round(m.length || 0); seek.value = Math.round(m.position || 0); setText(now, clock(m.position)); paint(); }
-        setText(total, clock(m.length));
         if (ytm) setImage(art, m.art);
         else if ((m.art || '') !== artKey) { artKey = m.art || ''; setImage(art, artKey ? await act(service, 'art') : ''); }
       };
@@ -1030,21 +1039,46 @@ function musicVideo(tile, node) {
   }
   node.addEventListener('pointerdown', (e) => { if (frame && !e.target.closest('.screen')) showControls(); });
 
-  const follow = () => {
-    if (frame) frame.contentWindow.postMessage({ follow: { id: current.video, position: current.position, playing: current.playing, at: current.at } }, page);
-  };
+  // On the panel (in iCUE or its own window) the video plays with its own sound and YouTube Music waits: music videos
+  // often have intros, so following the song's timing drifted. In the editor it stays muted and follows, so nothing
+  // plays twice. If YouTube Music itself plays the video version, following is exact anyway.
+  let lead = null, pausedFor = '', pausedAt = 0, gone = 0;
+  const leadFailed = new Set();
+  const post = (msg) => { if (frame) frame.contentWindow.postMessage(msg, page); };
+  const follow = () => post({ follow: { id: current.video, position: current.position, playing: current.playing, at: current.at } });
+  const sendLead = () => { if (lead) post({ lead: { id: lead.id, start: lead.start, volume: current.volume === undefined ? 100 : current.volume } }); };
   const listen = (e) => {
     if (!node.isConnected) return window.removeEventListener('message', listen);
-    if (!frame || e.source !== frame.contentWindow || e.origin !== page || e.data.status !== 'blocked') return;
-    blocked.add(e.data.video);
-    toast('This video can only be watched on YouTube.');
-    update(current);
+    if (!frame || e.source !== frame.contentWindow || e.origin !== page) return;
+    const d = e.data || {};
+    if (d.status === 'blocked') {
+      blocked.add(d.video);
+      toast('This video can only be watched on YouTube.');
+      update(current);
+    } else if (d.status === 'time' && lead && d.video === lead.id) {
+      Object.assign(lead, { time: d.time, duration: d.duration, playing: d.playing, at: Date.now(), started: lead.started || d.playing });
+      if (onTick) onTick();
+    } else if (d.status === 'ended' && lead && d.video === lead.id) {
+      act('ytm', 'next'); // YouTube Music moves on; the next song's video follows on by itself
+    }
   };
   window.addEventListener('message', listen);
 
+  // YouTube Music goes back to where it waited, if it was waiting for this video.
+  function stopLead() {
+    if (!lead) return;
+    if (pausedFor === lead.id && current.video === lead.id && !current.playing) act('ytm', 'toggle');
+    lead = null; pausedFor = '';
+    if (onTick) onTick();
+  }
+
   function update(m) {
     current = m;
-    const on = !!(wanted && m.video && !blocked.has(m.video) && !S.editing && slotIsReal());
+    const can = !!(wanted && m.video && !blocked.has(m.video) && !S.editing && slotIsReal());
+    // Between songs YouTube Music briefly reports no video: keep the screen (and Bigger) for a moment rather than drop it.
+    if (can) gone = 0;
+    else if (frame && wanted && !S.editing && !gone) { gone = Date.now(); setTimeout(() => update(current), 4100); }
+    const on = can || (!!frame && !!gone && Date.now() - gone < 4000 && wanted && !S.editing);
     versions.hidden = !m.title;
     video.classList.toggle('none', !m.video || blocked.has(m.video));
     video.classList.toggle('on', on);
@@ -1052,16 +1086,47 @@ function musicVideo(tile, node) {
     full.hidden = !on;
     node.classList.toggle('video', on);
     if (on && !frame) {
-      frame = h('iframe', { src: page + '/video.html', allow: 'autoplay; encrypted-media', title: 'Music video', tabIndex: -1, onload: follow });
+      frame = h('iframe', { src: page + '/video.html', allow: 'autoplay; encrypted-media', title: 'Music video', tabIndex: -1, onload: () => (lead ? sendLead() : follow()) });
       screen.append(frame);
     } else if (!on && frame) {
+      stopLead();
       frame.remove();
       frame = null;
+      gone = 0;
       theater(false, false);
       node.classList.remove('show');
-    } else follow();
+      return;
+    }
+    if (!can) return; // waiting to see whether the next song has a video
+    const sound = inWidget && !m.isVideo && !leadFailed.has(m.video);
+    if (sound) {
+      if (!lead || lead.id !== m.video) {
+        if (lead && pausedFor === lead.id) pausedFor = ''; // the last one ended or was skipped: nothing to resume
+        lead = { id: m.video, start: lead ? 0 : m.position || 0, time: 0, duration: 0, playing: true, at: Date.now(), since: Date.now() };
+      }
+      // Keep YouTube Music waiting for as long as the video leads (allowing it a moment to answer the last pause).
+      if (m.playing && (pausedFor !== m.video || Date.now() - pausedAt > 5000)) { pausedFor = m.video; pausedAt = Date.now(); act('ytm', 'toggle'); }
+      sendLead();
+      // If the video cannot play with sound here, the song plays instead.
+      if (!lead.started && Date.now() - lead.since > 12000) {
+        leadFailed.add(lead.id);
+        toast('The video could not play with sound here, so the song plays instead.');
+        stopLead();
+        follow();
+      }
+    } else {
+      stopLead();
+      follow();
+    }
   }
-  return { screen, versions, update };
+
+  // What the tile shows while the video leads: its time and length, and whether it plays.
+  let onTick = null;
+  const timing = () => lead && lead.time !== undefined && lead.started
+    ? { position: lead.time + (lead.playing ? (Date.now() - lead.at) / 1000 : 0), length: lead.duration || current.length, playing: lead.playing } : null;
+  const command = (name, value) => { if (!lead) return false; post({ command: { name, value } }); return true; };
+  const toggle = () => { if (!lead) return false; lead.playing = !lead.playing; lead.at = Date.now(); post({ command: { name: lead.playing ? 'play' : 'pause' } }); if (onTick) onTick(); return true; };
+  return { screen, versions, update, timing, command, toggle, ticks: (f) => { onTick = f; } };
 }
 
 /* ---------- Weather (Open-Meteo, only when a town is set) ---------- */

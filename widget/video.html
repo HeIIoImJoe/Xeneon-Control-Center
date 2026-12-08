@@ -9,28 +9,45 @@
 <script>
 // Muted YouTube player that follows YouTube Music Desktop App. Served by the companion because
 // YouTube refuses to play inside a page without a web address. Loads no outside scripts on purpose.
-let player = null, loaded = false, goal = null, seen = null, rate = 1, seekAt = 0;
+// Two ways: "follow" (muted, kept in time with the song playing in YouTube Music) and "lead" (the video plays with its
+// own sound while YouTube Music waits; the panel steers it and hears back its time and when it ends).
+let player = null, loaded = false, goal = null, seen = null, rate = 1, seekAt = 0, volume = 100, ended = false;
+const leading = () => !!(goal && goal.lead);
 
 const tell = (func, ...args) => player && player.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), 'https://www.youtube.com');
 const expected = () => goal.position + (goal.playing ? (Date.now() - goal.at) / 1000 : 0);
 const report = (status, detail) => parent.postMessage({ video: goal && goal.id, status, detail }, '*');
 
 function open(id) {
-  loaded = false; seen = null; rate = 1;
+  loaded = false; seen = null; rate = 1; ended = false;
   if (player) player.remove();
   player = document.createElement('iframe');
   player.allow = 'autoplay; encrypted-media';
   player.referrerPolicy = 'strict-origin-when-cross-origin';
-  player.src = 'https://www.youtube.com/embed/' + encodeURIComponent(id) + '?enablejsapi=1&autoplay=1&mute=1&controls=0&disablekb=1&fs=0&rel=0&playsinline=1&iv_load_policy=3&start=' +
+  player.src = 'https://www.youtube.com/embed/' + encodeURIComponent(id) + '?enablejsapi=1&autoplay=1&mute=' + (leading() ? 0 : 1) + '&controls=0&disablekb=1&fs=0&rel=0&playsinline=1&iv_load_policy=3&start=' +
     Math.max(0, Math.floor(expected())) + '&origin=' + encodeURIComponent(location.origin);
   document.body.append(player);
 }
 
 addEventListener('message', (e) => {
   if (e.source === parent && e.data && e.data.follow) {
-    const next = e.data.follow, change = !goal || goal.id !== next.id;
+    const next = e.data.follow, change = !goal || goal.id !== next.id || leading();
     goal = next;
     if (change) open(goal.id);
+    return;
+  }
+  if (e.source === parent && e.data && e.data.lead) {
+    const l = e.data.lead, change = !goal || goal.id !== l.id || !leading();
+    volume = l.volume;
+    if (change) { goal = { id: l.id, position: l.start || 0, playing: true, at: Date.now(), lead: true }; open(l.id); }
+    else if (loaded) tell('setVolume', volume);
+    return;
+  }
+  if (e.source === parent && e.data && e.data.command && leading()) {
+    const c = e.data.command;
+    if (c.name === 'play') tell('playVideo');
+    else if (c.name === 'pause') tell('pauseVideo');
+    else if (c.name === 'seek') { tell('seekTo', c.value, true); ended = false; }
     return;
   }
   if (!player || e.source !== player.contentWindow || e.origin !== 'https://www.youtube.com') return;
@@ -39,23 +56,28 @@ addEventListener('message', (e) => {
   if (!loaded) {
     loaded = true;
     for (const name of ['onError', 'onStateChange']) tell('addEventListener', name);
-    tell('mute');
+    if (leading()) { tell('unMute'); tell('setVolume', volume); } else tell('mute');
   }
   if (m.event === 'onError') report('blocked', m.info);
   if (m.info && typeof m.info.currentTime === 'number') {
     if (!seen) report('playing');
     // YouTube turns captions on for muted videos; they load a little after the picture.
-    if (!seen) for (const delay of [0, 1500, 4000]) setTimeout(() => { tell('setOption', 'captions', 'track', {}); tell('unloadModule', 'captions'); }, delay);
+    if (!seen && !leading()) for (const delay of [0, 1500, 4000]) setTimeout(() => { tell('setOption', 'captions', 'track', {}); tell('unloadModule', 'captions'); }, delay);
     seen = { ...seen, time: m.info.currentTime, at: Date.now() };
   }
+  if (m.info && typeof m.info.duration === 'number' && m.info.duration > 0) seen = { ...(seen || { time: 0, at: Date.now() }), duration: m.info.duration };
   if (m.info && typeof m.info.playerState === 'number') seen = { ...(seen || { time: 0, at: Date.now() }), state: m.info.playerState };
+  if (leading() && seen) {
+    parent.postMessage({ video: goal.id, status: 'time', time: seen.time || 0, duration: seen.duration || 0, playing: seen.state === 1 }, '*');
+    if (seen.state === 0 && !ended) { ended = true; report('ended'); }
+  }
 });
 
 // Small drifts are corrected by playing slightly faster or slower, big ones by jumping.
 setInterval(() => {
   if (!player || !goal) return;
   if (!loaded) return player.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), 'https://www.youtube.com');
-  if (!seen) return;
+  if (!seen || leading()) return; // leading: the video keeps its own time
   if (!goal.playing) { if (seen.state === 1) tell('pauseVideo'); return; }
   if (seen.state === 2 || seen.state === 5) tell('playVideo');
   if (seen.state !== 1) return;
