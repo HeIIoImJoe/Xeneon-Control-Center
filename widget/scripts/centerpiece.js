@@ -748,8 +748,8 @@ TYPES.centerpiece = {
         if (want) cpPreview(want, video, hero, () => moving);
       }
       // A Skin Studio skin on show is drawn live
-      // (only on the screen itself and in the editor: iCUE also runs small copies of the page for its own previews)
-      const studio = roomy && (!inWidget || slotIsReal()) && now0.ext === 'pak' && c.studio && c.studio[now0.slot] || '';
+      // Only in the editor for now: drawn live inside iCUE it crashed iCUE every hour or so (2.36.0 and 2.36.1)
+      const studio = roomy && !inWidget && now0.ext === 'pak' && c.studio && c.studio[now0.slot] || '';
       if (studio !== drawing) {
         drawing = studio;
         if (stopDrawing) stopDrawing();
