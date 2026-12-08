@@ -1067,7 +1067,14 @@ function musicVideo(tile, node) {
   // YouTube Music goes back to where it waited, if it was waiting for this video.
   function stopLead() {
     if (!lead) return;
-    if (pausedFor === lead.id && current.video === lead.id && !current.playing) act('ytm', 'toggle');
+    if (pausedFor === lead.id && current.video === lead.id && !current.playing) {
+      // Pick the song up where the video had got to, not where YouTube Music stopped.
+      if (lead.started) {
+        const at = lead.time + (lead.playing ? (Date.now() - lead.at) / 1000 : 0);
+        const end = current.length ? current.length - 2 : at;
+        act('ytm', 'seek', { value: Math.max(0, Math.min(at, end)) }).then(() => act('ytm', 'toggle'));
+      } else act('ytm', 'toggle');
+    }
     lead = null; pausedFor = '';
     if (onTick) onTick();
   }
