@@ -628,8 +628,14 @@ function cpStudioLive(id, hero, still) {
     if (stopped || still() !== id) return;
     const R = window.StudioRender, ctx = canvas.getContext('2d');
     const duration = project.duration > 0 ? project.duration : 60, fps = Math.min(24, project.fps || 24); // 24 a second: smooth, and light on the PC
-    let clock = 0, last = 0, painted = 0, seq = 0, down = null;
+    let clock = 0, last = 0, painted = 0, seq = 0, down = null, lastTap = 0, cost = 0, slow = 0;
     const events = [];
+    // Every press is replayed each frame for as long as its reactions last (up to 30 seconds on the koi pond), so a run
+    // of taps used to pile up until a frame took 50+ ms and iCUE's widget browser gave up. Now: taps closer than a
+    // third of a second are ignored, only the last few presses are kept, and a frame that takes long makes the next wait.
+    const MAX_PRESSES = 3, GAP = 350;
+    const longest = Math.max(3, ...project.rules.map((r) => (Number(r.duration) || 0) + (Number(r.delay) || 0)));
+    const uses = new Set(project.rules.map((r) => r.trigger));
     const at = () => clock % duration;
     const opts = () => ({ rules: project.rules, motionTime: clock, duration, loop: true, toggleBase: {}, gameTime: clock,
       gameEvents: events.map((e) => ({ ...e, time: e.clock })) });
@@ -643,25 +649,51 @@ function cpStudioLive(id, hero, still) {
       let origins;
       try { origins = R.captureMotionOrigins(project, at(), live(), opts()); } catch (e) { origins = undefined; }
       events.push({ id: ++seq, type, key: 'KeyA', x, y, clock, timelineTime: at(), origins, strength: 1 });
-      while (events.length > 64 || events.length && clock - events[0].clock > 30) events.shift();
+      trim();
     };
-    canvas.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); down = ev; press('keyDown', ev); press('pointer', ev); });
-    canvas.addEventListener('pointerup', (ev) => { if (down) press('keyUp', ev); down = null; });
-    canvas.addEventListener('pointerleave', (ev) => { if (down) press('keyUp', ev); down = null; });
+    const trim = () => {
+      // Keep the last few presses (each with its release), and nothing older than its longest reaction
+      let downs = 0, from = 0;
+      for (let i = events.length - 1; i >= 0; i--) if (events[i].type === 'keyDown' && ++downs > MAX_PRESSES) { from = i + 1; break; }
+      while (from < events.length && events[from].type !== 'keyDown') from++;
+      if (from) events.splice(0, from);
+      while (events.length && clock - events[0].clock > longest) events.shift();
+    };
+    canvas.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation();
+      if (performance.now() - lastTap < GAP || cost > 60) return; // too soon, or still catching up
+      lastTap = performance.now();
+      down = ev;
+      press('keyDown', ev);
+      if (uses.has('pointer')) press('pointer', ev);
+    });
+    const release = (ev) => { if (down && (uses.has('keyUp') || project.rules.some((r) => r.effect === 'investigate'))) press('keyUp', ev); down = null; };
+    canvas.addEventListener('pointerup', release);
+    canvas.addEventListener('pointerleave', release);
+    canvas.addEventListener('pointercancel', release);
+    let gone = 0;
     const tick = (now) => {
       if (stopped) return;
+      // The tile was rebuilt (a page change, editing): this copy ends instead of waiting in the background
+      if (!hero.isConnected) { if (!gone) gone = now; else if (now - gone > 2000) { stop(); return; } } else gone = 0;
       frame = requestAnimationFrame(tick);
       if (!canvas.isConnected || hero.offsetParent === null || document.hidden) { last = 0; return; }
       if (last) clock += Math.min(0.1, (now - last) / 1000);
       last = now;
-      if (now - painted < 1000 / fps - 2) return;
+      // A slow frame stretches the wait before the next, so the panel's page always has time to breathe
+      if (now - painted < Math.max(1000 / fps - 2, cost * 2)) return;
       painted = now;
+      if (events.length) trim();
       // Drawn at the size it shows on screen (as sharp as the panel can show, and far less work than 1920 x 550)
       const shown = Math.max(canvas.clientWidth, canvas.clientHeight * 1920 / 550) * (window.devicePixelRatio || 1);
       const want = Math.max(320, Math.min(1920, Math.round(shown)));
       if (Math.abs(canvas.width - want) > 8) { canvas.width = want; canvas.height = Math.round(want * 550 / 1920); }
+      const began = performance.now();
       try { ctx.setTransform(canvas.width / 1920, 0, 0, canvas.height / 550, 0, 0); R.draw(ctx, project, at(), live(), opts()); }
-      catch (e) { stop(); } // a skin this renderer cannot draw: the keyboard's picture shows instead
+      catch (e) { stop(); return; } // a skin this renderer cannot draw: the keyboard's picture shows instead
+      cost = cost * 0.7 + (performance.now() - began) * 0.3;
+      // Still too heavy for this PC after letting go of the reactions: back to the still picture rather than risk the panel
+      if (cost > 60) { if (events.length) events.splice(0, events.length - 1); if (++slow > 48) stop(); } else slow = 0;
     };
     hero.prepend(canvas);
     frame = requestAnimationFrame(tick);
@@ -716,7 +748,8 @@ TYPES.centerpiece = {
         if (want) cpPreview(want, video, hero, () => moving);
       }
       // A Skin Studio skin on show is drawn live
-      const studio = roomy && now0.ext === 'pak' && c.studio && c.studio[now0.slot] || '';
+      // (only on the screen itself and in the editor: iCUE also runs small copies of the page for its own previews)
+      const studio = roomy && (!inWidget || slotIsReal()) && now0.ext === 'pak' && c.studio && c.studio[now0.slot] || '';
       if (studio !== drawing) {
         drawing = studio;
         if (stopDrawing) stopDrawing();
