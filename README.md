@@ -1,6 +1,6 @@
 # Xeneon Control Center
 
-A touch dashboard for the Corsair Xeneon Edge. Control Windows audio, media, Spotify, YouTube Music, SteelSeries Sonar, Discord, Galaxy Buds, Bambu Lab 3D printers, SteelSeries Moments and NVIDIA game capture, Nanoleaf lights, the Finalmouse Centerpiece keyboard and Finalmouse mice, cameras, your game library, live sports scores, a VPN, food deliveries, parcels and more from a widget in iCUE. You lay the panel out yourself, in an editor in your browser.
+A touch control panel that works on any screen, and is made for small touchscreens like the Corsair Xeneon Edge. Control Windows audio, media, Spotify, YouTube Music, SteelSeries Sonar, Discord, Galaxy Buds, Bambu Lab 3D printers, SteelSeries Moments and NVIDIA game capture, Nanoleaf lights, the Finalmouse Centerpiece keyboard and Finalmouse mice, cameras, your game library, live sports scores, a VPN, food deliveries, parcels and more. Use it as a widget in iCUE, on the Xeneon Edge without iCUE, full screen on a touchscreen or spare monitor, or as a floating window. You lay the panel out yourself, in an editor in your browser.
 
 Free to use, change and share under the MIT licence (see `LICENSE`). Download the ready-to-run zip from the **[Releases page](https://github.com/HeIIoImJoe/Xeneon-Control-Center/releases/latest)**, or build it yourself from this source (see *Building from source*).
 
@@ -11,6 +11,28 @@ Free to use, change and share under the MIT licence (see `LICENSE`). Download th
 ## Features
 
 ![Everything Xeneon Control Center can do](docs/features.jpg)
+
+## Use it your way: with or without iCUE, on any screen
+
+The first time it runs, the app asks how you want to use it. You can change your mind any time from its tray icon.
+
+| | |
+|---|---|
+| ![The setup window](docs/screenshots/setup-window.jpg) The setup window on first run | ![Full screen on a vertical monitor](docs/screenshots/any-screen-vertical.jpg) Full screen on another monitor: the panel takes its shape |
+
+![A floating window](docs/screenshots/floating-window.jpg)
+*A floating window you can move and resize, for a screen without touch.*
+
+- **With iCUE, on the Xeneon Edge.** The panel is a widget in iCUE, as it always was.
+- **On the Xeneon Edge, without iCUE.** The app shows the panel on the Edge itself, so iCUE can be closed to save resources. Taps never take the focus from the game or app you are using.
+- **Full screen on any other screen.** A touchscreen, a spare monitor or a vertical one: the panel takes the shape of the screen and re-flows its tiles.
+- **A floating window.** Move and resize it; the panel fits itself to it. It can stay on top.
+
+In the tray menu (right-click the icon): **Run the panel without iCUE** turns this on or off, **Show it on** picks the screen or the floating window, **Desktop mode** hides the panel for a while so the screen works as a normal one, **Panel to show** picks which of your layouts it shows, and **Choose how to use it...** opens the setup window again.
+
+One layout has one shape. If you use the Edge in iCUE and another screen as well, give the other screen its own panel (**New panel** in the editor) and pick it under **Panel to show**.
+
+**PC readings without iCUE.** CPU load, memory, disks and network work everywhere. NVIDIA graphics cards report their temperature, load, fans, power, clock and memory by themselves. For CPU temperature, fans, other graphics cards and FPS, open **Sensors** in the editor (or hold a tile on the panel) and choose **Set up extra sensors**: it downloads LibreHardwareMonitor, PresentMon and the PawnIO driver from their official releases, checks them, and asks Windows once for permission. It runs quietly in the background, using about 1% of one CPU core. Readings you picked from iCUE before are matched to the new ones by themselves.
 
 ## Screenshots
 
@@ -26,21 +48,22 @@ Free to use, change and share under the MIT licence (see `LICENSE`). Download th
 It comes in two parts:
 
 - **Xeneon Control Center.exe** is a small app that runs in the Windows tray. It does the actual work on your PC.
-- **Control Center.icuewidget** is the widget you add to the Xeneon Edge in iCUE. It talks only to the tray app on the same PC.
+- **Control Center.icuewidget** is the widget you add to the Xeneon Edge in iCUE, if you use iCUE. It talks only to the tray app on the same PC. Without iCUE, the tray app shows the panel itself, in a Microsoft Edge window.
 
 ## What you need
 
 - Windows 10 or 11 (64-bit)
-- Corsair iCUE with widget support, and a Xeneon Edge
-- .NET Framework 4.8, which comes with Windows 10 (1903 and later) and Windows 11
+- A screen to put it on: the Xeneon Edge, any touchscreen or monitor, or a window on your desktop
+- Corsair iCUE with widget support, only if you want to use it as an iCUE widget
+- .NET Framework 4.8, which comes with Windows 10 (1903 and later) and Windows 11, and Microsoft Edge, which comes with Windows
 
 ## Install
 
 1. Unzip the download into a folder you will keep, for example `Documents\Xeneon Control Center`. The app stores your layout and settings in a `data` folder next to itself.
-2. Run **Xeneon Control Center.exe**. It has no window: look for its icon in the tray. Right-click it and tick **Start with Windows** if you want it to start by itself.
-3. In iCUE, add **Control Center.icuewidget** to your Xeneon Edge.
-4. The widget shows a 6-digit code. On your PC, click the notification that appears (or double-click the tray icon to open the editor). Check that the code matches, then choose **Allow**. You only need to do this once per screen.
-5. Click the tray icon to open the editor in your browser. There you can add, move and resize tiles, change the look, and set up connections. On the Xeneon itself, hold a finger on any tile to edit there.
+2. Run **Xeneon Control Center.exe**. It lives in the tray. Right-click its icon and tick **Start with Windows** if you want it to start by itself.
+3. The first time, a window asks how you want to use it: **with iCUE** on the Xeneon Edge, **on the Edge without iCUE**, **full screen** on one of your other screens, or as a **floating window**. Without iCUE, the panel appears straight away and you are done with this step.
+4. With iCUE: the setup window opens the folder with **Control Center.icuewidget**. Add it to your Xeneon Edge in iCUE. The widget shows a 6-digit code. On your PC, click the notification that appears (or double-click the tray icon to open the editor). Check that the code matches, then choose **Allow**. You only need to do this once per screen.
+5. Double-click the tray icon to open the editor in your browser. There you can add, move and resize tiles, change the look, and set up connections. On the panel itself, hold a finger on any tile to edit there.
 
 Windows SmartScreen may warn about the app because it is not code-signed. Choose **More info**, then **Run anyway**.
 
@@ -48,7 +71,7 @@ Windows SmartScreen may warn about the app because it is not code-signed. Choose
 
 - Speakers, microphone and per-app volume, including a Windows mixer with live level meters
 - Whatever is playing in Windows (play, pause, skip, seek, artwork)
-- CPU, memory, disks, network, ping, batteries, busiest apps and uptime, plus iCUE's own sensors and FPS
+- CPU, memory, disks, network, ping, batteries, busiest apps and uptime, plus iCUE's own sensors and FPS, or without iCUE, NVIDIA graphics card readings (and more with the one-tap extra sensors)
 - Monitor brightness and input switching (on monitors that support DDC/CI), Night light, Wi-Fi, Bluetooth and mobile hotspot
 - Lock, sleep, restart, shut down and keep awake
 - Custom buttons and sliders that press keys, open apps or websites, or run PowerShell, plus rules that run them when a reading crosses a value
@@ -62,7 +85,7 @@ Windows SmartScreen may warn about the app because it is not code-signed. Choose
 | Integration | What it needs |
 |---|---|
 | Spotify | The Spotify desktop app. No sign-in. Play something once after Spotify starts, then the tile can control it. |
-| YouTube Music | The free *YouTube Music Desktop App* (ytmdesktop). In its settings, turn on **Companion server** and **companion authorization**, then press **Connect** on the tile. |
+| YouTube Music | The free *YouTube Music Desktop App* (ytmdesktop). In its settings, turn on **Companion server** and **companion authorization**, then press **Connect** on the tile. Tap **Video** on the tile to watch the music video: it plays with its own sound while YouTube Music waits, carries on to the next song in Video mode, and **Song** picks the song up where the video got to. |
 | SteelSeries Sonar | SteelSeries GG with Sonar turned on. |
 | Discord voice | The Discord desktop app, plus your own application from the Discord Developer Portal. Enter its application ID and client secret in the editor under **Connections**. They are stored encrypted on your PC. |
 | Galaxy Buds | Galaxy Buds connected to this PC over Bluetooth. Shows each earbud's battery and the case's, and controls noise control, the equaliser and Find my earbuds. Tested on Buds4 Pro; Buds+ and newer models are expected to work. |
@@ -86,13 +109,14 @@ Tiles for apps you don't use simply say what they need. Nothing else is affected
 - Everything runs on your PC. The tray app only answers requests from this PC, and every request needs a private key that is created on first run.
 - The widget gets that key only after you choose **Allow** on the PC. The download itself contains no key.
 - Sign-ins (Discord, camera addresses, printer access codes, web clip) are encrypted with your Windows account and never leave your PC.
-- The only internet requests are the ones you would expect: weather (open-meteo.com), the speed test (Cloudflare), album art and avatars (YouTube, Discord), sports scores (ESPN, OpenF1, TheSportsDB, MultiViewer), game details (Steam, Microsoft, Epic), and the sites you choose to sign in to (Discord, Xbox, Uber Eats, Deliveroo, Shop, Amazon, carriers' tracking pages, your web clips).
-- Delivery and parcel sites are read in a separate, hidden Edge profile that lives in the `data` folder. Its sign-ins are yours alone, and deleting the folder signs it out.
+- The only internet requests are the ones you would expect: weather (open-meteo.com), the speed test (Cloudflare), album art and avatars (YouTube, Discord), sports scores (ESPN, OpenF1, TheSportsDB, MultiViewer), game details (Steam, Microsoft, Epic), updates and the optional extra sensors (GitHub), and the sites you choose to sign in to (Discord, Xbox, Uber Eats, Deliveroo, Shop, Amazon, carriers' tracking pages, your web clips).
+- Delivery and parcel sites are read in a separate, hidden Edge profile that lives in the `data` folder. Its sign-ins are yours alone, and deleting the folder signs it out. The panel without iCUE uses its own Edge profile there too, with no sign-in or sync.
+- The extra sensors helper only runs if you set it up. It reads hardware sensors with Windows' permission and sends the readings to the tray app on the same PC, nowhere else. **Remove extra sensors** on the Sensors page takes the helper away again; the PawnIO driver is removed like any app, in Windows Settings, Apps.
 - Your layout, key and settings are in the `data` folder. Back it up to keep your setup; delete it to start over. Deleting it also means pairing the screen again.
 
 ## Updates
 
-The app looks for a new version on GitHub every few hours. When one is out, a bar at the top of the panel offers **Install** (also in the tray menu as **Check for updates**, and the editor's **Updates** button). It downloads the zip, checks it against GitHub's fingerprint, installs it and restarts by itself. Your `data` folder (layout, settings and sign-ins) is kept.
+The app looks for a new version on GitHub every few hours. When one is out, a bar at the top of the panel offers **Install** (also in the tray menu as **Check for updates**, the editor's **Updates** button, and **Updates** on the panel when you hold a tile, where **Check now** shows the Install button straight away when there is one). It downloads the zip, checks it against GitHub's fingerprint, installs it and restarts by itself. Your `data` folder (layout, settings and sign-ins) is kept.
 
 If the new version also changes the widget, the panel says **New panel widget**. Tap **How**: it opens the app folder with **Control Center.icuewidget** selected. In iCUE, remove the old widget and add the new one. Your layout is kept on the PC.
 
@@ -108,5 +132,7 @@ Run `build.ps1` in PowerShell. It needs nothing beyond Windows itself: it uses t
 ## Credits
 
 Includes [go2rtc](https://github.com/AlexxIT/go2rtc) (MIT licence) for the doorbell's video. See `THIRD-PARTY-NOTICES.md`.
+
+The optional extra sensors use [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (MPL 2.0), [PresentMon](https://github.com/GameTechDev/PresentMon) (MIT licence) and the [PawnIO](https://github.com/namazso/PawnIO.Setup) driver. They are not included in the download: the app fetches them from their official releases only when you choose to set them up, and checks each file against a known fingerprint.
 
 Not affiliated with Corsair, Finalmouse, SteelSeries, Samsung, Spotify, Google, Discord, Nanoleaf, Bambu Lab, NVIDIA, Microsoft, Valve, Epic Games, Proton, Nord Security, Uber, Deliveroo, Shopify, Amazon or any carrier. All product names are trademarks of their owners.

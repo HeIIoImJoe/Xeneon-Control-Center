@@ -84,7 +84,7 @@ if (Test-Path $upload) { Remove-Item $upload -Recurse -Force }
 New-Item -ItemType Directory $upload | Out-Null
 Copy-Item $zip "$upload\Xeneon-Control-Center-$version.zip"
 Copy-Item "$dist\Control Center.icuewidget" "$upload\Control-Center.icuewidget"
-$body = "Download **Xeneon-Control-Center-$version.zip**, unzip it into a folder you will keep and run **Xeneon Control Center.exe**, then add **Control Center.icuewidget** to your Xeneon Edge in iCUE. Already installed? The app offers this update by itself (tray icon, editor or panel), and the panel says if the widget needs importing again.`n`n" + $(if ($Notes) { "## What's new`n`n$Notes`n`n" } else { '' }) + 'The zip contains no key, settings or personal data; each PC pairs its own screen.'
+$body = "Download **Xeneon-Control-Center-$version.zip**, unzip it into a folder you will keep and run **Xeneon Control Center.exe**, then choose how to use it: with iCUE (add **Control Center.icuewidget** to your Xeneon Edge in iCUE), on the Edge without iCUE, on another screen, or as a floating window. Already installed? The app offers this update by itself (tray icon, editor or panel), and the panel says if the widget needs importing again.`n`n" + $(if ($Notes) { "## What's new`n`n$Notes`n`n" } else { '' }) + 'The zip contains no key, settings or personal data; each PC pairs its own screen.'
 [IO.File]::WriteAllText("$upload\notes.md", $body, (New-Object Text.UTF8Encoding $false))
 Push-Location $upload
 try {
