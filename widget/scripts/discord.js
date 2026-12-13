@@ -715,7 +715,7 @@ barPart('discord', { label: 'Voice channel: faces, mute and deafen', group: 'Dis
     const heads = h('span.bpHeads'), openDc = appButton('discord');
     const mic = press('mic', 'Mute microphone', () => act('discord', 'mute', { value: !dc().mute }));
     const deaf = press('headphones', 'Deafen', () => act('discord', 'deafen', { value: !dc().deaf }));
-    node.append(heads, x.noButtons ? null : mic, x.noButtons ? null : deaf, openDc);
+    node.append(heads, ...(x.noButtons ? [] : [mic, deaf]), openDc); // append() would write a null as the word "null"
     let key = '';
     return (d) => {
       const v = d.discord || {}, live = v.status === 'connected' && !!v.channel;

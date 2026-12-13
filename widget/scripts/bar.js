@@ -89,8 +89,13 @@ function barPill(parts, onRun) {
 function drawBarParts(bar, size, onRun) {
   const shape = barShape(), w = shape === 'strip' ? size.cols : barCells();
   const holder = h('div.barHolder.shape-' + shape + ((panel().bar || {}).width ? '.fixedWidth' : ''));
-  put(holder, { x: shape === 'strip' ? 0 : Math.floor((size.cols - w) / 2), y: 0, w, h: size.rows });
-  holder.append(barPill(barParts(), onRun));
+  // It spans the whole bar, so the pill sits exactly in the middle of the screen however wide its parts make it;
+  // the tiles under it are found by measuring it (core.js watchBarSpan).
+  put(holder, { x: 0, y: 0, w: size.cols, h: size.rows });
+  const pill = barPill(barParts(), onRun);
+  // A width set by hand is in cells, as wide as that many tiles side by side.
+  if (shape !== 'strip' && (panel().bar || {}).width) pill.style.width = 'calc(' + w + ' * (100% + var(--gap)) / ' + size.cols + ' - var(--gap))';
+  holder.append(pill);
   // While editing, a tap on the bar opens its page instead of working its parts.
   if (S.editing) holder.querySelector('.barPill').append(h('div.cover.barCover', { onclick: () => openTopBar() }));
   bar.replaceChildren(holder);
@@ -171,7 +176,7 @@ barPart('music', { label: 'Now playing, with controls', group: 'Windows audio an
     const art = h('img.tpArt', { alt: '' }), song = h('span.tpSong'), who = h('span.tpWho');
     const play = press('play', 'Play or pause', () => act(service, 'toggle'));
     node.classList.add('tpMusic');
-    node.append(x.noArt ? null : art, h('span.tpWords', null, song, who),
+    node.append(...(x.noArt ? [] : [art]), h('span.tpWords', null, song, who),
       h('span.tpControls', null, press('previous', 'Previous', () => act(service, 'previous')), play, press('next', 'Next', () => act(service, 'next'))));
     const showArt = artFollower(art, service);
     return (d) => {
@@ -240,7 +245,7 @@ function openTopBar() {
     body.append(
       field(look, ['shape', 'Shape', 'select', () => BAR_SHAPES], () => { bar.shape = look.shape; commit(); }),
       field(look, ['height', 'Height (pixels)', 'range', [30, 120]], () => { bar.height = look.height; commit(); }),
-      look.shape === 'strip' ? null : field(look, ['width', 'Width in cells (0: fit its parts)', 'range', [0, Math.round(p.w / CELL)]], () => { if (look.width >= 2) bar.width = look.width; else { delete bar.width; look.width = 0; } commit(); }));
+      ...(look.shape === 'strip' ? [] : [field(look, ['width', 'Width in cells (0: fit its parts)', 'range', [0, Math.round(p.w / CELL)]], () => { if (look.width >= 2) bar.width = look.width; else { delete bar.width; look.width = 0; } commit(); })]));
 
     // A preview of the bar as it is now.
     body.append(section('Parts', 'Drag ≡ to change the order. Tap a part for its settings.'));

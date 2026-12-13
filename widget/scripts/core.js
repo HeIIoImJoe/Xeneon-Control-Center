@@ -711,8 +711,8 @@ const barHeight = () => (!barRows() ? 0 : panel().bar.height ? clamp(panel().bar
 function barSpan() {
   const grid = $('grid'), cols = Math.round(panel().w / CELL), gap = Number(theme().gap) || 0;
   if (S.barSpan && S.barSpan.of === S.panel) return S.barSpan;
-  const pitch = (grid.clientWidth + gap) / cols, w = barShape() === 'strip' ? cols : barCells(), x = barShape() === 'strip' ? 0 : Math.floor((cols - w) / 2);
-  return { l: x * pitch, r: (x + w) * pitch - gap };
+  const pitch = (grid.clientWidth + gap) / cols, w = barShape() === 'strip' ? cols : barCells(), l = (grid.clientWidth - (w * pitch - gap)) / 2;
+  return { l, r: l + w * pitch - gap }; // centred, as bar.js drawBarParts draws it
 }
 // Whether a tile's spot is under the bar: in the top row and across the pill (as a wrapping pill), or anywhere in the
 // top row (as a pill in its own row or a strip). Those tiles start just below the bar, a little shorter.
@@ -721,15 +721,130 @@ function underBar(s) {
   const span = barSpan();
   if (!(span.r > span.l)) return false;
   if (!barWraps()) return true;
+  // A wrapping pill keeps a gap around it: a tile reaching into that gap is notched too.
   const grid = $('grid'), cols = Math.round(panel().w / CELL), gap = Number(theme().gap) || 0, pitch = (grid.clientWidth + gap) / cols;
-  return s.x * pitch < span.r && span.l < (s.x + s.w) * pitch - gap;
+  return s.x * pitch < span.r + gap && span.l - gap < (s.x + s.w) * pitch - gap;
 }
-// How many rows' worth a tile under the bar gives up, for laying out its insides.
-function barInsetRows() {
-  const grid = $('grid'), rows = gridSize().rows, gap = Number(theme().gap) || 0;
-  return barHeight() / ((grid.clientHeight - (rows - 1) * gap) / rows + gap);
+
+/* A wrapping pill: the tiles under it keep their full height and the top of the screen, with a notch cut out of their
+   top edge where the pill hangs, its width and height plus a gap all round, with rounded corners (clip-path). Their
+   insides move down below the notch only when something would sit in it (S.barPush). */
+// The notch's outline for a tile w x h with corners r: the notch runs from x = a to b and is d deep.
+function notchPath(w, h, r, a, b, d, inner) {
+  const f = (n) => Math.round(n * 10) / 10;
+  const out = Math.min(r, d / 3, 14); // where the notch meets the tile's top edge
+  let left = a < r + out, right = b > w - r - out;
+  if (left && b > w - r - out - 2 * inner) right = true;
+  if (right && a < r + out + 2 * inner) left = true;
+  const qi = Math.max(0, Math.min(inner, d - out, (b - a) / 2)), rr = Math.max(0, Math.min(r, (h - d) / 2));
+  // Every outline has the same commands (a cut side's notch corners are folded flat, zero-sized), so a notch that
+  // changes, as the pill grows or shrinks, slides smoothly from one to the next (main.css clip-path transition).
+  const L = (x, y) => 'L' + f(x) + ',' + f(y), A = (q, x, y, sweep) => 'A' + f(q) + ',' + f(q) + ' 0 0 ' + sweep + ' ' + f(x) + ',' + f(y);
+  const tl = left ? rr : r, yl = left ? d : 0, tr = right ? rr : r, yr = right ? d : 0;
+  const ax = left ? tl : a, bx = right ? w - tr : b, ol = left ? 0 : out, orr = right ? 0 : out, ql = left ? 0 : qi, qr = right ? 0 : qi;
+  // A side cut by the notch is only h - d tall, so its bottom corner is no rounder than its top one.
+  const br = right ? rr : r, bl = left ? rr : r;
+  return ['M0,' + f(yl + tl), A(tl, tl, yl, 1),
+    L(ax - ol, yl), A(ol, ax, yl + ol, 1), L(ax, d - ql), A(ql, ax + ql, d, 0),
+    L(bx - qr, d), A(qr, bx, d - qr, 0), L(bx, yr + orr), A(orr, bx + orr, yr, 1),
+    L(w - tr, yr), A(tr, w, yr + tr, 1),
+    L(w, h - br), A(br, w - br, h, 1), L(bl, h), A(bl, 0, h - bl, 1), 'Z'].join(' ');
 }
-// The pill's width changes with its parts (a song starts, a call ends): the tiles under it change too, sliding into place.
+// The notch for one tile, in its own pixels, or null when the pill does not reach it.
+function notchFor(node) {
+  const span = barSpan(), gap = Number(theme().gap) || 0, w = node.offsetWidth, h = node.offsetHeight;
+  const a = Math.max(0, span.l - gap - node.offsetLeft), b = Math.min(w, span.r + gap - node.offsetLeft);
+  if (!(b > a) || !w) return null;
+  // As deep as the pill, so the tile is a gap below it; a tile keeps at least 24 px of its own (the pill lies over the rest).
+  const d = Math.max(0, Math.min(barHeight(), h - 24));
+  return { w, h, a, b, d };
+}
+// Shapes a tile under a wrapping pill, and draws its edge along the notch (the theme's own edge is a box-shadow,
+// which the clip would cut away there).
+function shapeNotch(node) {
+  const n = node.isConnected && node.classList.contains('notched') ? notchFor(node) : null;
+  if (!n) { node.style.removeProperty('clip-path'); node.style.removeProperty('--notch-edge'); delete node.dataset.notch; return null; }
+  const r = Math.min(Number(theme().radius) || 0, n.w / 2, n.h / 2), gap = Number(theme().gap) || 0;
+  const pillR = Math.min((Number(theme().radius) || 0) * 1.6, barHeight());
+  const path = notchPath(n.w, n.h, r, n.a, n.b, n.d, pillR + gap);
+  if (node.dataset.notch === path) return n; // unchanged since last time
+  node.dataset.notch = path;
+  node.style.clipPath = 'path("' + path + '")';
+  const depth = theme().depth, edge = depth === 'outline' ? [getComputedStyle(document.documentElement).getPropertyValue('--line').trim() || 'rgba(255,255,255,0.2)', 4]
+    : [depth === 'glass' ? 'rgba(255,255,255,0.14)' : depth === 'raised' ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.06)', 2];
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + n.w + ' ' + n.h + '" preserveAspectRatio="none"><path d="' + path + '" fill="none" stroke="' + edge[0] + '" stroke-width="' + edge[1] + '"/></svg>';
+  node.style.setProperty('--notch-edge', 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")');
+  return n;
+}
+// Whether anything the tile shows sits inside its notch.
+function notchCovers(node, n, shift = 0) { // shift: how far its insides were moved down already
+  const k = S.scale || 1, t = node.getBoundingClientRect(), words = document.createRange();
+  for (const e of node.querySelectorAll('*')) {
+    if (e.closest('.cover') || (e.children.length && !(e instanceof SVGSVGElement))) continue; // what shows: words, icons, pictures
+    if (e instanceof SVGElement && !(e instanceof SVGSVGElement)) continue;
+    // Words are measured as the words themselves: a title's box often runs the tile's whole width.
+    const text = !(e instanceof SVGElement) && !['IMG', 'CANVAS', 'VIDEO', 'INPUT', 'IFRAME'].includes(e.tagName) && e.textContent.trim();
+    if (!text && !(e instanceof SVGSVGElement) && !['IMG', 'CANVAS', 'VIDEO', 'INPUT', 'IFRAME', 'BUTTON'].includes(e.tagName)) continue; // backdrops, bars
+    if (text) words.selectNodeContents(e);
+    const r = text ? words.getBoundingClientRect() : e.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    const x0 = (r.left - t.left) / k, x1 = (r.right - t.left) / k, y0 = (r.top - t.top) / k - shift;
+    if (y0 < n.d && x1 > n.a && x0 < n.b && shows(e, node)) return true;
+  }
+  return false;
+}
+// Whether an element is really seen: not hidden, nor faded out by itself or what holds it.
+function shows(e, top) {
+  if (getComputedStyle(e).visibility === 'hidden') return false;
+  for (let p = e; p && p !== top; p = p.parentElement) if (Number(getComputedStyle(p).opacity) === 0) return false;
+  return true;
+}
+// After a draw, or when the pill changes: notch the tiles under it and move down the insides of those it would cover.
+let notchRedraw = 0;
+function shapeNotches() {
+  if (!barWraps()) return;
+  const push = (S.barPush && S.barPush.of === S.panel) ? S.barPush : (S.barPush = { of: S.panel, ids: new Set() });
+  let again = false;
+  const measured = !!S.barSpan && S.barSpan.of === S.panel; // until the pill is measured, only a guess: no redraws for it
+  for (const node of $('grid').children) {
+    if (!node.dataset.spot) continue;
+    const id = node.dataset.id || node.id, under = underBar(JSON.parse(node.dataset.spot));
+    node.classList.toggle('notched', under);
+    const n = shapeNotch(node);
+    if (!n) node.classList.remove('notched'); // square-cornered without its clip otherwise
+    if (!measured) continue;
+    const shift = parseFloat(node.style.getPropertyValue('--notch-push')) || 0;
+    // Once moved down, its insides stay down while the notch stays where it is: what a tile shows comes and goes with
+    // its data, and it would swing back and forth. Only when the notch moves is it looked at again.
+    const keys = push.keys || (push.keys = {});
+    const key = n ? [n.a, n.b, n.d].map(Math.round).join() : '';
+    if (push.ids.has(id) ? !n || (keys[id] !== key && !notchCovers(node, n, shift)) : n && notchCovers(node, n)) {
+      if (push.ids.has(id)) push.ids.delete(id); else { push.ids.add(id); keys[id] = key; }
+      again = true;
+    } else if (push.ids.has(id)) keys[id] = key;
+  }
+  if (again) { clearTimeout(notchRedraw); notchRedraw = setTimeout(notchRelayout, 0); }
+}
+// Draws again for the moved insides, but not while something in a tile is being typed into (it would be lost).
+function notchRelayout() {
+  const at = document.activeElement;
+  if (at && at !== document.body && $('grid').contains(at) && at.matches('input, textarea, [contenteditable], select')) {
+    notchRedraw = setTimeout(notchRelayout, 2000);
+    return;
+  }
+  layout();
+}
+// How far a tile under the bar moves down: to just below the pill, half a gap from it (the grid already starts a gap
+// down from the top edge, where the pill hangs from).
+function barInset() {
+  const gap = Number(theme().gap) || 0;
+  return barHeight() ? Math.max(0, barHeight() - gap + Math.ceil(gap / 2)) : 0;
+}
+// One cell's height in the grid, in the panel's pixels.
+function cellHeight() {
+  const rows = gridSize().rows, gap = Number(theme().gap) || 0;
+  return ($('grid').clientHeight - (rows - 1) * gap) / rows;
+}// The pill's width changes with its parts (a song starts, a call ends): the tiles under it change too, sliding into place.
 let barSpanWatch = null, barSpanRedraw = 0;
 function watchBarSpan(bar) {
   if (barSpanWatch) barSpanWatch.disconnect();
@@ -740,6 +855,7 @@ function watchBarSpan(bar) {
     const g = $('topbar').getBoundingClientRect(), p = pill.getBoundingClientRect(), k = S.scale || 1; // the bar does not move with a swipe
     const span = p.width ? { l: (p.left - g.left) / k, r: (p.right - g.left) / k, of: S.panel } : { l: 0, r: 0, of: S.panel };
     S.barSpan = span;
+    if (barWraps()) { shapeNotches(); return; } // the notches follow the pill, sliding with it (main.css)
     const nodes = [...$('grid').children].filter((n) => n.dataset.spot);
     const changed = nodes.filter((n) => underBar(JSON.parse(n.dataset.spot)) !== n.classList.contains('underBar'));
     if (!changed.length) return;
@@ -827,17 +943,22 @@ function layout() {
   drawDots();
   const tiles = panel().tiles.filter(onScreen);
   const spots = place(tiles, size, S.folder ? [BACK] : []);
-  grid.style.setProperty('--bar-inset', barHeight() + 'px');
+  grid.style.setProperty('--bar-inset', barInset() + 'px');
   const nodes = [];
   if (S.folder) {
     const node = h('button.tile.press', { id: 'folderBack', onclick: () => { S.folder = null; layout(); } }, icon('back'), h('span.label', null, 'Back'));
     put(node, BACK);
     node.dataset.spot = JSON.stringify(BACK);
-    node.classList.toggle('underBar', underBar(BACK));
+    node.classList.toggle(barWraps() ? 'notched' : 'underBar', underBar(BACK));
+    if (barWraps() && S.barPush && S.barPush.of === S.panel && S.barPush.ids.has('folderBack')) {
+      node.classList.add('notchPush');
+      node.style.setProperty('--notch-push', barHeight() + 'px');
+    }
     nodes.push(node);
   }
   for (const t of tiles) if (spots[t.id]) nodes.push(tileNode(t, spots[t.id]));
   grid.replaceChildren(...nodes);
+  if (barWraps()) shapeNotches(); // straight away, then again once the pill is measured (watchBarSpan)
   watchBarSpan($('topbar'));
   S.hidden = tiles.length - Object.keys(spots).length + barHidden;
   update();
@@ -849,13 +970,18 @@ function tileNode(t, spot, area) {
   const node = h('div.tile', { 'data-id': t.id });
   put(node, spot);
   // Under the top bar, it starts just below it and lays out its insides for the shorter height.
-  const under = area !== 'bar' && underBar(spot);
+  // Under a wrapping pill it keeps its height, notched round the pill (shapeNotches), and only its insides move down,
+  // when they would sit in the notch; under the other shapes the whole tile starts below the bar.
+  const under = area !== 'bar' && underBar(spot), wraps = barWraps();
+  const pushed = under && wraps && !!S.barPush && S.barPush.of === S.panel && S.barPush.ids.has(t.id);
   node.dataset.spot = JSON.stringify(spot);
-  if (under) node.classList.add('underBar');
+  if (under) node.classList.add(wraps ? 'notched' : 'underBar');
   // A tile keeps at least 24 px of its own: under a bar taller than that allows, the pill sits over its top.
-  const cellPx = barHeight() / barInsetRows() - (Number(theme().gap) || 0), room = spot.h * cellPx + (spot.h - 1) * (Number(theme().gap) || 0);
-  if (under && room - barHeight() < 24) node.style.setProperty('--bar-inset', Math.max(0, room - 24) + 'px');
-  const inside = under ? { ...spot, h: Math.max(0.3, spot.h - Math.min(barHeight(), Math.max(0, room - 24)) / (cellPx + (Number(theme().gap) || 0))) } : spot;
+  const gap = Number(theme().gap) || 0, cellPx = under ? cellHeight() : 0, room = spot.h * cellPx + (spot.h - 1) * gap;
+  const inset = !under || (wraps && !pushed) ? 0 : Math.min(wraps ? barHeight() : barInset(), Math.max(0, room - 24));
+  if (pushed) { node.classList.add('notchPush'); node.style.setProperty('--notch-push', inset + 'px'); }
+  else if (under && !wraps && inset < barInset()) node.style.setProperty('--bar-inset', inset + 'px');
+  const inside = inset ? { ...spot, h: Math.max(0.3, spot.h - inset / (cellPx + gap)) } : spot;
   // A one-row tile under the bar has room for one line: it shows as a slim strip (main.css .slimBar).
   if (inside.h < 0.75) node.classList.add('slimBar');
   if (t.color) { node.style.setProperty('--accent', t.color); node.style.setProperty('--ink', inkOn(t.color)); }
@@ -1022,7 +1148,10 @@ function update() {
   });
   armStrips();
   if (!inWidget) showPairing();
+  // What a tile shows changes with its data: check again, a little later, whether it reaches into a notch.
+  if (barWraps() && !notchCheck) notchCheck = setTimeout(() => { notchCheck = 0; if (!S.dragging) shapeNotches(); }, 1500);
 }
+let notchCheck = 0;
 
 // A sideways strip with more than fits gets an arrow at each end to tap, so dragging sideways stays a page swipe.
 function armStrips() {

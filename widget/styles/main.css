@@ -2324,16 +2324,20 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .form input[type="color"] { height: 44px; }
 .form input[type="range"] { height: 44px; }
 
-/* Short wide screens (the Edge): the Jump to chips stay one row that swipes sideways, so the tiles start higher. */
+/* Short wide screens (the Edge): the Jump to chips wrap onto a few tighter rows, all visible at once (a sideways-scrolling
+   row was hard to scroll and hid the last sections). */
 @media (min-aspect-ratio: 5/2) and (max-height: 900px) {
-  .form .addJump .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding-bottom: 4px; }
-  .form .addJump .chips button { flex: none; }
+  .form .addJump { flex-direction: row; align-items: flex-start; gap: 10px; }
+  .form .addJump > span { flex: none; line-height: 44px; }
+  .form .addJump .chips { gap: 4px; }
+  .form .addJump .chips button { min-height: 44px; padding: 0 8px; font-size: 0.8rem; }
 }
 
 /* The top bar's parts (bar.js): one pill (or a full-width strip) of small segments */
 #topbar .barHolder { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; container-type: size; }
-#topbar.wrap > .barHolder { pointer-events: none; }
-#topbar.wrap .barPill { pointer-events: auto; }
+/* Every shape hangs over the pages' grid, so it sits above it; only the pill itself takes taps */
+#stage > #topbar { z-index: 1; pointer-events: none; }
+#topbar .barPill { pointer-events: auto; }
 #topbar .barPill { position: relative; }
 #topbar .barHolder .barPill { width: auto; }
 #topbar .barHolder.shape-strip .barPill { width: 100%; height: 100%; justify-content: space-around; border-radius: var(--radius); }
@@ -2601,6 +2605,7 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .stCannot .sub { white-space: normal; max-width: 640px; }
 .stPlayerTile { padding: 0; overflow: hidden; gap: 0; }
 .stPlayerBox { position: relative; flex: 1; min-height: 0; background: #000; display: flex; }
+.stPlayerBox > .calEmpty, .stPlayerBox > .stProblem { box-sizing: border-box; width: 100%; padding: 12px 14px; }
 .stPlayerBar { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px; }
 .stPlayerBar:empty { display: none; }
 .stPlayerBar .round { width: 44px; height: 44px; }
@@ -2618,10 +2623,20 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 /* The top bar hangs from the top edge, as slim as its parts allow; tiles under it start just below it (core.js underBar) */
 #stage > #topbar { top: 0; }
 #topbar .barHolder { place-items: start center; }
-#topbar .barHolder .barPill { height: 100%; border-radius: 0 0 calc(var(--radius) * 1.6) calc(var(--radius) * 1.6); font-size: clamp(12px, 40cqh, 30px); box-shadow: 0 4px 14px rgb(0 0 0 / 30%); }
+#topbar .barHolder .barPill { height: 100%; border-radius: 0 0 calc(var(--radius) * 1.6) calc(var(--radius) * 1.6); font-size: clamp(12px, 40cqh, 30px); box-shadow: 0 2px 6px rgb(0 0 0 / 28%); }
 #topbar .barHolder.shape-strip .barPill { border-radius: 0 0 var(--radius) var(--radius); }
-@media (prefers-reduced-motion: no-preference) { #grid > .tile { transition: background-color 0.18s, margin-top 0.3s ease; } }
+@media (prefers-reduced-motion: no-preference) { #grid > .tile { transition: background-color 0.18s, margin-top 0.3s ease, clip-path 0.3s ease; } }
 #grid > .tile.underBar { margin-top: var(--bar-inset, 0px); }
+/* Under a wrapping pill: the tile is notched round it (core.js shapeNotches sets clip-path and --notch-edge). The theme's
+   edge and shadow are box-shadows, which the clip would cut through, so the edge is drawn along the notch instead. */
+#grid > .tile.notched { box-shadow: none; border-radius: 0; } /* the clip's path rounds its corners */
+#grid > .tile.notched::before { content: ''; position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; top: calc(-1 * var(--notch-push, 0px));
+  background: var(--notch-edge, none) center / 100% 100% no-repeat; pointer-events: none; }
+/* Its insides start below the notch when they would sit in it; the tile itself still reaches the top. */
+#grid > .tile.notchPush { border-top: var(--notch-push, 0px) solid transparent; }
+/* Being moved or resized in the editor, it is a plain box: the clip is cut for its old size. */
+#grid > .tile.notched.moving { clip-path: none !important; border-radius: var(--radius); }
+#grid > .tile.notched.moving::before { display: none; }
 #grid > .tile.slimBar { padding-block: 0; font-size: 0.8em; overflow: hidden; }
 #grid > .tile.slimBar > .press { flex-direction: row; align-items: center; gap: 0.6em; height: 100%; min-height: 0; padding-block: 0; }
 #grid > .tile.slimBar .words { flex-direction: row; align-items: baseline; gap: 0.5em; }
@@ -2635,7 +2650,7 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
   background: radial-gradient(circle at 0.7em 50%, var(--text) 0.48em, transparent 0.52em), var(--line); }
 #grid > .tile.slimBar.switch.on > .press::after { background: radial-gradient(circle at calc(100% - 0.7em) 50%, var(--ink) 0.48em, transparent 0.52em), var(--accent); }
 #grid > .tile.slimBar .words { flex: 1; min-width: 0; }
-#topbar .barHolder.fixedWidth .barPill { width: 100%; justify-content: space-around; }
+#topbar .barHolder.fixedWidth .barPill { justify-content: space-around; } /* its width is set in cells (bar.js drawBarParts) */
 
 /* ---------- Streaming: chat moderation (scripts/streamsmod.js) ---------- */
 .stLine.flag { background: color-mix(in srgb, #e5484d 18%, transparent); box-shadow: inset 3px 0 #e5484d; }
@@ -2643,7 +2658,8 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .stLine.deleted { opacity: 0.45; }
 .stModBar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 2px 6px; font-size: 0.85em; }
 .stModBar[hidden], .stHeldBox[hidden] { display: none; }
-.stFilters { display: flex; flex-wrap: wrap; gap: 4px; }
+.stFilters { display: flex; gap: 4px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.stFilters .chip { flex: none; }
 .stFilters .chip { border: 1px solid var(--line); background: none; color: var(--sub); border-radius: 999px; padding: 2px 10px; font: inherit; cursor: pointer; }
 .stFilters .chip.on { background: var(--accent); border-color: var(--accent); color: var(--ink); }
 .stActing { color: var(--sub); font-size: 0.9em; }
@@ -2721,3 +2737,5 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .foodDot.now, .parcelRow.out .parcelBar i.on:nth-child(3) { animation-timing-function: steps(6, end); }
 .obsDot.live, .obsDot.rec, .bpDot.obsPulse { animation-timing-function: steps(5, end); }
 @media (prefers-reduced-motion: no-preference) { .capture.live .top > .icon { animation-timing-function: steps(5, end); } }
+/* Moderator view filters (All, First-timers, Links, Mentions, Flagged): 44px touch targets like the rest of the panel. */
+.stFilters .chip { min-height: 44px; min-width: 44px; padding: 0 12px; }

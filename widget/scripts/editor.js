@@ -92,9 +92,14 @@ function editTile(node, t, spot, area) {
       moved = true;
       node.classList.add('moving');
       if (resizing) {
-        node.style.width = Math.max(60, (spot.w * cw + dx) / zoom) + 'px';
-        node.style.height = Math.max(60, (spot.h * ch + dy) / zoom) + 'px';
-      } else node.style.transform = 'translate(' + dx / zoom + 'px,' + dy / zoom + 'px)';
+        node.style.width = clamp((spot.w * cw + dx) / zoom, 60, Math.max(60, holder.clientWidth - node.offsetLeft)) + 'px';
+        node.style.height = clamp((spot.h * ch + dy) / zoom, 60, Math.max(60, holder.clientHeight - node.offsetTop)) + 'px';
+      } else {
+        // It follows the finger but stays on the page, so it never hangs off the screen's edge (or under the toolbar).
+        const x = clamp(dx / zoom, -node.offsetLeft, holder.clientWidth - node.offsetLeft - node.offsetWidth);
+        const y = clamp(dy / zoom, -node.offsetTop, holder.clientHeight - node.offsetTop - node.offsetHeight);
+        node.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+      }
     };
     const up = (m) => {
       cover.removeEventListener('pointermove', move);

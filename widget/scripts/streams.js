@@ -869,6 +869,8 @@ CATALOG_GROUPS.push(['Streaming', 'Twitch, Kick and YouTube: who is live among y
 CATALOG.push(
   ['Streaming', 'Who\'s live', 'video', { type: 'streamslive', w: 8, h: 5 }],
   ['Streaming', 'Chat', 'chat', { type: 'streamschat', w: 6, h: 6 }],
+  // The same Chat tile with the moderator view on (filters, AutoMod, mod tools), so moderation is easy to find in Add.
+  ['Streaming', 'Chat moderation', 'shield', { type: 'streamschat', w: 6, h: 6, mod: true, label: 'Mod chat' }],
   ['Streaming', 'Stream player', 'play', { type: 'streamsplayer', w: 8, h: 5 }]);
 // What a layout pack may carry (tiles.js): never channels, words or the pinned list, which are the person's own.
 Object.assign(TILE_SHARE, { streamslive: ['show', 'noThumbs', 'noVideos', 'noShorts', 'noPopups', 'noUploads'], streamschat: ['view', 'mod', 'font', 'times', 'noMention', 'noFirst', 'noRaid', 'noSub', 'noAutomod'], streamsplayer: ['sound', 'noPopups'] });
