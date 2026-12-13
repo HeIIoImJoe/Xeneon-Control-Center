@@ -37,6 +37,17 @@ function stPopOut(p, name, video) {
   toast('Opening ' + (video ? 'the video' : name + ' on ' + ST_SITES[p]) + ' in the browser on your PC.');
 }
 
+// The signed-in window (companion StreamsWeb.cs): Twitch, Kick or YouTube in an Edge window of its own over the panel,
+// whose sign-ins stay. The panel's own browser forgets every sign-in when it closes, so an 18+ stream, which asks for
+// one, plays there instead.
+async function stSignedIn(p, name, video) {
+  if (await act('streams', 'webOpen', { url: stUrl(p, name, video) }) === undefined) return;
+  toast('Opened in the signed-in window. Sign in there once if asked; it stays signed in. Close it with its X.');
+}
+// Twitch's player asks for a sign-in on 18+ streams. Kick's and YouTube's play in the panel; their players' Signed in
+// button moves one there if it asks.
+const stNeedsSignIn = (e) => !!(e && e.mature && e.p === 'twitch');
+
 const stViewers = (n) => (n >= 10000 ? Math.round(n / 1000) + 'K' : n >= 1000 ? (n / 1000).toFixed(1) + 'K' : String(n || 0));
 function stUptime(since) {
   if (!since) return '';
@@ -109,8 +120,13 @@ const stPlayerSrc = (p, name, opts) => ST_HOME + '/stream.html?p=' + p + '&c=' +
   + (opts.video ? '&v=' + encodeURIComponent(opts.video) : '')
   + (opts.chat ? '&chat=1' : '') + (opts.only ? '&only=chat' : '') + (opts.volume != null ? '&volume=' + opts.volume : '');
 
+// Sandboxed, and the sites' players inside inherit it: no pop-ups and no navigating the panel away. The panel is an Edge
+// kiosk, which opens any pop-up in its own single window: Twitch's "Log in" on an 18+ stream replaced the whole panel
+// with Twitch's sign-in page, with no way back on the touchscreen. Without allow-storage-access-by-user-activation the
+// players' storage-access request is refused quietly instead of asking every time (the kiosk forgets the answer anyway).
+// Sign-ins happen in the signed-in window (stSignedIn) instead.
 function stFrame(src) {
-  return h('iframe.stFrame', { src, allow: 'autoplay; fullscreen; encrypted-media', allowFullscreen: true, referrerPolicy: 'strict-origin-when-cross-origin' });
+  return h('iframe.stFrame', { src, sandbox: 'allow-scripts allow-same-origin allow-presentation', allow: 'autoplay; fullscreen; encrypted-media', allowFullscreen: true, referrerPolicy: 'strict-origin-when-cross-origin' });
 }
 
 // Messages from player frames: their state (muted, volume, qualities), to the controls that asked.
@@ -149,6 +165,8 @@ function stControls(p, frame, startMuted) {
 // e: { p, name, display, video (YouTube), title, since (live) }.
 function stWatch(e) {
   const { p, name, display, video } = e;
+  // 18+: Twitch asks for a sign-in the panel cannot keep. Once the signed-in window has been used, straight there.
+  if (stNeedsSignIn(e) && (stData().web || {}).used) { stSignedIn(p, name, video); return; }
   const at = sheetLayer(true);
   const muted = !!(S.config.streams && S.config.streams.startMuted);
   let chatOn = false, frame = null, controls = null, chatBox = null, chatView = null;
@@ -156,21 +174,31 @@ function stWatch(e) {
   // YouTube has chat only while live.
   const chatBtn = h('button.pill.quiet', { hidden: p === 'youtube' && !e.since, onclick: () => { chatOn = !chatOn; drawChat(); } }, icon('chat'), h('span', null, 'Chat'));
   const out = h('button.pill.quiet', { onclick: () => stPopOut(p, name, video) }, icon('open'), h('span', null, 'Pop out'));
-  const top = h('div.sheetTop', null, press('back', 'Back', () => { if (controls) controls.forget(); if (chatView) chatView.stop(); at.close(); }),
+  const leave = () => { if (controls) controls.forget(); if (chatView) chatView.stop(); at.close(); };
+  // Age-gated or sign-in-only: the same stream in the signed-in window, where a sign-in stays.
+  const signed = h('button.pill.quiet', { onclick: () => { leave(); stSignedIn(p, name, video); } }, icon('person'), h('span', null, 'Signed in'));
+  const top = h('div.sheetTop', null, press('back', 'Back', leave),
     h('b', null, p === 'youtube' && e.title ? e.title : display || name), h('span.stSite', { 'data-site': p }, ST_SITES[p]));
-  if (p === 'youtube' && !video) {
-    stage.append(h('div.stCannot', null, h('b', null, 'Nothing to play'), h('button.pill', { onclick: () => stPopOut(p, name) }, icon('open'), h('span', null, 'Open the channel'))));
+  if (stNeedsSignIn(e)) {
+    // Not yet: our own card, rather than Twitch's sign-in gate, which the panel cannot keep a sign-in for.
+    stage.append(h('div.stCannot', null, h('b', null, '18+ stream: sign in once to watch'),
+      h('span.sub', null, 'Twitch asks you to sign in for 18+ streams. The panel forgets sign-ins when it closes, so sign in once in the signed-in window, which keeps it: it opens over the panel, with the stream and its chat.'),
+      h('div.step', null, h('button.pill', { onclick: () => { leave(); stSignedIn(p, name, video); } }, icon('person'), h('span', null, 'Sign in in the Twitch window')),
+        h('button.pill.quiet', { onclick: () => stPopOut(p, name) }, icon('open'), h('span', null, 'Pop out to your browser')))));
     top.append(h('span.stGrow'), out);
+  } else if (p === 'youtube' && !video) {
+    stage.append(h('div.stCannot', null, h('b', null, 'Nothing to play'), h('button.pill', { onclick: () => stPopOut(p, name) }, icon('open'), h('span', null, 'Open the channel'))));
+    top.append(h('span.stGrow'), signed, out);
   } else if (stCanEmbed(p)) {
     frame = stFrame(stPlayerSrc(p, name, { muted, video }));
     controls = stControls(p, frame, muted);
     stage.append(frame);
-    top.append(h('span.stGrow'), ...controls.nodes, chatBtn, out);
+    top.append(h('span.stGrow'), ...controls.nodes, chatBtn, signed, out);
   } else {
     stage.append(h('div.stCannot', null, h('b', null, 'Twitch plays on the panel only in its own window'),
       h('span.sub', null, 'Inside iCUE the panel is a local file, and Twitch\'s player accepts only web pages. Pop it out to watch in your PC\'s browser, or use the panel without iCUE (tray menu, Choose how to use it).'),
       h('button.pill', { onclick: () => stPopOut(p, name) }, icon('open'), h('span', null, 'Pop out to the browser'))));
-    top.append(h('span.stGrow'), chatBtn, out);
+    top.append(h('span.stGrow'), chatBtn, signed, out);
   }
   const drawChat = () => {
     chatBtn.classList.toggle('on', chatOn);
@@ -555,14 +583,30 @@ function stChatView(t, opts) {
     stick = true; unseen = 0; paused.hidden = true;
     scrollDown(false);
   };
+  // Still connecting after 20 seconds: say so, and why it may be, with a Retry, rather than "Connecting..." for ever.
+  let connectingSince = 0, slowTimer = 0;
+  const retry = () => {
+    stChat.wait = 1000; stKick.wait = 1000;
+    if (stChat.want.size) { stChatClose(); stChatSync(); }
+    if (stKick.want.size) { stKickClose(false); stKickSync(); }
+    connectingSince = 0; drawStatus();
+  };
   const drawStatus = () => {
     const sc = shownCh(), parts = [];
+    const twitchWait = sc.some((c) => c.p === 'twitch') && !stChat.open;
+    const kickWait = sc.some((c) => c.p === 'kick' && !stKick.problem[c.name]) && !stKick.open;
+    if (!twitchWait && !kickWait) { connectingSince = 0; clearTimeout(slowTimer); }
+    else if (!connectingSince) { connectingSince = Date.now(); clearTimeout(slowTimer); slowTimer = setTimeout(() => { if (node.isConnected) drawStatus(); }, 20500); }
+    const slow = connectingSince && Date.now() - connectingSince >= 20000;
+    const sites = [twitchWait ? 'Twitch' : '', kickWait ? 'Kick' : ''].filter(Boolean).join(' and ');
     if (!channels.length) parts.push('Add Twitch or Kick channels in this tile\'s settings.');
-    if (sc.some((c) => c.p === 'twitch') && !stChat.open) parts.push('Connecting to Twitch chat...');
+    if (slow) parts.push(sites + ' chat is not answering. The internet connection, a VPN or a firewall may be blocking it (Twitch: irc-ws.chat.twitch.tv; Kick: ws-*.pusher.com). It keeps trying by itself.');
+    else if (twitchWait) parts.push('Connecting to Twitch chat...');
     for (const c of sc) if (c.p === 'kick' && stKick.problem[c.name]) parts.push('Kick chat for ' + c.name + ': ' + stKick.problem[c.name]);
-    if (sc.some((c) => c.p === 'kick' && !stKick.problem[c.name]) && !stKick.open) parts.push('Connecting to Kick chat...');
+    if (!slow && kickWait) parts.push('Connecting to Kick chat...');
     if (channels.length && !parts.length && !list.childElementCount) parts.push(filter ? 'No messages match this filter yet.' : 'Waiting for messages in ' + sc.map((c) => c.name).join(', ') + '...');
     setText(status, parts.join(' '));
+    if (slow) status.append(' ', h('button.pill.quiet', { onclick: retry }, 'Retry'));
     status.hidden = !parts.length;
     if (typeof stDrawModBar === 'function') stDrawModBar({ bar: modBar, held: heldBox, modView, target: target(), shown: sc, filter, layered: () => node.closest('#sheet'), setFilter: (f) => { filter = f; redraw(); drawStatus(); } });
   };
@@ -794,8 +838,11 @@ function stFitCards(body, thumbs) {
     // With pictures, the rows share the height (the picture takes what the words leave); without, cards keep their size.
     body.style.setProperty('--row', thumbs ? Math.floor((H - (best.rows - 1) * gap) / best.rows) + 'px' : 'auto');
   };
-  if (typeof ResizeObserver === 'function') new ResizeObserver(fit).observe(body);
-  new MutationObserver(fit).observe(body, { childList: true });
+  // Measured on the next frame, not inside the observer: resizing the cards there would re-trigger it in the same frame.
+  let frame = 0;
+  const later = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); };
+  if (typeof ResizeObserver === 'function') new ResizeObserver(later).observe(body);
+  new MutationObserver(later).observe(body, { childList: true });
   fit();
 }
 
@@ -882,6 +929,13 @@ TYPES.streamsplayer = {
       if (!pick) { box.replaceChildren(h('div.calEmpty', null, h('span.calMark', null, '🌙'), h('b', null, 'Nobody is live'), h('span.sub', null, 'Your pinned streamers show here when they go live.'))); bar.replaceChildren(); return; }
       const out = h('button.round', { 'aria-label': 'Pop out', onclick: () => stPopOut(pick.p, pick.name, pick.video) }, icon('open'));
       const big = h('button.round', { 'aria-label': 'Full panel', onclick: () => stWatch(pick) }, icon('full'));
+      if (stNeedsSignIn(pick)) {
+        box.replaceChildren(h('div.stCannot', null, h('b', null, (pick.display || pick.name) + ' is an 18+ stream'),
+          h('span.sub', null, 'Twitch asks you to sign in to watch it, and the panel forgets sign-ins when it closes. The signed-in window keeps yours.'),
+          h('button.pill', { onclick: () => stSignedIn(pick.p, pick.name) }, icon('person'), h('span', null, 'Watch in the signed-in window'))));
+        bar.replaceChildren(h('b', null, pick.display || pick.name), h('span.stSite', { 'data-site': pick.p }, ST_SITES[pick.p]), h('span.stGrow'), out);
+        return;
+      }
       if (!stCanEmbed(pick.p)) {
         box.replaceChildren(h('div.stCannot', null, h('b', null, pick.display || pick.name), h('span.sub', null, 'Twitch plays here only when the panel runs in its own window, not in iCUE.'),
           h('button.pill', { onclick: () => stPopOut(pick.p, pick.name) }, icon('open'), h('span', null, 'Pop out'))));
@@ -974,9 +1028,19 @@ function streamsCard() {
     h('div.step', null, ytKey, h('button', { onclick: async () => { if (await act('streams', 'youtubeKey', { key: ytKey.value }) !== undefined) { toast('YouTube API key saved.'); redraw(); } } }, 'Save'),
       y.key ? h('button.quiet', { onclick: async () => { await act('streams', 'youtubeKey', { key: '' }); redraw(); } }, 'Forget') : null),
     h('p', null, 'The key stays on this PC, encrypted for your Windows account.'));
+  const web = s.web || {};
+  const webBox = h('div.card', null, h('b', null, 'Signed-in window' + (web.open ? ': open' : '')),
+    h('p', null, 'The panel\'s own browser forgets every sign-in when it closes, so 18+ streams (Twitch asks you to sign in for them) open in a window of their own over the panel instead. Sign in there once, yourself; it stays signed in. Each stream\'s player also has a Signed in button for any stream that asks you to sign in.'),
+    web.edge === false ? h('p', null, 'It needs Microsoft Edge, which is not installed.') : h('div.step', null,
+      h('button', { onclick: () => stSignedIn('twitch', 'login') }, 'Sign in to Twitch'),
+      h('button', { onclick: async () => { if (await act('streams', 'webOpen', { url: 'https://kick.com/' }) !== undefined) toast('Kick opened in the signed-in window.'); } }, 'Open Kick'),
+      h('button', { onclick: async () => { if (await act('streams', 'webOpen', { url: 'https://www.youtube.com/' }) !== undefined) toast('YouTube opened in the signed-in window.'); } }, 'Open YouTube'),
+      web.open ? h('button.quiet', { onclick: async () => { await act('streams', 'webClose'); redraw(); } }, 'Close it') : null,
+      web.used ? h('button.quiet', { onclick: async () => { const said = await act('streams', 'webForget'); if (said) toast(said); redraw(); } }, 'Sign out and forget') : null),
+    h('p', null, 'Its sign-ins live only in its own folder on this PC (data\\streams-web). The app never reads them, and they never go into diagnostics, layout packs or backups. Sign out and forget deletes the folder.'));
   const pins = h('div.card', null, h('b', null, 'Pinned streamers and channels'));
   stPinForm(null, pins);
   pins.append(h('label.field.check', null, h('span', null, 'Start streams muted when watching on the panel'),
     h('input', { type: 'checkbox', checked: !!(S.config.streams && S.config.streams.startMuted), onchange: (e) => { stCfg().startMuted = e.target.checked || undefined; save(); } })));
-  return h('div', null, twitchBox, kickBox, ytBox, pins);
+  return h('div', null, twitchBox, kickBox, ytBox, webBox, pins);
 }

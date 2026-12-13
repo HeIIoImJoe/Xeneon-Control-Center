@@ -41,7 +41,11 @@ that only the panel and the editor hold. Plugins never get that key. Instead:
 - **Your yes, per plugin.** The first time you add a plugin, the editor shows what it asks for and you choose **Allow** or
   **Cancel**. If an update asks for more permissions or new hosts, its tiles stop and ask again.
 - **Web requests through the app.** With `network:fetch`, the companion makes the request, only to hosts listed in the
-  manifest that you allowed, never to this PC, and to your home network only when the manifest names that address.
+  manifest that you allowed, never to this PC, and to your home network only when the manifest names that address or
+  you type the device's address into the tile's settings yourself.
+- **Home devices' certificates are yours to approve.** A device on your home network with its own (self-signed)
+  certificate works only after you tap **Trust this certificate** on the panel for that plugin and that device. A plugin
+  cannot approve one, and websites keep Windows' full certificate check.
 
 What a plugin can still do: use whatever you allowed. **Treat anything a plugin may read as something it could send to the
 internet**, even without `network:fetch`: WebRTC (`RTCPeerConnection` reaching a STUN or TURN server) is not covered by
@@ -92,7 +96,7 @@ each up to 20 MB. File and folder names may use letters, digits, `_`, `-` and do
 | `icon` | no | One of the app's icon names (for example `star`, `music`, `gauge`, `globe`, `bolt`, `weather`, `game`). |
 | `size` | no | Starting size in cells, `w` 2-30 and `h` 2-8, and `min` as `[w, h]`. |
 | `permissions` | no | See below. An unknown permission refuses the whole plugin. |
-| `hosts` | with `network:fetch` | Hosts it may reach, see `network:fetch`. |
+| `hosts` | with `network:fetch` | Hosts it may reach, see `network:fetch`. An entry can also be a device the user names in a setting, see [Devices on your home network](#devices-on-your-home-network). |
 | `settings` | no | Up to 30 settings shown in the tile's form in the editor. |
 | `barParts` | no | Up to 4 small parts for the panel's top bar. See [Top bar parts](#top-bar-parts). |
 | `keyboardAddins` | no | Up to 4 small boxes for a Centerpiece keyboard's screen. See [Keyboard add-ins](#keyboard-add-ins). |
@@ -154,9 +158,13 @@ Reading its own settings (`xcc.settings.get()`) and the theme needs no permissio
 
 - `"api.example.com"`: HTTPS on port 443 only.
 - `"http://192.168.1.20:8080"` or `"https://nas.local:5001"`: that scheme, host and port exactly. Addresses on your home
-  network (192.168.x.x, 10.x.x.x and so on) work only when the manifest lists the address itself.
+  network (192.168.x.x, 10.x.x.x and so on) work only when the manifest lists the address itself. A `.local` name is
+  checked like a device address from a setting: it must lead to a private address, and the request goes to that address.
+  Over https, either kind may use a certificate the user approves once (see [Devices on your home network](#devices-on-your-home-network)).
 - Never this PC (`localhost`, `127.0.0.1`, or a name that leads there), link-local or multicast addresses. A public name
   that resolves to a local address is refused when the request is made.
+- `{ "setting": "console", "schemes": ["https"], "ports": [443] }`: a device on the home network at the address the user
+  types into that setting. See [Devices on your home network](#devices-on-your-home-network).
 - At most 60 requests a minute; request bodies up to 256 KB, answers up to 2 MB, 10 seconds each.
 - Redirects are not followed: you get the status and `headers.location`, and your next request is checked again.
 - Request headers allowed: `Accept`, `Content-Type`, `Authorization`, `Accept-Language` and `X-...`. No cookies are kept.
@@ -261,6 +269,74 @@ document.querySelector('img').src = 'data:' + img.type + ';base64,' + img.body;
 
 await xcc.fetch('https://api.example.com/v1/items', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ a: 1 }) });
 ```
+
+### Devices on your home network
+
+Routers, consoles and NAS boxes sit at a different address in every home, and most serve HTTPS with a certificate they
+made themselves, which Windows does not trust. Two things make them work:
+
+**1. The address comes from a setting.** In `hosts`, name one of your settings instead of an address:
+
+```json
+"permissions": ["network:fetch", "storage"],
+"hosts": [ { "setting": "console", "schemes": ["https"], "ports": [443] } ],
+"settings": [
+  { "key": "console", "type": "text", "label": "Console address (for example 192.168.1.1)" },
+  { "key": "apiKey", "type": "secret", "label": "API key" }
+],
+"needsConnection": { "label": "UniFi console", "settings": ["console", "apiKey"] }
+```
+
+- `setting`: one of your own `text` settings, with no `default`: the user types the address, and your plugin cannot set
+  it (`settings.set` refuses that key).
+- `schemes`: `https`, `http` or both (default `https`). `ports`: up to 5 (default 443 for https, 80 for http).
+- What the user may type: a private address (`192.168.x.x`, `10.x.x.x`, `172.16.x.x` to `172.31.x.x`, or an IPv6
+  address starting `fd`), or a name ending in `.local` that leads to one. `https://` in front and a `/` at the end are
+  forgiven; a path or a port is not (the port comes from your manifest).
+- Never this PC, link-local (`169.254.x.x`), multicast, `100.64.x.x` or public addresses. The check is made on every
+  request, and the request goes to the very address that was checked, so a name cannot be pointed elsewhere in between.
+- The permission prompt reads "a device on your home network that you choose in settings (Console address ...)".
+- Only the tile asking uses its own setting: two tiles of your plugin can reach two different devices.
+
+**2. The user approves the device's certificate once.** The first request to a device whose certificate Windows does not
+trust fails with `err.code === 'cert_unapproved'`. The tile then shows **Approve this device's certificate**, which opens a
+sheet with the address, the SHA-256 fingerprint and the dates, and **Trust this certificate** or **Cancel**. Once
+trusted, requests from your plugin to that address and port work, even though a self-signed certificate rarely names the
+address. If the device later shows a different certificate, the request fails with `cert_changed` and the sheet asks
+again, warning that it may be a different device. The user can remove approved certificates in the tile's settings.
+
+- Your plugin cannot approve a certificate. `xcc.approveCertificate(err.cert)` only opens the same sheet, which shows
+  what this PC saw. It does not matter what your plugin passes.
+- Approvals are kept per plugin and per address, on this PC only: never in the layout, layout packs or backups.
+- This applies only to home-network devices: a fixed private address or `.local` name in `hosts`, or an address from a setting. Every
+  other host keeps Windows' full certificate check. Plain `http` to a home device works as before when you list it.
+- A bar part gets the error too, but cannot open the sheet: approve from the plugin's tile.
+
+A worked example, for a UniFi-style console (the API key goes in a header, never in the address):
+
+```js
+const { settings } = await xcc.ready();
+async function clients() {
+  if (!settings.console || !settings.apiKey) return show('Set the console address and API key in this tile\'s settings.');
+  const host = settings.console.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  try {
+    const r = await xcc.fetch('https://' + host + '/proxy/network/integration/v1/sites', { headers: { 'X-API-KEY': settings.apiKey, Accept: 'application/json' } });
+    if (r.status === 401) return show('The console refused the API key.');
+    const data = await r.json();
+    show(data.data.length + ' sites');
+  } catch (err) {
+    if (err.code === 'cert_unapproved' || err.code === 'cert_changed') {
+      show('Approve the console\'s certificate to continue.');
+      xcc.approveCertificate(err.cert).catch(() => {}); // or let the user tap the button on the tile
+    } else show(err.message);
+  }
+}
+xcc.on('settings', (s) => { Object.assign(settings, s); clients(); });
+clients();
+```
+
+Without xcc.js, the `fetch` answer carries `{ status: 0, error: 'cert_unapproved' | 'cert_changed', message, cert: { host,
+port, sha256, subject, issuer, from, until } }`, and `{ "call": "cert.ask", "args": { "host", "port" } }` opens the sheet.
 
 ## Messages (without xcc.js)
 

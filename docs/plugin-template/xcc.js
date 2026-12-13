@@ -115,6 +115,9 @@
     fetch: function (url, options) {
       const o = options || {};
       return call('fetch', { url: String(url), method: o.method || 'GET', headers: o.headers || {}, body: o.body === undefined ? null : o.body }).then(function (r) {
+        // A home device whose certificate the user has not approved (cert_unapproved), or that changed since (cert_changed).
+        // The tile shows an Approve button; xcc.approveCertificate(err.cert) opens the same sheet. Only the user can trust it.
+        if (r.error) { const e = new Error(r.message || r.error); e.code = r.error; e.cert = r.cert; throw e; }
         return {
           status: r.status, ok: r.status >= 200 && r.status < 300, type: r.type, headers: { location: r.location }, body: r.body, base64: r.base64,
           text: function () { return Promise.resolve(r.body); },
@@ -122,6 +125,10 @@
         };
       });
     },
+
+    // Opens the panel's sheet to approve the certificate in a cert_unapproved or cert_changed error ({ host, port }).
+    // Resolves once the sheet is open; the user decides there, and the next request works if they trusted it.
+    approveCertificate: function (cert) { return call('cert.ask', { host: cert && cert.host, port: cert && cert.port }); },
 
     // Live updates: 'metrics' (about once a second), 'media', 'audio', 'theme', 'settings'.
     on: function (event, fn) {

@@ -127,6 +127,32 @@ class AudioService : Service
 
     static IMMDevice Default(int flow) { IMMDevice d; return Devices().GetDefaultAudioEndpoint(flow, 1, out d) == 0 ? d : null; }
 
+    // Silences some processes' sound on every output while they are recorded (Wallpapers' "Record from Wallpaper
+    // Engine"): each session's mute as it was goes into 'was' (the first sighting wins), and restore=true puts exactly
+    // that back. Only the sessions of those processes are touched, and only for the recording.
+    public static void Hush(ICollection<int> pids, Dictionary<string, bool> was, bool restore)
+    {
+        var none = Guid.Empty;
+        var devices = All(Render);
+        for (int d = 0; d < devices.Count; d++)
+        {
+            IAudioSessionEnumerator sessions; Open<IAudioSessionManager2>(devices[d]).GetSessionEnumerator(out sessions);
+            int n; sessions.GetCount(out n);
+            for (int i = 0; i < n; i++)
+            {
+                object o; sessions.GetSession(i, out o);
+                int pid;
+                if (((IAudioSessionControl2)o).GetProcessId(out pid) < 0 || !pids.Contains(pid)) continue;
+                var v = (ISimpleAudioVolume)o;
+                var key = d + "|" + pid;
+                bool before;
+                if (restore) { if (was.TryGetValue(key, out before)) v.SetMute(before, ref none); continue; }
+                if (!was.ContainsKey(key)) { v.GetMute(out before); was[key] = before; }
+                v.SetMute(true, ref none);
+            }
+        }
+    }
+
     static object Endpoint(int flow)
     {
         var d = Default(flow);

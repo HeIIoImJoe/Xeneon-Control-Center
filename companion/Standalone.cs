@@ -130,11 +130,44 @@ static class Standalone
                     // Edge that closes straight away again: wait longer each time rather than open windows in a loop.
                     failures = DateTime.Now - started < TimeSpan.FromSeconds(1) && browser == null ? failures + 1 : 0;
                 }
-                else NoFocus();
+                else { NoFocus(); if (LeftThePanel()) { Log.Write("standalone: the panel's window showed another page, so the panel was opened again"); Close(); continue; } }
             }
             wake.WaitOne(Math.Min(60000, 3000 * (1 + failures)));
         }
     }
+
+    // The kiosk shows one page in one window, and a kiosk opens any pop-up in that same window. Had something in the panel
+    // (a site's sign-in, say) taken it over, there would be no way back on a touchscreen: when none of its windows has
+    // shown the panel's title (core.js sets "Control Center panel") for about 12 seconds, it is opened again. Only the
+    // window's title is looked at, never the page.
+    static int away;
+    static bool LeftThePanel()
+    {
+        int id;
+        lock (gate) { if (browser == null) return false; id = browser.Id; }
+        bool any = false, ours = false;
+        EnumWindows((w, l) =>
+        {
+            int pid;
+            GetWindowThreadProcessId(w, out pid);
+            if (pid != id || !IsWindowVisible(w)) return true;
+            var title = new System.Text.StringBuilder(256);
+            if (GetWindowText(w, title, title.Capacity) == 0) return true;
+            any = true;
+            var t = title.ToString(); // Edge titles its "can't reach" page with the host: that is still the panel's own address
+            if (t.IndexOf("Control Center", StringComparison.OrdinalIgnoreCase) >= 0 || t.StartsWith("localhost", StringComparison.OrdinalIgnoreCase) || t.StartsWith("127.0.0.1")) ours = true;
+            return true;
+        }, IntPtr.Zero);
+        away = any && !ours ? away + 1 : 0; // no titled window yet (still opening): not counted
+        if (away < 4) return false;
+        away = 0;
+        return true;
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int GetWindowText(IntPtr w, System.Text.StringBuilder text, int max);
+
+    // The tray's "Reload the panel": closes the panel's window; the watch opens it again straight away.
+    public static void Reload() { Close(); wake.Set(); }
 
     // Taps on the panel must not take the focus from the window in front (a game would lose it, or minimise),
     // so its windows are marked as never activating, like iCUE's own.
@@ -156,6 +189,8 @@ static class Standalone
     {
         int id;
         lock (gate) { if (browser == null) return; id = browser.Id; }
+        // WhatsApp Web or the streams' signed-in window is open over the panel: the panel stays behind it until it is closed.
+        bool covered = WaWeb.Covering || StreamsWeb.Covering;
         EnumWindows((w, l) =>
         {
             int pid;
@@ -186,7 +221,7 @@ static class Standalone
                     if ((style & ToolWindow) == 0 && !Desktop) { ShowWindow(w, 0); ShowWindow(w, 8); }
                 }
                 // Always on top, and back in front every few seconds: iCUE's own dashboard on the Edge is an on-top window too.
-                SetWindowPos(w, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // no size, no move, no activate
+                if (!covered) SetWindowPos(w, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // no size, no move, no activate
             }
             return true;
         }, IntPtr.Zero);
@@ -363,9 +398,13 @@ static class Standalone
         desk.Click += (s, e) => SetDesktop(desk.Checked);
         menu.Opening += (s, e) => { desk.Enabled = pick.Enabled = where.Enabled = item.Checked; desk.Checked = Desktop; };
         item.Click += (s, e) => { var on = item.Checked; new Thread(() => Set(on)) { IsBackground = true }.Start(); };
+        var reload = new ToolStripMenuItem("Reload the panel") { ToolTipText = "Opens the panel again, for example if a site's page took its place." };
+        reload.Click += (s, e) => new Thread(Reload) { IsBackground = true }.Start();
+        menu.Opening += (s, e) => { reload.Enabled = item.Checked; };
         menu.Items.Add(item);
         menu.Items.Add(where);
         menu.Items.Add(desk);
         menu.Items.Add(pick);
+        menu.Items.Add(reload);
     }
 }

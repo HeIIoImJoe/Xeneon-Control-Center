@@ -3,7 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -29,7 +32,8 @@ class PluginService : Service
         { ".json", "application/json" }, { ".svg", "image/svg+xml" }, { ".png", "image/png" }, { ".jpg", "image/jpeg" }, { ".jpeg", "image/jpeg" },
         { ".gif", "image/gif" }, { ".webp", "image/webp" }, { ".woff", "font/woff" }, { ".woff2", "font/woff2" }, { ".ttf", "font/ttf" }, { ".txt", "text/plain; charset=utf-8" } };
 
-    public class Host { public string Scheme, Name, Text; public int Port; public bool Literal; }
+    // A fixed host (Name), or a device on the home network that the user names in one of the tile's settings (Setting).
+    public class Host { public string Scheme, Name, Text, Setting, Label; public int Port; public bool Literal; public string[] Schemes; public int[] Ports; }
     public class Plugin { public string Id, Folder, Entry; public Dictionary<string, object> Info; public string[] Permissions; public List<Host> Hosts; }
 
     static Dictionary<string, Plugin> plugins = new Dictionary<string, Plugin>();
@@ -130,6 +134,8 @@ class PluginService : Service
         if (rawHosts == null || rawHosts.Length > 20) throw new ArgumentException("hosts must be a list of at most 20 hosts.");
         foreach (var o in rawHosts)
         {
+            var spec = o as Dictionary<string, object>;
+            if (spec != null) { var fromSetting = ParseSettingHost(spec); hosts.Add(fromSetting); hostText.Add(fromSetting.Text); continue; } // checked against the settings below
             var host = ParseHost(o as string);
             if (host == null) throw new ArgumentException("Not a host: " + Clip(Convert.ToString(o), 60) + ". Use api.example.com, or http://192.168.1.20:8080 for a device on your network.");
             hosts.Add(host);
@@ -139,6 +145,15 @@ class PluginService : Service
         if (permissions.Contains("network:fetch") && hosts.Count == 0) throw new ArgumentException("network:fetch needs the hosts it may reach, in hosts.");
 
         var settings = ParseSettings(m.ContainsKey("settings") ? m["settings"] as object[] : new object[0], "");
+        // A host from a setting names a plain text setting with no default, so the address is always one the user typed.
+        foreach (var hs in hosts.Where(x => x.Setting != null))
+        {
+            var s = settings.OfType<Dictionary<string, object>>().FirstOrDefault(x => J.S(x, "key") == hs.Setting);
+            if (s == null) throw new ArgumentException("hosts: " + hs.Setting + " is not one of the plugin's settings.");
+            if (J.S(s, "type") != "text") throw new ArgumentException("hosts: the setting " + hs.Setting + " must be a text setting.");
+            if (Convert.ToString(J.Get(s, "default") ?? "") != "") throw new ArgumentException("hosts: the setting " + hs.Setting + " cannot have a default. The user types the device's address.");
+            hs.Label = J.S(s, "label") == "" ? hs.Setting : J.S(s, "label");
+        }
 
         // A connection the tile cannot work without: some of its own settings (usually a secret key). The panel asks for
         // it when the tile is added and shows a Set up button on the tile until they are filled (widget connections.js).
@@ -222,7 +237,8 @@ class PluginService : Service
             Id = id, Folder = folder, Entry = entry, Permissions = permissions.ToArray(), Hosts = hosts,
             Info = J.O("id", id, "name", title, "version", version, "entry", entry, "description", description, "author", author, "icon", mark,
                 "size", J.O("w", Math.Max(w, minW), "h", Math.Max(hgt, minH), "min", new object[] { minW, minH }),
-                "permissions", permissions.ToArray(), "hosts", hostText.ToArray(), "settings", settings.ToArray(), "barParts", barParts.ToArray(), "keyboardAddins", keyboardAddins.ToArray(), "needsConnection", needs)
+                "permissions", permissions.ToArray(), "hosts", hostText.ToArray(), "settings", settings.ToArray(), "barParts", barParts.ToArray(), "keyboardAddins", keyboardAddins.ToArray(), "needsConnection", needs,
+                "homeHosts", hosts.Where(x => x.Setting != null).Select(x => (object)J.O("text", x.Text, "setting", x.Setting, "label", x.Label, "schemes", x.Schemes, "ports", x.Ports.Cast<object>().ToArray())).ToArray())
         };
     }
 
@@ -280,6 +296,76 @@ class PluginService : Service
     }
 
     // "api.example.com" means https on port 443 only. "http://192.168.1.20:8080" names the scheme and port exactly.
+    // { "setting": "console", "schemes": ["https"], "ports": [443] }: a device on the home network at the address the
+    // user types into that setting of the tile. Which address is allowed is checked on every request (Fetch).
+    static Host ParseSettingHost(Dictionary<string, object> spec)
+    {
+        foreach (var k in spec.Keys)
+            if (k != "setting" && k != "schemes" && k != "ports") throw new ArgumentException("Unknown hosts field: " + Clip(k, 40) + ". A host from a setting has setting, schemes and ports.");
+        var key = J.S(spec, "setting");
+        if (!Regex.IsMatch(key, "^[A-Za-z][A-Za-z0-9_]{0,31}$")) throw new ArgumentException("hosts: setting must name one of the plugin's settings.");
+        var rawSchemes = spec.ContainsKey("schemes") ? spec["schemes"] as object[] : new object[] { "https" };
+        if (rawSchemes == null || rawSchemes.Length == 0 || rawSchemes.Length > 2 || rawSchemes.Any(x => !"https".Equals(x) && !"http".Equals(x)))
+            throw new ArgumentException("hosts: schemes is a list of https and http.");
+        var schemes = rawSchemes.Cast<string>().Distinct().ToArray();
+        var ports = new List<int>();
+        if (!spec.ContainsKey("ports")) ports.AddRange(schemes.Select(x => x == "https" ? 443 : 80));
+        else
+        {
+            var rawPorts = spec["ports"] as object[];
+            if (rawPorts == null || rawPorts.Length == 0 || rawPorts.Length > 5) throw new ArgumentException("hosts: ports is a list of 1 to 5 port numbers.");
+            foreach (var x in rawPorts)
+            {
+                double n;
+                if (x == null || !double.TryParse(Convert.ToString(x, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out n)
+                    || n != Math.Floor(n) || n < 1 || n > 65535) throw new ArgumentException("hosts: " + Clip(Convert.ToString(x), 20) + " is not a port number.");
+                ports.Add((int)n);
+            }
+        }
+        return new Host { Setting = key, Schemes = schemes, Ports = ports.Distinct().ToArray(), Text = "setting:" + key };
+    }
+
+    // A private home-network address: 10/8, 172.16/12, 192.168/16, or an IPv6 unique local address (fc00::/7). Never this
+    // PC, link-local, multicast or a public address, which none of these ranges hold.
+    static bool IsHome(IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        var b = ip.GetAddressBytes();
+        if (ip.AddressFamily == AddressFamily.InterNetwork) return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168);
+        return ip.AddressFamily == AddressFamily.InterNetworkV6 && (b[0] & 0xfe) == 0xfc;
+    }
+
+    // What the user typed into a device-address setting, as a host name: a private address, or a name ending in .local
+    // (checked again once it resolves). A scheme or a trailing / is forgiven; a path, port or user name is not.
+    static string HomeName(string typed)
+    {
+        var v = (typed ?? "").Trim().ToLowerInvariant();
+        if (v.StartsWith("https://")) v = v.Substring(8); else if (v.StartsWith("http://")) v = v.Substring(7);
+        v = v.TrimEnd('/');
+        if (v.StartsWith("[") && v.EndsWith("]")) v = v.Substring(1, v.Length - 2);
+        IPAddress ip;
+        if (IPAddress.TryParse(v, out ip)) return (v.Contains(":") || v.Count(ch => ch == '.') == 3) && IsHome(ip) ? ip.ToString() : null;
+        return Regex.IsMatch(v, @"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+local$") ? v : null;
+    }
+
+    // The value of one setting of a tile of this plugin (or of one of its top bar parts), as saved in the layout.
+    static string TileSetting(string plugin, string tile, string key)
+    {
+        if (string.IsNullOrEmpty(tile)) return "";
+        var panels = J.Get(Store.Config, "panels") as Dictionary<string, object>;
+        if (panels == null) return "";
+        foreach (var p in panels.Values.OfType<Dictionary<string, object>>())
+        {
+            foreach (var t in J.A(p, "tiles").OfType<Dictionary<string, object>>())
+                if (J.S(t, "id") == tile && J.S(t, "plugin") == plugin) return J.S(J.Get(t, "settings"), key);
+            var bar = J.Get(p, "bar") as Dictionary<string, object>;
+            if (bar != null && tile.StartsWith("bar-"))
+                foreach (var part in J.A(bar, "parts").OfType<Dictionary<string, object>>())
+                    if (J.S(part, "id") == tile.Substring(4) && J.S(part, "kind").StartsWith("plugin:" + plugin + ":")) return J.S(part, key);
+        }
+        return "";
+    }
+
     public static Host ParseHost(string s)
     {
         if (s == null || s.Length > 120) return null;
@@ -358,6 +444,10 @@ class PluginService : Service
         switch (action)
         {
             case "fetch": return Fetch(J.S(a, "id"), a);
+            case "cert.pending": return CertPending(J.S(a, "plugin"), PinKey(J.S(a, "host"), J.Get(a, "port")));
+            case "cert.trust": return CertTrust(J.S(a, "plugin"), PinKey(J.S(a, "host"), J.Get(a, "port")), J.S(a, "sha256"));
+            case "cert.pins": return CertList(J.S(a, "plugin"));
+            case "cert.forget": return CertForget(J.S(a, "plugin"), J.S(a, "host"));
             case "template": return InstallTemplate();
             case "secrets.get": return SecretsGet(J.S(a, "plugin"), J.S(a, "tile"));
             case "secret.set": return SecretSet(J.S(a, "plugin"), J.S(a, "tile"), J.S(a, "key"), J.S(a, "value"));
@@ -460,6 +550,77 @@ class PluginService : Service
         return J.O("id", id);
     }
 
+    // ---------- Approved certificates of home devices: per plugin and host, in the protected store, never in packs ----------
+    static readonly object pinGate = new object();
+    static readonly Dictionary<string, Tuple<DateTime, Dictionary<string, object>>> pendingCerts = new Dictionary<string, Tuple<DateTime, Dictionary<string, object>>>();
+
+    static string Sha256(byte[] data) { using (var h = SHA256.Create()) return BitConverter.ToString(h.ComputeHash(data)).Replace("-", ""); }
+    static string PinKey(string host, object port) { return (host ?? "").Trim().ToLowerInvariant().Trim('[', ']') + ":" + Convert.ToString(port, System.Globalization.CultureInfo.InvariantCulture); }
+
+    // Store and J look keys up as dotted paths, and plugin ids and addresses hold dots: so the store key has none, and
+    // the pins are read with TryGetValue.
+    static string PinStoreKey(string plugin) { return "certpins:" + plugin.Replace(".", "|"); }
+    static Dictionary<string, object> Pins(string plugin)
+    {
+        var text = Store.Secret(PinStoreKey(plugin));
+        try { return text == "" ? new Dictionary<string, object>() : (J.Parse(text) as Dictionary<string, object> ?? new Dictionary<string, object>()); }
+        catch (Exception) { return new Dictionary<string, object>(); }
+    }
+    static Dictionary<string, object> CertPin(string plugin, string key)
+    {
+        object pin;
+        lock (pinGate) return Pins(plugin).TryGetValue(key, out pin) ? pin as Dictionary<string, object> : null;
+    }
+
+    // The certificate this PC last saw from that host for that plugin, if it was refused in the last 30 minutes.
+    static object CertPending(string plugin, string key)
+    {
+        lock (pinGate)
+        {
+            Tuple<DateTime, Dictionary<string, object>> seen;
+            if (!pendingCerts.TryGetValue(plugin + "|" + key, out seen) || (DateTime.UtcNow - seen.Item1).TotalMinutes > 30) return null;
+            object pin;
+            return J.O("cert", seen.Item2, "replaces", Pins(plugin).TryGetValue(key, out pin) ? pin : null);
+        }
+    }
+
+    // Only from the panel's own sheet (an /api call with this PC's key): a plugin cannot reach this. It pins exactly the
+    // certificate this PC saw, and only if that is the one the sheet showed.
+    static object CertTrust(string plugin, string key, string sha256)
+    {
+        if (Find(plugin) == null) throw new ArgumentException("That plugin is not installed.");
+        lock (pinGate)
+        {
+            Tuple<DateTime, Dictionary<string, object>> seen;
+            if (!pendingCerts.TryGetValue(plugin + "|" + key, out seen) || (DateTime.UtcNow - seen.Item1).TotalMinutes > 30 || J.S(seen.Item2, "sha256") != (sha256 ?? "").ToUpperInvariant())
+                throw new InvalidOperationException("That certificate is not the one the device showed. Try the plugin again, then approve.");
+            var pins = Pins(plugin);
+            if (!pins.ContainsKey(key) && pins.Count >= 20) throw new InvalidOperationException("This plugin already has 20 approved certificates. Remove one in its settings first.");
+            var c = seen.Item2;
+            pins[key] = J.O("sha256", J.S(c, "sha256"), "subject", J.S(c, "subject"), "until", J.S(c, "until"), "at", DateTime.UtcNow.ToString("o"));
+            Store.SetSecret(PinStoreKey(plugin), J.Text(pins));
+            pendingCerts.Remove(plugin + "|" + key);
+            Log.Write("plugins: a home device's certificate was approved for " + plugin); // not its address: logs go into diagnostics
+        }
+        return CertList(plugin);
+    }
+
+    static object CertList(string plugin)
+    {
+        lock (pinGate)
+            return Pins(plugin).Select(kv => (object)J.O("host", kv.Key, "sha256", J.S(kv.Value, "sha256"), "subject", J.S(kv.Value, "subject"), "until", J.S(kv.Value, "until"), "at", J.S(kv.Value, "at"))).ToArray();
+    }
+
+    static object CertForget(string plugin, string key)
+    {
+        lock (pinGate)
+        {
+            var pins = Pins(plugin);
+            if (pins.Remove(key)) Store.SetSecret(PinStoreKey(plugin), pins.Count == 0 ? "" : J.Text(pins));
+        }
+        return CertList(plugin);
+    }
+
     // ---------- network:fetch ----------
     static readonly Dictionary<string, Queue<DateTime>> recent = new Dictionary<string, Queue<DateTime>>();
     static readonly string[] Methods = { "GET", "POST", "PUT", "PATCH", "DELETE" };
@@ -506,14 +667,33 @@ class PluginService : Service
         if (url.Length > 2000 || !Uri.TryCreate(url, UriKind.Absolute, out uri) || (uri.Scheme != "https" && uri.Scheme != "http") || uri.UserInfo != "")
             throw new ArgumentException("Not a web address this plugin may use.");
         var host = uri.IdnHost.ToLowerInvariant().Trim('[', ']');
-        var match = p.Hosts.FirstOrDefault(x => x.Name == host && x.Scheme == uri.Scheme && x.Port == uri.Port);
-        if (match == null) throw new ArgumentException(host + " is not in this plugin's hosts list.");
+        var match = p.Hosts.FirstOrDefault(x => x.Setting == null && x.Name == host && x.Scheme == uri.Scheme && x.Port == uri.Port);
+        // Or the home-network device the user typed into this tile's setting (the panel says which tile is asking).
+        if (match == null)
+            foreach (var hs in p.Hosts.Where(x => x.Setting != null && x.Schemes.Contains(uri.Scheme) && x.Ports.Contains(uri.Port)))
+                if (HomeName(TileSetting(id, J.S(a, "tile"), hs.Setting)) == host) { match = hs; break; }
+        if (match == null) throw new ArgumentException(host + " is not in this plugin's hosts list" + (p.Hosts.Any(x => x.Setting != null)
+            ? ", and is not the home-network device set in this tile's settings (a private address, or a name ending in .local)." : "."));
         if (!J.A(g, "hosts").Contains(match.Text)) throw new ArgumentException(host + " was added to the plugin after you allowed it. Allow it again in the editor.");
 
+        IPAddress literalIp;
+        var literal = IPAddress.TryParse(host, out literalIp);
         IPAddress[] addresses;
-        try { addresses = match.Literal ? new[] { IPAddress.Parse(host) } : Dns.GetHostAddresses(host); }
+        try { addresses = literal ? new[] { literalIp } : Dns.GetHostAddresses(host); }
         catch (SocketException) { throw new InvalidOperationException("Could not find " + host + "."); }
-        if (addresses.Length == 0 || addresses.Any(ip => !Reachable(ip, match.Literal))) throw new ArgumentException(host + " points at this PC or the local network, which plugins may not reach.");
+        var fromSetting = match.Setting != null;
+        // A .local name in the manifest is a home device too: same check as an address from a setting.
+        var homeOnly = fromSetting || (!match.Literal && host.EndsWith(".local"));
+        if (homeOnly)
+        {
+            // Only home-network addresses, and the request goes to the one checked here (below), so a name cannot be
+            // answered with another address between the check and the connection.
+            addresses = addresses.Where(IsHome).ToArray();
+            if (addresses.Length == 0) throw new ArgumentException(host + " is not a device on your home network (a private address), so this plugin may not reach it.");
+        }
+        else if (addresses.Length == 0 || addresses.Any(ip => !Reachable(ip, match.Literal))) throw new ArgumentException(host + " points at this PC or the local network, which plugins may not reach.");
+        // A device on the home network: its certificate may be self-signed, so the user can approve it once (pinned).
+        var home = homeOnly || (match.Literal && IsHome(addresses[0]));
 
         var method = (J.S(a, "method") == "" ? "GET" : J.S(a, "method")).ToUpperInvariant();
         if (!Methods.Contains(method)) throw new ArgumentException("Method not allowed.");
@@ -524,7 +704,7 @@ class PluginService : Service
         // Plain http goes to the address just checked, so the name cannot be pointed elsewhere between the check and
         // the connection (DNS rebinding). https keeps the name for its certificate, which a local service cannot present.
         var target = uri;
-        if (uri.Scheme == "http" && !match.Literal)
+        if (!literal && (uri.Scheme == "http" || home))
             target = new UriBuilder(uri) { Host = addresses[0].AddressFamily == AddressFamily.InterNetworkV6 ? "[" + addresses[0] + "]" : addresses[0].ToString() }.Uri;
         var r = (HttpWebRequest)WebRequest.Create(target);
         if (target != uri) r.Host = uri.IsDefaultPort ? uri.Host : uri.Host + ":" + uri.Port;
@@ -535,6 +715,31 @@ class PluginService : Service
         r.UserAgent = "XeneonControlCenter-Plugin/1.0";
         r.CookieContainer = null;
         r.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+        // Home devices over https: Windows' own check, or the one certificate the user approved for this plugin and this
+        // host (then a name that does not match is allowed, as self-signed certificates rarely name the address). Every
+        // request makes its own connection, so it never rides on one that another plugin's approval let through.
+        // Other hosts keep the full Windows check: nothing here is set for them.
+        var pinKey = host + ":" + uri.Port;
+        string certCode = null;
+        Dictionary<string, object> certSeen = null;
+        if (home && uri.Scheme == "https")
+        {
+            r.KeepAlive = false;
+            r.ConnectionGroupName = "plugin-" + Guid.NewGuid().ToString("N");
+            r.ServerCertificateValidationCallback = (sender, certificate, chain, errors) =>
+            {
+                if (certificate == null) return false;
+                var c2 = new X509Certificate2(certificate);
+                var fingerprint = Sha256(c2.RawData);
+                var pin = CertPin(id, pinKey);
+                if (pin != null && J.S(pin, "sha256") == fingerprint) return true;
+                if (pin == null && errors == SslPolicyErrors.None) return true;
+                certCode = pin == null ? "cert_unapproved" : "cert_changed";
+                certSeen = J.O("host", host, "port", uri.Port, "sha256", fingerprint, "subject", Clip(c2.Subject, 200), "issuer", Clip(c2.Issuer, 200),
+                    "from", c2.NotBefore.ToUniversalTime().ToString("o"), "until", c2.NotAfter.ToUniversalTime().ToString("o"));
+                return false;
+            };
+        }
         var headers = J.Get(a, "headers") as Dictionary<string, object>;
         if (headers != null)
         {
@@ -551,19 +756,29 @@ class PluginService : Service
                 else throw new ArgumentException("Header " + Clip(name, 40) + " is not allowed. Use Accept, Content-Type, Authorization, Accept-Language or X-...");
             }
         }
-        if (body != null)
-        {
-            var data = Encoding.UTF8.GetBytes(body);
-            if (r.ContentType == null) r.ContentType = "application/json";
-            r.ContentLength = data.Length;
-            using (var s = r.GetRequestStream()) s.Write(data, 0, data.Length);
-        }
-        else if (method != "GET") r.ContentLength = 0;
-
         HttpWebResponse res;
-        try { res = (HttpWebResponse)r.GetResponse(); }
+        try
+        {
+            if (body != null)
+            {
+                var data = Encoding.UTF8.GetBytes(body);
+                if (r.ContentType == null) r.ContentType = "application/json";
+                r.ContentLength = data.Length;
+                using (var s = r.GetRequestStream()) s.Write(data, 0, data.Length); // the connection (and certificate) is made here
+            }
+            else if (method != "GET") r.ContentLength = 0;
+            res = (HttpWebResponse)r.GetResponse();
+        }
         catch (WebException e)
         {
+            if (certCode != null)
+            {
+                // Kept for the panel's approval sheet, which shows the user what this PC saw (never what the plugin says).
+                lock (pinGate) pendingCerts[id + "|" + pinKey] = Tuple.Create(DateTime.UtcNow, certSeen);
+                return J.O("status", 0, "error", certCode, "cert", certSeen, "message", certCode == "cert_changed"
+                    ? "This device's certificate changed since you approved it. It may be a different device."
+                    : "This device's certificate is not one Windows trusts. Approve it once on the panel to use it.");
+            }
             res = e.Response as HttpWebResponse;
             if (res == null) throw new InvalidOperationException("The request failed: " + e.Status);
         }

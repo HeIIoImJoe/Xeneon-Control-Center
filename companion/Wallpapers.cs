@@ -27,7 +27,7 @@ using System.Threading;
 // from Steam's picture hosts only.
 // The keyboard gets a cropped 1920 x 550 H.264 loop (or a still JPEG), added to the Centerpiece skin library, which the
 // keyboard then plays by itself: no work on the PC while it shows, and it sleeps with the keyboard.
-class WallpaperService : Service
+partial class WallpaperService : Service
 {
     public static WallpaperService Instance;
     const string AppId = "431960";
@@ -40,11 +40,14 @@ class WallpaperService : Service
     class Paper
     {
         public string Id, Title, Type, Kind, Folder, Main, Preview, Source, Rating;
+        public string Was; // a recorded scene or web wallpaper (WallpaperRecord.cs): the kind it had before, Main being the recording
+        public bool Layered;    // a scene whose own files can be read here (WallpaperScene.cs): a full-size still and an interactive keyboard skin
+        public string SceneFile;
         public string[] Tags;
         public long At, Stamp;
     }
 
-    class Job { public double Progress; public string Error, Result, Note; public bool Done; public DateTime At = DateTime.UtcNow; }
+    class Job { public double Progress; public string Error, Result, Note, Stage; public bool Done; public volatile bool Cancel; public DateTime At = DateTime.UtcNow; }
 
     readonly object gate = new object();
     Dictionary<string, Paper> papers = new Dictionary<string, Paper>();
@@ -85,10 +88,10 @@ class WallpaperService : Service
     static object View(Paper p)
     {
         return J.O("id", p.Id, "title", p.Title, "type", p.Type, "kind", p.Kind, "source", p.Source, "rating", p.Rating,
-            "tags", p.Tags, "at", p.At, "v", p.Stamp, "preview", p.Kind != "video");
+            "tags", p.Tags, "at", p.At, "v", p.Stamp, "preview", p.Kind != "video", "recorded", p.Was != null, "was", p.Was ?? p.Kind, "layered", p.Layered);
     }
 
-    static object JobView(Job j) { return J.O("progress", Math.Round(j.Progress, 3), "error", j.Error, "done", j.Done, "result", j.Result, "note", j.Note); }
+    static object JobView(Job j) { return J.O("progress", Math.Round(j.Progress, 3), "error", j.Error, "done", j.Done, "result", j.Result, "note", j.Note, "stage", j.Stage); }
 
     // ---------- Finding wallpapers ----------
 
@@ -181,6 +184,8 @@ class WallpaperService : Service
                 Title = Clean(J.S(j, "title")), Rating = J.S(j, "contentrating") };
             if (p.Title == "") p.Title = Path.GetFileName(folder);
             p.Main = Inside(folder, file);
+            p.SceneFile = file == "" ? "scene.json" : file;
+            p.Layered = p.Type == "scene" && (File.Exists(Path.Combine(folder, "scene.pkg")) || File.Exists(Path.Combine(folder, "scene.json")));
             p.Preview = Inside(folder, J.S(j, "preview"));
             if (p.Preview == null) foreach (var n in new[] { "preview.gif", "preview.jpg", "preview.png", "preview.webp" }) { p.Preview = Inside(folder, n); if (p.Preview != null) break; }
             if (p.Type == "video" && p.Main != null && videoExt.Contains(Path.GetExtension(p.Main).ToLowerInvariant())) p.Kind = "video";
@@ -189,7 +194,7 @@ class WallpaperService : Service
             try { p.At = (long)(Directory.GetLastWriteTimeUtc(folder) - new DateTime(1970, 1, 1)).TotalMilliseconds; } catch (Exception) { }
             lock (gate) { if (parsed.Count > 3000) parsed.Clear(); parsed[key] = p; }
         }
-        list[id] = p;
+        list[id] = WithRecording(p);
     }
 
     static string Clean(string s)
@@ -234,6 +239,9 @@ class WallpaperService : Service
             case "crop": SaveCrop(J.S(args, "id"), J.S(args, "which"), J.Get(args, "crop")); return null;
             case "panelCopy": return PanelCopy(J.S(args, "id"));
             case "keyboard": return Keyboard(J.S(args, "id"), J.Get(args, "rect"), J.B(args, "still"));
+            case "record": return Record(J.S(args, "id"), J.N(args, "seconds"));
+            case "cancel": { Job j; lock (gate) jobs.TryGetValue(J.S(args, "key"), out j); if (j != null) j.Cancel = true; return null; }
+            case "forgetRecording": ForgetRecording(J.S(args, "id")); return null;
             case "edgeSlot": return EdgeSlot(J.S(args, "id"), J.Get(args, "rect"), J.S(args, "slot"), (int)J.N(args, "w"), (int)J.N(args, "h"));
             case "job": { Job j; lock (gate) jobs.TryGetValue(J.S(args, "key"), out j); return j == null ? null : JobView(j); }
             case "measure": return Measure(Math.Max(2, Math.Min(8, J.N(args, "seconds"))));
@@ -404,6 +412,7 @@ class WallpaperService : Service
             case "video": file = p.Kind == "video" ? p.Main : null; break;
             case "webm": file = p.Kind == "video" ? CopyFile(p, "panel", ".webm") : null; if (file != null && !File.Exists(file)) file = null; break;
             case "still": file = me.Still(p); break;
+            case "scene": file = me.SceneStill(p); break;
         }
         if (file == null || !File.Exists(file)) { c.Response.StatusCode = 404; return; }
         Send(c, file);
@@ -620,8 +629,9 @@ class WallpaperService : Service
         Func<string, double> f = k => Math.Max(0, Math.Min(1, J.N(rect, k)));
         double rx = f("x"), ry = f("y"), rw = f("w"), rh = f("h");
         if (rw < 0.02 || rh < 0.02 || rx + rw > 1.0001 || ry + rh > 1.0001) throw new ArgumentException("Choose the part of the wallpaper for the keyboard first.");
-        var source = p.Kind == "video" ? p.Main : p.Preview;
         var moving = !still && (p.Kind == "video" || p.Kind == "gif");
+        var source = p.Kind == "video" ? p.Main : p.Preview;
+        if (!moving && p.Kind != "video" && p.Layered) source = SceneStill(p) ?? source; // the crop tool showed the full-size scene
         var key = "keyboard:" + id;
         lock (gate) { Job running; if (jobs.TryGetValue(key, out running) && !running.Done) return JobView(running); }
         var exe = ClipConvert.Tool();

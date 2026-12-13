@@ -1684,7 +1684,7 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 /* ---------- Alerts: slide in at the top, whatever page is showing ---------- */
 
 .spAlert { --team: var(--accent); position: absolute; left: 0; right: 0; top: 0; z-index: 9; display: flex; justify-content: center; padding-top: 18px; pointer-events: none; }
-.spAlert.out .saCard { animation: saOut 0.35s ease-in forwards; }
+.spAlert.out .saCard, .spAlert.out .saMore { animation: saOut 0.35s ease-in forwards; }
 .saFlash { position: fixed; inset: 0; background: radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--team) 70%, transparent), transparent 70%); animation: saFlash 0.45s ease-out 3; opacity: 0; }
 @keyframes saFlash { 30% { opacity: 0.85; } }
 .saCard { pointer-events: auto; position: relative; display: flex; align-items: center; gap: 22px; min-width: 620px; max-width: 80%; padding: 18px 34px 18px 22px; overflow: hidden; text-align: left;
@@ -2178,6 +2178,12 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .waLinkRow { display: flex; align-items: center; gap: 10px; }
 .waLinkRow > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .devAlert .saCard { cursor: pointer; }
+.devAlert { align-items: center; gap: 14px; }
+.saMore { pointer-events: auto; min-height: 64px; padding: 0 26px; font-weight: 600; border: 2px solid var(--team); box-shadow: 0 12px 40px rgb(0 0 0 / 50%); }
+/* WhatsApp Web's Close button while its window is open over the panel: on the side the window leaves showing. */
+.waWebClose { position: fixed; z-index: 50; right: 24px; bottom: 24px; display: inline-flex; align-items: center; gap: 10px; min-height: 64px; padding: 0 26px;
+  font-weight: 600; border: 2px solid #25d366; box-shadow: 0 12px 40px rgb(0 0 0 / 55%); }
+.waWebClose.onLeft { right: auto; left: 24px; }
 
 /* ---------- Top bar above the pages (core.js drawTopBar) ---------- */
 #topbar { position: absolute; top: var(--gap); left: var(--gap); right: var(--gap); display: grid; gap: var(--gap); }
@@ -2694,6 +2700,8 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 /* ---------- Streaming: Twitch and Kick (scripts/streams.js) ---------- */
 .stTile { flex-direction: column; gap: 8px; padding: 12px 14px; min-height: 0; }
 .stTile > .top > .icon { font-size: 1.3em; padding-left: 4px; }
+/* The title takes the room it needs; the count beside it gives way first. */
+.stTile > .top b { flex: 0 1 auto; }
 .stTile > .top .sub { flex: 1; min-width: 0; }
 .stSite { display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 0.62em; font-weight: 700; vertical-align: middle; color: #fff; background: #9146ff; }
 .stSite[data-site="kick"] { color: #0b0e0f; background: #53fc18; }
@@ -3088,3 +3096,17 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 [class*="bp-transport"][data-state="warn"] .bpText { color: #f5a524; }
 [class*="bp-transport"][data-state="bad"] .bpText { color: #e5484d; }
 .trProv { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; border-top: 1px solid color-mix(in srgb, var(--text) 12%, transparent); }
+
+/* Plugins reaching a home device with its own certificate (widget\scripts\plugins.js): the tile's Approve button and the sheet. */
+.pluginCertAsk { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 5; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 14px; border-radius: 12px; font-weight: 600; color: var(--ink); background: var(--accent); }
+.pluginCert { display: flex; flex-direction: column; gap: 14px; max-width: 640px; }
+.certFacts { display: grid; grid-template-columns: auto 1fr; gap: 8px 18px; align-items: baseline; }
+.certFacts > span { color: var(--muted); white-space: nowrap; }
+.pluginCert .chips { display: flex; flex-wrap: wrap; gap: 10px; }
+.pluginCert .certTrust { color: var(--ink); background: var(--accent); }
+.pluginCert .certTrust:disabled { opacity: 0.5; }
+.certPrint { white-space: pre; font: 600 1.05em/1.5 Consolas, monospace; letter-spacing: 0.04em; color: var(--accent); }
+.pluginPins { display: flex; flex-direction: column; gap: 6px; }
+.pluginPin { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: 10px; background: var(--bg); }
+.pluginPin > div { display: flex; flex-direction: column; min-width: 0; }
+.pluginPin small { font-family: Consolas, monospace; color: var(--muted); }

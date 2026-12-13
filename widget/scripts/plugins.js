@@ -28,6 +28,14 @@ const pluginMay = (id, perm) => { const p = pluginInfo(id); return !!p && p.perm
 // A plugin needs a (new) yes when it asks for anything, or any host, the user has not allowed yet.
 const pluginNeedsOk = (p) => p.permissions.some((x) => !grantHas(pluginGrant(p.id), 'permissions', x)) || p.hosts.some((x) => !grantHas(pluginGrant(p.id), 'hosts', x));
 
+// The hosts in plain words: fixed addresses, and any home-network device the user names in a setting (companion\Plugins.cs).
+function pluginHostWords(p) {
+  const fixed = p.hosts.filter((x) => !x.startsWith('setting:'));
+  const home = (p.homeHosts || []).map((x) => 'a device on your home network that you choose in settings (' + x.label + ')');
+  return [...fixed, ...home].join(', ');
+}
+const pluginHomeKeys = (p) => ((p && p.homeHosts) || []).map((x) => x.setting);
+
 // The permission prompt. Resolves to true once allowed.
 function pluginAllow(id) {
   return new Promise((resolve) => {
@@ -52,7 +60,7 @@ function pluginAllow(id) {
         h('div.card', null, h('b', null, p.name + ' ' + p.version), p.author ? h('span.sub', null, 'By ' + p.author) : null, p.description ? h('p', null, p.description) : null,
           h('p', null, 'Plugins run in a sealed box on the panel and never get this PC\'s key or files. But any plugin could send what you let it see to the internet, so only allow plugins you trust.')),
         h('div.field.wide', null, h('span', null, p.permissions.length ? 'It asks to:' : 'It asks for nothing: it can only draw in its tile.'),
-          h('div.pluginPerms', null, p.permissions.map((x) => h('div', null, icon(PLUGIN_PERMS[x][0]), ' ', PLUGIN_PERMS[x][1], x === 'network:fetch' ? ' ' + p.hosts.join(', ') : '')))),
+          h('div.pluginPerms', null, p.permissions.map((x) => h('div', null, icon(PLUGIN_PERMS[x][0]), ' ', PLUGIN_PERMS[x][1], x === 'network:fetch' ? ' ' + pluginHostWords(p) : '')))),
         h('div.field.wide', null, h('div.chips', null,
           h('button', { onclick: () => answer(true) }, icon('check'), 'Allow'),
           h('button', { onclick: () => answer(false) }, icon('close'), 'Cancel'))));
@@ -98,8 +106,63 @@ function pluginForm(t, body, done) {
     const f = field(t.settings, [s.key, s.label, kinds[s.type], () => s.options], done);
     if (f) body.append(f);
   }
+  if ((p.homeHosts || []).length || p.hosts.some((x) => /^https:\/\/((10|172|192)\.|[^/]*\.local(:|$))/.test(x))) body.append(pluginPinsField(p));
   body.append(h('div.field.wide', null, h('span', null, p.name + ' ' + p.version + (p.author ? ' by ' + p.author : '')),
     h('div.chips', null, h('button', { onclick: () => pluginAllow(p.id).then(() => openTile(t)) }, icon('shield'), 'Permissions'))));
+}
+
+// Certificates the user approved for this plugin's home devices, with Remove (they are kept by the companion, not the layout).
+function pluginPinsField(p) {
+  const list = h('div.pluginPins', null, h('p.sub', null, 'Loading...'));
+  const draw = (pins) => list.replaceChildren(...(pins.length ? pins.map((x) => h('div.pluginPin', null,
+    h('div', null, h('b', null, x.host), h('small', null, pluginFingerprint(x.sha256).slice(0, 4).join(' ') + ' ...')),
+    h('button', { onclick: async () => { try { draw((await api('do', { service: 'plugins', action: 'cert.forget', args: { plugin: p.id, host: x.host } })).result || []); toast('Removed. The plugin asks again next time.'); } catch (e) { toast(e.message); } } }, icon('close'), 'Remove')))
+    : [h('p.sub', null, 'None yet. When the plugin reaches a device with its own certificate, the tile asks you to approve it.')]));
+  api('do', { service: 'plugins', action: 'cert.pins', args: { plugin: p.id } }).then((r) => draw(r.result || []), (e) => list.replaceChildren(h('p.sub', null, e.message)));
+  return h('div.field.wide', null, h('span', null, 'Approved device certificates'), list);
+}
+const pluginFingerprint = (sha) => (String(sha || '').match(/.{1,4}/g) || []);
+
+// On the tile, over the plugin's frame: a button only the panel draws, which opens the approval sheet.
+function pluginCertOffer(rec, p, cert) {
+  if (!cert || !rec.node.isConnected) return;
+  const old = rec.node.querySelector('.pluginCertAsk');
+  if (old) old.remove();
+  rec.node.append(h('button.pluginCertAsk', { onclick: (e) => { e.stopPropagation(); pluginCertSheet(p, cert.host, cert.port).then((ok) => { if (!ok) toast('Try the plugin again, then approve.'); }); } },
+    icon('shield'), 'Approve this device\'s certificate'));
+}
+
+// The approval sheet. It shows what this PC saw (asked from the companion, never taken from the plugin) and pins it
+// only on the user's tap. Resolves to false when nothing is waiting for that host.
+async function pluginCertSheet(p, host, port) {
+  let r;
+  try { r = (await api('do', { service: 'plugins', action: 'cert.pending', args: { plugin: p.id, host, port } })).result; } catch (e) { r = null; }
+  if (!r || !r.cert) return false;
+  const c = r.cert, day = (iso) => new Date(iso).toLocaleDateString();
+  const pop = popup('Approve this device\'s certificate');
+  const groups = pluginFingerprint(c.sha256);
+  pop.body.append(h('div.pluginCert', null,
+    r.replaces ? h('p.problem', null, 'This device\'s certificate has changed since you approved it. It may be a different device. Only trust it if you replaced or reset the device yourself.') : null,
+    h('p', null, p.name + ' wants to reach ' + c.host + ':' + c.port + ' on your home network. Its certificate is not one Windows trusts, which is normal for a home device. Check the fingerprint matches the one the device shows, then trust it.'),
+    h('div.certFacts', null,
+      h('span', null, 'Device'), h('b', null, c.host + ':' + c.port),
+      h('span', null, 'Fingerprint (SHA-256)'), h('code.certPrint', null, groups.slice(0, 8).join(' ') + '\n' + groups.slice(8).join(' ')),
+      h('span', null, 'Issued to'), h('b', null, c.subject || '(no name)'),
+      h('span', null, 'Valid'), h('b', null, day(c.from) + ' to ' + day(c.until))),
+    h('div.chips', null,
+      h('button.pill.certTrust', { disabled: true, onclick: async () => {
+        try {
+          await api('do', { service: 'plugins', action: 'cert.trust', args: { plugin: p.id, host: c.host, port: c.port, sha256: c.sha256 } });
+          toast('Trusted. The plugin can reach this device now.');
+          for (const f of pluginFrames) if (f.tile.plugin === p.id) { const b = f.node.querySelector('.pluginCertAsk'); if (b) b.remove(); }
+          pop.close();
+        } catch (e) { toast(e.message); }
+      } }, icon('check'), 'Trust this certificate'),
+      h('button.pill.quiet', { onclick: () => pop.close() }, icon('close'), 'Cancel'))));
+  // Trust works only a moment after the sheet appears, so a tap meant for the tile underneath (a plugin can open this
+  // sheet itself) never lands on it.
+  setTimeout(() => { const b = pop.node.querySelector('.certTrust'); if (b) b.disabled = false; }, 1200);
+  return true;
 }
 
 // A secret setting: typed here, kept in the PC's protected store, never shown again or put in the layout.
@@ -305,6 +368,7 @@ async function pluginCall(rec, call, args) {
       const next = Object.assign({}, t.settings || {}), secret = pluginSecretKeys(p), secrets = {};
       for (const [k, v] of Object.entries(a)) {
         if (!/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(k)) throw new Error('Setting names are letters, digits and _.');
+        if (pluginHomeKeys(p).includes(k)) throw new Error('The device address (' + k + ') is chosen by the user in the tile\'s settings, not by the plugin.');
         if (secret.includes(k)) { // to the protected store, not the layout
           if (v !== null && typeof v !== 'string') throw new Error('A secret setting must be text.');
           if (v !== null && v.length > 4096) throw new Error('A secret setting must stay under 4 KB.');
@@ -326,8 +390,18 @@ async function pluginCall(rec, call, args) {
     case 'fetch': {
       need('network:fetch');
       const headers = a.headers && typeof a.headers === 'object' ? a.headers : {};
-      const r = await api('do', { service: 'plugins', action: 'fetch', args: { id, url: String(a.url || ''), method: String(a.method || 'GET'), headers, body: a.body === undefined || a.body === null ? null : String(a.body) } });
+      const r = await api('do', { service: 'plugins', action: 'fetch', args: { id, tile: t.id, url: String(a.url || ''), method: String(a.method || 'GET'), headers, body: a.body === undefined || a.body === null ? null : String(a.body) } });
+      // A home device's certificate this PC does not trust yet: the tile offers the approval sheet (only the user approves).
+      if (r.result && /^cert_/.test(r.result.error || '') && !t.bar) pluginCertOffer(rec, p, r.result.cert);
       return r.result;
+    }
+    case 'cert.ask': { // shows the approval sheet for a certificate this PC was refused; the plugin cannot approve it
+      need('network:fetch');
+      if (t.bar) throw new Error('A bar part cannot open a sheet. Approve the certificate from the plugin\'s tile.');
+      if (Date.now() - (rec.certAskAt || 0) < 30000) throw new Error('The approval sheet was shown a moment ago. Use the button on the tile.');
+      rec.certAskAt = Date.now();
+      if (!await pluginCertSheet(p, String(a.host || ''), Number(a.port) || 443)) throw new Error('No certificate is waiting for approval for that host. Make the request first.');
+      return true;
     }
   }
   throw new Error('Unknown request: ' + call.slice(0, 40));

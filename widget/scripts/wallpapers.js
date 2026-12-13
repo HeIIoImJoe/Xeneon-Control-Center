@@ -10,7 +10,11 @@ const wpFill = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k)
 const wpNow = (d) => (d || S.data).wallpapers || {};
 const wpBase = () => API.replace(/\/api$/, '') + '/media/wallpaper';
 const wpPanelShape = () => { const p = panel(); return p && p.w && p.h ? p.w / p.h : 2560 / 720; };
-const wpKind = (p) => (p.kind === 'video' ? 'Video' : 'Preview of a ' + (p.type === 'web' ? 'web' : p.type === 'application' ? 'app' : 'scene') + ' wallpaper');
+// What a wallpaper shows as here, said on its card and in the crop tool (nothing fails silently).
+const wpTypeName = (p) => (p.type === 'web' ? 'Web' : p.type === 'application' ? 'App' : 'Scene');
+const wpKind = (p) => (p.recorded ? wpTypeName(p) + ': recorded from Wallpaper Engine, looping' : p.kind === 'video' ? 'Video'
+  : wpTypeName(p) + (p.kind === 'gif' ? ': its animated preview' : ': shown as a still') + (p.type === 'application' ? ', it only runs in Wallpaper Engine' : ', tap Record for the real motion'));
+const wpBadgeText = (p) => (p.recorded ? 'Recorded' : p.kind === 'video' ? 'Video' : p.kind === 'gif' ? wpTypeName(p) + ': animated preview' : wpTypeName(p) + ': still');
 const wpSource = { workshop: 'From the Workshop', mine: 'Made by you', builtin: 'Comes with Wallpaper Engine' };
 const WP_SHAPES = [['', 'Any shape'], ['Ultrawide 3440 x 1440', 'Ultrawide 3440'], ['Ultrawide 2560 x 1080', 'Ultrawide 2560'], ['Dual 3840 x 1080', 'Dual 3840 x 1080'], ['Dual 5120 x 1440', 'Dual 5120 x 1440'], ['3840 x 2160', '4K'], ['2560 x 1440', '1440p'], ['1920 x 1080', '1080p']];
 
@@ -46,7 +50,7 @@ function backdropWall(wall) {
     if (old) old.remove();
     if (wpPicUrl) { URL.revokeObjectURL(wpPicUrl); wpPicUrl = ''; }
     if (wall && (wall.still || wall.kind !== 'video')) {
-      const img = h('img#backdropWall', { alt: '', 'aria-hidden': 'true', onload: () => wpPlaceBackdrop() });
+      const img = h('img', { id: 'backdropWall', alt: '', 'aria-hidden': 'true', onload: () => wpPlaceBackdrop() });
       $('backdrop').append(img);
       const what = wall.still ? 'still' : 'preview';
       fetch(wpBase() + '?id=' + encodeURIComponent(wall.id) + '&what=' + what + '&v=' + wall.v, { headers: { 'X-Key': window.CC_KEY || '' } })
@@ -181,7 +185,7 @@ function wpYours(body) {
       const img = h('img', { alt: '', loading: 'lazy' });
       wpThumb(img, p);
       const on = t.wall && t.wall.id === p.id;
-      return h('button.wpCard' + (on ? '.on' : ''), { onclick: () => wpCrop(p) }, h('div.wpPic', null, img, h('span.wpBadge', null, p.kind === 'video' ? 'Video' : 'Preview')),
+      return h('button.wpCard' + (on ? '.on' : ''), { onclick: () => wpCrop(p) }, h('div.wpPic', null, img, h('span.wpBadge', null, wpBadgeText(p))),
         h('b', null, p.title), h('span.sub', null, on ? 'On the panel now' : wpSource[p.source] || ''));
     }));
     if (!list.length) wpFill(grid, h('p.sub', null, q ? 'Nothing matches.' : 'No wallpapers yet.'));
@@ -344,6 +348,36 @@ function wallpaperButton() {
 
 /* ---------- The crop tool ---------- */
 
+// A Wallpaper Engine scene can become an interactive keyboard skin (keyfx.js): its layers, its own effects where the
+// keyboard has one, and key effects added on top.
+// Off for this release (KF_FROM_WALLPAPER in keyfx.js): interactive skins come from pictures and Skin Studio skins only.
+const wpInteractiveButton = (p, go) => (p.layered && typeof kfOpen === 'function' && typeof KF_FROM_WALLPAPER !== 'undefined' && KF_FROM_WALLPAPER
+  ? h('div.wpInteractive', null, h('button.pill.quiet', { onclick: go }, icon('bolt'), ' Make an interactive skin (beta)'),
+    h('p.sub', null, 'Built from the scene\'s layers, with effects that answer your key presses, run by the keyboard itself.')) : null);
+
+// The square preview Wallpaper Engine keeps is the middle of the scene: a part of the scene, as a part of the preview.
+async function wpSceneToPreview(p, rect, sceneShape) {
+  const size = await new Promise((done) => {
+    fetch(wpBase() + '?id=' + encodeURIComponent(p.id) + '&what=preview&v=' + p.v, { headers: { 'X-Key': window.CC_KEY || '' } })
+      .then((r) => (r.ok ? r.blob() : null)).then((b) => {
+        if (!b) return done(null);
+        const url = URL.createObjectURL(b), img = new Image();
+        img.onload = () => { URL.revokeObjectURL(url); done([img.naturalWidth, img.naturalHeight]); };
+        img.onerror = () => { URL.revokeObjectURL(url); done(null); };
+        img.src = url;
+      }).catch(() => done(null));
+  });
+  if (!size || !size[1]) return rect;
+  const shape = size[0] / size[1];
+  let { x, y, w, h: ht } = rect;
+  if (shape < sceneShape) { const part = shape / sceneShape, off = (1 - part) / 2; x = (x - off) / part; w /= part; }
+  else if (shape > sceneShape) { const part = sceneShape / shape, off = (1 - part) / 2; y = (y - off) / part; ht /= part; }
+  // Kept inside the preview, the same shape.
+  if (w > 1) { ht /= w; w = 1; }
+  if (ht > 1) { w /= ht; ht = 1; }
+  return { x: clamp(x, 0, 1 - w), y: clamp(y, 0, 1 - ht), w, h: ht };
+}
+
 function wpCrop(p) {
   const target = wpTarget; // opened for one place: only its frame and its button
   const d = wpNow();
@@ -353,14 +387,15 @@ function wpCrop(p) {
   const onPanel = () => S.config.theme !== trying && theme().wall && theme().wall.id === p.id;
   const crops = { edge: { x: 0.5, y: 0.5, z: 1, ...(onPanel() ? t.wall.edge : saved.edge) }, cp: { x: 0.5, y: 0.5, z: 1, ...saved.cp } };
   let still = onPanel() ? !!t.wall.still : false;
-  let size = [0, 0];
+  const sizes = { edge: [0, 0], cp: [0, 0] }; // each frame's picture: the keyboard's can be the scene itself, the panel's is what the panel plays
   const pop = sheetLayer(true);
   const body = h('div.wpCrop');
   wpFill(pop.node, h('div.sheetTop', null, press('back', 'Back', () => { pop.close(); if (wpRefresh) wpRefresh(); }), h('b', null, p.title),
-    h('span.sub', null, wpKind(p) + (p.kind === 'video' ? '' : ': the full live wallpaper only runs in Wallpaper Engine'))), body);
+    h('span.sub', null, wpKind(p))), body);
 
   // One picture for both frames: a still frame of a video (two moving copies would cost twice), or the animated preview.
-  let url = '', loadError = ''; // loadError: why the wallpaper could not be shown (then said under the buttons)
+  let loadError = ''; // loadError: why the wallpaper could not be shown (then said under the buttons)
+  let sceneShown = false; // the scene drawn from its layers (not its square preview) is in the frames
   const media = [];
   const frames = {};
   const frame = (which, shape, label) => {
@@ -369,7 +404,7 @@ function wpCrop(p) {
     frames[which] = { box, info, shape };
     let pts = new Map(), last = null;
     const move = (dx, dy) => {
-      const [w, ht] = size, W = box.clientWidth, H = box.clientHeight;
+      const [w, ht] = sizes[which], W = box.clientWidth, H = box.clientHeight;
       if (!w) return;
       const s = Math.max(W / w, H / ht) * crops[which].z;
       crops[which].x = clamp(crops[which].x - dx / (w * s), 0, 1);
@@ -400,11 +435,12 @@ function wpCrop(p) {
   const place = () => {
     for (const [which, f] of Object.entries(frames)) {
       const el = f.box.firstChild;
+      const size = sizes[which];
       if (!el || !size[0]) continue;
       const shown = wpPlace(el, size[0], size[1], f.box.clientWidth, f.box.clientHeight, crops[which]);
       // A small preview filling a big screen looks soft: say so (the Edge is 2560 wide, the keyboard 1920).
       const need = which === 'edge' ? 2560 : 1920, have = wpRect(size[0], size[1], f.box.clientWidth, f.box.clientHeight, crops[which]).w * size[0];
-      setText(f.info, 'Shows ' + Math.round(shown * 100) + '% of the wallpaper (' + size[0] + ' x ' + size[1] + ').' + (have < need * 0.5 ? ' It is small for this screen, so it will look soft.' : '') + ' Drag to move, pinch or scroll to zoom.');
+      setText(f.info, (which === 'cp' && sceneShown ? 'The scene, drawn from its layers. ' : '') + 'Shows ' + Math.round(shown * 100) + '% of the wallpaper (' + size[0] + ' x ' + size[1] + ').' + (have < need * 0.5 ? ' It is small for this screen, so it will look soft.' : '') + ' Drag to move, pinch or scroll to zoom.');
     }
   };
   let saveTimer = 0;
@@ -437,6 +473,8 @@ function wpCrop(p) {
     trying = S.config.theme = { ...theme(), wall: { id: p.id, title: p.title, kind: p.kind, v: p.v, still, edge: { ...crops.edge } } };
     delete trying.video; delete trying.picSlot; delete trying.image;
     applyTheme();
+    if (p.recorded) toast(still ? 'A still from its recording.' : 'Its recording from Wallpaper Engine, looping.');
+    else if (p.kind !== 'video' && !still) toast(p.kind === 'gif' ? 'Its animated preview. Tap Record for the real motion.' : 'Its preview picture. Tap Record for the real motion.');
     $('sheet').style.visibility = 'hidden';
     setTimeout(() => {
       $('sheet').style.visibility = '';
@@ -451,9 +489,12 @@ function wpCrop(p) {
   const kbNote = h('span.sub');
   const keyboard = async (stillKb) => {
     const f = frames.cp;
+    const size = sizes.cp;
     if (!size[0]) { setText(kbNote, loadError || 'Wait for the wallpaper to load.'); return; }
-    const rect = wpRect(size[0], size[1], f.box.clientWidth, f.box.clientHeight, crops.cp);
+    let rect = wpRect(size[0], size[1], f.box.clientWidth, f.box.clientHeight, crops.cp);
     act('wallpapers', 'crop', { id: p.id, which: 'cp', crop: crops.cp });
+    // A moving skin of a scene not recorded comes from its animated preview, the middle of the scene shown here.
+    if (sceneShown && !stillKb) rect = await wpSceneToPreview(p, rect, size[0] / size[1]);
     let r = await act('wallpapers', 'keyboard', { id: p.id, rect, still: stillKb });
     while (r && !r.done && pop.node.isConnected) {
       setText(kbNote, 'Making the keyboard copy... ' + Math.round((r.progress || 0) * 100) + '%');
@@ -478,6 +519,15 @@ function wpCrop(p) {
   let busy = false; // one copy at a time from this tool
   const once = (fn) => async (...a) => { if (busy) return; busy = true; try { await fn(...a); } finally { busy = false; } };
   let cpShow = true;
+  // An interactive skin: the editor opens on the part of the scene in the keyboard's frame.
+  const interactive = () => {
+    const f = frames.cp;
+    const size = sizes.cp;
+    if (!size[0] || !f) { setText(kbNote, loadError || 'Wait for the wallpaper to load.'); return; }
+    if (!p.recorded && !sceneShown) { setText(kbNote, 'This scene could not be drawn from its layers, so it cannot become an interactive skin.'); return; }
+    act('wallpapers', 'crop', { id: p.id, which: 'cp', crop: crops.cp });
+    kfOpen({ kind: 'wallpaper', id: p.id, rect: wpRect(size[0], size[1], f.box.clientWidth, f.box.clientHeight, crops.cp) }, p.title);
+  };
 
   // A background slot of the panel ("Set from Wallpaper Engine" under it): a copy cropped to the panel goes into it.
   const slotNote = h('span.sub');
@@ -485,6 +535,7 @@ function wpCrop(p) {
   if (target && target.to === 'edge') backgroundList().then((list) => { slotHolds = list.find((x) => x.slot === target.slot) || false; drawButtons(); }).catch(() => { slotHolds = false; });
   const toEdgeSlot = async () => {
     const f = frames.edge;
+    const size = sizes.edge;
     if (!size[0]) { setText(slotNote, loadError || 'Wait for the wallpaper to load.'); return; }
     const rect = wpRect(size[0], size[1], f.box.clientWidth, f.box.clientHeight, crops.edge);
     act('wallpapers', 'crop', { id: p.id, which: 'edge', crop: crops.edge });
@@ -533,6 +584,7 @@ function wpCrop(p) {
       onShow ? h('p.problem', null, 'Slot ' + target.slot + ' is on show on the keyboard now, and the skin on show is never written over. Switch to another skin first, or choose another slot.') : null,
       onShow ? null : p.kind === 'image' ? null : twice('Make a moving skin', again, go(false)),
       onShow ? null : twice(p.kind === 'image' ? 'Make a skin' : 'Make a still skin', again, go(true)),
+      onShow ? null : wpInteractiveButton(p, () => interactive()),
       target.slot && !onShow ? h('label.wpCheck', null, h('input', { type: 'checkbox', checked: cpShow, onchange: (e) => { cpShow = e.target.checked; } }), ' Show it straight away') : null,
       h('p.sub', null, (p.kind === 'image' ? '' : 'A moving skin is a loop of up to 30 seconds that the keyboard plays by itself: nothing runs on the PC, and it sleeps with the keyboard. ')
         + (target.slot ? (s && !s.empty && !onShow ? 'It replaces "' + s.name + '" in slot ' + target.slot + '. ' : '') : 'You choose the slot once it is made. ') + (cpState() || '')),
@@ -546,31 +598,89 @@ function wpCrop(p) {
     h('div.wpGroup', null, h('b', null, 'Centerpiece keyboard'),
       p.kind === 'image' ? null : h('button.pill', { onclick: () => keyboard(false) }, 'Make a moving skin'),
       h('button.pill' + (p.kind === 'image' ? '' : '.quiet'), { onclick: () => keyboard(true) }, 'Make a still skin'),
+      wpInteractiveButton(p, () => interactive()),
       h('p.sub', null, (p.kind === 'image' ? '' : 'A moving skin is a loop of up to 30 seconds that the keyboard plays by itself: nothing runs on the PC, and it sleeps with the keyboard. ') + (cpState() || '')),
       kbNote),
     h('button.pill.quiet', { onclick: () => act('wallpapers', 'openFolder', { id: p.id }) }, icon('folder'), ' Show in folder'));
   drawButtons();
 
+  // Scenes and web wallpapers (not videos) can be recorded from Wallpaper Engine for their real motion.
+  const recBox = (p.kind === 'video' && !p.recorded) || p.type === 'application' ? null : wpRecordBox(p, pop, target); // apps are programs: Wallpaper Engine does not play them in a window
   wpFill(body, h('div.wpFrames', null, !target || target.to === 'edge' ? frame('edge', wpPanelShape(), 'Edge panel') : null,
-    !target || target.to === 'cp' ? frame('cp', WP_CP, 'Centerpiece keyboard') : null), buttons);
+    !target || target.to === 'cp' ? frame('cp', WP_CP, 'Centerpiece keyboard') : null), recBox, buttons);
 
-  const what = p.kind === 'video' ? 'still' : 'preview';
-  fetch(wpBase() + '?id=' + encodeURIComponent(p.id) + '&what=' + what + '&v=' + p.v, { headers: { 'X-Key': window.CC_KEY || '' } })
-    .then((r) => { if (!r.ok) throw new Error(r.status === 404 && p.kind === 'video' ? 'A still of this video needs the converter (ffmpeg).' : 'HTTP ' + r.status); return r.blob(); })
-    .then((b) => {
-      url = URL.createObjectURL(b);
-      for (const f of Object.values(frames)) {
-        const img = h('img', { src: url, alt: '', draggable: false });
-        media.push(img);
-        f.box.append(img);
-        img.onload = () => { size = [img.naturalWidth, img.naturalHeight]; place(); };
-      }
+  // The keyboard's frame shows a scene (not recorded) as the scene itself, drawn from its layers: its real shape, as still
+  // and interactive skins are made from it (its preview stands in if it cannot be drawn). The panel's frame shows what the
+  // panel plays: the preview, or a video's still.
+  const urls = [];
+  const get = (w) => fetch(wpBase() + '?id=' + encodeURIComponent(p.id) + '&what=' + w + '&v=' + p.v, { headers: { 'X-Key': window.CC_KEY || '' } });
+  const load = (which, what) => (what === 'scene' ? get('scene').then((r) => (r.ok ? r : get('preview'))) : get(what))
+    .then((r) => {
+      if (!r.ok) throw new Error(r.status === 404 && p.kind === 'video' ? 'A still of this video needs the converter (ffmpeg).' : 'HTTP ' + r.status);
+      if (which === 'cp') { sceneShown = /[?&]what=scene/.test(r.url); drawButtons(); }
+      return r.blob();
     })
-    .catch((e) => { loadError = e.message; for (const f of Object.values(frames)) wpFill(f.box, h('p.problem', null, e.message)); });
+    .then((b) => {
+      const url = URL.createObjectURL(b);
+      urls.push(url);
+      const f = frames[which];
+      const img = h('img', { src: url, alt: '', draggable: false });
+      media.push(img);
+      f.box.append(img);
+      img.onload = () => { sizes[which] = [img.naturalWidth, img.naturalHeight]; place(); };
+    })
+    .catch((e) => { loadError = e.message; wpFill(frames[which].box, h('p.problem', null, e.message)); });
+  const shownAs = p.kind === 'video' ? 'still' : 'preview';
+  if (frames.edge) load('edge', shownAs);
+  if (frames.cp) load('cp', p.kind !== 'video' && p.layered && !p.recorded ? 'scene' : shownAs);
   // Frees the picture when the tool closes.
-  const watchClose = setInterval(() => { if (!pop.node.isConnected) { clearInterval(watchClose); window.removeEventListener('resize', place); if (url) URL.revokeObjectURL(url); } }, 2000);
+  const watchClose = setInterval(() => { if (!pop.node.isConnected) { clearInterval(watchClose); window.removeEventListener('resize', place); urls.forEach((u) => URL.revokeObjectURL(u)); } }, 2000);
 }
 
+
+// "Record from Wallpaper Engine" (WallpaperRecord.cs): Wallpaper Engine plays the wallpaper in a window of its own, that
+// window is recorded and made into a loop, and from then on the wallpaper is used as that video everywhere here.
+function wpRecordBox(p, pop, target) {
+  const box = h('div.wpGroup');
+  const note = h('span.sub');
+  let seconds = 10, running = false;
+  const pick = h('select', { 'aria-label': 'How long to record', onchange: () => { seconds = +pick.value; } },
+    ...[5, 10, 15, 20, 30].map((s) => h('option', { value: s, selected: s === seconds }, s + ' s')));
+  const key = 'record:' + p.id;
+  const reopen = async () => {
+    // The list is read again after a recording: the wallpaper comes back as a recorded video.
+    for (let i = 0; i < 20; i++) {
+      const fresh = (watch(() => wpNow()).papers || []).find((x) => x.id === p.id); // watched: the list is only kept fresh while read
+      if (fresh && (!!fresh.recorded !== !!p.recorded || fresh.v !== p.v)) { pop.close(); wpTarget = target; wpCrop(fresh); return; } // new, or recorded again
+      await new Promise((ok) => setTimeout(ok, 500)); // the companion rescans by itself once the recording is in
+    }
+  };
+  const go = async () => {
+    if (running) return;
+    running = true; draw();
+    let r = await act('wallpapers', 'record', { id: p.id, seconds });
+    while (r && !r.done && pop.node.isConnected) {
+      setText(note, (r.stage || 'Recording') + '... ' + Math.round((r.progress || 0) * 100) + '%');
+      await new Promise((ok) => setTimeout(ok, 1000));
+      r = await act('wallpapers', 'job', { key });
+    }
+    running = false; draw();
+    if (!r || !r.done) return;
+    if (r.error) { setText(note, r.error); return; }
+    setText(note, (r.note || 'Recorded') + '.');
+    reopen();
+  };
+  const forget = async () => { await act('wallpapers', 'forgetRecording', { id: p.id }); reopen(); };
+  const draw = () => wpFill(box, h('b', null, 'Record from Wallpaper Engine'),
+    running ? h('button.pill.quiet', { onclick: () => act('wallpapers', 'cancel', { key }) }, 'Stop') : h('button.pill' + (p.recorded ? '.quiet' : ''), { onclick: go }, p.recorded ? 'Record again' : 'Record'),
+    running ? null : pick,
+    p.recorded && !running ? h('button.pill.quiet', { onclick: forget }, 'Use the preview instead') : null,
+    h('p.sub', null, (p.recorded ? 'This is a recording of the wallpaper as Wallpaper Engine draws it. ' : 'Particles, rain and other moving parts only run in Wallpaper Engine. ')
+      + 'Recording plays it in a Wallpaper Engine window of its own for a few seconds (it shows on your PC meanwhile, silenced) and makes that into a loop. Your desktop wallpaper and Wallpaper Engine\'s settings stay as they are; if Wallpaper Engine is closed it opens for this and closes again. The recording stays on this PC.'),
+    note);
+  draw();
+  return box;
+}
 // After a keyboard copy is in the skin library: the Centerpiece tile's own slot picker (the skin on show is never replaced).
 async function wpToKeyboard(libraryId, name) {
   if (typeof cpInstall !== 'function') return;

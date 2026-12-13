@@ -64,7 +64,7 @@ partial class CenterpieceService : Service
             return J.O("plugged", plugged, "keys", Hid.Present(KeysId), "doing", doing, "switching", switchingTo, "sent", sent, "size", size, "error", error, "note", note,
                 "active", active, "slots", slots, "readAt", slots == null ? 0 : (readAt - new DateTime(1970, 1, 1)).TotalMilliseconds,
                 "library", Library(), "folders", SkinFolders().Length, "otherApp", OtherApp(), "tuning", tuning == null ? null : TuningView(tuning),
-                "mouse", slx.Concat(ulx).Concat(ulxCable).Any(Hid.Present), "mice", new[] { slx.Any(Hid.Present) ? "slx" : null, ulx.Concat(ulxCable).Any(Hid.Present) ? "ulx" : null }.Where(x => x != null).ToArray(), "mouseNow", mouseNow, "overlay", OverlayView(), "studio", studio);
+                "mouse", slx.Concat(ulx).Concat(ulxCable).Any(Hid.Present), "mice", new[] { slx.Any(Hid.Present) ? "slx" : null, ulx.Concat(ulxCable).Any(Hid.Present) ? "ulx" : null }.Where(x => x != null).ToArray(), "mouseNow", mouseNow, "overlay", OverlayView(), "studio", studio, "native", NativeView());
     }
 
 
@@ -179,6 +179,7 @@ partial class CenterpieceService : Service
             case "readMouse": return MouseRead(J.S(args, "which"));
             case "setMouse": return MouseSet(J.S(args, "which"), J.S(args, "what"), J.N(args, "value"), J.S(args, "side"));
         }
+        if (action.StartsWith("native")) return NativeDo(action, args); // interactive .pak skins (CenterpieceNative.cs)
         if (action.StartsWith("overlay")) return OverlayDo(action, args);
         return base.Do(action, args);
     }
@@ -670,6 +671,7 @@ partial class CenterpieceService : Service
         if (item == null) return;
         SaveLibrary(Library().OfType<Dictionary<string, object>>().Where(x => J.S(x, "id") != id).Cast<object>());
         try { File.Delete(Path.Combine(libraryDir, id + "." + J.S(item, "ext"))); } catch (Exception) { }
+        try { if (System.Text.RegularExpressions.Regex.IsMatch(id, "^[0-9a-f]{16}$")) { File.Delete(Path.Combine(nativeProjects, id + ".json")); File.Delete(Path.Combine(nativeProjects, id + ".jpg")); } } catch (Exception) { } // an interactive skin's design and picture
     }
 
     // GET /media/keyboard?thumb=<skin id> (the keyboard's picture of an installed skin) or ?item=<library id> (a library picture).
@@ -693,6 +695,12 @@ partial class CenterpieceService : Service
         {
             var found = Instance.Find(item);
             if (found != null && imageTypes.Concat(videoTypes).Contains(J.S(found, "ext"))) file = Path.Combine(libraryDir, item + "." + J.S(found, "ext"));
+            // An interactive skin built here: the picture Unreal drew of it (CenterpieceNative.cs), small or (big=1) full size.
+            else if (found != null && J.S(found, "ext") == "pak" && File.Exists(Path.Combine(nativeProjects, item + ".jpg")))
+            {
+                file = Path.Combine(nativeProjects, item + ".jpg");
+                if (c.Request.QueryString["big"] == "1") item = "";
+            }
         }
         else if (folder != "" && folder.StartsWith("dir-")) file = Instance.FolderPath(folder);
         if (file != null && (item != "" || folder != ""))

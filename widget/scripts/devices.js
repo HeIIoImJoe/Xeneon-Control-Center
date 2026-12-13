@@ -16,7 +16,9 @@ function devAlert(a) {
   const box = h('div.spAlert.small.noSwipe.devAlert', { id: 'devAlert', style: { '--team': a.color || 'var(--accent)' } },
     h('button.saCard', { onclick: () => { close(); if (a.tap) a.tap(); } },
       h('span.saFx', null, a.mark),
-      h('div.saText', null, h('b.saWord', null, a.word), h('span.saLine', null, a.line), a.sub ? h('span.sub', null, a.sub) : null)));
+      h('div.saText', null, h('b.saWord', null, a.word), h('span.saLine', null, a.line), a.sub ? h('span.sub', null, a.sub) : null)),
+    // a.more: [label, fn], a second button beside the card (WhatsApp Web on WhatsApp's pop-ups).
+    a.more ? h('button.pill.saMore', { onclick: () => { close(); a.more[1](); } }, a.more[0]) : null);
   let gone = false;
   const close = () => { if (gone) return; gone = true; box.classList.add('out'); setTimeout(() => box.remove(), 350); };
   $('stage').append(box);

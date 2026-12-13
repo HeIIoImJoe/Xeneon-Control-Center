@@ -457,6 +457,7 @@ partial class StreamsService : Service
                 "kick", J.O("app", Store.Secret("kickClientId") != "" && Store.Secret("kickClientSecret") != "", "signedIn", k != null, "login", J.S(k, "login"), "tools", k != null && J.B(k, "tools"),
                     "problem", lastKp != "" ? lastKp : kickProblem, "redirect", KickRedirect),
                 "youtube", J.O("key", Store.Secret("youtubeKey") != "", "problem", lastYp),
+                "web", J.O("open", StreamsWeb.IsOpen, "used", StreamsWeb.Used, "edge", StreamsWeb.HasEdge),
                 "live", lastLive, "off", lastOff, "videos", lastVideos, "at", checkedAt);
         }
         ModSnapshot((Dictionary<string, object>)snap["twitch"], (Dictionary<string, object>)snap["kick"]);
@@ -767,21 +768,37 @@ partial class StreamsService : Service
 
     // ---------- Actions from the panel ----------
 
+    // Only https pages on Twitch, Kick and YouTube themselves open from the panel.
+    static string SiteUrl(object a)
+    {
+        Uri u;
+        if (!Uri.TryCreate(J.S(a, "url"), UriKind.Absolute, out u) || u.Scheme != "https" || u.UserInfo != "" || !u.IsDefaultPort) throw new ArgumentException("Only Twitch, Kick and YouTube links open from here.");
+        var host = u.IdnHost.ToLowerInvariant();
+        if (!(host == "twitch.tv" || host == "www.twitch.tv" || host == "kick.com" || host == "www.kick.com" || host == "youtube.com" || host == "www.youtube.com"))
+            throw new ArgumentException("Only Twitch, Kick and YouTube links open from here.");
+        return u.AbsoluteUri;
+    }
+
     public override object Do(string action, object a)
     {
         switch (action)
         {
             case "open":
+                // A Twitch, Kick or YouTube page, handed to the PC's default browser.
+                Process.Start(new ProcessStartInfo(SiteUrl(a)) { UseShellExecute = true });
+                return null;
+            // The signed-in window (StreamsWeb.cs): opened, placed and closed on a tap. Nothing in it is read or pressed.
+            case "webOpen":
             {
-                // Only Twitch, Kick and YouTube pages, handed to the PC's default browser.
-                Uri u;
-                if (!Uri.TryCreate(J.S(a, "url"), UriKind.Absolute, out u) || u.Scheme != "https" || u.UserInfo != "" || !u.IsDefaultPort) throw new ArgumentException("Only Twitch, Kick and YouTube links open from here.");
-                var host = u.IdnHost.ToLowerInvariant();
-                if (!(host == "twitch.tv" || host == "www.twitch.tv" || host == "kick.com" || host == "www.kick.com" || host == "youtube.com" || host == "www.youtube.com"))
-                    throw new ArgumentException("Only Twitch, Kick and YouTube links open from here.");
-                Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true });
+                var why = StreamsWeb.Open(SiteUrl(a));
+                if (why != null) throw new InvalidOperationException(why);
                 return null;
             }
+            case "webClose":
+                StreamsWeb.Close();
+                return null;
+            case "webForget":
+                return StreamsWeb.Forget();
             case "twitchClient":
             {
                 var id = J.S(a, "id").Trim();

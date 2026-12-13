@@ -50,6 +50,7 @@ class WhatsAppService : Service
                 pinned = J.A(s, "pinned").Select(x => Convert.ToString(x)).ToList();
                 sendForMe = J.B(s, "sendForMe");
                 findByName = J.B(s, "findByName");
+                WaWeb.Place = J.S(s, "webPlace");
             }
         }
         catch (Exception e) { Log.Write("whatsapp settings unreadable: " + e.Message); }
@@ -61,7 +62,7 @@ class WhatsAppService : Service
         lock (fileGate)
         {
             object data;
-            lock (gate) data = J.O("replies", replies.ToArray(), "muted", muted.ToArray(), "pinned", pinned.ToArray(), "sendForMe", sendForMe, "findByName", findByName);
+            lock (gate) data = J.O("replies", replies.ToArray(), "muted", muted.ToArray(), "pinned", pinned.ToArray(), "sendForMe", sendForMe, "findByName", findByName, "webPlace", WaWeb.Place);
             File.WriteAllText(SettingsFile + ".new", J.Text(data));
             if (File.Exists(SettingsFile)) File.Replace(SettingsFile + ".new", SettingsFile, null); else File.Move(SettingsFile + ".new", SettingsFile);
         }
@@ -128,7 +129,8 @@ class WhatsAppService : Service
         var loud = now.Where(m => !mutedNow.Contains(m.Chat)).ToList();
         return J.O("access", status.ToString(), "running", Running(),
             "unread", loud.Count(m => m.Kind == "msg"), "missed", loud.Count(m => m.Kind == "missed"), "chats", chats,
-            "settings", SettingsView());
+            "settings", SettingsView(),
+            "web", J.O("open", WaWeb.IsOpen, "used", WaWeb.Used, "edge", WaWeb.HasEdge, "place", WaWeb.Place));
     }
 
     // What the settings show. Linked chats by name, with only the number's last 3 digits: the panel never holds the numbers.
@@ -138,7 +140,7 @@ class WhatsAppService : Service
         lock (gate)
             return J.O("replies", replies.ToArray(), "sendForMe", sendForMe, "findByName", findByName,
                 "links", links.OrderBy(l => l.Key).Select(l => (object)J.O("chat", l.Key, "ends", Ends(Convert.ToString(l.Value)))).ToArray(),
-                "muted", muted.ToArray(), "pinned", pinned.ToArray());
+                "muted", muted.ToArray(), "pinned", pinned.ToArray(), "webPlace", WaWeb.Place);
     }
 
     static string Ends(string digits) { return digits.Length <= 3 ? digits : digits.Substring(digits.Length - 3); }
@@ -268,6 +270,7 @@ class WhatsAppService : Service
                     if (J.Get(args, "sendForMe") is bool) sendForMe = J.B(args, "sendForMe");
                     if (J.Get(args, "findByName") is bool) findByName = J.B(args, "findByName");
                 }
+                if (J.Get(args, "webPlace") is string) { WaWeb.Place = J.S(args, "webPlace"); if (WaWeb.IsOpen) WaWeb.PlaceIt(IntPtr.Zero); }
                 SaveSettings();
                 Refresh();
                 return SettingsView();
@@ -286,6 +289,23 @@ class WhatsAppService : Service
                 SaveSettings();
                 Refresh();
                 return SettingsView();
+            }
+            // WhatsApp Web (WhatsAppWeb.cs): only opened, placed and closed, each on a tap. Nothing in it is read or pressed.
+            case "webOpen":
+            {
+                var why = WaWeb.Open();
+                Refresh();
+                return why ?? "";
+            }
+            case "webClose":
+                WaWeb.Close();
+                Refresh();
+                return "";
+            case "webForget":
+            {
+                var said = WaWeb.Forget();
+                Refresh();
+                return said;
             }
             case "clear":
             {

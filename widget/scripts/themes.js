@@ -112,14 +112,14 @@ function styleOpened() { lookBefore = null; }
 function styleThumb(p) {
   const l = p.look, c = p.card;
   const tint = (i) => (c.tints ? c.tints[i % c.tints.length] : c.surface || l.tile);
-  const tile = (i, ...kids) => h('i.stTile', { style: { background: tint(i), borderRadius: Math.round(l.radius / 3) + 'px', boxShadow: [c.edge ? 'inset 0 0 0 1px ' + c.edge : '', c.shadow !== 'none' ? c.shadow : ''].filter(Boolean).join(', ') || 'none' } }, ...kids);
-  const meter = h('i.stMeter', { style: { height: c.meter + 'px', background: (l.mode === 'light' ? 'rgb(0 0 0 / 10%)' : 'rgb(255 255 255 / 14%)') } },
+  const tile = (i, ...kids) => h('i.lkTile', { style: { background: tint(i), borderRadius: Math.round(l.radius / 3) + 'px', boxShadow: [c.edge ? 'inset 0 0 0 1px ' + c.edge : '', c.shadow !== 'none' ? c.shadow : ''].filter(Boolean).join(', ') || 'none' } }, ...kids);
+  const meter = h('i.lkMeter', { style: { height: c.meter + 'px', background: (l.mode === 'light' ? 'rgb(0 0 0 / 10%)' : 'rgb(255 255 255 / 14%)') } },
     h('i', { style: { background: c.meterFill || l.accent } }));
-  return h('span.stThumb', { 'aria-hidden': 'true', style: { background: c.stage || l.bg, color: l.text, fontFamily: '"' + l.font + '", sans-serif', '--st-accent': l.accent } },
-    tile(0, h('b.stNum', { style: { fontFamily: c.numbers, fontWeight: c.weight } }, '42', h('small', null, '%')), h('small.stLabel', { style: { textTransform: c.upper ? 'uppercase' : 'none' } }, 'CPU'), meter),
-    tile(1, h('i.stRing', { style: { background: 'conic-gradient(' + l.accent + ' 0 250deg, ' + (l.mode === 'light' ? 'rgb(0 0 0 / 10%)' : 'rgb(255 255 255 / 14%)') + ' 0)', '--st-hole': (c.meter > 5 ? 62 : 74) + '%' } })),
-    tile(2, h('i.stButton', { style: { background: l.accent, borderRadius: l.radius < 8 ? '3px' : '50%' } })),
-    c.scan ? h('i.stScan') : null);
+  return h('span.lkThumb', { 'aria-hidden': 'true', style: { background: c.stage || l.bg, color: l.text, fontFamily: '"' + l.font + '", sans-serif', '--lk-accent': l.accent } },
+    tile(0, h('b.lkNum', { style: { fontFamily: c.numbers, fontWeight: c.weight } }, '42', h('small', null, '%')), h('small.lkLabel', { style: { textTransform: c.upper ? 'uppercase' : 'none' } }, 'CPU'), meter),
+    tile(1, h('i.lkRing', { style: { background: 'conic-gradient(' + l.accent + ' 0 250deg, ' + (l.mode === 'light' ? 'rgb(0 0 0 / 10%)' : 'rgb(255 255 255 / 14%)') + ' 0)', '--lk-hole': (c.meter > 5 ? 62 : 74) + '%' } })),
+    tile(2, h('i.lkButton', { style: { background: l.accent, borderRadius: l.radius < 8 ? '3px' : '50%' } })),
+    c.scan ? h('i.lkScan') : null);
 }
 
 // The pack's Look settings, applied as a fresh start: the background picture, text size, Less movement and the screen's
@@ -137,7 +137,7 @@ function styleSection(body, t) {
   const card = (id, p) => h('button.styleCard', {
     'aria-pressed': String(now === id), 'aria-label': 'Theme: ' + p.name,
     onclick: () => { if (now === id) return; Object.assign(t, lookOfPack(id)); commit(); drawer(); }
-  }, styleThumb(p), h('span.stWords', null, h('b', null, p.name), h('small', null, p.note)));
+  }, styleThumb(p), h('span.lkWords', null, h('b', null, p.name), h('small', null, p.note)));
   body.append(h('div.field.wide', null, h('div.styleCards', null, card('', STYLE_CLASSIC), ...Object.entries(STYLE_PACKS).map(([id, p]) => card(id, p)))));
   const keys = new Set([...Object.keys(lookBefore), ...Object.keys(t)]);
   const changed = [...keys].some((k) => k !== 'image' && JSON.stringify(t[k]) !== JSON.stringify(lookBefore[k])); // an inline picture can be megabytes

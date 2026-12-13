@@ -59,6 +59,7 @@ function cpSkins() {
   at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, 'Keyboard skins'),
     h('button.pill.quiet', { onclick: () => act('centerpiece', 'refresh') }, 'Refresh'),
     typeof wpSetFrom === 'function' ? h('button.pill.quiet', { onclick: () => wpSetFrom({ to: 'cp' }) }, 'Wallpaper Engine') : null, // wallpapers.js
+    typeof kfFromStudio === 'function' ? h('button.pill.quiet', { onclick: kfFromStudio }, 'Interactive (beta)') : null, // keyfx.js
     h('button.pill', { onclick: () => { act('centerpiece', 'add'); toast('Choose skins in the window on your PC.'); } }, 'Add from PC')), body);
   let backgrounds = null, shown = '';
   backgroundList().then((b) => { backgrounds = b; draw(true); }).catch(() => { backgrounds = []; });
@@ -92,7 +93,8 @@ function cpSkins() {
           h('button.cpGroupHead' + (open ? '.on' : ''), { onclick: () => { if (open) opened.delete(name); else opened.add(name); draw(true); } },
             icon('folder'), h('b', null, name), h('span.sub', null, list.length + (list.length === 1 ? ' skin' : ' skins')), h('span.cpGroupMore', null, open ? 'Hide' : 'Show')),
           open ? h('div.cpGrid', null, list.map((it) => h('div.cpCard', { role: 'button', onclick: () => cpInstall(it) },
-            cpFace('', it, it.ext === 'pak' ? '' : 'folder=' + it.id), h('span.cpName', null, it.name), h('span.sub', null, cpKind(it.ext) + ' · ' + cpSize(it.size))))) : null);
+            cpFace('', it, it.ext === 'pak' ? '' : 'folder=' + it.id), h('span.cpName', null, it.name), h('span.sub', null, cpKind(it.ext) + ' · ' + cpSize(it.size)),
+            it.ext === 'pak' && typeof kfPak === 'function' ? h('button.cpBin', { 'aria-label': 'See what is inside', onclick: (e) => { e.stopPropagation(); kfPak(it); } }, icon('layers')) : null))) : null);
       }),
       (fold.folders || []).length && !(fold.items || []).length ? h('p.cpNote', null, fold.scanning ? 'Looking through your folders...' : 'No skins found in these folders yet.') : null];
   };
@@ -100,7 +102,7 @@ function cpSkins() {
   const draw = (force) => {
     if (!body.isConnected) return clearInterval(timer);
     const c = cpNow();
-    const key = JSON.stringify([c && c.slots, c && c.active, c && c.switching, c && c.library, c && c.doing, c && c.error, c && c.note, backgrounds && backgrounds.length, fold && (fold.items || []).length, fold && (fold.folders || []).join(), [...opened].join()]);
+    const key = JSON.stringify([c && c.slots, c && c.active, c && c.switching, c && c.library, c && c.native && (c.native.designs || []).join(), c && c.doing, c && c.error, c && c.note, backgrounds && backgrounds.length, fold && (fold.items || []).length, fold && (fold.folders || []).join(), [...opened].join()]);
     if (c && c.folders !== folderCount) { if (folderCount !== -1) loadFolders(); folderCount = c.folders; }
     if (!force && key === shown) return;
     shown = key;
@@ -157,9 +159,18 @@ function cpLibraryCard(c, item) {
     if (!armed) { armed = true; bin.classList.add('armed'); setTimeout(() => { armed = false; bin.classList.remove('armed'); }, 3000); toast('Tap the bin again to remove "' + item.name + '" from this PC.'); return; }
     act('centerpiece', 'forget', { id: item.id });
   } }, icon('trash'));
+  // Interactive skins built here keep their design (and Unreal's picture of it); pictures can become one (keyfx.js).
+  const designed = item.ext === 'pak' && ((c.native && c.native.designs) || []).includes(item.id);
+  const fx = typeof kfOpen === 'function' && (item.ext === 'pak' || ['png', 'jpg', 'jpeg'].includes(item.ext))
+    ? h('button.cpBin.cpFx', { 'aria-label': designed ? 'Change its layers and key effects' : item.ext === 'pak' ? 'See what is inside' : 'Make it an interactive skin (beta)', onclick: (e) => {
+      e.stopPropagation();
+      if (designed) kfOpen({ kind: 'interactive', id: item.id }, item.name);
+      else if (item.ext === 'pak') kfPak(item);
+      else kfOpen({ kind: 'picture', id: item.id }, item.name);
+    } }, icon(item.ext === 'pak' && !designed ? 'layers' : 'bolt')) : null;
   return h('div.cpCard', { role: 'button', onclick: () => cpInstall(item) },
-    cpFace('', item, item.ext === 'pak' ? '' : 'item=' + item.id), h('span.cpName', null, item.name),
-    h('span.sub', null, cpKind(item.ext) + ' · ' + cpSize(item.size)), bin);
+    cpFace('', item, item.ext === 'pak' ? (designed ? 'item=' + item.id : '') : 'item=' + item.id), h('span.cpName', null, item.name),
+    h('span.sub', null, (designed ? 'Interactive skin (beta)' : cpKind(item.ext)) + ' · ' + cpSize(item.size)), fx, bin);
 }
 
 // Choose the slot it goes into. The one on show is never written over; replacing a skin asks twice.
