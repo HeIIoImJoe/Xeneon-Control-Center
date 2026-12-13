@@ -95,6 +95,7 @@ partial class CenterpieceService
                 ovTimerEnd = (long)J.N(s, "timerEnd"); ovTimerLength = (long)J.N(s, "timerLength");
                 ovPrevSlot = J.Get(s, "prevSlot") == null ? -1 : (int)J.N(s, "prevSlot");
                 ovLegendsWere = J.Get(s, "legendsWere") == null ? -1 : (int)J.N(s, "legendsWere");
+                if (J.Get(s, "sleep") != null && ScreenSleepRule.Valid((int)J.N(s, "sleep"))) ovSleepMin = (int)J.N(s, "sleep");
             }
         }
         catch (Exception e) { Log.Write("centerpiece overlay: settings: " + e.Message); }
@@ -125,7 +126,7 @@ partial class CenterpieceService
             {
                 Directory.CreateDirectory(dir);
                 File.WriteAllText(overlayFile, J.Text(J.O("on", ovOn, "uk", ovUk, "legends", ovLegends, "show", ovShow, "items", ItemsView(),
-                    "timerEnd", ovTimerEnd, "timerLength", ovTimerLength, "prevSlot", ovPrevSlot, "legendsWere", ovLegendsWere)));
+                    "timerEnd", ovTimerEnd, "timerLength", ovTimerLength, "prevSlot", ovPrevSlot, "legendsWere", ovLegendsWere, "sleep", ovSleepMin)));
             }
             catch (Exception e) { Log.Write("centerpiece overlay: save: " + e.Message); }
     }
@@ -134,7 +135,7 @@ partial class CenterpieceService
     {
         lock (ovGate)
             return J.O("on", ovOn, "uk", ovUk, "legends", ovLegends, "show", ovShow, "items", ItemsView(), "status", ovStatus, "frames", ovFrames,
-                "timerEnd", ovTimerEnd, "timerLength", ovTimerLength, "hotkeys", ovHotkeys,
+                "timerEnd", ovTimerEnd, "timerLength", ovTimerLength, "hotkeys", ovHotkeys, "sleep", ovSleepMin, "asleep", ovOn && ovAsleep != null,
                 "catalog", Plugins.Select(p => J.O("id", p[0], "name", p[1], "w", p[2], "h", p[3], "options", OptionsView((string)p[0]))).ToArray());
     }
 
@@ -152,6 +153,13 @@ partial class CenterpieceService
                         if (J.Get(args, "legends") is bool) ovLegends = J.B(args, "legends");
                         if (J.Get(args, "show") is bool) ovShow = J.B(args, "show");
                         if (J.Get(args, "items") != null) ovItems = ParseItems(J.Get(args, "items"));
+                        var sleep = J.Get(args, "sleep");
+                        if (sleep != null)
+                        {
+                            int minutes = sleep is int ? (int)sleep : -1; // a whole number, as the widget sends it
+                            if (!ScreenSleepRule.Valid(minutes)) throw new ArgumentException("Choose one of the listed screen time-outs.");
+                            ovSleepMin = minutes;
+                        }
                         if (J.Get(args, "on") is bool)
                         {
                             bool on = J.B(args, "on");
@@ -207,7 +215,7 @@ partial class CenterpieceService
         lock (ovGate)
         {
             if (ovThread != null && ovThread.IsAlive) return;
-            ovStop = false; ovReady = false; ovModel = ""; ovStatus = "Starting";
+            ovStop = false; ovReady = false; ovModel = ""; ovStatus = "Starting"; ovAsleep = null;
             ovThread = new Thread(OverlayLoop) { IsBackground = true, Name = "centerpiece overlay", Priority = ThreadPriority.BelowNormal };
             ovThread.Start();
         }
@@ -240,6 +248,7 @@ partial class CenterpieceService
             }
             ovWake.WaitOne(250);
         }
+        ovAsleep = null; // off: nothing is held back any more
         try { OverlayRestore(); }
         catch (Exception e) { Log.Write("centerpiece overlay: putting back: " + e.Message); lock (ovGate) ovStatus = "Could not put the old overlay back: " + e.Message; }
         Refresh(); Changes.Bump();
@@ -247,6 +256,8 @@ partial class CenterpieceService
 
     void OverlayTick()
     {
+        // Left to sleep: nothing is drawn or sent, and no timer, plugin or skin can wake it; only input on the PC does.
+        if (ScreenAsleep()) return;
         // Looking for the keyboard and for Companion costs a little, so only every few seconds.
         if ((DateTime.UtcNow - ovCheckedAt).TotalSeconds > 5)
         {

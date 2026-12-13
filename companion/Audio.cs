@@ -103,7 +103,8 @@ class AudioService : Service
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder name, ref int size);
 
-    static IMMDeviceEnumerator Devices() { return (IMMDeviceEnumerator)new MMDeviceEnumerator(); }
+    static IMMDeviceEnumerator devices;
+    static IMMDeviceEnumerator Devices() { return devices ?? (devices = (IMMDeviceEnumerator)new MMDeviceEnumerator()); }
     static T Open<T>(IMMDevice d) { var iid = typeof(T).GUID; object o; d.Activate(ref iid, 23, IntPtr.Zero, out o); return (T)o; }
 
     static string NameOf(IMMDevice d)
@@ -183,12 +184,56 @@ class AudioService : Service
         }
     }
 
+    // Levels for a mixer on screen, asked for about eight times a second. Finding every device's sessions each time
+    // cost about 16 ms of processor time an ask, so the meters found are kept for two seconds and only read in between.
+    readonly object meterGate = new object();
+    List<KeyValuePair<string, IAudioMeterInformation>> sessionMeters;
+    IAudioMeterInformation outMeter, inMeter;
+    DateTime metersAt;
+    object Meters()
+    {
+        lock (meterGate)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                if (sessionMeters == null || (DateTime.UtcNow - metersAt).TotalSeconds > 2)
+                {
+                    var found = new List<KeyValuePair<string, IAudioMeterInformation>>();
+                    EachSession((app, v, s) => found.Add(new KeyValuePair<string, IAudioMeterInformation>(app, (IAudioMeterInformation)v)));
+                    var o = Default(Render); var i = Default(Capture);
+                    outMeter = o == null ? null : Open<IAudioMeterInformation>(o);
+                    inMeter = i == null ? null : Open<IAudioMeterInformation>(i);
+                    sessionMeters = found;
+                    metersAt = DateTime.UtcNow;
+                }
+                try
+                {
+                    var peaks = new Dictionary<string, object>();
+                    foreach (var m in sessionMeters)
+                    {
+                        float p; m.Value.GetPeakValue(out p);
+                        object seen;
+                        if (!peaks.TryGetValue(m.Key, out seen) || (double)seen < p) peaks[m.Key] = Math.Round(p, 3);
+                    }
+                    return J.O("out", PeakOf(outMeter), "in", PeakOf(inMeter), "apps", peaks);
+                }
+                catch (COMException) { sessionMeters = null; if (attempt > 0) throw; } // a device went away: find them again
+            }
+        }
+    }
+    static double PeakOf(IAudioMeterInformation m) { if (m == null) return 0; float p; m.GetPeakValue(out p); return Math.Round(p, 3); }
+
+    // An exe's description, read from the file once rather than every second for every app playing sound.
+    readonly Dictionary<string, string> friendly = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // exe -> name
     string Friendly(string app)
     {
-        string path;
+        string path, name;
         lock (paths) if (!paths.TryGetValue(app, out path)) return app;
-        try { var t = FileVersionInfo.GetVersionInfo(path).FileDescription; return string.IsNullOrWhiteSpace(t) ? app : t; }
+        lock (friendly) if (friendly.TryGetValue(path, out name)) return name;
+        try { var t = FileVersionInfo.GetVersionInfo(path).FileDescription; name = string.IsNullOrWhiteSpace(t) ? app : t; }
         catch (IOException) { return app; }
+        lock (friendly) { if (friendly.Count > 500) friendly.Clear(); friendly[path] = name; }
+        return name;
     }
 
     protected override object Read()
@@ -216,14 +261,7 @@ class AudioService : Service
             case "appVolume": EachSession((app, v, s) => { if (app == J.S(a, "app")) v.SetMasterVolume(level, ref none); }); return null;
             case "appMute": EachSession((app, v, s) => { if (app == J.S(a, "app")) v.SetMute(J.B(a, "value"), ref none); }); return null;
             case "meters": // asked for several times a second by a mixer that shows levels
-                var peaks = new Dictionary<string, object>();
-                EachSession((app, v, s) =>
-                {
-                    float p; ((IAudioMeterInformation)v).GetPeakValue(out p);
-                    object seen;
-                    if (!peaks.TryGetValue(app, out seen) || (double)seen < p) peaks[app] = Math.Round(p, 3);
-                });
-                return J.O("out", Peak(Render), "in", Peak(Capture), "apps", peaks);
+                return Meters();
             case "devices":
                 return All(flow).Select(d => { string id; d.GetId(out id); return J.O("id", id, "name", NameOf(d)); }).ToArray();
             case "setDefault":

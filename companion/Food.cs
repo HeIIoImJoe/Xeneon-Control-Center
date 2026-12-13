@@ -57,7 +57,7 @@ class FoodService : Service
         if (status == UserNotificationListenerAccessStatus.Unspecified) try { status = Rt.Wait(listener.RequestAccessAsync()); } catch (Exception) { }
         if (status == UserNotificationListenerAccessStatus.Allowed)
         {
-            foreach (var n in Rt.Wait(listener.GetNotificationsAsync(NotificationKinds.Toast)))
+            foreach (var n in Toasts.Current()) // shared with WhatsApp (WhatsApp.cs)
             {
                 lock (gate) if (seen.ContainsKey(n.Id)) continue;
                 var e = Parse(n);

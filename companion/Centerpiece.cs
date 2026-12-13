@@ -71,7 +71,7 @@ partial class CenterpieceService : Service
     {
         object[] list;
         lock (gate) list = slots;
-        if (list == null || doing != "" || (DateTime.UtcNow - thumbsTriedAt).TotalSeconds < 60) return;
+        if (list == null || doing != "" || ovAsleep != null || (DateTime.UtcNow - thumbsTriedAt).TotalSeconds < 60) return;
         var missing = list.OfType<Dictionary<string, object>>().Where(s => !J.B(s, "empty") && SafeId(J.S(s, "id")) && !File.Exists(Path.Combine(thumbDir, J.S(s, "id") + ".img"))).ToList();
         if (missing.Count == 0) return;
         thumbsTriedAt = DateTime.UtcNow;

@@ -154,7 +154,8 @@ TYPES.itmon = {
 };
 
 // Pop-ups for a monitor going down or coming back, a pinned service having trouble or recovering, and new exploited
-// vulnerabilities. Silent unless a sound is chosen for them under Sounds.
+// vulnerabilities. Your own monitors sound by default (Alert pulse down, All clear back up: SOUND_DEFAULTS); services
+// and threats are silent unless a sound is chosen for them under Sounds.
 SOUND_KINDS.push(['monitors', 'Monitors down and back up'], ['status', 'Service incidents and recoveries'], ['threats', 'New exploited vulnerabilities']);
 const IT_ALERTS = { monitor: 'monitors', status: 'status', threat: 'threats' };
 let itSeen = null;
@@ -177,7 +178,8 @@ function itNextAlert() {
   box.append(h('button.saCard', { onclick: () => { close(); itAlertTap(e); } }, h('span.saFx', null, e.kind === 'threat' ? '🛡️' : e.bad ? '⚠️' : '✅'),
     h('div.saText', null, h('b.saWord', null, e.word), h('span.saLine', null, e.line), h('span.sub', null, e.sub))));
   $('stage').append(box);
-  alertSound(IT_ALERTS[e.kind], e.key + ':' + e.seq);
+  // Monitors and services each have a down and an up sound (SOUND_PARTS); threats have one
+  alertSound(IT_ALERTS[e.kind], (e.kind === 'threat' ? '' : e.bad ? 'down:' : 'up:') + e.key + ':' + e.seq);
   setTimeout(close, e.bad ? 9000 : 5000);
 }
 

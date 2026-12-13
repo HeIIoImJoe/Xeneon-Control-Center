@@ -227,6 +227,9 @@ class AppsService : Service
         new Known { Id = "nvidia", Name = "NVIDIA App", Shortcut = "NVIDIA App", Processes = new[] { "NVIDIA App" },
             Exe = @"%ProgramFiles%\NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe" },
         new Known { Id = "phonelink", Name = "Phone Link", Processes = new[] { "PhoneExperienceHost" }, Package = "Microsoft.YourPhone_8wekyb3d8bbwe!App" },
+        // Its usual shortcut starts it in its own folder, which OBS needs to find its files.
+        new Known { Id = "obs", Name = "OBS Studio", Shortcut = "OBS Studio (64bit)", Processes = new[] { "obs64" },
+            Exe = @"%ProgramFiles%\obs-studio\bin\64bit\obs64.exe" },
     };
 
     readonly Dictionary<string, string> found = new Dictionary<string, string>(); // id: shortcut or program to open, "" if not installed

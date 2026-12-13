@@ -190,7 +190,7 @@ const bambuCameraName = (id) => ((bambuFind(id.slice(6)) || {}).name || 'Printer
 TYPES.bambuCam = {
   fields: [['serial', 'Printer', 'select', () => [['', 'The first printer'], ...bambuList().map((p) => [p.serial, p.name])]]],
   build(t, node, spot) {
-    let showing = null;
+    let showing; // undefined, so the first draw happens even with no printer (id null)
     node.classList.add('camerasTile', 'bambuCamTile');
     return (d) => {
       const p = bambuFind(t.serial, d), id = p ? 'bambu:' + p.serial : null;

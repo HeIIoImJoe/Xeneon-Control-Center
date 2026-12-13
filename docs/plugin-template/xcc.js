@@ -125,4 +125,30 @@
       return call('subscribe', { event: event }).catch(function (e) { console.warn('xcc.on(' + event + '): ' + e.message); });
     }
   };
+
+  // The scroll wheel on your sliders, as on the panel's own: over any <input type="range">, one wheel click is one
+  // step (its step, or 1% of its range), with 'input' at once and 'change' once the wheel rests. Give an input
+  // data-wheel-step="5" for bigger steps, or data-wheel="off" to leave the wheel alone.
+  document.addEventListener('wheel', function (e) {
+    const node = e.target && e.target.closest && e.target.closest('input[type=range]');
+    if (!node || node.disabled || node.dataset.wheel === 'off' || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    let clicks = 0;
+    if (e.deltaMode !== 0 || Math.abs(e.deltaY) >= 50) { node.xccRest = 0; clicks = -Math.sign(e.deltaY); }
+    else {
+      node.xccRest = (node.xccRest || 0) + e.deltaY;
+      if (Math.abs(node.xccRest) >= 100) { clicks = -Math.sign(node.xccRest); node.xccRest = 0; }
+    }
+    if (!clicks || Date.now() - (node.xccAt || 0) < 40) return;
+    node.xccAt = Date.now();
+    const min = Number(node.min || 0), max = Number(node.max === '' ? 100 : node.max);
+    const step = Number(node.dataset.wheelStep) || (node.step && node.step !== 'any' ? Number(node.step) : (max - min) / 100) || 1;
+    const before = Number(node.value);
+    const value = Math.max(min, Math.min(max, Math.round((before + clicks * step - min) / step) * step + min));
+    if (value === before) return;
+    node.value = String(+value.toFixed(6));
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+    clearTimeout(node.xccTimer);
+    node.xccTimer = setTimeout(function () { node.dispatchEvent(new Event('change', { bubbles: true })); }, 300);
+  }, { passive: false, capture: true });
 })();

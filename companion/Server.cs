@@ -56,6 +56,8 @@ static class Server
             else if (path == "/media/clip") Captures.Serve(c);
             else if (path == "/media/keyboard") CenterpieceService.Serve(c);
             else if (path == "/media/studio") CenterpieceService.ServeStudio(c);
+            else if (path == "/media/streams") StreamsService.Media(c); // Twitch and Kick pictures (companion\Streams.cs)
+            else if (path == "/auth/kick") StreamsService.KickCallback(c); // Kick sends the browser back here after its sign-in
             // Plugin files need no key: they run sandboxed and could not use one (companion\Plugins.cs).
             else if (path.StartsWith("/plugins/")) PluginService.Serve(c, path.Substring(9));
             else if (path.StartsWith("/api/")) Api(c, path.Substring(5));
@@ -143,10 +145,13 @@ static class Server
                     // ?after=N waits briefly for something newer, so changes reach the screen as they happen.
                     long after;
                     var version = long.TryParse(c.Request.QueryString["after"], out after) ? Changes.Wait(after, 1500) : Changes.Version;
-                    var all = new Dictionary<string, object> { { "rev", Store.Revision }, { "pages", pages }, { "version", version } };
-                    foreach (var s in Program.Services.Values) all[s.Name] = s.Snapshot;
-                    all["pairing"] = Pairing.Waiting();
-                    Reply(c, 200, J.Text(all));
+                    // Each service's JSON was written when it was read (Service.SnapshotText), so it is pieced together here
+                    // rather than every service written again for each reply.
+                    var head = J.Text(new Dictionary<string, object> { { "rev", Store.Revision }, { "pages", pages }, { "version", version } });
+                    var all = new StringBuilder(head, 0, head.Length - 1, 1 << 16);
+                    foreach (var s in Program.Services.Values) all.Append(',').Append(J.Text(s.Name)).Append(':').Append(s.SnapshotText);
+                    all.Append(",\"pairing\":").Append(J.Text(Pairing.Waiting())).Append('}');
+                    Reply(c, 200, all.ToString());
                     break;
 
                 case "frames":
@@ -340,7 +345,7 @@ static class Server
     static void Page(HttpListenerContext c, string path)
     {
         // The video page holds no key, so the widget may show it in a frame.
-        if (path != "/video.html") c.Response.Headers["X-Frame-Options"] = "DENY";
+        if (path != "/video.html" && path != "/stream.html") c.Response.Headers["X-Frame-Options"] = "DENY"; // stream.html: the Twitch and Kick player, no key either
         c.Response.Headers["Cache-Control"] = "no-store";
         if (path == "/") path = "/index.html";
         var file = Path.GetFullPath(Path.Combine(ui, path.TrimStart('/')));

@@ -293,11 +293,14 @@ abstract class Service
     readonly int interval;
     readonly AutoResetEvent wake = new AutoResetEvent(false);
     volatile object snapshot;
-    string lastText;
+    volatile string lastText;
 
     protected Service(string name, int interval) { Name = name; this.interval = interval; }
 
     public object Snapshot { get { return snapshot; } }
+    // The snapshot as JSON, already written when it was read: the screens' state replies reuse it instead of writing
+    // every service again several times a second (Server.cs).
+    public string SnapshotText { get { return lastText ?? "null"; } }
     protected abstract object Read();
     public virtual object Do(string action, object args) { throw new ArgumentException("Unknown action: " + action); }
     public void Refresh() { wake.Set(); }
@@ -391,7 +394,7 @@ static class Program
             ClipService.KillLeftovers();
             SpeedService.KillBrowsers();
             foreach (var s in new Service[] { new AudioService(), new MediaService(), new SonarService(), new SystemService(),
-                new NetworkService(), new DisplayService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService(), new CenterpieceService(), new SoundService(), new HardwareService(), new UpdateService(), new PluginService(), new PackService(), new ItService(), new ForegroundService(), new AppsService(), new ScrapersService(), new ControllersService(), new WhatsAppService(), new PuffcoService(), new DiagnosticsService() })
+                new NetworkService(), new DisplayService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService(), new CenterpieceService(), new SoundService(), new HardwareService(), new UpdateService(), new PluginService(), new PackService(), new ItService(), new ForegroundService(), new AppsService(), new ScrapersService(), new ControllersService(), new WhatsAppService(), new PuffcoService(), new CalendarService(), new ObsService(), new ObsMetersService(), new HassService(), new StreamsService(), new DiagnosticsService() })
             {
                 Services[s.Name] = s;
                 s.Start();

@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="resources/icon.svg" />
   <link rel="stylesheet" href="styles/main.css" />
   <!-- Frames may only show the music video page and plugins from the companion: a plugin cannot navigate its frame away. -->
-  <meta http-equiv="Content-Security-Policy" content="frame-src http://localhost:47820/plugins/ http://localhost:47820/video.html" />
+  <meta http-equiv="Content-Security-Policy" content="frame-src http://localhost:47820/plugins/ http://localhost:47820/video.html http://localhost:47820/stream.html" />
   <meta name="x-icue-property" content="panelName" data-label="tr('Panel Name')" data-type="textfield" data-default="'main'" />
   <script type="application/json" id="x-icue-groups">
   [
@@ -52,6 +52,11 @@
   <script src="scripts/update.js"></script>
   <script src="scripts/plugins.js"></script>
   <script src="scripts/it.js"></script>
+  <script src="scripts/calendar.js"></script>
+  <script src="scripts/obs.js"></script>
+  <script src="scripts/hass.js"></script>
+  <script src="scripts/streams.js"></script>
+  <script src="scripts/streamsmod.js"></script>
   <script src="scripts/idle.js"></script>
   <script src="scripts/editor.js"></script>
   <script>

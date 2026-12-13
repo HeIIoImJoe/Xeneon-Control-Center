@@ -24,11 +24,16 @@ class WhatsAppService : Service
     // New messages pop up whatever page is showing.
     public override bool AlwaysOn { get { return true; } }
 
-    static bool IsWhatsApp(UserNotification n)
+    // null: Windows did not say (it failed this time), so the notification is looked at again on the next read.
+    static bool? IsWhatsApp(UserNotification n)
     {
         try { return n.AppInfo.AppUserModelId.IndexOf("WhatsApp", StringComparison.OrdinalIgnoreCase) >= 0; }
-        catch (Exception) { return false; }
+        catch (Exception) { return null; }
     }
+
+    // Each notification is looked at once: asking Windows which app sent each of ~50 notifications on every read cost
+    // as much again as fetching the list. id -> its message, or null when it is not WhatsApp's (or has no text).
+    Dictionary<uint, Message> parsed = new Dictionary<uint, Message>();
 
     protected override object Read()
     {
@@ -36,22 +41,19 @@ class WhatsAppService : Service
         var status = listener.GetAccessStatus();
         if (status == UserNotificationListenerAccessStatus.Unspecified) try { status = Rt.Wait(listener.RequestAccessAsync()); } catch (Exception) { }
         var now = new List<Message>();
+        var still = new Dictionary<uint, Message>();
         if (status == UserNotificationListenerAccessStatus.Allowed)
         {
-            foreach (var n in Rt.Wait(listener.GetNotificationsAsync(NotificationKinds.Toast)))
+            foreach (var n in Toasts.Current())
             {
-                if (!IsWhatsApp(n)) continue;
-                var lines = new List<string>();
-                try
-                {
-                    var binding = n.Notification.Visual.GetBinding(KnownNotificationBindings.ToastGeneric);
-                    if (binding != null) foreach (var t in binding.GetTextElements()) if (!string.IsNullOrWhiteSpace(t.Text)) lines.Add(t.Text.Trim());
-                }
-                catch (Exception) { }
-                if (lines.Count == 0) continue;
-                now.Add(new Message { Id = n.Id, Chat = lines[0], Text = string.Join(" ", lines.Skip(1)), At = n.CreationTime.LocalDateTime });
+                Message m;
+                bool sure = true;
+                if (!parsed.TryGetValue(n.Id, out m)) m = Parse(n, out sure);
+                if (sure) still[n.Id] = m;
+                if (m != null) now.Add(m);
             }
         }
+        parsed = still; // only what Windows still lists
         lock (gate) { messages = now; access = status.ToString(); }
 
         // One row per chat, newest first, with its unread count and latest preview.
@@ -63,6 +65,24 @@ class WhatsAppService : Service
             "chat", x.last.Chat, "text", x.last.Text, "count", x.count, "at", (long)(x.last.At.ToUniversalTime() - new DateTime(1970, 1, 1)).TotalMilliseconds,
             "id", x.last.Id)).ToArray();
         return J.O("access", status.ToString(), "running", Running(), "unread", now.Count, "chats", chats);
+    }
+
+    // sure: false when the answer may change (a read that failed), so it is not kept.
+    static Message Parse(UserNotification n, out bool sure)
+    {
+        sure = true;
+        var is_ = IsWhatsApp(n);
+        if (is_ == null) { sure = false; return null; }
+        if (!is_.Value) return null;
+        var lines = new List<string>();
+        try
+        {
+            var binding = n.Notification.Visual.GetBinding(KnownNotificationBindings.ToastGeneric);
+            if (binding != null) foreach (var t in binding.GetTextElements()) if (!string.IsNullOrWhiteSpace(t.Text)) lines.Add(t.Text.Trim());
+        }
+        catch (Exception) { sure = false; }
+        if (lines.Count == 0) return null;
+        return new Message { Id = n.Id, Chat = lines[0], Text = string.Join(" ", lines.Skip(1)), At = n.CreationTime.LocalDateTime };
     }
 
     static bool Running()
@@ -88,10 +108,34 @@ class WhatsAppService : Service
                 lock (gate) ids = messages.Where(m => chat == "" || m.Chat == chat).Select(m => m.Id).ToList();
                 var listener = UserNotificationListener.Current;
                 foreach (var id in ids) try { listener.RemoveNotification(id); } catch (Exception) { }
+                Toasts.Forget();
                 Refresh();
                 return ids.Count;
             }
         }
         return base.Do(action, args);
     }
+}
+
+// Windows' list of notifications, shared by the readers that look through it (WhatsApp here, food orders in Food.cs).
+// Fetching it costs about 50 ms of processor time with ~50 notifications listed, so a list under 2.9 s old is reused:
+// WhatsApp (every 3 s) and food (every 4 s) then fetch it about once between them instead of each on its own.
+static class Toasts
+{
+    static readonly object gate = new object();
+    static IReadOnlyList<UserNotification> list;
+    static DateTime at;
+    public static IReadOnlyList<UserNotification> Current()
+    {
+        lock (gate)
+        {
+            if (list == null || (DateTime.UtcNow - at).TotalMilliseconds > 2900)
+            {
+                list = Rt.Wait(UserNotificationListener.Current.GetNotificationsAsync(NotificationKinds.Toast)).ToArray(); // a plain copy: two threads read it
+                at = DateTime.UtcNow;
+            }
+            return list;
+        }
+    }
+    public static void Forget() { lock (gate) list = null; } // after removing some, read it afresh
 }

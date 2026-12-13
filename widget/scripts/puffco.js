@@ -4,8 +4,9 @@
 
 const puffNow = (d) => (d || S.data).puffco || null;
 const puffDevice = (d) => { const p = puffNow(d); return p && p.device ? p.device : null; };
-const puffTemp = (c, t) => (c === null || c === undefined ? '-' : t && t.fahrenheit ? Math.round(c * 9 / 5 + 32) + '°F' : Math.round(c) + '°C');
-const puffTime = (s) => { s = Math.max(0, Math.round(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const puffHas = (v) => typeof v === 'number' && isFinite(v); // a reading that arrived: never print null, undefined or NaN
+const puffTemp = (c, t) => (!puffHas(c) ? '–' : t && t.fahrenheit ? Math.round(c * 9 / 5 + 32) + '°F' : Math.round(c) + '°C');
+const puffTime = (s) => { if (!puffHas(s)) return '–'; s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 // Sheets follow the tiles: °F when a Puffco tile on this panel shows °F.
 // Every Puffco tap goes through here: it keeps the device connected for three minutes after (see checkPuffco).
 let puffUsedAt = 0;
@@ -143,6 +144,7 @@ function puffPresetSheet(l) {
     const x = puffDevice();
     const fits = x && puffFits(puffNow(), x).some((f) => f.id === l.id);
     const rows = [{ heading: 'Use it for', note: fits ? '' : 'Saved from the other model, so it cannot go on this one.' }];
+    if (x && fits) rows.push({ title: 'Show it now', sub: 'On the lantern, switched on', icon: 'play', tap: () => puffShow({ light: l.id }, l.name) });
     if (x && fits) puffTargets(x).forEach(([target, label]) => rows.push({ title: label, icon: 'light', tap: () => puffAct('light', { target, light: l.id }) }));
     rows.push({ heading: 'Saved light' });
     if (l.mode) rows.push({ title: 'Edit this mood', icon: 'edit', tap: () => puffMoodMaker(l) });
@@ -157,16 +159,60 @@ function puffOther(p) {
   if (paired.length < 2) return null;
   return paired.find((d) => !d.active) || null;
 }
+// The companion's connect error, in plain words.
+const puffWhy = (e) => (!e ? '' : /unreachable|not in range/i.test(e) ? 'Out of reach, asleep, or connected to the phone app'
+  : /accessdenied|no reply|characteristic/i.test(e) ? 'It did not answer: the phone app may be connected' : 'Could not connect');
 const puffSwitch = (d) => { toast('Switching to ' + (d.name || d.product) + '...'); return puffAct('use', { address: d.address }); };
+
+// The heat cycle between readings, as Puffco's app shows it. Preheating: the ring follows the device's own preheat
+// estimate, but never fills before the device says ready (it stops at 95%), and never shows less than the heater's
+// share of the climb (seen live 2026-12-13: the Proxy pauses near 177 °C before the last rise). Heating: the countdown
+// runs on locally from the last reading and snaps back to each new one, so it ticks every second instead of jumping.
+const puffClock = { elapsed: null, total: null, at: 0, from: null, state: -1 };
+let puffTarget = null; // the quick heat's temperature, while its cycle runs (profile -1 has no stored heat to read)
+function puffCycle(x, target) {
+  if (x.stateId !== puffClock.state) { puffClock.state = x.stateId; puffClock.from = x.stateId === 7 && puffHas(x.heater) ? x.heater : null; }
+  const timed = puffHas(x.total) && puffHas(x.elapsed) && x.total > 0;
+  if (timed && (x.elapsed !== puffClock.elapsed || x.total !== puffClock.total)) { puffClock.elapsed = x.elapsed; puffClock.total = x.total; puffClock.at = Date.now(); }
+  const run = x.stateId === 7 || x.stateId === 8 ? Math.min(3, (Date.now() - puffClock.at) / 1000) : 0; // at most 3 s past the last reading
+  const e = timed ? Math.min(x.total, x.elapsed + run) : 0;
+  if (x.stateId === 7) {
+    const from = Math.min(puffHas(puffClock.from) ? puffClock.from : puffHas(x.heater) ? x.heater : 0, (target || 0) - 1);
+    const warm = puffHas(target) && puffHas(x.heater) ? clamp((x.heater - from) / (target - from), 0, 1) : 0;
+    return { share: Math.min(0.95, Math.max(timed ? e / x.total : 0, warm)), left: null, pre: true };
+  }
+  if (!x.heating || !timed) return null;
+  return { share: e / x.total, left: x.total - e, pre: false };
+}
 
 // Extra profiles pinned to the tile, in their order.
 const puffPinned = (p) => ((p || puffNow() || {}).custom || []).filter((c) => c.pin > 0).sort((a, b) => a.pin - b.pin);
 
 const PUFF_MOODS = [['fade', 'Fade', 'The whole light blends through your colours'], ['chase', 'Chase', 'Your colours run around the light'],
   ['spin', 'Spin', 'A beam sweeping round, like a lighthouse'], ['pulse', 'Pulse', 'One colour breathing in and out'],
-  ['strobe', 'Strobe', 'Each colour flashes on and off'], ['haze', 'Haze', 'Your colours melted together across the light, drifting slowly'], ['rainbow', 'Rainbow', 'Every colour, blending']];
+  ['strobe', 'Strobe', 'Each colour flashes on and off'], ['haze', 'Haze', 'Your colours melted together across the light, drifting slowly'], ['rainbow', 'Rainbow', 'Every colour, blending'],
+  ['lava', 'Lava', 'Puffco\'s own flowing look in up to three of your colours. Starts from a flowing mood made in Puffco\'s app, kept with "Keep every mood from the device"']];
+// Ready-made moods: Lava in Puffco's own flowing style, and the panel's palette patterns. One tap shows one on the lantern.
+const PUFF_READY = [
+  ['Ember', 'lava', ['#ff2a00', '#ff8c00', '#ffd000']], ['Ocean', 'lava', ['#0040ff', '#00c8ff', '#00ffb4']],
+  ['Galaxy', 'lava', ['#7a00ff', '#ff00c8', '#00c8ff']], ['Toxic', 'lava', ['#b4ff00', '#00ff6a', '#f6ff00']],
+  ['Blossom', 'lava', ['#ff4fa3', '#ffd1e8', '#ff2a68']], ['Sunset', 'fade', ['#ff5e3a', '#ff2a68', '#ffb400'], 0.25],
+  ['Aurora', 'haze', ['#00ffa3', '#00b3ff', '#8f00ff'], 0.3], ['Candy', 'chase', ['#ff4fd8', '#4fd1ff', '#ffe14f'], 0.45],
+  ['Siren', 'spin', ['#ff0000', '#0040ff'], 0.6], ['Calm', 'pulse', ['#5e5ce6'], 0.2], ['Rainbow', 'rainbow', [], 0.4],
+  ['Embers', 'haze', ['#ff2a00', '#ff8c00'], 0.25]];
+// A random mood: mostly the flowing kinds, in three colours spread round the colour wheel.
+function puffRandomMood() {
+  const modes = ['lava', 'lava', 'lava', 'fade', 'haze', 'haze', 'chase', 'spin', 'rainbow'];
+  const mode = modes[Math.floor(Math.random() * modes.length)];
+  const hex = (hue) => { const f = (n) => { const k = (n + hue / 60) % 6; return Math.round(255 * (1 - Math.max(0, Math.min(k, 4 - k, 1)))); }; return '#' + [f(5), f(3), f(1)].map((v) => v.toString(16).padStart(2, '0')).join(''); };
+  const base = Math.random() * 360, step = 25 + Math.random() * 95;
+  const colors = [0, 1, 2].map((i) => hex((base + i * step) % 360));
+  return { mode, colors, tempo: 0.2 + Math.random() * 0.35, reverse: Math.random() < 0.5 };
+}
+const puffShow = async (args, label) => { const r = await puffAct('show', args); if (r !== undefined && label) toast(label + ' on the lantern'); return r; };
 const PUFF_RAINBOW = ['#ff0000', '#ffaa00', '#00ff00', '#00c8ff', '#3c00ff', '#ff00c8'];
-const puffMany = (mode) => mode === 'fade' || mode === 'spin' || mode === 'chase' || mode === 'strobe' || mode === 'haze';
+const puffMany = (mode) => mode === 'fade' || mode === 'spin' || mode === 'chase' || mode === 'strobe' || mode === 'haze' || mode === 'lava';
+const puffMost = (mode) => (mode === 'lava' ? 3 : 6); // lava's engine takes exactly three colours
 
 // Makes (or edits) a mood of the panel's own: a pattern, up to six colours and a tempo. Saved like any light.
 function puffMoodMaker(l) {
@@ -176,24 +222,27 @@ function puffMoodMaker(l) {
   const v = { mode: (l && l.mode) || 'fade', colors: kept.length ? kept : ['#ff3b30', '#5e5ce6'], tempo: (l && l.tempo) || 0.35, reverse: !!(l && l.reverse), pick: '' };
   const name = h('input', { type: 'text', value: l ? l.name : '', maxLength: 40, placeholder: 'Name', 'aria-label': 'Name' });
   const modes = h('div.nlRow'), colours = h('div.nlField');
+  const speed = puffStepper('Speed', Math.round(v.tempo * 100), [10, 100], 10, (n) => Math.round(n) + '%', (n) => { v.tempo = n / 100; });
   const draw = () => {
     modes.replaceChildren(...PUFF_MOODS.map(([id, label]) => h('button.pill' + (v.mode === id ? '' : '.quiet'), { onclick: () => { v.mode = id; draw(); } }, label)));
     const many = puffMany(v.mode);
     const list = many ? v.colors : v.colors.slice(0, 1);
-    const picker = colourPicker(() => v.pick, (c) => { if (many) { if (v.colors.length < 6) v.colors = v.colors.concat(c); } else v.colors = [c]; draw(); });
+    if (v.colors.length > puffMost(v.mode)) v.colors = v.colors.slice(0, puffMost(v.mode));
+    speed.hidden = v.mode === 'lava'; // lava keeps Puffco's own pace
+    const picker = colourPicker(() => v.pick, (c) => { if (many) { if (v.colors.length < puffMost(v.mode)) v.colors = v.colors.concat(c); } else v.colors = [c]; draw(); });
     picker.update();
-    colours.replaceChildren(h('span', null, v.mode === 'rainbow' ? 'Colours: all of them' : many ? 'Colours (tap one to take it out, up to six)' : 'Colour'),
+    colours.replaceChildren(h('span', null, v.mode === 'rainbow' ? 'Colours: all of them' : many ? 'Colours (tap one to take it out, up to ' + (puffMost(v.mode) === 3 ? 'three' : 'six') + ')' : 'Colour'),
       v.mode === 'rainbow' ? null : h('div.nlRow', null, ...list.map((c, i) => h('button.pill.quiet', { style: { '--puff': c }, 'aria-label': 'Remove colour',
         onclick: () => { if (many && v.colors.length > 1) { v.colors = v.colors.filter((_, j) => j !== i); draw(); } } }, h('i.puffDot'), c))),
       v.mode === 'rainbow' ? null : picker.node,
-      many ? h('div.nlRow', null, h('button.pill.quiet', { onclick: () => { v.colors = PUFF_RAINBOW.slice(); draw(); } }, icon('palette'), 'Rainbow colours'),
+      many ? h('div.nlRow', null, v.mode === 'lava' ? null : h('button.pill.quiet', { onclick: () => { v.colors = PUFF_RAINBOW.slice(); draw(); } }, icon('palette'), 'Rainbow colours'),
         v.mode === 'chase' || v.mode === 'haze' ? h('button.pill' + (v.reverse ? '' : '.quiet'), { onclick: () => { v.reverse = !v.reverse; draw(); } }, icon('undo'), v.reverse ? 'Other way: on' : 'Other way') : null) : null,
       h('span.sub', null, PUFF_MOODS.find((m) => m[0] === v.mode)[2]));
   };
   draw();
-  pop.body.append(h('label.nlField', null, h('span', null, 'Name'), name), h('div.nlField', null, h('span', null, 'Pattern'), modes), colours,
-    puffStepper('Speed', Math.round(v.tempo * 100), [10, 100], 10, (n) => Math.round(n) + '%', (n) => { v.tempo = n / 100; }),
-    h('div.nlRow', null, h('button.pill', { onclick: async () => {
+  pop.body.append(h('label.nlField', null, h('span', null, 'Name'), name), h('div.nlField', null, h('span', null, 'Pattern'), modes), colours, speed,
+    h('div.nlRow', null, h('button.pill.quiet', { onclick: () => puffShow({ mode: v.mode, colors: puffMany(v.mode) ? v.colors : v.colors.slice(0, 1), tempo: v.tempo, reverse: v.reverse }, 'Trying it') }, icon('play'), 'Try it'),
+      h('button.pill', { onclick: async () => {
       const args = { id: l ? l.id : '', name: name.value.trim(), mode: v.mode, colors: puffMany(v.mode) ? v.colors : v.colors.slice(0, 1), tempo: v.tempo, reverse: (v.mode === 'chase' || v.mode === 'haze') && v.reverse };
       if (!args.name) return toast('Give it a name first.');
       const id = await puffAct('makeMood', args);
@@ -211,6 +260,11 @@ function puffcoSheet() {
     const rows = [];
     const other = puffOther(p);
     if (other) rows.push({ title: 'Switch to ' + (other.name || other.product), sub: other.product, icon: 'bluetooth', tap: () => puffSwitch(other) });
+    if (!x || x.reconnecting) {
+      const d = (p.devices || []).find((v) => v.paired && (v.address === p.chosen || !p.chosen));
+      if (d) rows.push({ title: x ? 'Reconnecting to ' + (d.name || d.product) + '…' : 'Reconnect to ' + (d.name || d.product), sub: x ? 'The link dropped; it comes back by itself' : puffWhy(p.error) || 'Not connected',
+        icon: 'bluetooth', tap: x ? undefined : () => { toast('Connecting…'); puffAct('reconnect', {}); } });
+    }
     if (x) {
       rows.push({ heading: 'Heat profiles on ' + (x.name || x.product), note: 'Tap one to change its name, heat, time or light.' });
       (x.profiles || []).forEach((f, i) => rows.push({ title: f.name || 'Profile ' + (i + 1), sub: puffTemp(f.temp, u) + ' · ' + puffTime(f.time) + (f.mood ? ' · mood light' : ''),
@@ -228,8 +282,12 @@ function puffcoSheet() {
       rows.push({ heading: 'Lights' });
       rows.push({ title: 'Lantern light', sub: x.lanternMood ? 'A mood light' : x.lanternColor ? 'One colour' : 'Tap to choose', color: x.lanternColor || undefined, icon: 'light',
         tap: () => puffLightPopup('lantern', 'Lantern light') });
-      rows.push({ title: 'Brightness', sub: x.brightness ? x.brightness + '%' : '', icon: 'brightness', tap: () => puffBrightness(x) });
-      rows.push({ title: 'Make a mood', sub: 'Fade, spin, pulse or rainbow, in your colours', icon: 'add', tap: () => puffMoodMaker() });
+      rows.push({ title: 'Brightness', sub: puffHas(x.brightness) ? x.brightness + '%' : '', icon: 'brightness', tap: () => puffBrightness(x) });
+      rows.push({ title: 'Random light', sub: 'A new mood on the lantern each tap', icon: 'shuffle', stay: true, tap: () => { const m = puffRandomMood(); puffShow(m, 'Random ' + PUFF_MOODS.find((k) => k[0] === m.mode)[1]); } });
+      rows.push({ title: 'Ready-made moods', sub: 'Tap one to see it on the lantern', icon: 'palette', stay: true, tap: () => openSheet('Ready-made moods', async () => PUFF_READY.map(([name, mode, colors, tempo]) => ({
+        title: name, sub: PUFF_MOODS.find((k) => k[0] === mode)[1], color: colors[0], icon: 'light', stay: true,
+        tap: () => puffShow({ mode, colors, tempo: tempo || 0.35 }, name) })).concat([{ heading: 'Keep one', note: 'Make a mood with the same pattern and colours, then save it, to put it on a profile.' }]), true) });
+      rows.push({ title: 'Make a mood', sub: 'Lava, fade, spin, pulse or rainbow, in your colours', icon: 'add', tap: () => puffMoodMaker() });
       rows.push({ title: 'Keep every mood from the device', sub: 'Copies of the moods made in Puffco\'s app, to use anywhere', icon: 'download',
         tap: async () => { const n = await puffAct('saveAllLights', {}); if (n !== undefined) toast(n ? 'Kept ' + n + (n === 1 ? ' mood' : ' moods') : 'Nothing new to keep'); } });
       rows.push({ title: 'Save one light from the device', sub: 'Pick which one and name it', icon: 'download', stay: true,
@@ -283,7 +341,7 @@ function checkPuffco() {
   const name = x.name || x.product || 'Puffco';
   const pop = (key, word, sub, color) => {
     devAlert({ mark: '🔥', word, line: name, sub, color, tap: () => puffcoSheet() });
-    alertSound('puffco', key, key.startsWith('ready:') ? 'chime' : undefined); // Ready chimes unless a sound (or Off) is picked under Sounds
+    alertSound('puffco', key); // Ready plays its SOUND_DEFAULTS sound unless a sound (or Off) is picked under Sounds
   };
   const state = typeof x.stateId === 'number' ? x.stateId : -1;
   if (state === 7 && puffWas.state !== 7) { puffWas.cycle = Date.now(); puffWas.ending = false; }
@@ -312,7 +370,7 @@ TYPES.puffco = {
     ['noReady', 'Pop-up when it is ready', 'checkOff'], ['noEnding', 'Pop-up when a session is ending', 'checkOff'],
     ['noLowBattery', 'Pop-up when the battery is low', 'checkOff'], ['noCharged', 'Pop-up when it is fully charged', 'checkOff']],
   compact: { label: 'Puffco', icon: 'bolt', when: (s) => s.w <= 3 && s.h <= 2,
-    summary: (d) => { const x = puffDevice(d); return x ? (x.heating ? x.state + ' · ' : '') + (x.battery === null || x.battery === undefined ? '-' : Math.round(x.battery) + '%') : 'Not connected'; } },
+    summary: (d) => { const x = puffDevice(d); return !x ? 'Not connected' : x.reconnecting ? 'Reconnecting…' : (x.heating && x.state ? x.state + ' · ' : '') + (puffHas(x.battery) ? Math.round(x.battery) + '%' : '–'); } },
   build(t, node, spot) {
     // Laid out like a heat dial: a ring that fills through the heat cycle, the temperature large in the middle, the
     // device's four profiles as glowing pills in their own colours, then the extra profiles and the controls.
@@ -320,42 +378,153 @@ TYPES.puffco = {
     const temp = h('b.puffTemp'), state = h('span.puffState'), timer = h('span.puffTimer');
     const dial = h('div.puffDial');
     dial.innerHTML = '<svg viewBox="0 0 100 100" aria-hidden="true"><circle class="puffTrack" cx="50" cy="50" r="44" pathLength="100"/>'
-      + '<circle class="puffArc" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="0 100"/></svg>';
-    const arc = dial.querySelector('.puffArc');
+      + '<circle class="puffArc" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="0 100"/>'
+      + '<circle class="puffSession" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="0 100"/></svg>';
+    const arc = dial.querySelector('.puffArc'), session = dial.querySelector('.puffSession');
     dial.append(h('div.puffCenter', null, temp, state, timer));
-    const profiles = h('div.puffProfiles'), empty = h('div.puffEmpty');
+    const profiles = h('div.puffProfiles');
+    // Not connected, or between connections: one slim bar in place of stale or empty readings.
+    const spin = h('i.puffSpin'), barName = h('b'), barWords = h('span.sub'), barWhy = h('span.sub.puffWhy');
+    const barButton = h('button.puffBarButton', null, icon('bluetooth'), h('span', null, 'Reconnect'));
+    const empty = h('div.puffBar', null, spin, h('div.puffBarText', null, barName, barWords, barWhy), barButton);
+    let connectingUntil = 0, triesAt = 0, barAction = null;
+    barButton.onclick = () => { if (barAction) barAction(); };
     const heat = h('button.puffHeat', null, icon('bolt'), h('span', null, 'Start'));
     const stealth = h('button', { onclick: () => { const x = puffDevice(); if (x) puffAct('stealth', { on: !x.stealth }); } }, icon('moon'), h('span', null, 'Stealth'));
     const lantern = h('button', { onclick: () => { const x = puffDevice(); if (x) puffAct('lantern', { on: !x.lantern }); } }, icon('light'), h('span', null, 'Lantern'));
     puffConfirm(heat, () => { const x = puffDevice(); return x && x.heating ? 'Stop' : 'Start'; }, 'Tap again',
       () => { const x = puffDevice(); return puffAct('heat', { on: !(x && x.heating) }); });
-    const live = h('div.puffLive', null, dial, h('div.puffSide', null, profiles), h('div.puffButtons', null, heat, stealth, lantern));
+    // Quick heat: drag round the ring to set the heat, OK, then the time, OK, then Go. A one-off: nothing is saved.
+    const quickBtn = h('button.puffQuick', null, icon('timer'), h('span', null, 'Quick'));
+    const buttons = h('div.puffButtons', null, heat, quickBtn, stealth, lantern);
+    const qBack = h('button', null, icon('close'), h('span', null, 'Cancel'));
+    const qNext = h('button.puffHeat', null, icon('check'), h('span', null, 'OK'));
+    const quickBar = h('div.puffButtons.puffQuickBar', { hidden: true }, qBack, qNext);
+    const knob = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    knob.setAttribute('class', 'puffKnob'); knob.setAttribute('r', '6');
+    dial.querySelector('svg').append(knob);
+    let quick = null, qLast = null, lastD = null, update = null; // quick: { step: 'temp' | 'time' | 'go', temp (°C), time (s) }
+    const qFrac = () => (quick.step === 'go' ? 1 : quick.step === 'temp' ? (quick.temp - PUFF_TEMP[0]) / (PUFF_TEMP[1] - PUFF_TEMP[0]) : (quick.time - PUFF_TIME[0]) / (PUFF_TIME[1] - PUFF_TIME[0]));
+    const qSet = (f) => {
+      f = clamp(f, 0, 1);
+      if (quick.step === 'temp') {
+        let c = PUFF_TEMP[0] + f * (PUFF_TEMP[1] - PUFF_TEMP[0]);
+        c = t.fahrenheit ? (Math.round((c * 9 / 5 + 32) / 5) * 5 - 32) * 5 / 9 : Math.round(c); // 5 °F or 1 °C steps
+        quick.temp = clamp(c, PUFF_TEMP[0], PUFF_TEMP[1]);
+      } else if (quick.step === 'time') quick.time = clamp(Math.round((PUFF_TIME[0] + f * (PUFF_TIME[1] - PUFF_TIME[0])) / 5) * 5, PUFF_TIME[0], PUFF_TIME[1]);
+    };
+    const qDraw = () => {
+      const f = clamp(qFrac(), 0, 1), fill = Math.round(f * 100), a = 2 * Math.PI * f;
+      arc.setAttribute('stroke-dasharray', fill + ' ' + (100 - fill));
+      arc.style.opacity = fill ? '' : '0';
+      knob.setAttribute('cx', (50 + 44 * Math.cos(a)).toFixed(2));
+      knob.setAttribute('cy', (50 + 44 * Math.sin(a)).toFixed(2));
+      node.classList.toggle('quickGo', quick.step === 'go');
+      setText(temp, quick.step === 'time' ? puffTime(quick.time) : puffTemp(quick.temp, t));
+      setText(state, quick.step === 'temp' ? 'Drag to set the heat' : quick.step === 'time' ? 'Drag to set the time' : 'Quick heat');
+      setText(timer, quick.step === 'time' ? puffTemp(quick.temp, t) : quick.step === 'go' ? puffTime(quick.time) : '');
+      setText(qNext.lastChild, quick.step === 'go' ? 'Go' : 'OK');
+      setText(qBack.lastChild, quick.step === 'temp' ? 'Cancel' : 'Back');
+      qNext.replaceChild(icon(quick.step === 'go' ? 'bolt' : 'check'), qNext.firstChild);
+    };
+    const quickEnd = (redraw) => {
+      quick = null;
+      node.classList.remove('quick', 'quickGo');
+      buttons.hidden = false; quickBar.hidden = true;
+      if (redraw && update && lastD) update(lastD);
+    };
+    quickBtn.onclick = () => {
+      const x = puffDevice();
+      if (!x || x.heating) return;
+      const now = x.profile >= 0 && x.profiles ? x.profiles[x.profile] : null;
+      quick = { step: 'temp', temp: clamp(now && puffHas(now.temp) ? now.temp : 250, PUFF_TEMP[0], PUFF_TEMP[1]), time: clamp(now && puffHas(now.time) ? Math.round(now.time / 5) * 5 : 45, PUFF_TIME[0], PUFF_TIME[1]) };
+      puffUsedAt = Date.now();
+      node.classList.add('quick');
+      buttons.hidden = true; quickBar.hidden = false;
+      qDraw();
+    };
+    qNext.onclick = () => {
+      if (!quick) return;
+      puffUsedAt = Date.now();
+      if (quick.step === 'temp') quick.step = 'time';
+      else if (quick.step === 'time') quick.step = 'go';
+      else { const args = { temp: quick.temp, time: quick.time }; quickEnd(true); puffTarget = args.temp; puffAct('runQuick', args); return; }
+      qDraw();
+    };
+    qBack.onclick = () => { if (!quick) return; if (quick.step === 'temp') return quickEnd(true); quick.step = quick.step === 'go' ? 'time' : 'temp'; qDraw(); };
+    // Drag (or tap) round the ring: the top is the lowest, all the way round the highest; it stops at the ends.
+    const qAt = (e) => {
+      const r = dial.getBoundingClientRect();
+      let f = ((Math.atan2(e.clientX - (r.left + r.width / 2), -(e.clientY - (r.top + r.height / 2))) + 2 * Math.PI) % (2 * Math.PI)) / (2 * Math.PI);
+      if (qLast !== null && qLast > 0.75 && f < 0.25) f = 1; else if (qLast !== null && qLast < 0.25 && f > 0.75) f = 0;
+      qLast = f; qSet(f); qDraw();
+    };
+    dial.addEventListener('pointerdown', (e) => { if (!quick || quick.step === 'go') return; e.preventDefault(); e.stopPropagation(); puffUsedAt = Date.now(); dial.setPointerCapture(e.pointerId); qLast = null; qAt(e); });
+    dial.addEventListener('pointermove', (e) => { if (quick && quick.step !== 'go' && dial.hasPointerCapture(e.pointerId)) { e.stopPropagation(); qAt(e); } });
+    const live = h('div.puffLive', null, dial, h('div.puffSide', null, profiles), buttons, quickBar);
     node.classList.add('puffco');
     node.classList.toggle('short', spot.h < 4);
     node.classList.toggle('narrow', spot.w < 5);
+    node.classList.toggle('flat', spot.h < 3); // two rows: the reconnect bar drops its second line
     const swap = press('bluetooth', 'Switch between your Puffcos', () => { const o = puffOther(); if (o) puffSwitch(o); });
     node.append(h('div.puffGlow'), h('div.top', null, icon('bolt'), title, status, battery, swap, press('more', 'Profiles, lights and devices', () => puffcoSheet())), live, empty);
     let profKey = '';
-    return (d) => {
+    // While heating the tile redraws four times a second between readings, so the countdown and the ring move smoothly.
+    let shown = false;
+    const ticker = setInterval(() => {
+      if (!node.isConnected) { if (shown) clearInterval(ticker); return; }
+      shown = true;
+      const x = lastD && puffDevice(lastD);
+      if (x && x.heating && !quick && update) update(lastD);
+    }, 250);
+    update = (d) => {
+      lastD = d;
       const p = puffNow(d), x = puffDevice(d);
       swap.hidden = !puffOther(p);
       setText(title, t.label || (x ? x.name || x.product : 'Puffco'));
-      node.classList.toggle('missing', !x);
-      live.hidden = !x;
-      empty.hidden = !!x;
-      if (!x) {
+      const down = !x || !!x.reconnecting;
+      node.classList.toggle('missing', down);
+      node.classList.remove('reconnecting');
+      live.hidden = down;
+      empty.hidden = !down;
+      if (down) {
+        if (quick) quickEnd(false);
         setText(battery, '');
+        setText(status, '');
         node.style.removeProperty('--puff-now');
-        const paired = p && (p.devices || []).find((v) => v.paired);
-        const ready = p && (p.devices || []).find((v) => !v.paired && v.pairingMode);
-        setText(status, !p ? '' : paired ? 'Connecting...' : 'Not paired');
-        const words = !p ? 'Starting...' : p.radio ? p.radio : paired ? 'Connecting to ' + (paired.name || paired.product) + '...'
-          : ready ? (ready.name || ready.product) + ' is in pairing mode.' : (p.devices || []).length ? 'Put your Puffco in pairing mode to pair it with this PC.' : 'Wake your Peak or Proxy and bring it near this PC.';
-        empty.replaceChildren(h('span.sub', null, words),
-          ready ? h('button.parcelConnect', { onclick: async () => { toast('Pairing...'); const r = await puffAct('pair', { address: ready.address }); toast(String(r || '')); } }, icon('link'), 'Pair ' + (ready.name || ready.product)) : null,
-          p && p.error && !ready ? h('span.sub', null, p.error) : null);
+        const list = (p && p.devices) || [];
+        const paired = (x && list.find((v) => v.address === x.address)) || list.find((v) => v.paired && v.address === p.chosen) || list.find((v) => v.paired);
+        const ready = list.find((v) => !v.paired && v.pairingMode);
+        if (x && connectingUntil) connectingUntil = 0;
+        if (connectingUntil && p && p.error && p.tries > triesAt) connectingUntil = 0; // the attempt asked for has failed
+        const connecting = Date.now() < connectingUntil;
+        const nameOf = (v) => (v ? v.name || v.product || 'Puffco' : 'Puffco');
+        let name, words, why = '', button = null, busy = false;
+        if (!p) { name = 'Puffco'; words = 'Starting…'; busy = true; }
+        else if (p.radio) { name = 'Puffco'; words = p.radio; }
+        else if (x && x.reconnecting) { name = nameOf(x); words = 'Reconnecting…'; busy = true; }
+        else if (paired && (connecting || !p.error)) { name = nameOf(paired); words = 'Connecting…'; busy = true; }
+        else if (paired) { name = nameOf(paired); words = 'Not connected'; why = puffWhy(p.error); button = 'Reconnect'; }
+        else if (ready) { name = nameOf(ready); words = 'In pairing mode'; button = 'Pair'; }
+        else if (list.length) { name = 'Puffco'; words = 'Not paired'; why = 'Put it in pairing mode to pair it with this PC'; }
+        else { name = 'Puffco'; words = 'Not connected'; why = 'Wake your Peak or Proxy and bring it near this PC'; }
+        setText(barName, name);
+        setText(barWords, words);
+        setText(barWhy, why);
+        barWhy.hidden = !why;
+        spin.hidden = !busy;
+        empty.classList.toggle('busy', busy);
+        barButton.hidden = !button;
+        if (button) setText(barButton.lastChild, button);
+        const glyph = button === 'Pair' ? 'link' : 'bluetooth';
+        if (barButton.dataset.icon !== glyph) { barButton.dataset.icon = glyph; barButton.firstChild.replaceWith(icon(glyph)); }
+        barAction = button === 'Reconnect' ? () => { connectingUntil = Date.now() + 30000; triesAt = (p && p.tries) || 0; puffAct('reconnect', {}); spin.hidden = false; setText(barWords, 'Connecting…'); barButton.hidden = true; }
+          : button === 'Pair' ? async () => { toast('Pairing…'); const r = await puffAct('pair', { address: ready.address }); if (r) toast(String(r)); } : null;
         return;
       }
+      connectingUntil = 0;
+      if (quick && x.heating) quickEnd(false); // started from elsewhere: show the cycle
+      quickBtn.hidden = !!x.heating;
       const running = x.running && (p.custom || []).find((c) => c.id === x.running);
       const chosen = x.profile >= 0 && x.profiles ? x.profiles[x.profile] : null;
       const now = running || chosen;
@@ -363,16 +532,33 @@ TYPES.puffco = {
       const colour = now ? now.color : null;
       if (colour) node.style.setProperty('--puff-now', colour); else if (now && now.mood) node.style.setProperty('--puff-now', '#b07cff'); else node.style.removeProperty('--puff-now');
       const tiny = spot.w < 5 && spot.h < 4; // no dial: the temperature goes up top
-      setText(status, tiny ? puffTemp(x.heater, t) + (x.heating && x.total ? ' · ' + puffTime(x.total - x.elapsed) : '') : now && !x.heating ? now.name : x.state);
-      setText(battery, (x.charging ? '⚡' : '') + (x.battery === null ? '-' : Math.round(x.battery) + '%'));
+      const target = running ? running.temp : x.profile >= 0 ? (chosen && chosen.temp) : puffTarget;
+      const cyc = x.heating ? puffCycle(x, target) : null;
+      if (!x.heating) puffClock.state = x.stateId;
+      setText(status, tiny ? puffTemp(x.heater, t) + (cyc && cyc.left !== null ? ' · ' + puffTime(cyc.left) : '') : now && !x.heating ? now.name || '' : x.state || '');
+      setText(battery, puffHas(x.battery) ? (x.charging ? '⚡' : '') + Math.round(x.battery) + '%' : '');
       setText(temp, puffTemp(x.heater, t));
-      setText(state, x.heating ? x.state + (running ? ' · ' + running.name : '') : x.state && x.state !== 'Ready' ? x.state : x.chargeText && x.charging ? x.chargeText : x.dabs ? '~' + Math.round(x.dabs) + ' dabs left' : x.state);
-      setText(timer, x.heating && x.total ? puffTime(x.total - x.elapsed) : now ? puffTemp(now.temp, t) + ' · ' + puffTime(now.time) : '');
+      if (quick) { // the ring is being set: the readings wait
+        setText(status, now && !x.heating ? now.name || '' : x.state || '');
+        setText(battery, puffHas(x.battery) ? (x.charging ? '⚡' : '') + Math.round(x.battery) + '%' : '');
+        qDraw();
+        return;
+      }
+      setText(state, x.heating ? x.state + (running ? ' · ' + running.name : '') : x.state && x.state !== 'Ready' ? x.state : x.chargeText && x.charging ? x.chargeText : puffHas(x.dabs) && x.dabs > 0 ? '~' + Math.round(x.dabs) + ' dabs left' : x.state || '');
+      setText(timer, cyc && cyc.pre ? (puffHas(target) ? 'to ' + puffTemp(target, t) : '') : cyc && cyc.left !== null ? puffTime(cyc.left) : now ? puffTemp(now.temp, t) + (puffHas(now.time) ? ' · ' + puffTime(now.time) : '') : '');
       // The ring: how far through the heat cycle; between cycles, how close the heater is to the chosen profile's heat.
-      const share = x.heating && x.total ? x.elapsed / x.total : 0; // between cycles the ring rests empty
-      const fill = Math.round(clamp(share || 0, 0, 1) * 100);
+      const share = cyc ? cyc.share : 0; // between cycles the ring rests empty
+      // Preheating: an orange line fills the ring. Ready (the session): the orange closes the circle and a green line
+      // runs round over it with the session's time, as in Puffco's app.
+      const enjoy = !!x.heating && x.stateId === 8;
+      node.classList.toggle('preheat', !!(cyc && cyc.pre));
+      node.classList.toggle('enjoy', enjoy);
+      const fill = enjoy ? 100 : Math.round(clamp(share || 0, 0, 1) * 1000) / 10;
       arc.setAttribute('stroke-dasharray', fill + ' ' + (100 - fill));
       arc.style.opacity = fill ? '' : '0'; // a round cap would leave a dot at zero
+      const lap = enjoy ? Math.round(clamp(share || 0, 0, 1) * 1000) / 10 : 0;
+      session.setAttribute('stroke-dasharray', lap + ' ' + (100 - lap));
+      session.style.opacity = lap ? '' : '0';
       node.classList.toggle('heating', !!x.heating);
       if (!heat.classList.contains('armed')) setText(heat.lastChild, x.heating ? 'Stop' : 'Start');
       stealth.classList.toggle('on', !!x.stealth);
@@ -383,7 +569,7 @@ TYPES.puffco = {
       if (next !== profKey && !profiles.querySelector('.armed')) {
         profKey = next;
         const pill = (f, cls) => h('button.puffProfile' + cls + (f.color ? '' : f.mood || f.light ? '.mood' : ''), { style: f.color ? { '--puff': f.color } : {} },
-          h('i.puffDot'), h('b', null, f.name), h('span.sub', null, puffTemp(f.temp, t) + (f.time ? ' · ' + puffTime(f.time) : '')));
+          h('i.puffDot'), h('b', null, f.name || 'Profile'), h('span.sub', null, puffTemp(f.temp, t) + (puffHas(f.time) ? ' · ' + puffTime(f.time) : '')));
         profiles.replaceChildren(...(x.profiles || []).map((f, i) => {
           const b = pill(Object.assign({}, f, { name: f.name || 'Profile ' + (i + 1) }), x.profile === i ? '.on' : '');
           b.onclick = () => puffAct('profile', { index: i });
@@ -396,6 +582,7 @@ TYPES.puffco = {
         }));
       }
     };
+    return update;
   }
 };
 
@@ -404,4 +591,4 @@ CATALOG.push(
   ['Puffco', 'Puffco profiles, lights and pairing', 'bolt', { type: 'menu', what: 'puffco', w: 2, h: 2 }]);
 
 /* ---------- Top bar part (bar.js): state and battery ---------- */
-barSummaryPart('puffco', 'puffco', { label: 'Puffco: state and battery', group: 'Puffco', quiet: ['Not connected'] });
+barSummaryPart('puffco', 'puffco', { label: 'Puffco: state and battery', group: 'Puffco', quiet: ['Not connected', 'Reconnecting…', '–'] });

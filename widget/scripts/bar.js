@@ -61,6 +61,7 @@ function barCells() {
   const cols = Math.round(panel().w / CELL);
   // A part not registered yet (a plugin still loading) counts at the usual width, so the pill does not jump later.
   const parts = (((panel() && panel().bar) || {}).parts || []);
+  if (panel().bar && panel().bar.width) return clamp(panel().bar.width, 2, cols); // set by hand on the Top bar page
   return clamp(parts.reduce((n, x) => n + ((BAR_PARTS[x.kind] && BAR_PARTS[x.kind].cells) || 3), 0), 2, cols);
 }
 
@@ -87,11 +88,11 @@ function barPill(parts, onRun) {
 // Draws the bar into #topbar (core.js drawTopBar has sized it): returns nothing; its parts update with the tiles.
 function drawBarParts(bar, size, onRun) {
   const shape = barShape(), w = shape === 'strip' ? size.cols : barCells();
-  const holder = h('div.barHolder.shape-' + shape);
+  const holder = h('div.barHolder.shape-' + shape + ((panel().bar || {}).width ? '.fixedWidth' : ''));
   put(holder, { x: shape === 'strip' ? 0 : Math.floor((size.cols - w) / 2), y: 0, w, h: size.rows });
   holder.append(barPill(barParts(), onRun));
   // While editing, a tap on the bar opens its page instead of working its parts.
-  if (S.editing) holder.append(h('div.cover.barCover', { onclick: () => openTopBar() }));
+  if (S.editing) holder.querySelector('.barPill').append(h('div.cover.barCover', { onclick: () => openTopBar() }));
   bar.replaceChildren(holder);
 }
 
@@ -218,7 +219,7 @@ barPart('network', { label: 'Network: ping and speed', group: 'Windows system to
 
 /* ---------- The editor's Top bar page ---------- */
 
-const BAR_SHAPES = [['wrap', 'A pill the page fits around'], ['pill', 'A pill in a row of its own'], ['strip', 'A full-width strip']];
+const BAR_SHAPES = [['wrap', 'A pill: only the tiles under it get shorter'], ['pill', 'A pill: the whole top row starts below it'], ['strip', 'A full-width strip']];
 
 function openTopBar() {
   if (typeof openDrawer !== 'function') return;
@@ -227,7 +228,7 @@ function openTopBar() {
     const bar = p.bar = p.bar || { on: false };
     if (!bar.parts) bar.parts = [];
     if (!bar.shape) bar.shape = barShape(p);
-    const look = { on: !!bar.on, shape: bar.shape, rows: String(bar.rows || 1), curve: bar.curve !== false };
+    const look = { on: !!bar.on, shape: bar.shape, height: bar.height || barHeight() || 44, width: bar.width || 0 };
     body.append(section('Top bar', 'A row of small parts above the pages: it stays put while they swipe'));
     body.append(field(look, ['on', 'Show the top bar', 'check'], () => {
       bar.on = look.on;
@@ -238,8 +239,8 @@ function openTopBar() {
     if (!barRows()) body.append(h('p.sub', null, 'This screen is too short for the top bar, so it is hidden here.'));
     body.append(
       field(look, ['shape', 'Shape', 'select', () => BAR_SHAPES], () => { bar.shape = look.shape; commit(); }),
-      field(look, ['rows', 'Height', 'select', () => [['1', 'One row'], ['2', 'Two rows']]], () => { bar.rows = Number(look.rows) || 1; commit(); }),
-      look.shape === 'wrap' ? field(look, ['curve', 'Round the corners of the tiles next to it', 'check'], () => { if (look.curve) delete bar.curve; else bar.curve = false; commit(); }) : null);
+      field(look, ['height', 'Height (pixels)', 'range', [30, 120]], () => { bar.height = look.height; commit(); }),
+      look.shape === 'strip' ? null : field(look, ['width', 'Width in cells (0: fit its parts)', 'range', [0, Math.round(p.w / CELL)]], () => { if (look.width >= 2) bar.width = look.width; else { delete bar.width; look.width = 0; } commit(); }));
 
     // A preview of the bar as it is now.
     body.append(section('Parts', 'Drag ≡ to change the order. Tap a part for its settings.'));

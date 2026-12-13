@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="UTF-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Stream</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; color: #ddd; font: 15px "Segoe UI", sans-serif; }
+  #box { position: absolute; inset: 0; display: flex; }
+  #video { flex: 1; position: relative; min-width: 0; }
+  #video iframe, #video > div, #chat iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  #chat { position: relative; width: 340px; flex: none; border-left: 1px solid #222; }
+  #chat[hidden] { display: none; }
+  body.chatOnly #video { display: none; }
+  body.chatOnly #chat { width: auto; flex: 1; border: 0; }
+  #say { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 20px; }
+</style>
+<body>
+<div id="box"><div id="video"></div><div id="chat" hidden></div></div>
+<script>
+// The Twitch or Kick player for the panel (widget\scripts\streams.js). Served by the companion so the page has a web
+// address (localhost) that Twitch's embed accepts as its "parent"; it holds no key, so the panel may frame it.
+// ?p=twitch|kick &c=channel &muted=1 &chat=1 (chat beside the video) &only=chat (chat alone, for Kick's chat page)
+// The panel steers it with postMessage { cmd: 'muted' | 'volume' | 'quality', value } and hears back { stream: {...} }.
+const q = new URLSearchParams(location.search);
+// YouTube: &v=<video id> (a video or a live stream), with YouTube's own embed and its live chat beside it.
+const site = q.get('p') === 'kick' ? 'kick' : q.get('p') === 'youtube' ? 'youtube' : 'twitch';
+const channel = site === 'youtube' ? (q.get('v') || '').replace(/[^\w\-]/g, '').slice(0, 11) : (q.get('c') || '').toLowerCase().replace(/[^a-z0-9_\-]/g, '').slice(0, 25);
+let yt = null;
+const ytTell = (func, ...args) => yt && yt.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), 'https://www.youtube.com');
+const chatOn = q.get('chat') === '1', only = q.get('only') === 'chat';
+let muted = q.get('muted') !== '0', volume = Math.max(0, Math.min(1, Number(q.get('volume') || 0.5)));
+let player = null, kickFrame = null;
+const video = document.getElementById('video'), chat = document.getElementById('chat');
+const tell = (extra) => parent.postMessage({ stream: { site, channel, muted, volume, ...extra } }, '*');
+const say = (text) => { video.replaceChildren(Object.assign(document.createElement('div'), { id: 'say', textContent: text })); tell({ problem: text }); };
+const frame = (src, allow) => Object.assign(document.createElement('iframe'), { src, allow: allow || 'autoplay; fullscreen; encrypted-media', allowFullscreen: true, referrerPolicy: 'strict-origin-when-cross-origin' });
+
+function kickPlayer() {
+  kickFrame = frame('https://player.kick.com/' + encodeURIComponent(channel) + '?autoplay=true&muted=' + muted);
+  video.replaceChildren(kickFrame);
+}
+
+function start() {
+  if (!channel) return say('No channel chosen.');
+  if (only) document.body.classList.add('chatOnly');
+  if (chatOn || only) {
+    chat.hidden = false;
+    chat.append(site === 'twitch'
+      ? frame('https://www.twitch.tv/embed/' + encodeURIComponent(channel) + '/chat?darkpopout&parent=' + encodeURIComponent(location.hostname))
+      : site === 'youtube' ? frame('https://www.youtube.com/live_chat?v=' + channel + '&embed_domain=' + encodeURIComponent(location.hostname))
+      : frame('https://kick.com/popout/' + encodeURIComponent(channel) + '/chat'));
+  }
+  if (only) return tell({ ready: true });
+  if (site === 'kick') { kickPlayer(); return tell({ ready: true, qualities: [] }); }
+  if (site === 'youtube') {
+    yt = frame('https://www.youtube.com/embed/' + channel + '?enablejsapi=1&autoplay=1&playsinline=1&rel=0&mute=' + (muted ? 1 : 0) + '&origin=' + encodeURIComponent(location.origin));
+    yt.addEventListener('load', () => { ytTell('setVolume', Math.round(volume * 100)); tell({ ready: true, qualities: [] }); });
+    video.replaceChildren(yt);
+    return;
+  }
+  // Twitch's official embed script, so mute, volume and quality can be set. It runs only in this keyless page.
+  const s = document.createElement('script');
+  s.src = 'https://player.twitch.tv/js/embed/v1.js';
+  s.onerror = () => say('Twitch\'s player did not load. Check the internet connection, or pop the stream out to the browser.');
+  s.onload = () => {
+    const div = document.createElement('div');
+    div.id = 'tw';
+    video.replaceChildren(div);
+    player = new Twitch.Player('tw', { channel, parent: [location.hostname], width: '100%', height: '100%', muted, autoplay: true });
+    player.addEventListener(Twitch.Player.READY, () => { try { player.setVolume(volume); player.setMuted(muted); } catch (e) { } report(); });
+    player.addEventListener(Twitch.Player.PLAYING, report);
+    player.addEventListener(Twitch.Player.OFFLINE, () => tell({ offline: true }));
+    player.addEventListener(Twitch.Player.ONLINE, report);
+  };
+  document.head.append(s);
+}
+
+function report() {
+  if (!player) return;
+  let qualities = [], quality = '';
+  try { qualities = (player.getQualities() || []).map((x) => ({ id: x.group, name: x.name })); quality = player.getQuality(); } catch (e) { }
+  try { muted = player.getMuted(); volume = player.getVolume(); } catch (e) { }
+  tell({ ready: true, qualities, quality });
+}
+
+addEventListener('message', (e) => {
+  if (e.source !== parent || !e.data || !e.data.cmd) return;
+  const { cmd, value } = e.data;
+  if (cmd === 'muted') {
+    muted = !!value;
+    if (player) { try { player.setMuted(muted); if (!muted && player.getVolume() === 0) player.setVolume(0.5); } catch (x) { } }
+    else if (yt) ytTell(muted ? 'mute' : 'unMute');
+    else if (kickFrame) kickPlayer(); // Kick's player has no API: it reloads with the new setting
+  }
+  if (cmd === 'volume' && yt) { volume = Math.max(0, Math.min(1, Number(value) || 0)); ytTell('setVolume', Math.round(volume * 100)); if (volume > 0 && muted) { muted = false; ytTell('unMute'); } }
+  if (cmd === 'volume' && player) { volume = Math.max(0, Math.min(1, Number(value) || 0)); try { player.setVolume(volume); if (volume > 0 && muted) { muted = false; player.setMuted(false); } } catch (x) { } }
+  if (cmd === 'quality' && player) { try { player.setQuality(String(value)); } catch (x) { } }
+  if (cmd === 'pause' && player) { try { player.pause(); } catch (x) { } }
+  setTimeout(report, 400);
+  if (!player) tell({});
+});
+
+start();
+</script>
+</body>
+</html>

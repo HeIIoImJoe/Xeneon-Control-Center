@@ -422,6 +422,8 @@ function cpMouse() {
 // The keyboard overlay: plugins placed anywhere on the keyboard's own screen (1920 x 550 under the keys), UK legends, a Caps Lock glow.
 // The board below is the keyboard to scale: add a plugin, drag it where you want it, pull its corner to size it.
 const CP_TIMERS = [[60, '1 min'], [300, '5 min'], [600, '10 min'], [1500, '25 min'], [3600, '1 hour']];
+// Keyboard screen time-out: minutes with no keyboard or mouse use on the PC (0 = never)
+const CP_SLEEP = [[0, 'Never'], [1, '1 min'], [2, '2 min'], [5, '5 min'], [10, '10 min'], [15, '15 min'], [30, '30 min']];
 const CP_SW = 1920, CP_SH = 550, CP_SNAP = 8;
 const CP_CAPS_LOOKS = [['glow', 'Glow'], ['fill', 'Fill'], ['outline', 'Outline'], ['bar', 'Bar'], ['dot', 'Dot'], ['text', 'CAPS']];
 const CP_CAPS_COLOURS = [0xffc400, 0xffffff, 0xff3b30, 0xff8a00, 0x2ed12e, 0x00d0ff, 0x2f6bff, 0xa24bff, 0xff3fbf];
@@ -548,10 +550,13 @@ function cpOverlay() {
       box(o.show ? 'Shown' : 'Hidden', o.show, () => send({ show: !o.show })),
       h('span.cpOvLabel', null, 'Timer'),
       ...CP_TIMERS.map(([s, l]) => box(l, false, () => send0('overlayTimer', { seconds: s }))),
-      o.timerEnd ? box('Stop', false, () => send0('overlayTimer', { seconds: 0 })) : '');
+      o.timerEnd ? box('Stop', false, () => send0('overlayTimer', { seconds: 0 })) : '',
+      ...(o.sleep == null ? [] : [h('span.cpOvLabel', null, 'Let the screen sleep after no input'),
+        ...CP_SLEEP.map(([m, l]) => box(l, o.sleep === m, () => { if (o.sleep !== m) send({ sleep: m }); }))]));
     const c = cpNow() || {};
     setText(status, (c.otherApp ? 'Centerpiece Companion is running: close it first, as it draws its own overlay. ' : '')
       + (o.on ? (o.status || 'On') : 'Off: the keyboard is left as it is.')
+      + (o.on && o.sleep ? ' After ' + o.sleep + (o.sleep === 1 ? ' minute' : ' minutes') + ' with no keyboard or mouse use, or when the PC locks or its screens turn off, the overlay stops updating so the keyboard\'s own sleep timer can turn its screen off; using the PC brings it back.' : '')
       + ' Ctrl+Alt+P shows or hides the plugins, Ctrl+Alt+F11 the legends. Ctrl+Up picks now playing, Discord or the timer: then Left, Right and Space control it, Esc lets go.'
       + (o.hotkeys && o.hotkeys !== 'ready' ? ' ' + (o.hotkeys === 'taken' ? 'Those shortcuts are in use by another app.' : o.hotkeys + '.') : ''));
   };
@@ -737,7 +742,7 @@ TYPES.centerpiece = {
     let shown = '', moving = '', drawing = '', stopDrawing = null;
     return (d) => {
       const c = cpNow(d);
-      setText(title, t.label || 'Finalmouse');
+      setText(title, t.label || (t.style === 'keyboard' ? 'Centerpiece' : 'Finalmouse'));
       mouseRow.hidden = !c || !c.mouse;
       setText(mouseText, c && c.mouseNow ? cpMouseLine(c.mouseNow) : 'Mouse: tap to see its settings');
       node.classList.toggle('missing', !c || !c.plugged);

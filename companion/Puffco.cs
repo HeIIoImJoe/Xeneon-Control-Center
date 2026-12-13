@@ -25,7 +25,7 @@ partial class PuffcoService : Service
     const ushort CompanyId = 3075; // Puffco's Bluetooth company id
     static readonly HashSet<int> ProxyCodes = new HashSet<int> { 10, 11, 12, 13, 14, 17 }; // "toad" in puffco.app
     static readonly string[] States = { "Starting", "Starting", "Starting", "Off", "Asleep", "Ready", "Choosing temperature",
-        "Preheating", "Heating", "Cooling down", "Showing version", "Showing battery", "Factory test", "Pairing" };
+        "Preheating", "Enjoy", "Cooling down", "Showing version", "Showing battery", "Factory test", "Pairing" }; // 8 "Enjoy": the heat cycle, ready to use
     static readonly string[] Charge = { "Charging", "Topping up", "Full", "Too warm to charge", "Not charging" };
     static readonly string SettingsFile = Path.Combine(Store.Dir, "puffco.json");
 
@@ -42,7 +42,15 @@ partial class PuffcoService : Service
     volatile bool pairingNow; // no scanning while pairing: an active scan can make LE pairing fail
     Dictionary<string, object> live;
     object[] profiles;
-    readonly Timer idle;
+    // Losing the link quietly: the last reading stays on the tile (marked reconnecting) for a short while, so one drop
+    // does not flash "not connected". Profiles are refreshed one a poll rather than in a burst of twelve reads.
+    DateTime lostAt = DateTime.MinValue, missLogAt = DateTime.MinValue;
+    bool linkProxy;
+    int profNext;
+    int tries; // connection attempts, so the tile knows when one it asked for has failed
+    object[] profParts = new object[4];
+    static readonly TimeSpan Grace = TimeSpan.FromSeconds(20);
+    readonly Timer idle, fast;
 
     public PuffcoService() : base("puffco", 2000)
     {
@@ -50,6 +58,8 @@ partial class PuffcoService : Service
         LoadLibrary();
         // Off screen for two minutes: stop scanning and let go of the device, so the phone app can connect to it.
         idle = new Timer(_ => { if ((DateTime.Now - lastRead).TotalSeconds > 120) Sleep(); }, null, 30000, 30000);
+        // While it heats, read every second (not every two), so the countdown and pop-ups keep up with the device.
+        fast = new Timer(_ => { var v = live; if (v != null && v["state"] is int && (int)v["state"] >= 7 && (int)v["state"] <= 9) Refresh(); }, null, 1000, 1000);
     }
 
     protected override object Read()
@@ -145,14 +155,27 @@ partial class PuffcoService : Service
         lock (linkGate)
         {
             if (link != null && link.Alive && linkAddress == target.Address) return;
-            if (link != null) { link.Dispose(); link = null; live = null; profiles = null; }
+            if (link != null)
+            {
+                if (linkAddress == target.Address)
+                {
+                    // Lost between polls (Windows or the session said so): say why, keep the last reading a while.
+                    Log.Write("puffco: lost the device: " + (link.Why ?? "it stopped answering") + " (" + link.Retries + " retries on this link, connected " + (int)link.Age.TotalMinutes + " min)");
+                    lostAt = DateTime.Now;
+                }
+                link.Dispose(); link = null;
+            }
+            if (linkAddress != target.Address) { live = null; profiles = null; lostAt = DateTime.MinValue; } // another device: nothing of the last one stays
             if (DateTime.Now < nextTry) return;
             nextTry = DateTime.Now.AddSeconds(15);
+            tries++;
             try
             {
                 link = Lorax.Open(target.Address, IsProxy(target));
                 linkAddress = target.Address;
+                linkProxy = link.Proxy;
                 linkError = null;
+                lostAt = DateTime.MinValue;
                 profilesAt = lightsAt = DateTime.MinValue;
                 if (finishPairing == target.Address)
                 {
@@ -190,23 +213,34 @@ partial class PuffcoService : Service
                     "profile", l.I8("/p/app/hcs"),
                     "stealth", l.U8("/u/app/ui/stlm"),
                     "lantern", l.Num("/p/app/ltrn/remt", 200));
-                if ((DateTime.Now - profilesAt).TotalSeconds > 30 || profiles == null)
-                {
-                    var list = new List<object>();
-                    for (int i = 0; i < 4; i++)
-                        list.Add(J.O("name", l.Text("/u/app/hc/" + i + "/name"), "temp", l.Num("/u/app/hc/" + i + "/temp", 10), "time", l.Num("/u/app/hc/" + i + "/time", 200)));
-                    profiles = list.ToArray();
-
-                    profilesAt = DateTime.Now;
-                }
-                if (lightsAt == DateTime.MinValue || (DateTime.Now - lightsAt).TotalMinutes > 5) { ReadLights(l); lightsAt = DateTime.Now; }
                 live = v;
+                // All four at once when first connected or just changed; otherwise one profile a poll every 30 seconds.
+                if (profiles == null || profilesAt == DateTime.MinValue)
+                {
+                    for (int i = 0; i < 4; i++) profParts[i] = ReadProfile(l, i);
+                    profiles = (object[])profParts.Clone(); profNext = 0; profilesAt = DateTime.Now;
+                }
+                else if ((DateTime.Now - profilesAt).TotalSeconds > 30)
+                {
+                    profParts[profNext] = ReadProfile(l, profNext);
+                    if (++profNext == 4) { profiles = (object[])profParts.Clone(); profNext = 0; profilesAt = DateTime.Now; }
+                }
+                // Lights are long reads: all at once after a change, otherwise one a poll every five minutes.
+                if (lightsAt == DateTime.MinValue) { ReadLights(l); lightsAt = DateTime.Now; lightNext = 0; }
+                else if ((DateTime.Now - lightsAt).TotalMinutes > 5 && ReadLightStep(l)) lightsAt = DateTime.Now;
             }
             catch (Exception e)
             {
-                Log.Write("puffco: lost the device: " + e.Message);
-                link.Dispose(); link = null; live = null;
-                nextTry = DateTime.Now.AddSeconds(5);
+                if (link.Alive)
+                {
+                    // One unanswered read (after its retries) is not a lost device: keep the link and the last reading.
+                    if ((DateTime.Now - missLogAt).TotalMinutes >= 1) { Log.Write("puffco: a read went unanswered (" + e.Message + "); kept the link, " + link.Retries + " retries so far"); missLogAt = DateTime.Now; }
+                    return;
+                }
+                Log.Write("puffco: lost the device: " + (link.Why ?? e.Message) + " (" + link.Retries + " retries on this link, connected " + (int)link.Age.TotalMinutes + " min)");
+                link.Dispose(); link = null;
+                lostAt = DateTime.Now; // the tile keeps the last reading, marked reconnecting, for a while
+                nextTry = DateTime.Now.AddSeconds(2);
             }
         }
     }
@@ -217,7 +251,20 @@ partial class PuffcoService : Service
         {
             if (watcher != null) { try { watcher.Received -= OnAdvert; watcher.Stop(); } catch (Exception) { } watcher = null; }
         }
-        lock (linkGate) { if (link != null) { link.Dispose(); link = null; live = null; } }
+        lock (linkGate)
+        {
+            if (link != null)
+            {
+                if (link.Retries > 0) Log.Write("puffco: let go after " + (int)link.Age.TotalMinutes + " min; " + link.Retries + " reads were asked again on this link");
+                link.Dispose(); link = null;
+            }
+            live = null; lostAt = DateTime.MinValue;
+        }
+    }
+
+    object ReadProfile(Lorax l, int i)
+    {
+        return J.O("name", l.Text("/u/app/hc/" + i + "/name"), "temp", l.Num("/u/app/hc/" + i + "/temp", 10), "time", l.Num("/u/app/hc/" + i + "/time", 200));
     }
 
     object Current()
@@ -230,7 +277,9 @@ partial class PuffcoService : Service
                 .Select(d => (object)J.O("address", d.Address.ToString("X12"), "name", d.Name, "product", ProductName(d), "pairingMode", d.Bondable,
                     "paired", d.Paired == true, "active", link != null && d.Address == linkAddress)).ToArray();
             Dictionary<string, object> device = null;
-            if (link != null && live != null)
+            var reconnecting = live != null && link == null && now - lostAt < Grace; // only once the link is really dropped
+            if (link == null && !reconnecting) live = null;
+            if (live != null)
             {
                 Seen d; seen.TryGetValue(linkAddress, out d);
                 var state = live["state"] is int ? (int)live["state"] : -1;
@@ -240,11 +289,11 @@ partial class PuffcoService : Service
                     "state", state >= 0 && state < States.Length ? States[state] : "", "heating", state >= 7 && state <= 9, "stateId", state,
                     "battery", Finite(live["battery"]), "charging", charge >= 0 && charge <= 3, "chargeText", charge >= 0 && charge < Charge.Length ? Charge[charge] : "",
                     "heater", Finite(live["heater"]), "elapsed", Finite(live["elapsed"]), "total", Finite(live["total"]), "dabs", Finite(live["dabs"]),
-                    "profile", live["profile"], "stealth", live["stealth"] is int && (int)live["stealth"] == 1, "lantern", lantern, "profiles", profiles);
+                    "profile", live["profile"], "stealth", live["stealth"] is int && (int)live["stealth"] == 1, "lantern", lantern, "profiles", profiles, "reconnecting", reconnecting);
             }
             var snapshot = J.O("devices", devices, "device", device, "chosen", chosen == 0 ? "" : chosen.ToString("X12"),
-                "radio", radio, "error", link == null ? linkError : null, "pairing", pairing);
-            AddLibrary(snapshot, device, link != null && link.Proxy, live != null ? live["profile"] : null);
+                "radio", radio, "error", link == null && !reconnecting ? linkError : null, "pairing", pairing, "tries", tries);
+            AddLibrary(snapshot, device, linkProxy, live != null ? live["profile"] : null);
             return snapshot;
         }
     }
@@ -267,6 +316,12 @@ partial class PuffcoService : Service
                 Refresh();
                 return true;
             }
+            case "reconnect":
+                // The tile's Reconnect button: try again now, not after the 15-second wait. Connects only.
+                lock (linkGate) { nextTry = DateTime.MinValue; }
+                Want();
+                Refresh();
+                return true;
             case "pair": return Pair(Convert.ToUInt64(J.S(args, "address"), 16));
             case "profile": return Write("/p/app/hcs", new[] { (byte)(sbyte)Math.Max(0, Math.Min(3, (int)J.N(args, "index"))) });
             case "stealth": return Write("/u/app/ui/stlm", new[] { (byte)(J.B(args, "on") ? 1 : 0) });
@@ -372,8 +427,16 @@ partial class PuffcoService : Service
         GattDeviceService service;
         GattCharacteristic command, reply;
         readonly Dictionary<ushort, byte[]> replies = new Dictionary<ushort, byte[]>();
+        readonly HashSet<ushort> waiting = new HashSet<ushort>(); // replies nobody waits for any more are dropped
         ushort seq;
         volatile bool broken;
+        int failures; // requests in a row that got no reply, retries included
+        readonly DateTime opened = DateTime.Now;
+        public int Retries; // reads asked again after a missed reply, on this link
+        public string Why; // why the link counts as lost
+        public TimeSpan Age { get { return DateTime.Now - opened; } }
+
+        void Break(string why) { if (!broken) Why = why; broken = true; }
         int maxPayload = 64;
         public bool Proxy;
 
@@ -393,6 +456,7 @@ partial class PuffcoService : Service
             dev.ConnectionStatusChanged += OnStatus;
             session = Rt.Wait(GattSession.FromDeviceIdAsync(dev.BluetoothDeviceId), 15000);
             session.MaintainConnection = true;
+            session.SessionStatusChanged += OnSession;
             var services = Rt.Wait(dev.GetGattServicesForUuidAsync(Service, BluetoothCacheMode.Uncached), 20000);
             if (services.Status != GattCommunicationStatus.Success || services.Services.Count == 0) throw new InvalidOperationException("no Lorax service (" + services.Status + ")");
             service = services.Services[0];
@@ -420,44 +484,70 @@ partial class PuffcoService : Service
             return r.Characteristics[0];
         }
 
-        void OnStatus(BluetoothLEDevice d, object o) { if (d.ConnectionStatus != BluetoothConnectionStatus.Connected) broken = true; }
+        void OnStatus(BluetoothLEDevice d, object o) { if (d.ConnectionStatus != BluetoothConnectionStatus.Connected) Break("Windows says it disconnected"); }
+
+        void OnSession(GattSession s, GattSessionStatusChangedEventArgs a) { if (a.Status == GattSessionStatus.Closed) Break("the Bluetooth session closed (" + a.Error + ")"); }
 
         void OnReply(GattCharacteristic c, GattValueChangedEventArgs a)
         {
             var b = Bytes(a.CharacteristicValue);
             if (b.Length < 3) return;
-            lock (replies) { replies[(ushort)(b[0] | b[1] << 8)] = b; Monitor.PulseAll(replies); }
+            var id = (ushort)(b[0] | b[1] << 8);
+            lock (replies) { if (!waiting.Contains(id)) return; replies[id] = b; Monitor.PulseAll(replies); }
         }
 
         // A reply's error code: 2 = no such path (this model or firmware does not have it).
         public class LoraxError : Exception { public readonly int Code; public LoraxError(int code) : base("Lorax error " + code) { Code = code; } }
 
+        // A BLE packet now and then goes missing. Requests that change nothing (limits 2, seed 0, unlock 1, reads 16,
+        // stat 18) are asked again once, with a new id; writes are never sent twice. The link only counts as lost after
+        // two requests in a row get no reply, or when Windows or the GATT session says it is gone.
         public byte[] Send(byte op, byte[] payload)
         {
+            bool again = op == 0 || op == 1 || op == 2 || op == 16 || op == 18;
+            for (int attempt = 0; ; attempt++)
+            {
+                try { return SendOnce(op, payload); }
+                catch (TimeoutException)
+                {
+                    if (broken) throw;
+                    if (again && attempt < 1) { Interlocked.Increment(ref Retries); continue; }
+                    if (Interlocked.Increment(ref failures) >= 2) Break(failures + " requests in a row got no reply");
+                    throw;
+                }
+            }
+        }
+
+        byte[] SendOnce(byte op, byte[] payload)
+        {
             ushort id;
-            lock (replies) id = seq++;
+            lock (replies) { id = seq++; waiting.Add(id); }
+            try
+            {
             var pkt = new byte[3 + payload.Length];
             pkt[0] = (byte)id; pkt[1] = (byte)(id >> 8); pkt[2] = op;
             Array.Copy(payload, 0, pkt, 3, payload.Length);
             var w = new DataWriter();
             w.WriteBytes(pkt);
             var status = Rt.Wait(command.WriteValueWithResultAsync(w.DetachBuffer(), GattWriteOption.WriteWithoutResponse), 5000);
-            if (status.Status != GattCommunicationStatus.Success) { broken = true; throw new InvalidOperationException("write " + status.Status); }
+            if (status.Status != GattCommunicationStatus.Success) { Break("sending failed (" + status.Status + ")"); throw new InvalidOperationException("write " + status.Status); }
             byte[] r = null;
             lock (replies)
             {
-                var until = DateTime.UtcNow.AddMilliseconds(2000);
+                var until = DateTime.UtcNow.AddMilliseconds(3000);
                 while (!replies.TryGetValue(id, out r))
                 {
                     var left = until - DateTime.UtcNow;
                     if (left <= TimeSpan.Zero) break;
                     Monitor.Wait(replies, left);
                 }
-                replies.Remove(id);
             }
-            if (r == null) { broken = true; throw new TimeoutException("no reply"); }
+            if (r == null) throw new TimeoutException("no reply");
+            failures = 0;
             if (r[2] != 0) throw new LoraxError(r[2]);
             return r.Skip(3).ToArray();
+            }
+            finally { lock (replies) { waiting.Remove(id); replies.Remove(id); } }
         }
 
         // ReadShort (16): offset u16, size u16, path.
@@ -567,6 +657,7 @@ partial class PuffcoService : Service
             broken = true;
             try { if (reply != null) { reply.ValueChanged -= OnReply; Rt.Wait(reply.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.None), 2000); } } catch (Exception) { }
             try { if (dev != null) dev.ConnectionStatusChanged -= OnStatus; } catch (Exception) { }
+            try { if (session != null) session.SessionStatusChanged -= OnSession; } catch (Exception) { }
             try { if (service != null) service.Dispose(); } catch (Exception) { }
             try { if (session != null) session.Dispose(); } catch (Exception) { }
             try { if (dev != null) dev.Dispose(); } catch (Exception) { }

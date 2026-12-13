@@ -193,6 +193,8 @@ function field(target, [key, label, kind, options, when], done, live) {
     case 'video': return videoField(target, label, done);
     case 'metrics': return metricsField(target, label, done);
     case 'steps': return stepsField(target, key, label, done);
+    // Kinds an app script adds (hass.js: hassEntity, hassArea): (target, key, label, value, apply, options).
+    default: return window.FIELD_KINDS && FIELD_KINDS[kind] ? FIELD_KINDS[kind](target, key, label, value, apply, options) : null;
   }
 }
 
@@ -685,15 +687,22 @@ function openSounds(focus) {
         const parts = kind === 'sports' ? SPORT_MOMENTS : SOUND_PARTS[kind];
         // A kind split into parts shows only its parts (each falls back to the kind's own sound), except Sports,
         // whose moments are a few of its many alerts.
-        if (!parts || kind === 'sports') block.append(soundRow(s, label, kind, SOUND_DEFAULTS[kind] || ''));
+        if (!parts || kind === 'sports') block.append(soundRow(s, label, kind, SOUND_DEFAULTS[kind] || '', undefined, SOUND_SUGGEST[kind]));
         if (kind === 'sports') block.append(h('small.soundHint', null, 'Sports tiles with "Play a sound with alerts" ticked use a chime until you choose a sound here. Your side means a team or player you follow; goals include touchdowns, runs and birdies.'));
         for (const [part, partLabel] of parts || [])
           block.append(kind === 'sports' ? soundRow(s, partLabel, 'sport_' + part, s.sports || '', 'Same as above')
-            : soundRow(s, partLabel, kind + '_' + part, s[kind] || SOUND_DEFAULTS[kind + '_' + part] || SOUND_DEFAULTS[kind] || ''));
+            : soundRow(s, partLabel, kind + '_' + part, s[kind] || SOUND_DEFAULTS[kind + '_' + part] || SOUND_DEFAULTS[kind] || '',
+              undefined, SOUND_SUGGEST[kind + '_' + part] || SOUND_SUGGEST[kind]));
       }
       if (app === 'Everyday') block.append(h('small.soundHint', null, 'Sticky-note reminders keep their own chime (set in a notes tile), but follow the switch, speaker and volume above.'));
       grid.append(block);
     }
+
+    // Every sound, grouped, each with its own play button (at the volume and on the speaker above), to find one to pick.
+    body.append(section('Hear every sound', 'Plays on this PC at the volume and on the speaker above.'));
+    body.append(h('div.field.wide.soundLibrary', null, SOUND_GROUPS.map((group) => h('div.soundGroup', null, h('b', null, group),
+      h('div.chips', null, SOUND_CHOICES.filter((c) => c[2] === group).map(([id, name]) =>
+        h('button', { 'aria-label': 'Play ' + name, onclick: () => playSound(id, 'test:' + Date.now(), true) }, icon('play'), name)))))));
   });
 }
 
@@ -708,6 +717,7 @@ function soundRow(s, label, key, inherit, same, first) {
   const pick = live(own) ? own : same ? '' : last || (live(inherit) ? inherit : first || 'chime');
   const remember = (v) => { s.last = { ...(s.last || {}), [key]: v }; };
   const forget = () => { if (s.last) { delete s.last[key]; if (!Object.keys(s.last).length) delete s.last; } };
+  const options = (list) => list.map(([id, name]) => h('option', { value: id, selected: id === pick }, name));
   const toggle = h('input', { type: 'checkbox', checked: isOn, 'aria-label': label + ' on', onchange: (e) => {
     if (!e.target.checked) { if (live(own)) remember(own); s[key] = 'off'; }
     else if (last) { s[key] = last; forget(); }
@@ -719,7 +729,8 @@ function soundRow(s, label, key, inherit, same, first) {
     if (e.target.value) s[key] = e.target.value; else delete s[key];
     forget();
     commit(); drawer();
-  } }, [...(same ? [['', same]] : []), ...SOUND_CHOICES.filter(([id]) => id !== 'off')].map(([id, name]) => h('option', { value: id, selected: id === pick }, name)));
+  } }, [...options(same ? [['', same]] : []),
+    ...SOUND_GROUPS.map((g) => h('optgroup', { label: g }, options(SOUND_CHOICES.filter((c) => c[2] === g))))]);
   const test = h('button', { onclick: () => playSound(live(pick) ? pick : live(inherit) ? inherit : first || 'chime', 'test:' + Date.now(), true) }, icon('play'), 'Test');
   return h('div.alertRow' + (isOn ? '' : '.off'), null, h('label.soundOn', null, toggle, h('span', null, label)), choose, test);
 }
@@ -894,6 +905,9 @@ function openConnections() {
       h('div.card', null, h('b', null, 'SteelSeries Sonar' + (S.data.sonar && !S.data.sonar.error ? ': connected' : '')), h('p', null, (S.data.sonar && S.data.sonar.error) || 'Works by itself while SteelSeries GG is running.')),
       lightCard(),
       bambuCard(),
+      typeof obsCard === 'function' && obsCard(), // obs.js
+      typeof hassCard === 'function' && hassCard(), // hass.js
+      typeof streamsCard === 'function' && streamsCard(), // streams.js
       clipCard());
   });
 }

@@ -442,7 +442,7 @@ const TYPES = {
     build(t, node, spot) {
       const spotify = t.from === 'spotify', ytm = t.from !== 'windows' && !spotify, service = ytm ? 'ytm' : spotify ? 'spotify' : 'media';
       const art = h('img', { alt: '' }), title = h('b'), artist = h('span.sub');
-      const seek = h('input', { type: 'range', min: 0, value: 0, 'aria-label': 'Seek' }), now = h('span'), total = h('span');
+      const seek = wheelStep(h('input', { type: 'range', min: 0, value: 0, 'aria-label': 'Seek' }), 5), now = h('span'), total = h('span'); // 5 s a wheel click
       // While a music video plays with its own sound, play, pause and seek steer the video (musicVideo).
       const play = press('play', 'Play or pause', () => { if (!(movie && movie.toggle())) act(service, 'toggle'); });
       play.classList.add('main');
@@ -567,11 +567,14 @@ const TYPES = {
       node.append(list);
 
       // Levels arrive several times a second while the tile is on screen; the bars fall back smoothly.
+      let metering = 0; // when the ask in flight was sent
       const tick = async () => {
         if (!node.isConnected) { if (Date.now() - born > 3000) clearInterval(timer); return; }
         if (t.noMeters || !S.online || document.hidden || !node.checkVisibility({ visibilityProperty: true })) return;
+        if (Date.now() - metering < 2000) return; // one ask at a time (an answer lost for 2 s no longer blocks): slow answers must not pile up on the PC
         let m;
-        try { m = (await api('do', { service: 'audio', action: 'meters', args: {} })).result; } catch (e) { return; }
+        const asked = metering = Date.now();
+        try { m = (await api('do', { service: 'audio', action: 'meters', args: {} })).result; } catch (e) { return; } finally { if (metering === asked) metering = 0; }
         const levels = { out: m.out, in: m.in, ...Object.fromEntries(Object.entries(m.apps || {}).map(([k, v]) => ['app:' + k, v])) };
         for (const [id, c] of Object.entries(columns)) {
           const now = Math.sqrt(levels[id] || 0); // closer to how loud it sounds

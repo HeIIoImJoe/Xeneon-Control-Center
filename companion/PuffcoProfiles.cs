@@ -99,15 +99,40 @@ partial class PuffcoService
         throw new ArgumentException("No such light.");
     }
 
-    // Called from Poll (link locked) every 30 seconds with the profiles.
+    static readonly string[] LightTargets = { "lantern", "0", "1", "2", "3" };
+    int lightNext; // the next step of a spread-out refresh: a light, or (after the five) the brightness
+
+    // Called from Poll (link locked): every light and the brightness at once (on connecting, or after a change).
     void ReadLights(Lorax l)
     {
         var got = new Dictionary<string, byte[]>();
-        foreach (var t in new[] { "lantern", "0", "1", "2", "3" }) got[t] = l.ReadAll(LightPath(t));
-        object bright = null;
-        if (l.Proxy) { var n = l.Num("/u/app/ui/lbrt", 256); if (n is double) bright = (int)Math.Round((double)n * 100); }
-        else { var b = l.Raw("/u/app/ui/lbrt", 4); if (b != null && b.Length >= 3) bright = (int)Math.Round(b[2] * 100 / 255.0); }
+        foreach (var t in LightTargets) got[t] = l.ReadAll(LightPath(t));
+        var bright = ReadBrightness(l);
         lock (libGate) { lights.Clear(); foreach (var kv in got) lights[kv.Key] = kv.Value; brightness = bright; }
+    }
+
+    // One step of the five-minute refresh, so a ~700-byte mood is never read in the same poll as another. True when done.
+    bool ReadLightStep(Lorax l)
+    {
+        if (lightNext < LightTargets.Length)
+        {
+            var t = LightTargets[lightNext];
+            var b = l.ReadAll(LightPath(t));
+            lock (libGate) lights[t] = b;
+            lightNext++;
+            return false;
+        }
+        var bright = ReadBrightness(l);
+        lock (libGate) brightness = bright;
+        lightNext = 0;
+        return true;
+    }
+
+    static object ReadBrightness(Lorax l)
+    {
+        if (l.Proxy) { var n = l.Num("/u/app/ui/lbrt", 256); return n is double ? (object)(int)Math.Round((double)n * 100) : null; }
+        var b = l.Raw("/u/app/ui/lbrt", 4);
+        return b != null && b.Length >= 3 ? (object)(int)Math.Round(b[2] * 100 / 255.0) : null;
     }
 
     // What Current() adds: the lights, the profiles with their light, and the library.
@@ -149,7 +174,7 @@ partial class PuffcoService
             Preset p;
             lock (libGate) p = presets.FirstOrDefault(x => x.Id == preset);
             if (p == null) throw new ArgumentException("That saved light is gone.");
-            if (Made(p)) return Mood(proxy, p.Mode, p.Colors.Split(','), p.Tempo, p.Reverse);
+            if (Made(p)) return p.Mode == "lava" ? Lava(proxy, p.Colors.Split(',')) : Mood(proxy, p.Mode, p.Colors.Split(','), p.Tempo, p.Reverse);
             var b64 = proxy ? p.Toad : p.Peach;
             if (string.IsNullOrEmpty(b64)) throw new ArgumentException("\"" + p.Name + "\" was saved from a " + (proxy ? "Peak" : "Proxy") + ", so it only fits that one.");
             return Convert.FromBase64String(b64);
@@ -202,6 +227,30 @@ partial class PuffcoService
                     RequireCbor(l);
                     l.WriteLong(LightPath(target), light);
                     profilesAt = lightsAt = DateTime.MinValue;
+                });
+                break;
+            }
+            case "show":
+            {
+                // One tap: put a light on the lantern and switch the lantern on, so trying lights needs no second step.
+                // A mood can come along unsaved (ready-made, random, or "Try it" in the mood maker).
+                var mode = J.S(args, "mode");
+                WithLink(l =>
+                {
+                    byte[] light;
+                    if (!string.IsNullOrEmpty(mode))
+                    {
+                        if (Array.IndexOf(MoodModes, mode) < 0) throw new ArgumentException("No such mood.");
+                        var colors = J.A(args, "colors").Select(x => Convert.ToString(x)).Take(6).ToArray();
+                        light = mode == "lava" ? Lava(l.Proxy, colors) : Mood(l.Proxy, mode, colors, Math.Max(0.1, Math.Min(1, J.N(args, "tempo"))), J.B(args, "reverse"));
+                    }
+                    else light = LightFor(l.Proxy, J.S(args, "color"), J.S(args, "light"));
+                    if (light == null) throw new ArgumentException("Pick a light.");
+                    RequireCbor(l);
+                    l.WriteLong(LightPath("lantern"), light);
+                    l.Write("/p/app/ltrn/cmd", new byte[] { 1 });
+                    l.Write("/p/app/ltrn/time", l.Encode(7200, 200));
+                    lightsAt = DateTime.MinValue;
                 });
                 break;
             }
@@ -270,7 +319,8 @@ partial class PuffcoService
                 var colors = J.A(args, "colors").Select(x => Convert.ToString(x)).Take(6).ToArray();
                 var tempo = Math.Max(0.1, Math.Min(1, J.N(args, "tempo")));
                 var reverse = J.B(args, "reverse");
-                Mood(false, mode, colors, tempo, reverse); // checks the colours
+                if (mode == "lava") { if (colors.Length == 0) throw new ArgumentException("Pick a colour."); foreach (var x in colors) ParseColor(x); }
+                else Mood(false, mode, colors, tempo, reverse); // checks the colours
                 var id = J.S(args, "id");
                 lock (libGate)
                 {
@@ -368,6 +418,23 @@ partial class PuffcoService
                 lock (libGate) customs.Add(c);
                 SaveLibrary();
                 result = c.Id;
+                break;
+            }
+            case "runQuick":
+            {
+                // The tile's quick heat: a one-off temperature and time, run as the temporary profile. Nothing is saved.
+                var temp = Math.Max(204.4, Math.Min(340, J.N(args, "temp")));
+                var time = Math.Max(15, Math.Min(120, J.N(args, "time")));
+                WithLink(l =>
+                {
+                    var state = l.U8("/p/app/stat/id");
+                    if (state is int && (int)state >= 7 && (int)state <= 9) throw new InvalidOperationException("It is already heating.");
+                    l.Write("/p/app/thc/temp", l.Encode(temp, 10));
+                    l.Write("/p/app/thc/time", l.Encode(time, 200));
+                    l.Write("/p/app/hcs", new byte[] { 0xFF }); // -1: the temporary one
+                    l.Write("/p/app/mc", new byte[] { 7 });
+                });
+                lock (libGate) runningCustom = null;
                 break;
             }
             case "runCustom":

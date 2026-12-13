@@ -155,6 +155,8 @@ static class Diagnostics
             if (o is string && Regex.IsMatch(key, @"(?i)name$")) list.Add((string)o);
         };
         try { var f = Path.Combine(Store.Dir, "discord-dms.json"); if (File.Exists(f)) walk(J.Parse(File.ReadAllText(f)), ""); } catch (Exception) { }
+        try { list.AddRange(CalendarService.PrivateWords()); } catch (Exception) { } // meeting titles and places (companion\Calendar.cs)
+        try { list.AddRange(StreamsService.PrivateWords()); } catch (Exception) { } // Twitch and Kick sign-in names (companion\Streams.cs)
         return list.Select(n => n.Trim()).Where(n => n.Length >= 3).Distinct().ToList();
     }
 

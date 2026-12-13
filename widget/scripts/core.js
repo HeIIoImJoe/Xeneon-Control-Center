@@ -387,7 +387,9 @@ function metrics() {
   for (const m of [...((S.data.system && S.data.system.metrics) || []), ...((S.data.hardware && S.data.hardware.list) || []),
     ...(local.length ? local : S.data.sensors || []),
     // Nanoleaf power use, the total and each light; ones Nanoleaf only estimates say "(estimated)" (lights.js).
-    ...(typeof nanoleafPower === 'function' ? nanoleafPower() : [])]) {
+    ...(typeof nanoleafPower === 'function' ? nanoleafPower() : []),
+    // Home Assistant sensors (hass.js) and OBS's stats (obs.js), so rules and gauges can use them.
+    ...(typeof hassMetrics === 'function' ? hassMetrics() : []), ...(typeof obsMetrics === 'function' ? obsMetrics() : [])]) {
     if (Number.isFinite(m.value)) all[m.id] = m;
   }
   // FPS from the helper stands in for iCUE's, so FPS tiles work either way.
@@ -680,10 +682,10 @@ function nativeSize() {
   return SLOTS.slice().sort((a, b) => score(a) - score(b))[0];
 }
 
-// The pages' grid: the panel's cells, less the top bar's rows when it is a full-width strip.
+// The pages' grid: the panel's cells. The top bar gives up no rows: the tiles under it are drawn a little shorter.
 function gridSize() {
   const { w, h } = panel();
-  return { cols: Math.round(w / CELL), rows: Math.round(h / CELL) - (barWraps() ? 0 : barRows()) };
+  return { cols: Math.round(w / CELL), rows: Math.round(h / CELL) };
 }
 
 /* ---------- The top bar: a row of tiles above the pages that stays put while they swipe ---------- */
@@ -701,35 +703,52 @@ const barTiles = () => [];
 // Shaped as a pill the page fits around (the default), the bar takes only the cells of its pill and the pages' tiles
 // wrap around it; as a pill in its own row or a full-width strip, it takes whole rows.
 const barWraps = () => barRows() > 0 && barShape() === 'wrap';
-// The cells the bar's pill covers, in the pages' grid ({x, y, w, h}), or null.
-function barSpace() {
-  if (!barWraps() || !((panel().bar || {}).parts || []).length) return null;
-  const cols = Math.round(panel().w / CELL), w = barCells();
-  return { x: Math.floor((cols - w) / 2), y: 0, w, h: barRows() };
+// The bar hangs from the top edge, only as tall as its parts need, in the panel's pixels.
+// Set by hand on the Top bar page (bar.height, in the panel's pixels), or slim / taller.
+const barHeight = () => (!barRows() ? 0 : panel().bar.height ? clamp(panel().bar.height, 30, 120) : Math.round(CELL * (barRows() === 2 ? 0.8 : 0.52)));
+// Where the bar's pill is across the grid, in the grid's pixels ({ l, r }), measured once drawn (watchBarSpan);
+// until then, its share of the cells. Empty (l === r) when every part is hidden.
+function barSpan() {
+  const grid = $('grid'), cols = Math.round(panel().w / CELL), gap = Number(theme().gap) || 0;
+  if (S.barSpan && S.barSpan.of === S.panel) return S.barSpan;
+  const pitch = (grid.clientWidth + gap) / cols, w = barShape() === 'strip' ? cols : barCells(), x = barShape() === 'strip' ? 0 : Math.floor((cols - w) / 2);
+  return { l: x * pitch, r: (x + w) * pitch - gap };
 }
-// Where the page's tiles show with the bar in their way: one that overlaps it, or a tile pushed down before it, moves
-// down just below, keeping its column. Only for showing: the layout keeps where each tile was put.
-function pushedAround(tiles, space) {
-  if (!space) return tiles;
-  const held = [space], hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-  const order = tiles.filter((t) => Number.isInteger(t.x)).sort((a, b) => (a.y - b.y) || (a.x - b.x));
-  const moved = new Map();
-  for (const t of order) {
-    const s = { x: t.x, y: t.y, w: t.w, h: t.h };
-    for (let clash; (clash = held.filter((r) => hit(r, s))).length;) s.y = Math.max(...clash.map((r) => r.y + r.h));
-    held.push(s);
-    if (s.y !== t.y) moved.set(t.id, { ...t, y: s.y });
-  }
-  return tiles.map((t) => moved.get(t.id) || t);
+// Whether a tile's spot is under the bar: in the top row and across the pill (as a wrapping pill), or anywhere in the
+// top row (as a pill in its own row or a strip). Those tiles start just below the bar, a little shorter.
+function underBar(s) {
+  if (!barRows() || s.y !== 0) return false;
+  const span = barSpan();
+  if (!(span.r > span.l)) return false;
+  if (!barWraps()) return true;
+  const grid = $('grid'), cols = Math.round(panel().w / CELL), gap = Number(theme().gap) || 0, pitch = (grid.clientWidth + gap) / cols;
+  return s.x * pitch < span.r && span.l < (s.x + s.w) * pitch - gap;
 }
-// Rounds the corners of the tiles next to the bar that face it, so they curve around it.
-function hugBar(node, s, space) {
-  if (!space || panel().bar.curve === false) return;
-  const right = space.x + space.w, bottom = space.y + space.h, under = s.y === bottom && s.x < right && space.x < s.x + s.w;
-  if (s.y < bottom && s.x + s.w === space.x) node.classList.add('hugR', ...(s.y + s.h <= bottom ? ['hugRB'] : []));
-  if (s.y < bottom && s.x === right) node.classList.add('hugL', ...(s.y + s.h <= bottom ? ['hugLB'] : []));
-  if (under && s.x >= space.x) node.classList.add('hugTL');
-  if (under && s.x + s.w <= right) node.classList.add('hugTR');
+// How many rows' worth a tile under the bar gives up, for laying out its insides.
+function barInsetRows() {
+  const grid = $('grid'), rows = gridSize().rows, gap = Number(theme().gap) || 0;
+  return barHeight() / ((grid.clientHeight - (rows - 1) * gap) / rows + gap);
+}
+// The pill's width changes with its parts (a song starts, a call ends): the tiles under it change too, sliding into place.
+let barSpanWatch = null, barSpanRedraw = 0;
+function watchBarSpan(bar) {
+  if (barSpanWatch) barSpanWatch.disconnect();
+  const pill = bar && bar.querySelector('.barPill');
+  if (!pill || typeof ResizeObserver !== 'function') return;
+  barSpanWatch = new ResizeObserver(() => {
+    if (!pill.isConnected) return;
+    const g = $('topbar').getBoundingClientRect(), p = pill.getBoundingClientRect(), k = S.scale || 1; // the bar does not move with a swipe
+    const span = p.width ? { l: (p.left - g.left) / k, r: (p.right - g.left) / k, of: S.panel } : { l: 0, r: 0, of: S.panel };
+    S.barSpan = span;
+    const nodes = [...$('grid').children].filter((n) => n.dataset.spot);
+    const changed = nodes.filter((n) => underBar(JSON.parse(n.dataset.spot)) !== n.classList.contains('underBar'));
+    if (!changed.length) return;
+    for (const n of changed) n.classList.toggle('underBar');
+    // Once they have slid, they are built again for their new height.
+    clearTimeout(barSpanRedraw);
+    barSpanRedraw = setTimeout(() => { if (S.barSpan === span) layout(); }, 320);
+  });
+  barSpanWatch.observe(pill);
 }
 
 // Draws the panel at its real pixel size, then scales it to the space available.
@@ -806,18 +825,20 @@ function layout() {
   if (S.pageOf !== S.panel) { S.pageOf = S.panel; S.page = Number(localStorage.getItem('page:' + S.panel)) || 0; }
   S.page = clamp(S.page || 0, 0, pageCount() - 1);
   drawDots();
-  const tiles = panel().tiles.filter(onScreen), space = barSpace();
-  // In a folder, Back moves below a wrapping bar that would cover it.
-  const back = space && BACK.x < space.x + space.w && space.x < BACK.x + BACK.w ? { ...BACK, y: space.y + space.h } : BACK;
-  const spots = place(pushedAround(tiles, space), size, [...(S.folder ? [back] : []), ...(space ? [space] : [])]);
+  const tiles = panel().tiles.filter(onScreen);
+  const spots = place(tiles, size, S.folder ? [BACK] : []);
+  grid.style.setProperty('--bar-inset', barHeight() + 'px');
   const nodes = [];
   if (S.folder) {
     const node = h('button.tile.press', { id: 'folderBack', onclick: () => { S.folder = null; layout(); } }, icon('back'), h('span.label', null, 'Back'));
-    put(node, back);
+    put(node, BACK);
+    node.dataset.spot = JSON.stringify(BACK);
+    node.classList.toggle('underBar', underBar(BACK));
     nodes.push(node);
   }
-  for (const t of tiles) if (spots[t.id]) { const node = tileNode(t, spots[t.id]); hugBar(node, spots[t.id], space); nodes.push(node); }
+  for (const t of tiles) if (spots[t.id]) nodes.push(tileNode(t, spots[t.id]));
   grid.replaceChildren(...nodes);
+  watchBarSpan($('topbar'));
   S.hidden = tiles.length - Object.keys(spots).length + barHidden;
   update();
   if (S.editing) drawBar();
@@ -827,11 +848,21 @@ function layout() {
 function tileNode(t, spot, area) {
   const node = h('div.tile', { 'data-id': t.id });
   put(node, spot);
+  // Under the top bar, it starts just below it and lays out its insides for the shorter height.
+  const under = area !== 'bar' && underBar(spot);
+  node.dataset.spot = JSON.stringify(spot);
+  if (under) node.classList.add('underBar');
+  // A tile keeps at least 24 px of its own: under a bar taller than that allows, the pill sits over its top.
+  const cellPx = barHeight() / barInsetRows() - (Number(theme().gap) || 0), room = spot.h * cellPx + (spot.h - 1) * (Number(theme().gap) || 0);
+  if (under && room - barHeight() < 24) node.style.setProperty('--bar-inset', Math.max(0, room - 24) + 'px');
+  const inside = under ? { ...spot, h: Math.max(0.3, spot.h - Math.min(barHeight(), Math.max(0, room - 24)) / (cellPx + (Number(theme().gap) || 0))) } : spot;
+  // A one-row tile under the bar has room for one line: it shows as a slim strip (main.css .slimBar).
+  if (inside.h < 0.75) node.classList.add('slimBar');
   if (t.color) { node.style.setProperty('--accent', t.color); node.style.setProperty('--ink', inkOn(t.color)); }
   if (t.bg) { node.style.setProperty('--tile', t.bg); node.style.setProperty('--text', inkOn(t.bg)); }
   const type = TYPES[t.type];
   if (type) {
-    const run = watch(() => buildTile(t, node, spot));
+    const run = watch(() => buildTile(t, node, inside));
     if (run) updaters.push(run);
   }
   if (S.editing) editTile(node, t, spot, area);
@@ -851,16 +882,11 @@ function drawTopBar() {
   }
   if (!bar) { bar = h('div', { id: 'topbar' }); grid.before(bar); }
   bar.hidden = false;
-  const all = Math.round(panel().h / CELL), gap = Number(theme().gap) || 0, wraps = barWraps();
-  bar.classList.toggle('wrap', wraps);
-  // Wrapping, it lies over the pages' top rows, so it takes their cells' height; as a strip, it pushes the pages down.
-  if (wraps) grid.style.top = '';
-  const tall = wraps ? grid.clientHeight + 2 * gap : parseFloat($('stage').style.height) || panel().h;
-  const cell = (tall - 2 * gap - (all - 1) * gap) / all;
-  const height = rows * cell + (rows - 1) * gap;
-  bar.style.height = height + 'px';
-  if (!wraps) grid.style.top = 2 * gap + height + 'px';
-  const size = barSize();
+  // It hangs from the top edge over the pages' top row; the tiles under it start just below it (underBar).
+  bar.classList.toggle('wrap', barWraps());
+  grid.style.top = '';
+  bar.style.height = barHeight() + 'px';
+  const size = { cols: barSize().cols, rows: 1 };
   bar.style.gridTemplateColumns = 'repeat(' + size.cols + ', 1fr)';
   bar.style.gridTemplateRows = 'repeat(' + size.rows + ', 1fr)';
   drawBarParts(bar, size, (run) => updaters.push(run)); // bar.js
@@ -879,7 +905,7 @@ const TEXT_SIZES = { small: 0.85, large: 1.2, huge: 1.45 };
 function buildTile(t, node, spot) {
   const type = TYPES[t.type];
   node.dataset.w = spot.w;
-  node.dataset.h = spot.h;
+  node.dataset.h = Math.max(1, Math.round(spot.h));
   if (type.compact && type.compact.when(spot, t)) return compactTile(t, node, type);
   const size = TEXT_SIZES[t.textSize] || 1;
   if (type.grow) node.classList.add('grow');
@@ -1067,6 +1093,10 @@ function fader(o) {
     o.set(value);
   };
 
+  // The scroll wheel moves it one step (1 unless o.wheel) per click, sent like a drag.
+  wheelStep(node, { step: o.wheel || 1, min: 0, max, get: () => (S.editing || !current ? null : Date.now() < heldUntil && held !== null ? held : current.value),
+    set: (v) => { held = v; heldUntil = Date.now() + 1500; draw(v, false); send(v); } });
+
   node.addEventListener('pointerdown', (e) => {
     if (S.editing || !current) return;
     node.setPointerCapture(e.pointerId);
@@ -1127,6 +1157,59 @@ function fader(o) {
     }
   };
 }
+
+/* ---------- The scroll wheel on sliders: one click, one step ---------- */
+
+// Every range input takes the wheel by itself (the listener below): one click moves it one step (its own step, or 1%
+// of its range when it has none), firing input straight away and change once the wheel rests, as a drag does.
+// wheelStep(input, step) gives a range input another step (the media seek bar: 5 seconds).
+// wheelStep(node, { step, min, max, get, set }) makes a custom slider take it: get() is its value now (null: not now),
+// set(value) is called once per click and should send the way a drag does (throttled, as fader() does).
+// Only wheels over the slider count, and sideways scrolls are left alone, so lists and pages still scroll.
+const WHEEL_SLIDERS = new WeakMap();
+function wheelStep(node, o) {
+  WHEEL_SLIDERS.set(node, typeof o === 'number' ? { step: o } : o || {});
+  node.dataset.wheel = '1';
+  return node;
+}
+function wheelClicks(e, node) {
+  // A mouse wheel sends about 100 a click; a touchpad sends small amounts, which add up to clicks.
+  if (e.deltaMode !== 0 || Math.abs(e.deltaY) >= 50) { node.wheelRest = 0; return -Math.sign(e.deltaY) * Math.max(1, Math.round(Math.abs(e.deltaY) / (e.deltaMode !== 0 ? Math.abs(e.deltaY) : 100))); }
+  node.wheelRest = (node.wheelRest || 0) + e.deltaY;
+  if (Math.abs(node.wheelRest) < 100) return 0;
+  const n = -Math.sign(node.wheelRest);
+  node.wheelRest = 0;
+  return n;
+}
+document.addEventListener('wheel', (e) => {
+  const node = e.target && e.target.closest && e.target.closest('input[type=range], [data-wheel]');
+  if (!node || node.disabled || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  e.preventDefault();
+  const o = WHEEL_SLIDERS.get(node) || {};
+  const clicks = wheelClicks(e, node);
+  if (!clicks) return;
+  // Not more than about 25 steps a second, however fast the wheel spins.
+  if (Date.now() - (node.wheelAt || 0) < 40) return;
+  node.wheelAt = Date.now();
+  if (node.tagName === 'INPUT') {
+    const min = Number(node.min || 0), max = Number(node.max === '' ? 100 : node.max);
+    const step = o.step || (node.step && node.step !== 'any' ? Number(node.step) : (max - min) / 100) || 1;
+    const before = Number(node.value);
+    // Kept on the input's own steps (counted from its min), as a drag would leave it.
+    const next = clamp(Math.round((before + clicks * step - min) / step) * step + min, min, max);
+    if (next === before) return;
+    node.value = String(+next.toFixed(6));
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+    clearTimeout(node.wheelTimer);
+    node.wheelTimer = setTimeout(() => node.dispatchEvent(new Event('change', { bubbles: true })), 300);
+    return;
+  }
+  const now = o.get ? o.get() : null;
+  if (now === null || now === undefined) return;
+  const step = o.step || 1;
+  const next = clamp(now + clicks * step, o.min === undefined ? 0 : o.min, o.max === undefined ? 100 : o.max);
+  if (next !== now) o.set(next);
+}, { passive: false, capture: true });
 
 const press = (name, label, onclick) => h('button.round', { onclick, 'aria-label': label }, icon(name));
 
@@ -1259,13 +1342,20 @@ const SOUND_KINDS = [['timer', 'Timer finished', 'Everyday'], ['discord', 'Calls
   ['food', 'Order updates', 'Food delivery'], ['parcels', 'Parcel updates', 'Parcels'], ['sports', 'Any sports alert', 'Sports']];
 const SOUND_APPS = { controllers: 'Games and controllers', whatsapp: 'WhatsApp', puffco: 'Puffco', monitors: 'IT and security', status: 'IT and security', threats: 'IT and security' };
 // The sound a kind (or kind_part) plays when none is chosen, as its alertSound fallback, so Sounds shows it as on. Optional.
-// Puffco's Ready chimes unless something else is picked (puffco.js passes the same fallback).
-const SOUND_DEFAULTS = { puffco_ready: 'chime' };
+// Puffco's Ready glows unless something else is picked; a monitor of your own going down (and back up) is heard too.
+const SOUND_DEFAULTS = { puffco_ready: 'glow', monitors_down: 'pulse', monitors_up: 'allclear' };
+// The sound a kind (or kind_part) gets when it is first switched on under Sounds; Chime where none is given. New apps:
+// give each event a sound that fits it here, adding an original one to SOUND_CHOICES (and SoundSynth.cs) if none does.
+const SOUND_SUGGEST = { timer: 'kitchen', discord_call: 'ring', discord_note: 'blip', door: 'doorbell', food: 'counter', parcels: 'knock',
+  controllers: 'lowbatt', whatsapp: 'blip', puffco_ending: 'tick', puffco_low: 'lowbatt', puffco_full: 'charged',
+  status_down: 'pulse', status_up: 'allclear', threats: 'headsup' };
 // Kinds whose alerts can each have their own sound, told apart by the start of the key ("ready:..."): saved as kind_part,
 // and an empty one plays the kind's own sound. Sports moments are saved as sport_<moment> and played by sports.js itself.
 const SOUND_PARTS = {
   puffco: [['ready', 'Ready to use'], ['ending', 'Session ending'], ['low', 'Battery low'], ['full', 'Fully charged']],
-  discord: [['call', 'Calls'], ['note', 'Messages and mentions']]
+  discord: [['call', 'Calls'], ['note', 'Messages and mentions']],
+  monitors: [['down', 'A monitor goes down'], ['up', 'A monitor is back up']],
+  status: [['down', 'A service has an incident'], ['up', 'A service recovers']]
 };
 function soundApp(entry) {
   const [kind, , app] = entry;
@@ -1277,14 +1367,27 @@ function soundApp(entry) {
   if (/^(monitor|status|threat|it)/i.test(kind)) return 'IT and security';
   return 'Other alerts';
 }
-const SOUND_CHOICES = [['off', 'Off'], ['chime', 'Chime'], ['bell', 'Bell'], ['doorbell', 'Ding-dong'], ['fanfare', 'Fanfare'], ['pop', 'Pop'], ['alarm', 'Alarm beeps'], ['marimba', 'Marimba'], ['harp', 'Harp sweep'], ['ping', 'Ping'], ['arcade', 'Arcade coin'], ['horn', 'Goal horn'], ['whistle', 'Referee whistle'], ['crowd', 'Crowd cheer'], ['charge', 'Stadium organ'], ['buzzer', 'Final buzzer'], ['sad', 'Sad trombone'], ['windows', 'Windows notification']];
+// [id, label, group]: every sound the companion makes (SoundSynth.cs), in picker order within SOUND_GROUPS.
+// Never rename an id: saved settings name them.
+const SOUND_GROUPS = ['Gentle', 'Clear', 'Urgent', 'Sports and fun'];
+const SOUND_CHOICES = [['off', 'Off'],
+  ['chime', 'Chime', 'Gentle'], ['glow', 'Ready glow', 'Gentle'], ['blip', 'Message blip', 'Gentle'], ['tick', 'Soft tick', 'Gentle'],
+  ['marimba', 'Marimba', 'Gentle'], ['harp', 'Harp sweep', 'Gentle'], ['allclear', 'All clear', 'Gentle'], ['headsup', 'Heads-up', 'Gentle'], ['charged', 'Charged', 'Gentle'],
+  ['homechime', 'Home chime', 'Gentle'], ['meeting', 'Meeting tone', 'Gentle'],
+  ['ping', 'Ping', 'Clear'], ['pop', 'Pop', 'Clear'], ['bell', 'Bell', 'Clear'], ['doorbell', 'Ding-dong', 'Clear'], ['counter', 'Order-up bell', 'Clear'],
+  ['knock', 'Knock knock', 'Clear'], ['ring', 'Call ring', 'Clear'], ['lowbatt', 'Low battery', 'Clear'], ['arcade', 'Arcade coin', 'Clear'], ['onair', 'On air', 'Clear'], ['golive', 'Go live', 'Clear'], ['windows', 'Windows notification', 'Clear'],
+  ['alarm', 'Alarm beeps', 'Urgent'], ['kitchen', 'Kitchen timer', 'Urgent'], ['pulse', 'Alert pulse', 'Urgent'], ['buzzer', 'Final buzzer', 'Urgent'],
+  ['fanfare', 'Fanfare', 'Sports and fun'], ['horn', 'Goal horn', 'Sports and fun'], ['whistle', 'Referee whistle', 'Sports and fun'],
+  ['crowd', 'Crowd cheer', 'Sports and fun'], ['charge', 'Stadium organ', 'Sports and fun'], ['sad', 'Sad trombone', 'Sports and fun']];
 // Sports moments that can each have their own sound; empty means the Sports alerts sound
 const SPORT_MOMENTS = [['goal', 'Your side scores'], ['against', 'Other side scores'], ['win', 'Your side wins'], ['loss', 'Your side loses'], ['start', 'Kick-off, lights out'], ['lead', 'Lead change'], ['end', 'Full time, result, flag']];
 const soundSettings = () => (S.config && S.config.sounds) || {};
 function playSound(name, key, evenHere) {
   if (!name || name === 'off' || (!evenHere && (!inWidget || soundSettings().off))) return;
   const volume = soundSettings().volume == null ? 70 : soundSettings().volume;
-  api('do', { service: 'sounds', action: 'play', args: { sound: name, volume, key: key || '' } }).catch(() => {});
+  // A Test plays on the speaker shown in the editor even before that choice is saved ("" is Windows' default)
+  const device = evenHere ? { device: soundSettings().device || '' } : {};
+  api('do', { service: 'sounds', action: 'play', args: { sound: name, volume, key: key || '', ...device } }).catch(() => {});
 }
 // fallback: the sound when this kind has not been chosen yet (a sports tile with "Play a sound with alerts" ticked)
 function alertSound(kind, key, fallback) {

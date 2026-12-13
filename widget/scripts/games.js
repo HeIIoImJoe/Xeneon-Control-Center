@@ -65,9 +65,28 @@ function gmArt(url) {
   if (had) return typeof had === 'string' ? Promise.resolve(had) : had;
   const p = new Promise((done, fail) => gmArtWaiting.push({ url, done, fail }));
   GM_ART.set(url, p);
-  p.then((u) => GM_ART.set(url, u), () => { const none = Promise.reject(new Error('no picture')); none.catch(() => {}); GM_ART.set(url, none); });
+  p.then((u) => { GM_ART.set(url, u); gmArtTrim(); }, () => { const none = Promise.reject(new Error('no picture')); none.catch(() => {}); GM_ART.set(url, none); });
   gmArtNext();
   return p;
+}
+// The panel (iCUE's above all) has little memory, so kept covers are capped: past GM_ART_MAX the oldest that no
+// picture on screen shows are let go, and posters no longer on screen are forgotten (rebuilt when shown again).
+const GM_ART_MAX = 300;
+let gmArtTrimAbove = GM_ART_MAX;
+function gmArtTrim() {
+  if (GM_ART.size <= gmArtTrimAbove) return;
+  for (const [id, p] of GM_POSTERS) if (!p.node.isConnected) GM_POSTERS.delete(id);
+  const shown = new Set();
+  for (const img of document.querySelectorAll('img[src^="blob:"]')) shown.add(img.src);
+  for (const el of document.querySelectorAll('[style*="blob:"]')) { const m = /url\("?(blob:[^")]+)/.exec(el.style.backgroundImage); if (m) shown.add(m[1]); }
+  let left = GM_ART.size - 50; // the newest 50 stay: one may be on its way onto a picture right now
+  for (const [url, v] of GM_ART) {
+    if (GM_ART.size <= GM_ART_MAX * 0.8 || left-- <= 0) break;
+    if (typeof v !== 'string' || shown.has(v)) continue; // still coming, failed, or on screen
+    GM_ART.delete(url);
+    URL.revokeObjectURL(v);
+  }
+  gmArtTrimAbove = Math.max(GM_ART_MAX, GM_ART.size + 50); // all on screen: look again only after 50 more
 }
 function gmArtNext() {
   while (gmArtBusy < 6 && gmArtWaiting.length) {
@@ -172,7 +191,7 @@ TYPES.games = {
     const chips = GM_SOURCES.map(([id, label]) => h('button.gmChip', { onclick: () => { GM.source[t.id] = id; key = ''; draw(); } }, label));
     const layoutBtn = h('button.gmRound', { 'aria-label': 'Change layout', onclick: () => { GM.layout[t.id] = layout() === 'showcase' ? 'shelves' : 'showcase'; key = ''; draw(); } }, icon('apps'));
     const dlNote = h('button.gmDl', { onclick: () => { const dl = (gmData().downloads || [])[0]; const g = dl && GM.games.find((x) => x.key === dl.key); if (g) gmOpen(t, g); } });
-    const top = h('div.gmTop', null, avatar, who, h('div.gmChips', null, chips), h('span.gmSpacer'), dlNote, layoutBtn,
+    const top = h('div.gmTop', null, avatar, who, h('div.gmChips.noSwipe', null, chips), h('span.gmSpacer'), dlNote, layoutBtn,
       h('button.gmRound', { 'aria-label': 'Games settings', onclick: () => gmSettings(t) }, icon('settings')));
     if (!t.noHeader && spot.h >= 4) node.append(top);
     node.append(body);

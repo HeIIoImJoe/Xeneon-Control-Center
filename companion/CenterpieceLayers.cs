@@ -34,7 +34,7 @@ partial class CenterpieceService
         }
     }
 
-    bool LayersWanted() { bool on; lock (ovGate) on = ovOn && ovLegends; return on && ovBlocked == null && !ovStop; }
+    bool LayersWanted() { bool on; lock (ovGate) on = ovOn && ovLegends; return on && ovBlocked == null && !ovStop && ovAsleep == null; } // asleep: no key-report requests either
 
     void SetLayer(int layer)
     {
