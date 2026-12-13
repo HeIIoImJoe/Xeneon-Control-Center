@@ -21,26 +21,12 @@ using System.Windows.Forms;
 // A release may also carry SHA256SUMS.txt (the zip must match it too), and once releases are code-signed, a signed app only
 // swaps in a new program signed by the same publisher. Those come from GitHub like the zip does, so a release must also carry
 // FILES.sha256, a list of every file in it, signed with the project's key (sign-release.ps1; the key stays on the owner's PC).
-// A copy installed with WinGet is updated by WinGet, never by itself.
-
-// Where this copy came from. WinGet owns the folder it installs into (it refuses to upgrade files that changed), so such a
-// copy keeps its data in %LOCALAPPDATA% and writes nothing beside the program.
-static class Install
-{
-    public const string WinGetId = "HeIIoImJoe.XeneonControlCenter";
-    public static readonly string AppDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
-    public static readonly bool WinGet = (AppDir + "\\").IndexOf(@"\WinGet\Packages\", StringComparison.OrdinalIgnoreCase) >= 0;
-    public static readonly string DataDir = WinGet
-        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Xeneon Control Center")
-        : Path.Combine(AppDir, "data");
-    // The widget file with this PC's key in it: beside the program, or in the data folder for a WinGet copy.
-    public static readonly string WidgetFile = Path.Combine(WinGet ? DataDir : AppDir, "Control Center.icuewidget");
-}
 
 class UpdateService : Service
 {
     public const string Repo = "HeIIoImJoe/Xeneon-Control-Center";
-    static readonly string appDir = Install.AppDir;
+    static readonly string appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+    static readonly string widgetFile = Path.Combine(appDir, "Control Center.icuewidget"); // carries this PC's key once KeyWidget has run
     public static readonly string Current = ReadVersion(Path.Combine(appDir, @"widget\manifest.json"));
     // The fingerprint of the widget files this app shipped with; the build puts the same one inside the widget package.
     public static readonly string WidgetPrint = WidgetFingerprint(Path.Combine(appDir, "widget"));
@@ -60,7 +46,7 @@ class UpdateService : Service
         lock (gate)
             return J.O("current", Current, "latest", latest, "available", Newer(latest, Current), "notes", notes, "page", page, "state", state, "problem", problem,
                 "progress", zipSize > 0 ? Math.Round(100.0 * progress / zipSize) : 0, "checked", checkedAt == DateTime.MinValue ? (object)null : FoodService.Ms(checkedAt),
-                "widget", WidgetPrint, "widgetFile", Install.WidgetFile, "winget", Install.WinGet);
+                "widget", WidgetPrint, "widgetFile", widgetFile);
     }
 
     public override object Do(string action, object a)
@@ -70,12 +56,12 @@ class UpdateService : Service
             case "check": Check(true); return Read();
             case "install":
                 lock (gate) { if (state == "installing") return null; if (!Newer(latest, Current)) throw new InvalidOperationException("There is no newer version to install."); state = "installing"; progress = 0; problem = null; }
-                new Thread(Install.WinGet ? (ThreadStart)UpgradeWithWinGet : DownloadAndSwap) { IsBackground = true, Name = "update" }.Start();
+                new Thread(DownloadAndSwap) { IsBackground = true, Name = "update" }.Start();
                 Refresh();
                 return null;
             case "showWidget":
                 // Opens the folder with the widget file selected, ready to drag into iCUE.
-                var file = Install.WidgetFile;
+                var file = widgetFile;
                 Process.Start("explorer.exe", File.Exists(file) ? "/select,\"" + file + "\"" : "\"" + Path.GetDirectoryName(file) + "\"");
                 return null;
             case "page":
@@ -286,43 +272,6 @@ class UpdateService : Service
         HardwareService.Run("schtasks", "/end /tn \"" + HardwareService.TaskName + "\"");
     }
 
-    // ---------- A WinGet copy ----------
-
-    // WinGet replaces the files, so this app closes first and a console window does the upgrade, then starts it again. New
-    // releases reach WinGet some days after GitHub, so it is asked before anything closes.
-    void UpgradeWithWinGet()
-    {
-        try
-        {
-            string version;
-            lock (gate) version = latest;
-            var ask = new ProcessStartInfo("winget", "show --id " + Install.WinGetId + " --exact --source winget --version " + Regex.Replace(version, @"[^\d.]", "") + " --disable-interactivity") { UseShellExecute = false, CreateNoWindow = true };
-            using (var p = Process.Start(ask))
-            {
-                if (!p.WaitForExit(90000)) { p.Kill(); throw new InvalidOperationException("WinGet did not answer. Try again later."); }
-                if (p.ExitCode != 0) throw new InvalidOperationException("Version " + version + " is not on WinGet yet. New versions arrive there a few days after GitHub; try again later.");
-            }
-            var script = "$Host.UI.RawUI.WindowTitle = 'Xeneon Control Center update'; "
-                + "Wait-Process -Id " + Process.GetCurrentProcess().Id + " -Timeout 30 -ErrorAction SilentlyContinue; "
-                + "winget upgrade --id " + Install.WinGetId + " --exact --source winget; "
-                + "if ($LASTEXITCODE -ne 0) { Read-Host 'The upgrade did not finish. Press Enter to start the app again' | Out-Null }; "
-                + "Start-Process -FilePath '" + Application.ExecutablePath.Replace("'", "''") + "'";
-            StopHelpers();
-            // Started from outside the app's folder, so nothing holds it open while WinGet replaces it.
-            Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -Command \"" + script + "\"") { UseShellExecute = true, WorkingDirectory = Path.GetTempPath() });
-            lock (gate) state = "restarting";
-            Refresh();
-            Thread.Sleep(1500);
-            Program.Quit();
-        }
-        catch (Exception e)
-        {
-            Log.Write("winget update: " + e);
-            lock (gate) { state = "failed"; problem = e.Message; }
-            Refresh();
-        }
-    }
-
     // ---------- Code signature ----------
 
     // Once this program is signed, only a program signed by the same publisher replaces it. An unsigned copy (every release
@@ -376,12 +325,9 @@ class UpdateService : Service
     // importing it after an update connects straight away instead of asking for a pairing code. The file never leaves the PC.
     public static void KeyWidget()
     {
-        var file = Install.WidgetFile;
+        var file = widgetFile;
         try
         {
-            // A WinGet copy keys a copy of the widget in its data folder; the one WinGet installed stays untouched.
-            var shipped = Path.Combine(appDir, "Control Center.icuewidget");
-            if (Install.WinGet && File.Exists(shipped)) File.Copy(shipped, file, true);
             if (!File.Exists(file) || string.IsNullOrEmpty(Store.Token) || !Regex.IsMatch(Store.Token, "^[A-Za-z0-9_-]+$")) return;
             using (var zip = ZipFile.Open(file, ZipArchiveMode.Update))
             {

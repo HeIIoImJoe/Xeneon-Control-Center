@@ -14,6 +14,7 @@ The quickest start: open **Add** in the editor and choose **Add the starter plug
 - [Messages (without xcc.js)](#messages-without-xccjs)
 - [Theming](#theming)
 - [Sizes on the Xeneon Edge](#sizes-on-the-xeneon-edge)
+- [Keyboard add-ins](#keyboard-add-ins)
 - [Testing and fixing](#testing-and-fixing)
 - [Sharing a plugin](#sharing-a-plugin)
 - [Layout packs](#layout-packs)
@@ -94,6 +95,7 @@ each up to 20 MB. File and folder names may use letters, digits, `_`, `-` and do
 | `hosts` | with `network:fetch` | Hosts it may reach, see `network:fetch`. |
 | `settings` | no | Up to 30 settings shown in the tile's form in the editor. |
 | `barParts` | no | Up to 4 small parts for the panel's top bar. See [Top bar parts](#top-bar-parts). |
+| `keyboardAddins` | no | Up to 4 small boxes for a Centerpiece keyboard's screen. See [Keyboard add-ins](#keyboard-add-ins). |
 | `needsConnection` | no | Settings the tile cannot work without, such as an API key. See [Needs a connection](#needs-a-connection). |
 
 Any other field refuses the plugin, so a typo never goes unnoticed. If a plugin is refused, the reason shows under
@@ -183,7 +185,8 @@ const info = await xcc.ready();
 //   permissions: ['metrics:read', ...],   // the ones allowed
 //   allowed: true,
 //   settings: { label: 'Hi' },            // defaults plus the user's choices
-//   theme: { mode: 'dark', vars: { bg, tile, text, accent, ink, radius, gap, font, opacity, scale } },
+//   theme: { mode: 'dark', style: 'classic', vars: { bg, tile, text, accent, ink, radius, gap, font, opacity, scale,
+//            muted, line, edge, 'edge-width', shadow, numbers, control, meter, glow } },
 //   size: { w: 3, h: 2 },                 // the tile's size in cells
 //   editing: false                        // true while the layout is being edited
 // }
@@ -322,6 +325,18 @@ The panel passes its look in `xcc.ready()` and the `theme` event, and `xcc.js` s
 | `--xcc-radius`, `--xcc-gap` | corner radius and gap, e.g. `18px` |
 | `--xcc-font` | the panel's font family, quoted |
 | `data-mode` on `<html>` | `dark` or `light` |
+| `data-style` on `<html>` | the theme pack: `classic`, `linen`, `inkwell`, `frostline`, `neondusk`, `sorbet` or `phosphor` |
+| `--xcc-muted`, `--xcc-line` | dimmer text, and the colour of dividers and empty meter tracks |
+| `--xcc-edge`, `--xcc-edge-width` | the theme's tile edge: draw it on cards inside your tile to match |
+| `--xcc-shadow` | the theme's tile shadow, or `none` |
+| `--xcc-numbers` | the theme's font for numbers (readings, clocks) |
+| `--xcc-control` | the background of the theme's round buttons that are not lit |
+| `--xcc-meter` | the theme's meter thickness, e.g. `4px` |
+| `--xcc-glow` | the glow on the theme's lit buttons, or `none` |
+
+The theme variables come with every theme pack (docs\THEMES.md); with Classic they hold the Classic look's values,
+so a plugin can use them without checking which theme is on. Plugins with an older copy of `xcc.js` get the variables
+too, since it sets every variable it is sent (only `data-style` needs the new copy).
 
 The panel draws the tile's background and rounded corners; keep your page's background transparent and use these
 variables so the plugin follows every theme:
@@ -382,6 +397,46 @@ Keep it small:
 - **No device writes without a tap.** A part may show state, but changes (volume, media, buttons) happen only when the
   user taps the part.
 - A part shows only once the plugin is allowed: until then the editor shows "needs your OK", and the panel skips it.
+
+## Keyboard add-ins
+
+If the user has a CORSAIR Centerpiece keyboard with the keyboard overlay on, a plugin can offer small **keyboard
+add-ins**: boxes the overlay draws on the keyboard's screen, placed and sized by the user in the editor's Centerpiece
+page (under *Plugins*). A keyboard add-in is a template, not a page. The app draws it in the overlay's own style and
+colours, and your plugin only sends the values to fill in.
+
+```json
+"keyboardAddins": [
+  { "id": "cpu", "label": "CPU load", "w": 240, "h": 104,
+    "template": { "label": "CPU", "value": "{{load}}%", "sub": "{{name}}", "bar": "{{share}}", "tone": "accent" } }
+]
+```
+
+| Field | Notes |
+|---|---|
+| `id` | A word of letters, digits and `_`, unique in the plugin. |
+| `label` | Its name in the editor (the plugin's name goes in front). |
+| `w`, `h` | Starting size in screen pixels (a key is about 107 x 110). `w` 96-960 (default 240), `h` 48-550 (default 104). |
+| `template` | `value` (required): the big text. `label`: small text above it. `sub`: a line under it. `bar`: a number from 0 to 1 for a bar along the bottom (leave it out for none). `tone`: `text`, `accent`, `hot`, `good` or `info`, the colour of the value and the bar. |
+
+Each `{{key}}` is filled from the values your plugin last sent:
+
+```js
+xcc.keyboard('cpu', { load: 42, name: 'Ryzen 9', share: 0.42 });
+```
+
+- Up to 4 add-ins, 20 values each. A value is text, a number or true/false, cut at 60 characters. Keys are words of
+  letters, digits and `_`.
+- Send at most **once a second**, and only when a value changes. The keyboard's screen is redrawn only when the
+  picture changes.
+- Values come from your plugin's pages (its tile or a bar part), so they arrive only while one of them is on the panel.
+  When nothing has been sent for 2 minutes, every `{{key}}` shows `-`.
+- An add-in shows only once the plugin is allowed. If the plugin is turned off or removed, its add-in disappears from
+  the keyboard but keeps its place, and comes back with the plugin.
+- No permission is needed: an add-in can only show what you send. Keep personal details out of it, as the keyboard's
+  screen is in plain sight.
+- The keyboard's screen sleeps with the user's screen-sleep setting. Nothing is drawn while it sleeps, and values sent
+  meanwhile show when it wakes.
 
 ## Testing and fixing
 

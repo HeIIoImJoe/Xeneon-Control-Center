@@ -50,6 +50,9 @@ partial class CenterpieceService : Service
 
     protected override object Read()
     {
+        // After a keyboard add-in's values or a flash (which can come twice a second), the server's refresh is skipped:
+        // nothing here changed, and looking for the keyboard again each time costs a device scan.
+        if (Interlocked.Exchange(ref quietRead, 0) == 1 && Snapshot != null) return Snapshot;
         // Only asks Windows what is plugged in; the keyboard itself is not spoken to here.
         bool plugged = Hid.Present(ScreenId);
         if (plugged) RetryThumbnails();
@@ -100,7 +103,46 @@ partial class CenterpieceService : Service
         });
     }
     // The Centerpiece Companion app uses the same screen connection; changes wait until it is closed.
-    static bool OtherApp() { try { return Process.GetProcessesByName("Centerpiece Companion").Length > 0; } catch (Exception) { return false; } }
+    // Only the real app counts. Its exe is also run as plain Node (ELECTRON_RUN_AS_NODE, e.g. "--check file.js" syntax
+    // checks or scripts), which never touches the keyboard: the real app always has Electron helper processes
+    // ("--type=gpu-process", "--type=utility"...) or a window, and Node runs have neither. Looked at once per 5 s.
+    static bool otherAppNow;
+    static DateTime otherAppAt = DateTime.MinValue;
+    static readonly object otherAppGate = new object();
+    static bool OtherApp()
+    {
+        lock (otherAppGate)
+        {
+            if ((DateTime.UtcNow - otherAppAt).TotalSeconds < 5) return otherAppNow;
+            otherAppAt = DateTime.UtcNow;
+            otherAppNow = CompanionRunning();
+            return otherAppNow;
+        }
+    }
+    static bool CompanionRunning()
+    {
+        Process[] all;
+        try { all = Process.GetProcessesByName("Centerpiece Companion"); } catch (Exception) { return false; }
+        if (all.Length == 0) return false;
+        try
+        {
+            foreach (var p in all) try { if (p.MainWindowHandle != IntPtr.Zero) return true; } catch (Exception) { }
+            using (var s = new System.Management.ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE Name = 'Centerpiece Companion.exe'"))
+            using (var found = s.Get())
+            {
+                foreach (System.Management.ManagementObject m in found)
+                    using (m)
+                    {
+                        var line = m["CommandLine"] as string;
+                        if (line == null) return true; // another user's or an elevated process: cannot tell, so assume the real app
+                        if (line.Contains("--type=")) return true;
+                    }
+                return false; // only Node runs of its exe
+            }
+        }
+        catch (Exception) { return true; } // cannot tell: the safe answer keeps the keyboard to one app
+        finally { foreach (var p in all) p.Dispose(); }
+    }
 
     public override object Do(string action, object args)
     {
@@ -640,7 +682,13 @@ partial class CenterpieceService : Service
         if (c.Request.HttpMethod == "OPTIONS") { c.Response.StatusCode = 204; return; }
         if ((c.Request.Headers["X-Key"] ?? c.Request.QueryString["key"]) != Store.Token) { c.Response.StatusCode = 401; return; }
         string file = null, thumb = c.Request.QueryString["thumb"] ?? "", item = c.Request.QueryString["item"] ?? "", folder = c.Request.QueryString["folder"] ?? "";
-        if (thumb != "" && SafeId(thumb)) file = c.Request.QueryString["big"] == "1" && File.Exists(Path.Combine(thumbDir, thumb + ".big")) ? Path.Combine(thumbDir, thumb + ".big") : Path.Combine(thumbDir, thumb + ".img");
+        if (thumb != "" && SafeId(thumb))
+        {
+            // A skin this app put on (a video from Wallpapers, say) can have no small picture on the keyboard: its
+            // full-size picture stands in.
+            string small = Path.Combine(thumbDir, thumb + ".img"), big = Path.Combine(thumbDir, thumb + ".big");
+            file = File.Exists(big) && (c.Request.QueryString["big"] == "1" || !File.Exists(small)) ? big : small;
+        }
         else if (item != "" && SafeId(item))
         {
             var found = Instance.Find(item);

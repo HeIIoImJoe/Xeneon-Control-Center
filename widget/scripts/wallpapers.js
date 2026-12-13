@@ -97,15 +97,41 @@ async function wallVideoFailed() {
 
 /* ---------- The Wallpapers screen ---------- */
 
-let wpTab = 'yours', wpFind = '', wpRefresh = null;
+let wpTab = 'yours', wpFind = '', wpRefresh = null, wpCloseBrowser = null;
 const wpQuery = { sort: 'trend', q: '', type: '', shape: '', questionable: false };
+// Where a chosen wallpaper goes when the screen was opened for one place: null (anywhere), { to: 'cp' } (the keyboard,
+// slot chosen after), { to: 'cp', slot: 1-5 } (that keyboard slot) or { to: 'edge', slot: 'v1'-'p5' } (that background slot).
+let wpTarget = null;
+const wpTargetName = (t) => (!t ? '' : t.to === 'cp' ? (t.slot ? 'keyboard skin slot ' + t.slot : 'the Centerpiece keyboard') : (t.slot[0] === 'v' ? 'background video ' : 'background picture ') + t.slot[1]);
 
-function openWallpapers(tab) {
+// "Set from Wallpaper Engine" (the Centerpiece tile, its slots, the panel's background slots): the Wallpapers screen
+// aimed at one place, or Wallpaper Engine's guided page under Connections when it is not installed.
+async function wpSetFrom(target) {
+  // The wallpapers part is only read while something shows it: ask for it, and give it a moment, before deciding.
+  if (!S.data.wallpapers) {
+    watch(() => S.data.wallpapers);
+    act('wallpapers', 'scan');
+    if (typeof pollSoon === 'function') pollSoon();
+    for (let i = 0; i < 12 && !S.data.wallpapers; i++) await new Promise((ok) => setTimeout(ok, 250));
+  }
+  if (S.data.wallpapers && !wpNow().found && typeof connGo === 'function') { connGo('wallpaperengine'); return; }
+  openWallpapers('yours', target);
+}
+
+function openWallpapers(tab, target) {
   if (tab) wpTab = tab;
+  wpTarget = target || null;
   const at = sheetLayer(true);
   const body = h('div.wpBody');
   const tabs = h('div.wpTabs');
-  wpFill(at.node, h('div.sheetTop', null, press('back', 'Back', () => { stop(); at.close(); }), h('b', null, 'Wallpapers'), tabs), body);
+  // In the editor the screen opens on the panel's preview at the top of the page: brought into view, and the page put
+  // back where it was (the Look page's background slots, say) once it closes.
+  const scroller = document.scrollingElement, was = scroller.scrollTop;
+  if (!inWidget && $('sheet').getBoundingClientRect().top < 0) $('sheet').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  const close = () => { stop(); at.close(); if (!inWidget && was) scroller.scrollTo({ top: was, behavior: 'smooth' }); };
+  wpCloseBrowser = close;
+  wpFill(at.node, h('div.sheetTop', null, press('back', 'Back', close), h('b', null, 'Wallpapers'),
+    wpTarget ? h('span.sub', null, 'Choose one for ' + wpTargetName(wpTarget)) : null, tabs), body);
   // Keeps the companion reading while this is open.
   let seen = '';
   const timer = setInterval(() => {
@@ -116,7 +142,8 @@ function openWallpapers(tab) {
     const d = wpNow(), now = JSON.stringify([!!S.data.wallpapers, d.count, d.waiting, d.watching, (d.papers || []).map((p) => p.v).join(), theme().wall && theme().wall.id]);
     if (now !== seen) { seen = now; if (!(document.activeElement && body.contains(document.activeElement) && document.activeElement.tagName === 'INPUT')) draw(); }
   }, 1000);
-  const stop = () => { clearInterval(timer); wpRefresh = null; };
+  // Only the newest screen's own Back forgets the target (another one may have opened on top of it).
+  const stop = () => { clearInterval(timer); if (wpCloseBrowser === close) { wpRefresh = null; wpCloseBrowser = null; wpTarget = null; } };
   watch(() => S.data.wallpapers);
   act('wallpapers', 'scan');
   let tabKey = '';
@@ -162,7 +189,8 @@ function wpYours(body) {
   fill();
   const off = t.wall ? h('button.pill.quiet', { onclick: () => { useBackground(null); wpRefresh && wpRefresh(); } }, 'Take the wallpaper off the panel') : null;
   wpFill(body, 
-    !d.found ? h('p.problem', null, 'Wallpaper Engine was not found in your Steam libraries. Install it from Steam to use its wallpapers here.') : null,
+    !d.found ? h('p.problem', null, 'Wallpaper Engine was not found in your Steam libraries. Install it from Steam to use its wallpapers here. ',
+      typeof connGo === 'function' ? h('button.pill', { onclick: () => connGo('wallpaperengine') }, 'Show me how') : null) : null,
     h('div.wpBar', null, search, off, t.wall ? wpMeasureButton() : null, h('span.sub', null, 'Wallpaper Engine does not need to be running. Scene and web wallpapers show their preview, not the full live wallpaper.')),
     d.waiting ? h('p.sub', null, d.waiting + ' more you subscribed to are not downloaded yet: Steam downloads them while it is open.') : null,
     grid);
@@ -317,6 +345,7 @@ function wallpaperButton() {
 /* ---------- The crop tool ---------- */
 
 function wpCrop(p) {
+  const target = wpTarget; // opened for one place: only its frame and its button
   const d = wpNow();
   const saved = (d.crops && d.crops[p.id]) || {};
   const t = theme();
@@ -331,7 +360,7 @@ function wpCrop(p) {
     h('span.sub', null, wpKind(p) + (p.kind === 'video' ? '' : ': the full live wallpaper only runs in Wallpaper Engine'))), body);
 
   // One picture for both frames: a still frame of a video (two moving copies would cost twice), or the animated preview.
-  let url = '';
+  let url = '', loadError = ''; // loadError: why the wallpaper could not be shown (then said under the buttons)
   const media = [];
   const frames = {};
   const frame = (which, shape, label) => {
@@ -422,7 +451,7 @@ function wpCrop(p) {
   const kbNote = h('span.sub');
   const keyboard = async (stillKb) => {
     const f = frames.cp;
-    if (!size[0]) { toast('Wait for the wallpaper to load.'); return; }
+    if (!size[0]) { setText(kbNote, loadError || 'Wait for the wallpaper to load.'); return; }
     const rect = wpRect(size[0], size[1], f.box.clientWidth, f.box.clientHeight, crops.cp);
     act('wallpapers', 'crop', { id: p.id, which: 'cp', crop: crops.cp });
     let r = await act('wallpapers', 'keyboard', { id: p.id, rect, still: stillKb });
@@ -431,14 +460,85 @@ function wpCrop(p) {
       await new Promise((ok) => setTimeout(ok, 1000));
       r = await act('wallpapers', 'job', { key: 'keyboard:' + p.id });
     }
-    if (!r) { setText(kbNote, ''); return; }
+    if (!r || !r.done) { setText(kbNote, ''); return; } // closed while it was being made: the copy still lands in the library
     if (r.error) { setText(kbNote, r.error); return; }
     setText(kbNote, (r.note || 'Done') + ', added to your keyboard skins.');
-    wpToKeyboard(r.result, p.title);
+    if (target && target.to === 'cp' && target.slot) {
+      // If the slot cannot take it now, the skin stays in the library: say so, with Try again (no new copy is made).
+      const put = async () => {
+        const ok = await wpToCpSlot(r.result, p.title, target.slot, cpShow);
+        if (ok === true) { wpDone(pop); return; }
+        wpFill(kbNote, '"' + p.title + '" is in your keyboard skins, but it could not go into slot ' + target.slot + ': ' + ok + ' ',
+          h('button.pill', { onclick: once(put) }, 'Try again'));
+      };
+      await put();
+    }
+    else { if (target) wpDone(pop); wpToKeyboard(r.result, p.title); } // closed first: the slot picker opens on the sheet
+  };
+  let busy = false; // one copy at a time from this tool
+  const once = (fn) => async (...a) => { if (busy) return; busy = true; try { await fn(...a); } finally { busy = false; } };
+  let cpShow = true;
+
+  // A background slot of the panel ("Set from Wallpaper Engine" under it): a copy cropped to the panel goes into it.
+  const slotNote = h('span.sub');
+  let slotHolds = null; // what the slot holds now, if anything
+  if (target && target.to === 'edge') backgroundList().then((list) => { slotHolds = list.find((x) => x.slot === target.slot) || false; drawButtons(); }).catch(() => { slotHolds = false; });
+  const toEdgeSlot = async () => {
+    const f = frames.edge;
+    if (!size[0]) { setText(slotNote, loadError || 'Wait for the wallpaper to load.'); return; }
+    const rect = wpRect(size[0], size[1], f.box.clientWidth, f.box.clientHeight, crops.edge);
+    act('wallpapers', 'crop', { id: p.id, which: 'edge', crop: crops.edge });
+    const P = panel() || {};
+    let r = await act('wallpapers', 'edgeSlot', { id: p.id, rect, slot: target.slot, w: P.w || 2560, h: P.h || 720 });
+    while (r && !r.done && pop.node.isConnected) {
+      setText(slotNote, 'Making the copy for the panel... ' + Math.round((r.progress || 0) * 100) + '%');
+      await new Promise((ok) => setTimeout(ok, 1000));
+      r = await act('wallpapers', 'job', { key: 'edge:' + target.slot });
+    }
+    if (!r || !r.done) { setText(slotNote, ''); return; }
+    if (r.error) { setText(slotNote, r.error); return; }
+    // Shown straight away, as a picture or video added to the slot by hand is.
+    const fresh = (await backgroundList().catch(() => [])).find((x) => x.slot === target.slot);
+    if (fresh) useBackground(fresh);
+    toast('"' + p.title + '" is in ' + wpTargetName(target) + (fresh ? ' and on the panel.' : '.'));
+    wpDone(pop);
+  };
+  // Replacing what a slot holds takes a second tap.
+  const twice = (label, again, go) => {
+    let armed = false;
+    const b = h('button.pill', { onclick: () => {
+      if (!again || armed) { go(); return; }
+      armed = true; setText(b, again);
+      setTimeout(() => { armed = false; if (b.isConnected) setText(b, label); }, 4000);
+    } }, label);
+    return b;
   };
   const cpState = () => { const c = S.data.centerpiece; return !c ? 'The Centerpiece keyboard part is not running.' : !c.plugged ? 'The Centerpiece keyboard is not plugged in. The copy still goes into its skin library.' : ''; };
   const buttons = h('div.wpBar');
-  const drawButtons = () => wpFill(buttons, 
+  const drawTarget = () => {
+    if (target.to === 'edge') {
+      const video = target.slot[0] === 'v', held = slotHolds && (slotHolds.name || 'what it holds');
+      return wpFill(buttons, h('div.wpGroup', null, h('b', null, 'Edge panel: ' + wpTargetName(target)),
+        video && p.kind === 'image' ? h('p.sub', null, 'This wallpaper is a still picture, so it cannot go in a video slot. Go back and choose a picture slot for it.')
+          : twice('Save to ' + wpTargetName(target), held ? 'Tap again to replace "' + held + '"' : '', once(toEdgeSlot)),
+        h('p.sub', null, (video ? (p.kind === 'video' ? 'The video, cropped to the panel, loops behind the tiles (up to 3 minutes of it).' : 'The animated preview, cropped to the panel, loops behind the tiles.')
+          : 'A still picture cropped to the panel. Costs nothing once it is showing.') + (held ? ' It replaces "' + held + '".' : '')),
+        slotNote));
+    }
+    const c = S.data.centerpiece, s = target.slot && c && (c.slots || []).find((x) => x.slot === target.slot);
+    const onShow = target.slot && c && c.active === target.slot;
+    const go = (stillKb) => once(() => keyboard(stillKb));
+    const again = s && !s.empty ? 'Tap again to replace "' + s.name + '"' : '';
+    wpFill(buttons, h('div.wpGroup', null, h('b', null, 'Centerpiece keyboard' + (target.slot ? ': skin slot ' + target.slot : '')),
+      onShow ? h('p.problem', null, 'Slot ' + target.slot + ' is on show on the keyboard now, and the skin on show is never written over. Switch to another skin first, or choose another slot.') : null,
+      onShow ? null : p.kind === 'image' ? null : twice('Make a moving skin', again, go(false)),
+      onShow ? null : twice(p.kind === 'image' ? 'Make a skin' : 'Make a still skin', again, go(true)),
+      target.slot && !onShow ? h('label.wpCheck', null, h('input', { type: 'checkbox', checked: cpShow, onchange: (e) => { cpShow = e.target.checked; } }), ' Show it straight away') : null,
+      h('p.sub', null, (p.kind === 'image' ? '' : 'A moving skin is a loop of up to 30 seconds that the keyboard plays by itself: nothing runs on the PC, and it sleeps with the keyboard. ')
+        + (target.slot ? (s && !s.empty && !onShow ? 'It replaces "' + s.name + '" in slot ' + target.slot + '. ' : '') : 'You choose the slot once it is made. ') + (cpState() || '')),
+      kbNote));
+  };
+  const drawButtons = () => target ? drawTarget() : wpFill(buttons,
     h('div.wpGroup', null, h('b', null, 'Edge panel'),
       h('button.pill', { onclick: apply }, onPanel() ? 'Update the panel' : 'Show on the panel'),
       h('button.pill.quiet', { onclick: tryIt }, 'Try it here for 6 s'),
@@ -451,7 +551,8 @@ function wpCrop(p) {
     h('button.pill.quiet', { onclick: () => act('wallpapers', 'openFolder', { id: p.id }) }, icon('folder'), ' Show in folder'));
   drawButtons();
 
-  wpFill(body, h('div.wpFrames', null, frame('edge', wpPanelShape(), 'Edge panel'), frame('cp', WP_CP, 'Centerpiece keyboard')), buttons);
+  wpFill(body, h('div.wpFrames', null, !target || target.to === 'edge' ? frame('edge', wpPanelShape(), 'Edge panel') : null,
+    !target || target.to === 'cp' ? frame('cp', WP_CP, 'Centerpiece keyboard') : null), buttons);
 
   const what = p.kind === 'video' ? 'still' : 'preview';
   fetch(wpBase() + '?id=' + encodeURIComponent(p.id) + '&what=' + what + '&v=' + p.v, { headers: { 'X-Key': window.CC_KEY || '' } })
@@ -465,7 +566,7 @@ function wpCrop(p) {
         img.onload = () => { size = [img.naturalWidth, img.naturalHeight]; place(); };
       }
     })
-    .catch((e) => { for (const f of Object.values(frames)) wpFill(f.box, h('p.problem', null, e.message)); });
+    .catch((e) => { loadError = e.message; for (const f of Object.values(frames)) wpFill(f.box, h('p.problem', null, e.message)); });
   // Frees the picture when the tool closes.
   const watchClose = setInterval(() => { if (!pop.node.isConnected) { clearInterval(watchClose); window.removeEventListener('resize', place); if (url) URL.revokeObjectURL(url); } }, 2000);
 }
@@ -481,6 +582,57 @@ async function wpToKeyboard(libraryId, name) {
     for (let i = 0; i < 20 && !(S.data.centerpiece && S.data.centerpiece.slots); i++) await new Promise((ok) => setTimeout(ok, 500));
   }
   cpInstall({ id: libraryId, name });
+}
+
+// "Set from Wallpaper Engine" under one keyboard slot: straight into that slot (the owner chose it, and tapped twice to
+// replace a skin). The companion looks again before writing and never writes over the skin on show.
+// Returns true once the copy is on its way, or why it could not go (the skin stays in the library either way).
+async function wpToCpSlot(libraryId, name, slot, show) {
+  let c = S.data.centerpiece;
+  if (!c || !c.plugged) return 'The keyboard is not plugged in.';
+  if (!c.slots) {
+    await act('centerpiece', 'refresh');
+    for (let i = 0; i < 20 && !(S.data.centerpiece && S.data.centerpiece.slots && !S.data.centerpiece.doing); i++) await new Promise((ok) => setTimeout(ok, 500));
+    c = S.data.centerpiece;
+  }
+  const s = c && (c.slots || []).find((x) => x.slot === slot);
+  if (!s) return 'The keyboard\'s skin slots could not be read.';
+  if (c.active === slot) return 'Slot ' + slot + ' is on show now. Switch to another skin first.';
+  try { await api('do', { service: 'centerpiece', action: 'install', args: { id: libraryId, slot, show, replacing: s.empty ? '' : s.id } }); }
+  catch (e) { return e instanceof TypeError ? 'The companion app is not running.' : e.message; }
+  pollSoon();
+  toast('Sending "' + name + '" to skin slot ' + slot + '...');
+  return true;
+}
+
+// After a wallpaper went where it was asked for: back to where "Set from Wallpaper Engine" was tapped.
+function wpDone(pop) {
+  pop.close();
+  if (wpCloseBrowser) wpCloseBrowser();
+  if (typeof drawer === 'function' && drawer) setTimeout(() => { if (drawer) drawer(); }, 300);
+}
+
+// Under each of the panel's background slots (editor.js) and each keyboard skin slot (centerpiece.js).
+function wpSlotButton(slot) {
+  return h('button.wpSlotBtn', { onclick: (e) => { e.preventDefault(); e.stopPropagation(); wpSetFrom({ to: 'edge', slot }); } }, icon('picture'), 'Set from Wallpaper Engine');
+}
+function wpCpSlot(card, s, c) {
+  return h('div.wpSlotWrap', null, card, h('button.wpSlotBtn', { disabled: !!(c && c.doing), onclick: (e) => { e.stopPropagation(); wpSetFrom({ to: 'cp', slot: s.slot }); } },
+    icon('picture'), 'Set from Wallpaper Engine'));
+}
+
+// The guided page under Connections (connections.js) when Wallpaper Engine is not installed.
+function wpEngineCard() {
+  const d = wpNow();
+  return h('div.card', null, h('b', null, 'Wallpaper Engine' + (d.found ? ': found' : '')),
+    h('p', null, 'Wallpaper Engine is an app on Steam. Once it is installed, its wallpapers (and the ones you subscribe to in the Workshop) can go behind the tiles and on the Centerpiece keyboard. Wallpaper Engine does not need to be running for that.'),
+    h('ol', null,
+      h('li', null, 'Open Steam on this PC and sign in.'),
+      h('li', null, 'Get Wallpaper Engine from the Steam store and let it install. ', h('button.pill', { onclick: () => { act('wallpapers', 'store'); toast('Opened in Steam on your PC.'); } }, 'Open it in Steam')),
+      h('li', null, 'Subscribe to a few wallpapers in its Workshop, or use the ones it comes with.'),
+      h('li', null, 'Press Look again. To browse the Workshop from here too, add a Steam Web API key on the Steam page under Connections.')),
+    h('div.step', null, h('button', { onclick: () => { act('wallpapers', 'scan'); toast('Looking for Wallpaper Engine...'); connRedraw(1500); } }, 'Look again'),
+      d.found ? h('button', { onclick: () => openWallpapers('yours') }, 'Open Wallpapers') : null));
 }
 
 /* ---------- When a wallpaper you got arrives ---------- */
@@ -554,4 +706,8 @@ document.head.append(h('style', null, `
 .wpGroup > b { width: 100%; }
 .wpGroup > p { width: 100%; margin: 0; }
 #backdropWall { position: absolute; pointer-events: none; }
+.wpSlotWrap { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.wpSlotWrap > .cpCard { flex: 1; }
+.wpSlotBtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 0.85em; padding: 4px 8px; }
+.wpSlotBtn svg { width: 1.1em; height: 1.1em; }
 `));

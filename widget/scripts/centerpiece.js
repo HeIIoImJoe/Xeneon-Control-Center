@@ -58,6 +58,7 @@ function cpSkins() {
   const body = h('div.cpSheet');
   at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, 'Keyboard skins'),
     h('button.pill.quiet', { onclick: () => act('centerpiece', 'refresh') }, 'Refresh'),
+    typeof wpSetFrom === 'function' ? h('button.pill.quiet', { onclick: () => wpSetFrom({ to: 'cp' }) }, 'Wallpaper Engine') : null, // wallpapers.js
     h('button.pill', { onclick: () => { act('centerpiece', 'add'); toast('Choose skins in the window on your PC.'); } }, 'Add from PC')), body);
   let backgrounds = null, shown = '';
   backgroundList().then((b) => { backgrounds = b; draw(true); }).catch(() => { backgrounds = []; });
@@ -108,7 +109,7 @@ function cpSkins() {
     body.replaceChildren(
       cpStatus(c),
       h('div.rowHead', null, h('b', null, 'On the keyboard'), h('span.sub', null, 'Tap one to show it. The keyboard holds five.')),
-      h('div.cpGrid', null, slots.length ? slots.map((s) => cpSlotCard(c, s)) : [h('p.cpNote', null, c.doing ? 'Reading the keyboard...' : 'Tap Refresh to see what the keyboard holds.')]),
+      h('div.cpGrid', null, slots.length ? slots.map((s) => (typeof wpCpSlot === 'function' ? wpCpSlot(cpSlotCard(c, s), s, c) : cpSlotCard(c, s))) : [h('p.cpNote', null, c.doing ? 'Reading the keyboard...' : 'Tap Refresh to see what the keyboard holds.')]),
       h('div.rowHead', null, h('b', null, 'Your skins'), h('span.sub', null, 'Kept on this PC. Tap one to put it on the keyboard.')),
       h('div.cpGrid', null, (c.library || []).map((item) => cpLibraryCard(c, item)),
         h('button.cpCard.cpAdd', { onclick: () => { act('centerpiece', 'add'); toast('Choose skins in the window on your PC.'); } },
@@ -441,6 +442,9 @@ const CP_SLEEP = [[0, 'Never'], [1, '1 min'], [2, '2 min'], [5, '5 min'], [10, '
 const CP_SW = 1920, CP_SH = 550, CP_SNAP = 8;
 const CP_CAPS_LOOKS = [['glow', 'Glow'], ['fill', 'Fill'], ['outline', 'Outline'], ['bar', 'Bar'], ['dot', 'Dot'], ['text', 'CAPS']];
 const CP_CAPS_COLOURS = [0xffc400, 0xffffff, 0xff3b30, 0xff8a00, 0x2ed12e, 0x00d0ff, 0x2f6bff, 0xa24bff, 0xff3fbf];
+// Legend style: the colours offered for the legends and for keys that change on layer 1 ('' = the theme's text / no tint)
+const CP_LEGEND_COLOURS = ['#ffffff', '#ffe08a', '#ffc400', '#9effb8', '#2de2ff', '#ff9ad5', '#111111'];
+const CP_LEGEND_WEIGHTS = { regular: 'Regular', medium: 'Medium', bold: 'Bold' }, CP_LEGEND_EFFECTS = { none: 'None', outline: 'Outline', shadow: 'Shadow' };
 // The Caps Lock key on the screen (the same grid the companion uses), a little inside its edges
 const cpCapsSpot = () => { const [x, y, w] = CP_KEYS[32]; return { x: Math.round(x * CP_SW / 1800) + 4, y: Math.round(y * CP_SH / 500) + 4, w: Math.round(w * CP_SW / 1800) - 8, h: 102 }; };
 // A plugin's small choices live in its "s" as key=value;key=value (the first choice of each is the default)
@@ -459,7 +463,7 @@ const cpOptSlider = (it, op, redo) => {
 function cpOverlay() {
   const at = sheetLayer(true);
   at.node.classList.add('fmSheet');
-  let o = (cpNow() && cpNow().overlay) || null, items = o ? o.items.map((i) => ({ ...i })) : [], picked = -1, dragging = false, saving = 0, pending = 0;
+  let o = (cpNow() && cpNow().overlay) || null, items = o ? o.items.map((i) => ({ ...i })) : [], picked = -1, dragging = false, saving = 0, pending = 0, previewLayer = 0;
   const onOff = h('div.fmList.row');
   at.node.replaceChildren(h('div.sheetTop.fmTop', null, press('back', 'Back', at.close), h('b', null, 'Keyboard overlay'), onOff));
   if (!o) { at.node.append(h('p.fmNote', null, 'Update the companion app to use the keyboard overlay.')); return; }
@@ -479,7 +483,7 @@ function cpOverlay() {
   const nameOf = (p) => (o.catalog.find((c) => c.id === p) || { name: p }).name;
   const box = (label, on, tap, cls) => h('button.fmBox.small' + (cls || '') + (on ? '.on' : ''), { onclick: tap }, label);
   const refresh = async () => {
-    const url = await act('centerpiece', 'overlayPreview');
+    const url = await act('centerpiece', 'overlayPreview', previewLayer ? { layer: 1 } : null);
     if (url && board.isConnected) pic.src = url;
   };
   const send = async (args) => {
@@ -550,18 +554,27 @@ function cpOverlay() {
     onOff.replaceChildren(box('ON', o.on, () => { if (!o.on) send({ on: true }); }), box('OFF', !o.on, () => { if (o.on) send({ on: false }); }));
     if (!dragging) drawFrames();
     drawTools();
-    add.replaceChildren(h('span.cpOvLabel', null, 'Add'), ...o.catalog.map((c) => box(c.name, false, () => {
-      // New plugins start in the middle; drag them from there
-      const it = c.id === 'caps' ? { p: 'caps', s: 'glow', c: 0xffc400, ...cpCapsSpot() } : { p: c.id, w: c.w, h: c.h, x: snap((CP_SW - c.w) / 2), y: snap((CP_SH - c.h) / 2) };
-      items.push(it); picked = items.length - 1; drawFrames(); drawTools(); saveItems();
-    })));
+    // Grouped as the companion's add-in registry groups them (Keyboard, Everyday, PC, Apps, Plugins), each under a label
+    const order = ['Keyboard', 'Everyday', 'PC', 'Apps', 'Plugins'], groupOf = (c) => c.group || 'Apps';
+    const rank = (c) => (order.includes(groupOf(c)) ? order.indexOf(groupOf(c)) : order.length);
+    const sorted = [...o.catalog].sort((a, b) => rank(a) - rank(b));
+    add.replaceChildren(h('span.cpOvLabel', null, 'Add'), ...sorted.flatMap((c, n) => [
+      ...(n === 0 || groupOf(sorted[n - 1]) !== groupOf(c) ? [h('span.cpOvLabel', null, groupOf(c))] : []),
+      box(c.name, false, () => {
+        // New plugins start where their add-in says (lined up with the keys), or in the middle; drag them from there
+        const it = c.id === 'caps' ? { p: 'caps', s: 'glow', c: 0xffc400, ...cpCapsSpot() }
+          : { p: c.id, w: c.w, h: c.h, x: c.x >= 0 ? c.x : snap((CP_SW - c.w) / 2), y: c.y >= 0 ? c.y : snap((CP_SH - c.h) / 2) };
+        items.push(it); picked = items.length - 1; drawFrames(); drawTools(); saveItems();
+      })]));
     opts.replaceChildren(
       h('span.cpOvLabel', null, 'Legends'),
       box('Keyboard\'s own', o.legends && !o.uk, () => send({ legends: true, uk: false })),
       box('UK', o.legends && o.uk, () => send({ legends: true, uk: true })),
       box('Hidden', !o.legends, () => send({ legends: false })),
+      ...legendStyle(),
       h('span.cpOvLabel', null, 'Plugins'),
       box(o.show ? 'Shown' : 'Hidden', o.show, () => send({ show: !o.show })),
+      ...keyJobs(),
       h('span.cpOvLabel', null, 'Timer'),
       ...CP_TIMERS.map(([s, l]) => box(l, false, () => send0('overlayTimer', { seconds: s }))),
       o.timerEnd ? box('Stop', false, () => send0('overlayTimer', { seconds: 0 })) : '',
@@ -573,6 +586,51 @@ function cpOverlay() {
       + (o.on && o.sleep ? ' After ' + o.sleep + (o.sleep === 1 ? ' minute' : ' minutes') + ' with no keyboard or mouse use, or when the PC locks or its screens turn off, the overlay stops updating so the keyboard\'s own sleep timer can turn its screen off; using the PC brings it back.' : '')
       + ' Ctrl+Alt+P shows or hides the plugins, Ctrl+Alt+F11 the legends. Ctrl+Up picks now playing, Discord or the timer: then Left, Right and Space control it, Esc lets go.'
       + (o.hotkeys && o.hotkeys !== 'ready' ? ' ' + (o.hotkeys === 'taken' ? 'Those shortcuts are in use by another app.' : o.hotkeys + '.') : ''));
+  };
+  // What each key does while L1 is held: pick a key for a job and the keyboard is changed and saved, as Centerpiece
+  // Companion's key editor does (layer 1 only). The job leaves any other key it was on.
+  let keyMsg = '';
+  const keyJobs = () => {
+    const kj = o.keyJobs;
+    if (!kj) return [];
+    const taken = {};
+    kj.jobs.forEach((j) => j.keys.forEach((k) => { taken[k] = j.name; }));
+    const pick = async (job, value) => {
+      keyMsg = 'Changing the keyboard...'; draw();
+      try {
+        if (value === '') { for (const k of job.keys) { const r = await act('centerpiece', 'overlayKeyJob', { key: k, job: '' }); if (!r) break; o = r; } }
+        else { const r = await act('centerpiece', 'overlayKeyJob', { key: +value, job: job.id, move: true }); if (r) o = r; }
+        keyMsg = '';
+      } catch (e) { keyMsg = (e && e.message) || 'The keyboard did not take the change.'; }
+      draw(); refresh();
+    };
+    return [h('span.cpOvLabel', null, 'L1 keys'),
+      h('span.cpOvHint', null, 'What each key does while L1 is held. Changes are saved on the keyboard; a key can do one thing, so picking a key that already has a job replaces it.'),
+      ...kj.jobs.map((j) => h('label.cpKeyJob', null, h('span', null, j.name),
+        h('select', { 'aria-label': j.name + ': key', onchange: (e) => pick(j, e.target.value) },
+          h('option', { value: '', selected: !j.keys.length }, j.keys.length ? 'Not on a key (clear)' : 'Not on a key'),
+          ...kj.keys.filter((k) => k.free).map((k) => h('option', { value: k.key, selected: j.keys[0] === k.key },
+            k.name + (taken[k.key] && taken[k.key] !== j.name ? '  (now ' + taken[k.key] + ')' : k.now ? '  (now ' + k.now + ')' : '')))),
+        j.keys.length > 1 ? h('span.cpOvHint', null, 'also on ' + j.keys.slice(1).map((k) => (kj.keys[k] || {}).name).join(', ')) : '')),
+      keyMsg ? h('span.cpOvHint', null, keyMsg) : ''];
+  };
+  // One style for every legend the app draws (UK, or around plugins): the picture above shows it; Layer 1 shows it with L1 held
+  const legendStyle = () => {
+    const st = o.legendStyle, ch = o.styleChoices;
+    if (!st || !ch || !o.legends) return [];
+    const set = (part) => send({ legendStyle: { ...st, ...part } });
+    const swatch = (c, on, tap, label) => h('button.cpSwatch' + (on ? '.on' : '') + (c ? '' : '.cpSwatchNone'), { style: c ? { background: c } : {}, onclick: tap, 'aria-label': label, title: label });
+    return [
+      h('span.cpOvLabel', null, 'Legend font'), ...ch.fonts.map((f) => h('button.fmBox.small' + (st.font === f ? '.on' : ''), { onclick: () => set({ font: f }), style: { fontFamily: f } }, f)),
+      h('span.cpOvLabel', null, 'Size'), ...ch.sizes.map((n) => box(n + '%', st.size === n, () => set({ size: n }))),
+      h('span.cpOvLabel', null, 'Weight'), ...ch.weights.map((w) => box(CP_LEGEND_WEIGHTS[w] || w, st.weight === w, () => set({ weight: w }))),
+      h('span.cpOvLabel', null, 'Colour'), swatch('', st.colour === '', () => set({ colour: '' }), 'Theme text colour'), h('span.cpOvHint', null, 'Theme'),
+      ...CP_LEGEND_COLOURS.map((c) => swatch(c, st.colour === c, () => set({ colour: c }), c)),
+      h('span.cpOvLabel', null, 'Edge'), ...ch.effects.map((e) => box(CP_LEGEND_EFFECTS[e] || e, st.effect === e, () => set({ effect: e }))),
+      h('span.cpOvLabel', null, 'Layer 1 keys'), swatch('', st.layer1 === '', () => set({ layer1: '' }), 'Same colour'), h('span.cpOvHint', null, 'Same'),
+      ...CP_LEGEND_COLOURS.map((c) => swatch(c, st.layer1 === c, () => set({ layer1: c }), c)),
+      box(previewLayer ? 'Showing layer 1' : 'Show layer 1', !!previewLayer, () => { previewLayer = previewLayer ? 0 : 1; draw(); refresh(); }),
+      previewLayer ? h('span.cpOvHint', null, 'F keys and \\ are left blank here: while L1 is held the keyboard draws those itself.') : ''];
   };
   const send0 = async (action, args) => { const r = await act('centerpiece', action, args); if (r) { o = r; draw(); } refresh(); };
 
@@ -749,13 +807,20 @@ TYPES.centerpiece = {
     node.classList.toggle('stripOnly', style === 'strip');
     cpSizeClasses(node, spot);
     hero.append(heroName);
+    let cpLegendsNow;
+    const legendsBtn = press('text', 'Keyboard legends on or off', () => { if (typeof cpLegendsNow === 'boolean') cpLegendsSet(!cpLegendsNow); });
+    legendsBtn.hidden = true;
     node.append(...[
       h('div.top', null, ...[icon('keyboard'), title, status,
-        style === '' ? press('mouse', 'Mouse settings', cpMouse) : null, press('gauge', 'Key actuation', cpKeys), press('screen', 'Keyboard overlay', cpOverlay), press('layers', 'Skins', cpSkins)].filter(Boolean)),
+        style === '' ? press('mouse', 'Mouse settings', cpMouse) : null, press('gauge', 'Key actuation', cpKeys), press('screen', 'Keyboard overlay', cpOverlay), legendsBtn, press('layers', 'Skins', cpSkins),
+        typeof wpSetFrom === 'function' ? press('picture', 'Wallpaper Engine', () => wpSetFrom({ to: 'cp' })) : null].filter(Boolean)),
       style === 'strip' ? null : hero, strip, style === '' ? mouseRow : null, msg].filter(Boolean));
     let shown = '', moving = '', drawing = '', stopDrawing = null;
     return (d) => {
       const c = cpNow(d);
+      cpLegendsNow = cpLegendsOn(d);
+      legendsBtn.hidden = typeof cpLegendsNow !== 'boolean'; // only while the overlay is on: the Keyboard overlay button turns it on
+      legendsBtn.classList.toggle('on', cpLegendsNow === true);
       setText(title, t.label || (t.style === 'keyboard' ? 'Centerpiece' : 'Finalmouse'));
       mouseRow.hidden = !c || !c.mouse;
       setText(mouseText, c && c.mouseNow ? cpMouseLine(c.mouseNow) : 'Mouse: tap to see its settings');
@@ -866,8 +931,36 @@ TYPES.fmmouse = {
   }
 };
 
+// Keyboard legends on or off from the panel: the same overlaySet { legends } as the overlay sheet and Ctrl+Alt+F11, so all
+// three agree. Off is Hidden; on brings back the last choice (Keyboard's own or UK), which the companion keeps (uk is untouched).
+// Undefined (not a switch) while the overlay is off or the keyboard is unplugged.
+const cpLegendsOn = (d) => { const c = cpNow(d), o = c && c.plugged && c.overlay; return o && o.on ? !!o.legends : undefined; };
+const cpLegendsSet = (on) => act('centerpiece', 'overlaySet', { legends: on });
+// What a tap does instead while the overlay is off: turn it on (the companion says why if it can't, e.g. Companion running)
+const cpLegendsOffer = (d) => { const c = cpNow(d); return c && c.plugged && c.overlay && !c.overlay.on ? ['Overlay off · tap', () => act('centerpiece', 'overlaySet', { on: true })] : null; };
+TOGGLES.cpLegends = ['Keyboard legends', 'keyboard', 'keyboard', cpLegendsOn, cpLegendsSet, () => cpOverlay(), cpLegendsOffer];
+
+barPart('cpLegends', { label: 'Keyboard legends: on or off', group: 'Centerpiece and Finalmouse', icon: 'keyboard', cells: 3,
+  render(node) {
+    const text = h('span.bpText');
+    let on;
+    const button = press('text', 'Keyboard legends on or off', () => {
+      if (typeof on === 'boolean') cpLegendsSet(!on);
+      else { const o = cpLegendsOffer(S.data); if (o) o[1](); }
+    });
+    node.append(icon('keyboard'), text, button);
+    return (d) => {
+      on = cpLegendsOn(d);
+      const c = cpNow(d);
+      node.hidden = !c || !c.plugged || !c.overlay;
+      setText(text, typeof on === 'boolean' ? (on ? 'Legends on' : 'Legends off') : 'Overlay off');
+      button.classList.toggle('on', on === true);
+    };
+  } });
+
 // Its Add section, 'Centerpiece and Finalmouse', is listed in tiles.js (CATALOG_GROUPS).
 CATALOG.push(
+  ['Centerpiece and Finalmouse', 'Keyboard legends', 'keyboard', { type: 'toggle', what: 'cpLegends', w: 2, h: 2 }],
   ['Centerpiece and Finalmouse', 'Finalmouse keyboard and mouse', 'keyboard', { type: 'centerpiece', w: 8, h: 5 }],
   ['Centerpiece and Finalmouse', 'Finalmouse (wide)', 'keyboard', { type: 'centerpiece', w: 14, h: 4 }],
   ['Centerpiece and Finalmouse', 'Centerpiece keyboard', 'keyboard', { type: 'centerpiece', style: 'keyboard', w: 6, h: 4 }],

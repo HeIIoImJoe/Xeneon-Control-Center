@@ -102,6 +102,9 @@ const CONNECTIONS = [
     links: [['Open the Steam key page', 'https://steamcommunity.com/dev/apikey']],
     state: () => ((S.data.games && S.data.games.steam && S.data.games.steam.key) || (typeof wpNow === 'function' && wpNow().key) ? CONN_LIVE : CONN_SETUP),
     card: () => (typeof wallpapersCard === 'function' ? wallpapersCard() : null) },
+  { id: 'wallpaperengine', section: 'Gaming', name: 'Wallpaper Engine', mark: 'picture', used: 'Wallpapers behind the tiles and on the Centerpiece keyboard ("Set from Wallpaper Engine").',
+    state: () => (typeof wpNow === 'function' && wpNow().found ? CONN_LIVE : CONN_SETUP),
+    card: () => (typeof wpEngineCard === 'function' ? wpEngineCard() : null) },
   { id: 'discord', section: 'Messaging', name: 'Discord', mark: 'chat', used: 'Discord voice, mute and deafen, servers and channels, and messages.',
     links: [['Open Discord\'s developer page', 'https://discord.com/developers/applications']],
     state: () => { const d = S.data.discord || {}; return d.status === 'connected' ? CONN_LIVE : d.status === 'closed' ? (d.problem && /auth|token|expir/i.test(d.problem) ? connProblem(d.problem) : connWarn('App closed')) : CONN_SETUP; },
@@ -257,6 +260,8 @@ function connFor(t) {
   if (/^obs/.test(ty) || (ty === 'menu' && w === 'obs')) return 'obs';
   if (ty === 'streamslive' || ty === 'streamsplayer') return 'pins';
   if (ty === 'streamschat' && t.mod) return 'twitch';
+  if (ty === 'railBoard') return 'rail'; // transport.js
+  if (ty === 'tripTime') return 'traffic';
   return null;
 }
 
@@ -274,7 +279,7 @@ function connNeeds(t) {
 
 // The part of the companion's data each connection's state reads (pinned streamers live in the layout).
 const CONN_DATA = { ytm: 'ytm', sonar: 'sonar', steam: 'games', discord: 'discord', nanoleaf: 'lights', cameras: 'cameras', hass: 'hass', bambu: 'bambu',
-  radar: 'it', clip: 'clip', obs: 'obs', twitch: 'streams', kick: 'streams', youtube: 'streams' };
+  radar: 'it', clip: 'clip', obs: 'obs', twitch: 'streams', kick: 'streams', youtube: 'streams', rail: 'transport', traffic: 'traffic', wallpaperengine: 'wallpapers' };
 const connKnown = (c) => !CONN_DATA[c.id] || (S.data && watch(() => S.data[CONN_DATA[c.id]]) !== undefined);
 
 // A plugin that names needsConnection in its manifest: its settings there must be filled (a secret one, kept on the PC).

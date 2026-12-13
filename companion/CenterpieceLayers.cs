@@ -11,6 +11,7 @@ partial class CenterpieceService
     const int KpBehaviour = 50397, LayerBehaviour = 54567, TransparentBehaviour = 56811, EscGraveBehaviour = 29795;
 
     int[][][] ovKeymap;          // [layer][key] = { behaviour, param1 }
+    string ovKeymapLogged;
     DateTime ovKeymapAt;
     volatile int ovLayer;        // 1 while L1 is held
     Thread ovLayerThread;
@@ -34,7 +35,8 @@ partial class CenterpieceService
         }
     }
 
-    bool LayersWanted() { bool on; lock (ovGate) on = ovOn && ovLegends; return on && ovBlocked == null && !ovStop && ovAsleep == null; } // asleep: no key-report requests either
+    // Also with legends hidden: holding L1 then lights up the Legends key, so there is always a way to see it
+    bool LayersWanted() { bool on; lock (ovGate) on = ovOn; return on && ovBlocked == null && !ovStop && ovAsleep == null; } // asleep: no key-report requests either
 
     void SetLayer(int layer)
     {
@@ -46,6 +48,56 @@ partial class CenterpieceService
     static bool IsKeyReport(byte[] r)
     {
         return r.Length >= 8 && r[0] == 4 && ((r[1] == 6 && (r[2] == 1 || r[2] == 2)) || (r[1] == 8 && r[2] == 3));
+    }
+
+    // Set XCC_TRACE_LAYERS=1 to log L1 reports and that other keys reported (for testing; it never logs which key)
+    static readonly bool trace = Environment.GetEnvironmentVariable("XCC_TRACE_LAYERS") == "1";
+
+    // A missed L1 report must not leave a layer's legends stuck. When another key is pressed and it sends something
+    // different on each layer, Windows says which one it got: that is the layer the keyboard is really on.
+    void CheckLayer(int key)
+    {
+        var map = ovKeymap;
+        if (map == null || map.Length < 2) return;
+        int c0 = PlainCode(map[0][key]), c1 = map[1][key][0] == TransparentBehaviour ? c0 : PlainCode(map[1][key]);
+        if (c0 < 0 || c1 < 0 || c0 == c1) return;
+        int v0 = Vk(c0), v1 = Vk(c1);
+        if (v0 == 0 || v1 == 0) return;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            Thread.Sleep(40); // Windows gets the key a moment after the keyboard reports it
+            bool d0 = (GetAsyncKeyState(v0) & 0x8000) != 0, d1 = (GetAsyncKeyState(v1) & 0x8000) != 0;
+            if (d0 == d1) return;
+            int now = d1 ? 1 : 0;
+            if (ovLayer != now) { Log.Write("centerpiece layers: layer " + ovLayer + " was out of step; now " + now); SetLayer(now); }
+        });
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+
+    // A plain key's HID code (a lone Win flag counts as plain: the keyboard stores some keys so), else -1
+    static int PlainCode(int[] b)
+    {
+        if (b[0] != KpBehaviour) return -1;
+        int mods = (int)((uint)b[1] >> 24), page = (b[1] >> 16) & 0xff;
+        return page == 7 && (mods & 0xF7) == 0 ? b[1] & 0xffff : -1;
+    }
+
+    // The Windows key for a HID code, for keys whose meaning does not depend on the keyboard layout; 0 = not checked
+    static int Vk(int code)
+    {
+        if (code >= 4 && code <= 29) return 'A' + code - 4;
+        if (code >= 30 && code <= 38) return '1' + code - 30;
+        if (code == 39) return '0';
+        if (code >= 58 && code <= 69) return 0x70 + code - 58;   // F1-F12
+        if (code >= 104 && code <= 115) return 0x7C + code - 104; // F13-F24
+        switch (code)
+        {
+            case 40: return 0x0D; case 41: return 0x1B; case 42: return 0x08; case 43: return 0x09; case 44: return 0x20;
+            case 70: return 0x2C; case 73: return 0x2D; case 74: return 0x24; case 75: return 0x21; case 76: return 0x2E; case 77: return 0x23; case 78: return 0x22;
+            case 79: return 0x27; case 80: return 0x25; case 81: return 0x28; case 82: return 0x26;
+        }
+        return 0;
     }
 
     void LayerLoop()
@@ -65,18 +117,31 @@ partial class CenterpieceService
                         if (Monitor.TryEnter(device, 2000))
                             try { map = ReadKeymap(link); }
                             finally { Monitor.Exit(device); }
-                        if (map != null) { ovKeymap = map; ovKeymapAt = DateTime.UtcNow; ovForce = true; ovWake.Set(); }
+                        if (map != null)
+                        {
+                            // Once per change: which keyboard functions sit on the layers (behaviour ids only, never typed keys)
+                            var desc = string.Join(" ", map.Skip(1).SelectMany((l, n) => l.Select((b, k) => b[0] != KpBehaviour && b[0] != TransparentBehaviour ? "L" + (n + 1) + ":" + k + "=" + b[0] + "/" + b[1] : null)).Where(x => x != null));
+                            if (desc != ovKeymapLogged) { ovKeymapLogged = desc; Log.Write("centerpiece layers: functions " + desc); }
+                            ovKeymap = map; ovKeymapAt = DateTime.UtcNow; ovForce = true; ovWake.Set();
+                        }
                     }
                     var pinged = DateTime.MinValue;
                     var opened = DateTime.UtcNow;
+                    var heldSeen = DateTime.MinValue;
                     while (LayersWanted() && (DateTime.UtcNow - opened).TotalMinutes < 10)
                     {
+                        // While L1 is held the keyboard repeats its report about 10 times a second: a gap means it was let
+                        // go and that report was missed (it happens while the overlay is being sent), so layer 1 ends.
+                        if (ovLayer == 1 && heldSeen != DateTime.MinValue && (DateTime.UtcNow - heldSeen).TotalMilliseconds > 400)
+                        { if (trace) Log.Write("centerpiece layers: L1 reports stopped; layer 0"); heldSeen = DateTime.MinValue; SetLayer(0); }
                         // Companion's keyboard monitor asks for key reports this way, every 2.5 seconds.
                         if ((DateTime.UtcNow - pinged).TotalMilliseconds >= 2500) { link.Keys(29, new byte[0]); pinged = DateTime.UtcNow; }
-                        var r = link.Wait(IsKeyReport, 500);
+                        var r = link.Wait(IsKeyReport, ovLayer == 1 ? 120 : 500);
                         if (r == null) continue;
                         int key = Array.IndexOf(Codes, (int)r[3]);
-                        if (key == 63) SetLayer(r[4] != 0 ? 1 : 0);
+                        if (trace) Log.Write("centerpiece layers: report " + (key == 63 ? "L1" : "other key") + " pressed " + r[4] + " kind " + r[1] + "/" + r[2]); // never which key
+                        if (key == 63) { heldSeen = r[4] != 0 ? DateTime.UtcNow : DateTime.MinValue; SetLayer(r[4] != 0 ? 1 : 0); }
+                        else if (key >= 0 && key < 68 && r[4] != 0) CheckLayer(key);
                     }
                 }
                 lastError = null;
@@ -191,8 +256,10 @@ partial class CenterpieceService
         var keymap = Child(b, km.Value, 1);
         if (keymap == null) throw new IOException("The keyboard did not share its key mapping.");
         var layers = new List<int[][]>();
+        var ids = new List<int>();
         foreach (var layer in Fields(b, keymap.Value.Start, keymap.Value.End).Where(f => f.No == 1 && f.End > 0))
         {
+            ids.Add((int)Fields(b, layer.Start, layer.End).Where(f => f.No == 1 && f.End == 0).Select(f => f.Value).FirstOrDefault());
             var keys = new List<int[]>();
             foreach (var bind in Fields(b, layer.Start, layer.End).Where(f => f.No == 3 && f.End > 0))
             {
@@ -207,6 +274,7 @@ partial class CenterpieceService
             if (keys.Count != 68) throw new IOException("This keyboard's key mapping has an unexpected layout.");
             layers.Add(keys.ToArray());
         }
+        if (layers.Count > 0) layerIds = ids.ToArray();
         return layers.Count > 0 ? layers.ToArray() : null;
     }
 
@@ -238,6 +306,7 @@ partial class CenterpieceService
             if (code == 0x13) return new string[] { null, "Plugins" };
             if (code == 0x44) return new string[] { null, "Legends" };
         }
+        if (code == 0x52 && (mods & 0xEE) == 0 && (mods & 0x11) != 0) return new string[] { null, "Plugin control" }; // Ctrl+Up: picks the next plugin to control
         var parts = new List<string>();
         if ((mods & 0x11) != 0) parts.Add("Ctrl");
         if ((mods & 0x22) != 0) parts.Add("Shift");

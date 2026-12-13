@@ -297,7 +297,8 @@ function backgroundLibrary(t) {
       if (item && !video) thumbs.push([face, slot, item.at]);
       return h('div.bgSlot', null, face, pick, item && h('div.bgTools', null,
         h('button', { onclick: (e) => { e.preventDefault(); pick.click(); } }, 'Change'),
-        h('button', { onclick: async (e) => { e.preventDefault(); await send('slot=' + slot + '&remove=1').catch(() => {}); if (active(slot)) useBackground(null); drawer(); } }, 'Remove')));
+        h('button', { onclick: async (e) => { e.preventDefault(); await send('slot=' + slot + '&remove=1').catch(() => {}); if (active(slot)) useBackground(null); drawer(); } }, 'Remove')),
+        typeof wpSlotButton === 'function' ? wpSlotButton(slot) : null); // wallpapers.js
     };
     box.replaceChildren(
       h('p.sub', null, 'Keep up to five videos and five pictures, and tap one to show it. You can also switch between them on the Edge with a Backgrounds button.'),
@@ -569,9 +570,11 @@ function section(title, note) {
 }
 
 function openLook() {
+  styleOpened(); // Revert goes back to the look as it is now (themes.js)
   openDrawer('Look', (body) => {
     const t = S.config.theme = theme();
-    body.append(section('Theme', 'A starting point: change any colour below afterwards'));
+    styleSection(body, t); // theme packs (themes.js)
+    body.append(section('Colour presets', 'Colours only: the theme and everything else stay'));
     body.append(h('div.field.wide', null, h('div.themes', null, Object.entries(THEMES).map(([name, x]) =>
       h('button', { style: { background: x.bg, color: x.text }, onclick: () => { Object.assign(t, x); commit(); drawer(); } },
         h('i', { style: { background: x.tile } }), h('i', { style: { background: x.accent } }), name)))));
@@ -588,7 +591,7 @@ function openLook() {
     body.append(section('Tiles and text'));
     add([
       ['opacity', 'Tile opacity', 'range', [20, 100]], ['gap', 'Spacing', 'range', [2, 24]], ['radius', 'Corners', 'range', [0, 42]], ['scale', 'Text size', 'range', [80, 140]],
-      ['depth', 'Depth', 'select', () => [['flat', 'Flat'], ['soft', 'Soft'], ['raised', 'Raised'], ['outline', 'Outline'], ['glass', 'Glass (best over a background image)']]],
+      ['depth', 'Depth', 'select', () => depthChoices(t)], // themes.js
       ['font', 'Font', 'select', () => ['Segoe UI Variable Text', 'Bahnschrift', 'Cascadia Mono', 'Consolas', 'Candara', 'Corbel', 'Trebuchet MS', 'Verdana', 'Georgia', 'Segoe Print'].map((f) => [f, f.replace(' Variable Text', '')])],
       ['glow', 'Glowing tiles (a soft glow in the highlight colour)', 'check'],
       ['gradient', 'Tinted tiles (a wash of the highlight colour)', 'check'],
@@ -598,27 +601,95 @@ function openLook() {
   });
 }
 
-// The idle screen (idle.js): black with a dim clock that moves a few pixels each minute, against OLED burn-in.
+// The idle screen (idle.js) and its screensavers (screensavers.js): dimmed, moving a few pixels each minute, against OLED burn-in.
 function idleSettings(body) {
   const s = S.config.idle = S.config.idle || {};
   if (s.level == null) s.level = 60;
   if (s.ddcLevel == null) s.ddcLevel = 10;
   if (s.popups == null) s.popups = true;
   const minutes = (list) => () => [['', 'Never'], ...list.map((m) => [String(m), m + (m === 1 ? ' minute' : ' minutes')])];
-  body.append(section('Idle screen', 'Protects OLED screens like the Xeneon Edge from burn-in: the panel goes black with a dim clock and what is playing, moving a few pixels every minute. The first touch wakes it and presses nothing.'));
-  for (const f of [
+  const add = (list) => { for (const f of list) body.append(...[field(s, f, commit)].filter(Boolean)); };
+  body.append(section('Idle screen', 'Protects OLED screens like the Xeneon Edge from burn-in: after a while the panel shows a dimmed screensaver that moves a few pixels every minute. The first touch wakes it and presses nothing.'));
+  add([
     ['after', 'After this long without a touch', 'select', minutes([1, 2, 5, 10, 15, 30, 60])],
     ['lock', 'When the PC is locked', 'check'],
     ['pcIdle', 'When the PC has had no mouse or keyboard input for', 'select', minutes([5, 10, 15, 30, 60])],
-    ['level', 'Brightness of the idle clock', 'range', [10, 100]],
+    ['level', 'Brightness of the idle screen', 'range', [10, 100]],
     ['hour12', '12-hour clock', 'check'],
     ['noMusic', 'Hide what is playing', 'check'],
     ['noArt', 'Hide the album art', 'check', (x) => !x.noMusic],
     ['popups', 'Pop-ups wake the idle screen (scores, devices, deliveries, monitors)', 'check'],
     ['ddc', 'Also turn down the screen\'s own brightness (panel without iCUE, on its own screen)', 'check'],
     ['ddcLevel', 'Screen brightness while idle', 'range', [0, 60], (x) => x.ddc]
-  ]) body.append(...[field(s, f, commit)].filter(Boolean));
-  body.append(h('div.field.wide', null, h('div.chips', null, h('button', { onclick: () => { closeDrawer(); idleNow(); } }, icon('moon'), 'Try it now'))));
+  ]);
+
+  // The screensavers, each as a small live preview at this panel's shape; tap one to choose it.
+  const p = panel(), shape = p && p.w && p.h ? p.w / p.h : 2560 / 720;
+  const chosen = SAVERS[s.saver] ? s.saver : 'clock';
+  body.append(section('Screensaver', 'Each one is dimmed to the brightness above, moves against burn-in, and draws at a capped frame rate only while the panel is showing.'));
+  const scenes = [];
+  body.append(h('div.field.wide', null, h('div.saverPicks', { style: { '--saver-shape': shape } }, SAVER_KINDS.map(([kind, name]) => {
+    const scene = saverScene(kind, s, { preview: true });
+    scenes.push(scene);
+    return h('button.saverPick' + (kind === chosen ? '.on' : ''), { onclick: () => { s.saver = kind; commit(); drawer(); } }, scene.node,
+      h('span', null, h('b', null, name), h('small', null, kind === chosen ? 'Chosen' : '')));
+  }))));
+  // Started once they are on the page, so each can measure its box.
+  requestAnimationFrame(() => { for (const x of scenes) if (x.node.isConnected) { x.start(); x.tick(playingNow(S.data || {}, '')); } });
+
+  add([
+    ['rotate', 'Change screensaver every', 'select', minutes([5, 10, 15, 30, 60])],
+    ['rotateWith', 'Change between', 'checks', () => SAVER_KINDS, (x) => !!x.rotate]
+  ]);
+  const uses = (kind) => s.saver === kind || (!!s.rotate && (!s.rotateWith || !s.rotateWith.length || s.rotateWith.includes(kind)));
+
+  if (uses('photos')) {
+    body.append(section('Photo slideshow', 'Pictures from one folder on this PC and its sub-folders (JPEG, PNG, GIF, BMP and WebP). The folder stays on this PC: it is not saved in layouts, layout packs or diagnostics.'));
+    const where = h('b'), count = h('small'), note = h('small.sub');
+    const update = () => {
+      if (!where.isConnected) return clearInterval(timer);
+      const ph = watch(() => (S.data && S.data.photos) || {});
+      setText(where, ph.set ? ph.name || 'Your folder' : 'No folder chosen');
+      setText(count, ph.set ? (ph.scanning && !ph.count ? 'Looking for photos...' : ph.count + (ph.count === 1 ? ' photo' : ' photos')) : '');
+      setText(note, ph.picking ? 'Choose the folder in the window on your PC.' : ph.error || ph.note || '');
+    };
+    const timer = setInterval(update, 1000);
+    body.append(h('div.field.wide', null, h('div.photoFolder', null, icon('folder'), where, count,
+      h('div.chips', null, h('button', { onclick: () => act('photos', 'pick') }, icon('folder'), 'Choose a folder on this PC'),
+        h('button', { onclick: () => act('photos', 'rescan') }, icon('restart'), 'Look again'),
+        h('button', { onclick: () => act('photos', 'clear') }, icon('trash'), 'Forget the folder'))), note));
+    update();
+    add([
+      ['photoSecs', 'Each photo shows for', 'select', () => [['10', '10 seconds'], ['', '20 seconds'], ['30', '30 seconds'], ['60', '1 minute'], ['120', '2 minutes'], ['300', '5 minutes']]],
+      ['photoFit', 'Fit', 'select', () => [['', 'Fill the screen with wide photos, show others whole'], ['fill', 'Always fill the screen (crops)'], ['whole', 'Always show the whole photo']]],
+      ['noKenBurns', 'Slow zoom and pan (Ken Burns)', 'checkOff']
+    ]);
+  }
+  if (uses('aurora')) {
+    body.append(section('Aurora'));
+    add([['auroraStyle', 'Colours', 'select', () => [['', 'Aurora (greens and violet)'], ['ocean', 'Ocean blues'], ['sunset', 'Sunset'], ['ember', 'Embers'], ['accent', 'My highlight colour'], ['gradient', 'Slow gradient through every colour']]]]);
+  }
+  if (uses('stars')) {
+    body.append(section('Starfield'));
+    add([['starSpeed', 'Speed', 'select', () => [['', 'Slow'], ['medium', 'Medium'], ['fast', 'Fast']]]]);
+  }
+  if (uses('world')) {
+    const list = Array.isArray(s.cities) && s.cities.length ? s.cities : SAVER_DEFAULT_CITIES.slice();
+    body.append(section('World clocks', 'Up to ' + SAVER_MAX_CITIES + ' cities, shown in the order you pick them.'));
+    body.append(h('div.field.wide', null, h('div.chips', null, SAVER_CITIES.map(([zone, name]) => h('button' + (list.includes(zone) ? '.on' : ''), {
+      onclick: () => {
+        const next = list.includes(zone) ? list.filter((z) => z !== zone) : list.length >= SAVER_MAX_CITIES ? list : [...list, zone];
+        if (next.length === list.length && !list.includes(zone)) return toast('Up to ' + SAVER_MAX_CITIES + ' cities.');
+        s.cities = next.length ? next : null;
+        if (!s.cities) delete s.cities;
+        commit(); drawer();
+      }
+    }, name)))));
+  }
+  if (['photos', 'aurora', 'stars'].some(uses)) add([['noSaverClock', 'Show the clock over photos, the aurora and the stars', 'checkOff']]);
+  add([['fps', 'Smoothness of moving screensavers (lower uses less power)', 'select', () => [['12', '12 frames a second'], ['', '24 frames a second'], ['30', '30 frames a second']]]]);
+  body.append(h('div.field.wide', null, h('div.chips', null,
+    h('button', { onclick: () => { closeDrawer(); idleNow(); } }, icon('moon'), 'Try it now'))));
 }
 
 function openRules() {
@@ -760,7 +831,15 @@ function soundRow(s, label, key, inherit, same, first) {
   } }, [...options(same ? [['', same]] : []),
     ...SOUND_GROUPS.map((g) => h('optgroup', { label: g }, options(SOUND_CHOICES.filter((c) => c[2] === g))))]);
   const test = h('button', { onclick: () => playSound(live(pick) ? pick : live(inherit) ? inherit : first || 'chime', 'test:' + Date.now(), true) }, icon('play'), 'Test');
-  return h('div.alertRow' + (isOn ? '' : '.off'), null, h('label.soundOn', null, toggle, h('span', null, label)), choose, test);
+  // Also show it on the Centerpiece keyboard's screen (needs the keyboard overlay on); off by default
+  const flash = h('label.soundFlash', { title: 'Show a brief alert on the Centerpiece keyboard screen' }, h('input', { type: 'checkbox', checked: !!(s.flash || {})[key],
+    'aria-label': label + ' on the keyboard', onchange: (e) => {
+      s.flash = { ...(s.flash || {}) };
+      if (e.target.checked) s.flash[key] = true; else delete s.flash[key];
+      if (!Object.keys(s.flash).length) delete s.flash;
+      commit();
+    } }), h('span', null, 'Keyboard'));
+  return h('div.alertRow' + (isOn ? '' : '.off'), null, h('label.soundOn', null, toggle, h('span', null, label)), choose, test, flash);
 }
 
 function openPanels() {
@@ -786,6 +865,7 @@ function openPanels() {
       h('div.field.wide', null, h('div.chips', null,
         h('button', { onclick: () => { panel().tiles = defaultTiles(gridSize()); S.folder = null; commit(); } }, 'Start again with the suggested layout'),
         names.length > 1 && h('button', { onclick: () => { delete S.config.panels[S.panel]; S.panel = Object.keys(S.config.panels)[0]; commit(); go(S.panel); } }, 'Remove this panel'))));
+    if (window.RoundScreen) body.append(...RoundScreen.editorSection()); // round.js: round cooler screens
   });
 }
 

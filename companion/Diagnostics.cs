@@ -157,6 +157,7 @@ static class Diagnostics
         try { var f = Path.Combine(Store.Dir, "discord-dms.json"); if (File.Exists(f)) walk(J.Parse(File.ReadAllText(f)), ""); } catch (Exception) { }
         try { list.AddRange(CalendarService.PrivateWords()); } catch (Exception) { } // meeting titles and places (companion\Calendar.cs)
         try { list.AddRange(StreamsService.PrivateWords()); } catch (Exception) { } // Twitch and Kick sign-in names (companion\Streams.cs)
+        try { list.AddRange(TrafficService.PrivateWords()); } catch (Exception) { } // trip addresses and postcodes (companion\TransportTraffic.cs)
         return list.Select(n => n.Trim()).Where(n => n.Length >= 3).Distinct().ToList();
     }
 
@@ -191,7 +192,7 @@ static class Diagnostics
         catch (Exception) { }
         // Parcels: every value (tracking numbers and labels are under "number" and "label", which the path rule misses).
         try { var pf = Path.Combine(Store.Dir, "parcels.json"); if (File.Exists(pf)) walk("parcels.json", J.Parse(File.ReadAllText(pf)), "", true); } catch (Exception) { }
-        foreach (var f in new[] { "config.json", "discord-dms.json", "doorbell.json", "games.json", "notes.json" })
+        foreach (var f in new[] { "config.json", "discord-dms.json", "doorbell.json", "games.json", "notes.json", "photos.json" })
             try { var file = Path.Combine(Store.Dir, f); if (File.Exists(file)) walk(f, J.Parse(File.ReadAllText(file)), "", false); } catch (Exception) { }
         foreach (var f in new[] { "go2rtc.yaml", "go2rtc-cameras.yaml" })
             try

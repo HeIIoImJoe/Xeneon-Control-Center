@@ -13,12 +13,13 @@ using System.Threading;
 class YtmService : Service
 {
     const string Api = "http://localhost:9863/api/v1", Space = "/api/v1/realtime";
-    readonly object sending = new object();
+    readonly object sending = new object(), swapLock = new object();
     DateTime sentAt;
     readonly string recentFile = Path.Combine(Store.Dir, "recent.json");
     List<object> recent;
     object[] playlists = new object[0];
     DateTime playlistsAt, retryAt;
+    string lastFailure = "closed";
     ClientWebSocket socket;
     volatile object state;
     DateTime stateAt;
@@ -94,11 +95,12 @@ class YtmService : Service
         if (Token == "") return J.O("status", "setup");
         if (socket == null)
         {
-            if (DateTime.Now < retryAt) return J.O("status", "closed");
+            // Between tries it keeps saying what the last try found (a refused key stays "setup" rather than flashing "closed").
+            if (DateTime.Now < retryAt) return J.O("status", lastFailure);
             retryAt = DateTime.Now.AddSeconds(6);
             try { Connect(); }
-            catch (HttpFail e) { return J.O("status", e.Status == 401 ? "setup" : "closed"); }
-            catch (Exception) { return J.O("status", "closed"); }
+            catch (HttpFail e) { lastFailure = e.Status == 401 ? "setup" : "closed"; return J.O("status", lastFailure); }
+            catch (Exception) { lastFailure = "closed"; return J.O("status", lastFailure); }
         }
 
         var v = J.Get(state, "video");
@@ -121,6 +123,7 @@ class YtmService : Service
             "playing", playing == 1 || playing == 2, "position", J.N(p, "videoProgress"), "length", J.N(v, "durationSeconds"),
             "liked", J.N(v, "likeStatus") == 2, "volume", J.N(p, "volume"), "muted", J.B(p, "muted"),
             "video", isVideo ? id : paired ? J.S(other, "videoId") : "", "isVideo", isVideo, "videoLength", J.S(other, "duration"),
+            "other", paired ? J.S(other, "videoId") : "",
             "at", (stateAt - new DateTime(1970, 1, 1)).TotalMilliseconds, "shuffle", J.B(q, "shuffleEnabled"), "repeat", J.N(q, "repeatMode"), "queue", next);
     }
 
@@ -153,6 +156,107 @@ class YtmService : Service
         }
     }
 
+    // Song to music video and back inside YouTube Music, so the sound never leaves it: play the other version of the
+    // current queue entry (same queue) and carry on from the same moment of the song. Versions of the same length line up
+    // as they are. A longer video usually has an intro, so the moment moves by the difference ("synced"); if that lands
+    // outside the other version, it starts from the top ("start"). Returns which it was, for the tile to say.
+    string SwapVersion(string target)
+    {
+        // One at a time: two screens asking for the same song's video both land here, and the second finds it done.
+        lock (swapLock)
+        {
+            var s = state;
+            var v = J.Get(s, "video");
+            var p = J.Get(s, "player");
+            var q = J.Get(p, "queue");
+            var entry = J.A(q, "items").ElementAtOrDefault((int)J.N(q, "selectedItemIndex"));
+            if (target == "" || v == null || target == J.S(v, "id")) return "";
+            var other = new[] { entry }.Concat(J.A(entry, "counterparts")).FirstOrDefault(x => J.S(x, "videoId") == target);
+            if (other == null) throw new InvalidOperationException("That is not a version of this song.");
+            double track = J.N(p, "trackState");
+            bool playing = track == 1 || track == 2;
+            double at = J.N(p, "videoProgress") + (track == 1 ? (DateTime.UtcNow - stateAt).TotalSeconds : 0);
+            double from = J.N(v, "durationSeconds"), to = Seconds(J.S(other, "duration"));
+            var mode = "same";
+            // In the first seconds (a new song, say) the other version simply starts from its own beginning, intro and all.
+            if (at < 5) at = 0;
+            // YouTube Music's lengths are a second or two out either way (seen live: 183 s and "3:04" for one video).
+            else if (from > 0 && to > 0 && Math.Abs(to - from) > 5)
+            {
+                // The extra length counts as an intro, whichever way round (into the longer one it adds, out of it it takes away).
+                at += to - from;
+                mode = at < 0 || at > to - 3 ? "start" : "synced";
+                if (mode == "start") at = 0;
+            }
+            // Only changeVideo (a fresh "watch") makes YouTube Music play a given version: tried live, it is instant and keeps
+            // the moment, but YouTube Music rebuilds the queue from there. Playing a queue entry (queueAdd + playQueueIndex)
+            // keeps the queue but follows YouTube Music's own Song/Video mode, so it cannot switch.
+            // So the queue that was coming up is noted first and put back afterwards (RestoreQueue).
+            int sel = (int)J.N(q, "selectedItemIndex");
+            // Its autoplay picks (automixItems, as for a single song) count too: they are what plays next.
+            var upcoming = J.A(q, "items").Concat(J.A(q, "automixItems")).Skip(sel + 1).Select(x => J.S(x, "videoId")).Where(x => x != "").Take(50).ToList();
+            var data = J.O("videoId", target);
+            if (J.S(s, "playlistId") != "") data["playlistId"] = J.S(s, "playlistId");
+            int run = Interlocked.Increment(ref restoreRun);
+            Command("changeVideo", data);
+            Until(() => J.S(J.Get(state, "video"), "id") == target, "YouTube Music did not switch versions.");
+            if (at > 2) Command("seekTo", Math.Round(at, 1));
+            if (!playing) Command("pause"); // the new version starts by itself: keep a paused song paused
+            new Thread(() => RestoreQueue(upcoming, target, run)) { IsBackground = true }.Start();
+            return mode;
+        }
+    }
+
+    // After a swap YouTube Music has made a queue of its own: put what was coming up back straight after the playing song,
+    // in order; its own picks follow on after them. (Emptying its queue first does not work: tried live, it refills itself
+    // with new songs as it runs low.) Two commands a second, so a long queue takes a while; the music carries on meanwhile.
+    // A newer swap, or a different song playing, stops it.
+    int restoreRun; // bumped with Interlocked, read between commands
+    void RestoreQueue(List<string> upcoming, string playing, int run)
+    {
+        Func<bool> current = () => run == restoreRun && J.S(J.Get(state, "video"), "id") == playing;
+        Func<object[]> items = () => J.A(J.Get(state, "player.queue"), "items");
+        try
+        {
+            Thread.Sleep(1500); // let YouTube Music finish building its own queue
+            for (int i = 0; i < upcoming.Count; i++)
+            {
+                if (!current()) return;
+                var list = items();
+                int count = list.Length, sel = (int)J.N(J.Get(state, "player.queue"), "selectedItemIndex");
+                // Sometimes YouTube Music rebuilds the same queue (seen live): a song already in its place is not added twice.
+                if (J.S(list.ElementAtOrDefault(sel + 1 + i), "videoId") == upcoming[i]) continue;
+                Command("queueAdd", J.O("videoId", upcoming[i], "index", Math.Min(count, sel + 1 + i)));
+                Until(() => items().Length > count, "YouTube Music did not add a song to the queue.");
+            }
+            Log.Write("ytm: queue put back after a song/video swap (" + upcoming.Count + " songs)");
+        }
+        catch (Exception e) { Log.Write("ytm: queue not fully put back after a swap: " + e.Message); }
+    }
+
+    // Waits up to 8 s for YouTube Music to report a change.
+    void Until(Func<bool> done, string failed)
+    {
+        var until = DateTime.UtcNow.AddSeconds(8);
+        while (!done())
+        {
+            if (DateTime.UtcNow > until) throw new InvalidOperationException(failed);
+            Thread.Sleep(100);
+        }
+    }
+
+    // "3:45" or "1:02:03" as seconds; 0 if it is neither.
+    static double Seconds(string text)
+    {
+        double total = 0, part;
+        foreach (var bit in text.Split(':'))
+        {
+            if (!double.TryParse(bit, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out part)) return 0;
+            total = total * 60 + part;
+        }
+        return total;
+    }
+
     public override object Do(string action, object a)
     {
         switch (action)
@@ -182,6 +286,7 @@ class YtmService : Service
             case "queue": Command("playQueueIndex", (int)J.N(a, "value")); return null;
             case "playSong": Command("changeVideo", J.O("videoId", J.S(a, "id"))); return null;
             case "playPlaylist": Command("changeVideo", J.O("playlistId", J.S(a, "id"))); return null;
+            case "version": return SwapVersion(J.S(a, "id"));
             case "recent": return recent == null ? new object[0] : recent.ToArray();
             case "playlists":
                 // Shared only while a song is loaded, and at most every 30 seconds.

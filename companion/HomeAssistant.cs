@@ -28,6 +28,7 @@ class HassService : Service
 
     // What the layout uses, worked out again when the layout changes.
     int pinnedRev = -1;
+    string pinnedKeyboard = ""; // the entities the keyboard's add-ins show (CenterpieceService.KeyboardEntities)
     HashSet<string> pinned = new HashSet<string>();
     HashSet<string> pinnedAreas = new HashSet<string>();
 
@@ -270,7 +271,8 @@ class HassService : Service
     // (type or kind starting with "hass"): entity, entities, area, and the entities in alerts.
     HashSet<string> Pinned()
     {
-        if (pinnedRev == Store.Revision) return pinned;
+        var keyboard = CenterpieceService.KeyboardEntities();
+        if (pinnedRev == Store.Revision && pinnedKeyboard == keyboard) return pinned;
         var ids = new HashSet<string>();
         var rooms = new HashSet<string>();
         Action<object, bool> walk = null;
@@ -296,7 +298,8 @@ class HassService : Service
             if (list != null) foreach (var x in list) walk(x, ours);
         };
         walk(Store.Config, false);
-        pinned = ids; pinnedAreas = rooms; pinnedRev = Store.Revision;
+        foreach (var e in keyboard.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)) ids.Add(e);
+        pinned = ids; pinnedAreas = rooms; pinnedRev = Store.Revision; pinnedKeyboard = keyboard;
         return pinned;
     }
 

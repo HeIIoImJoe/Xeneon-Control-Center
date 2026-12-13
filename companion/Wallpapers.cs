@@ -234,8 +234,10 @@ class WallpaperService : Service
             case "crop": SaveCrop(J.S(args, "id"), J.S(args, "which"), J.Get(args, "crop")); return null;
             case "panelCopy": return PanelCopy(J.S(args, "id"));
             case "keyboard": return Keyboard(J.S(args, "id"), J.Get(args, "rect"), J.B(args, "still"));
+            case "edgeSlot": return EdgeSlot(J.S(args, "id"), J.Get(args, "rect"), J.S(args, "slot"), (int)J.N(args, "w"), (int)J.N(args, "h"));
             case "job": { Job j; lock (gate) jobs.TryGetValue(J.S(args, "key"), out j); return j == null ? null : JobView(j); }
             case "measure": return Measure(Math.Max(2, Math.Min(8, J.N(args, "seconds"))));
+            case "store": Process.Start(new ProcessStartInfo("steam://store/431960") { UseShellExecute = true }); return null; // Wallpaper Engine in the Steam app, to buy or install it
             case "openFolder":
                 {
                     var p = Find(J.S(args, "id"));
@@ -684,6 +686,99 @@ class WallpaperService : Service
         }
     }
 
+    // "Set from Wallpaper Engine" on one of the panel's background slots: a copy cropped to the panel's shape goes into
+    // that slot (the same files the Backgrounds library keeps). A video slot gets a VP9 WebM loop, which every screen
+    // plays (iCUE included); a picture slot a JPEG. rect is the crop as fractions of the picture { x, y, w, h }.
+    object EdgeSlot(string id, object rect, string slot, int width, int height)
+    {
+        var p = Find(id);
+        if (p == null) throw new ArgumentException("That wallpaper is gone.");
+        slot = (slot ?? "").ToLowerInvariant();
+        if (!Regex.IsMatch(slot, "^[vp][1-5]$")) throw new ArgumentException("No such background slot.");
+        Func<string, double> f = k => Math.Max(0, Math.Min(1, J.N(rect, k)));
+        double rx = f("x"), ry = f("y"), rw = f("w"), rh = f("h");
+        if (rw < 0.02 || rh < 0.02 || rx + rw > 1.0001 || ry + rh > 1.0001) throw new ArgumentException("Choose the part of the wallpaper for the panel first.");
+        // The panel's own size, shrunk as a whole (never per side, which would stretch it) to 3840 on its long side at most.
+        width = Math.Max(64, width); height = Math.Max(64, height);
+        var fit = Math.Min(1.0, 3840.0 / Math.Max(width, height));
+        int w = (int)(width * fit) / 2 * 2, h = (int)(height * fit) / 2 * 2;
+        var video = slot[0] == 'v';
+        if (video && p.Kind == "image") throw new ArgumentException("This wallpaper is a still picture. Choose one of the picture slots for it.");
+        var key = "edge:" + slot;
+        lock (gate) { Job running; if (jobs.TryGetValue(key, out running) && !running.Done) return JobView(running); }
+        var exe = ClipConvert.Tool();
+        var source = p.Kind == "video" ? p.Main : p.Preview;
+        var title = p.Title;
+        var crop = string.Format(System.Globalization.CultureInfo.InvariantCulture, "crop=trunc(iw*{2}/2)*2:trunc(ih*{3}/2)*2:trunc(iw*{0}):trunc(ih*{1}),scale={4}:{5}:flags=lanczos,setsar=1", rx, ry, rw, rh, w, h);
+        Directory.CreateDirectory(cache);
+        var output = Path.Combine(cache, "edge-" + Guid.NewGuid().ToString("N").Substring(0, 8) + (video ? ".webm" : ".jpg"));
+        if (video)
+        {
+            if (exe == null) throw new InvalidOperationException("Putting a moving wallpaper in a video slot needs the converter (ffmpeg), which is not set up. Choose a picture slot instead.");
+            string input;
+            double seconds;
+            if (p.Kind == "gif")
+            {
+                var loop = GifLength(source);
+                seconds = loop <= 0 ? 12 : Math.Min(60, loop * Math.Max(1, Math.Ceiling(6 / loop)));
+                if (seconds < 2) seconds = 12;
+                input = "-ignore_loop 0 -i \"" + source + "\"";
+            }
+            else { seconds = 180; input = "-i \"" + source + "\""; }
+            var args = "-hide_banner -nostdin -y " + input + " -t " + seconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                + " -map 0:v:0 -an -vf \"" + crop + ",fps=30,format=yuv420p\" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -row-mt 1 -b:v 6M -f webm \"" + output + ".part\"";
+            return JobView(Start(key, exe, args, output, (job, file) => ToSlot(job, file, slot, title)));
+        }
+        if (exe != null)
+        {
+            var args = "-hide_banner -nostdin -y " + (p.Kind == "video" ? "-ss 1 " : "") + "-i \"" + source + "\" -frames:v 1 -vf \"" + crop + "\" -q:v 2 -f image2 -update 1 \"" + output + ".part\"";
+            return JobView(Start(key, exe, args, output, (job, file) => ToSlot(job, file, slot, title), true));
+        }
+        if (p.Kind == "video") throw new InvalidOperationException("A still from a video needs the converter (ffmpeg), which is not set up.");
+        var j = new Job();
+        lock (gate) jobs[key] = j;
+        try
+        {
+            using (var b = new Bitmap(source))
+            using (var canvas = new Bitmap(w, h, PixelFormat.Format24bppRgb))
+            {
+                using (var g = Graphics.FromImage(canvas))
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.DrawImage(b, new Rectangle(0, 0, w, h), new RectangleF((float)(rx * b.Width), (float)(ry * b.Height), (float)(rw * b.Width), (float)(rh * b.Height)), GraphicsUnit.Pixel);
+                }
+                SaveJpeg(canvas, output, 92);
+            }
+            ToSlot(j, output, slot, title);
+        }
+        // GDI+ says "Parameter is not valid" for a picture it cannot read (a WebP preview, say): put plainly instead.
+        catch (Exception e) { j.Error = e is InvalidOperationException ? e.Message : e is ArgumentException || e is OutOfMemoryException ? "This wallpaper's picture cannot be read without the converter (ffmpeg). Choose another one." : "Making the copy failed."; }
+        finally { j.Done = true; j.Progress = 1; j.At = DateTime.UtcNow; Changes.Bump(); }
+        return JobView(j);
+    }
+
+    // Puts a finished copy into a background slot, as the Backgrounds library's own upload does (Server.Background):
+    // media\bg-<slot>.<ext> with its name beside it, whatever the slot held before removed.
+    static void ToSlot(Job job, string file, string slot, string title)
+    {
+        try
+        {
+            var dir = Path.Combine(Store.Dir, "media");
+            Directory.CreateDirectory(dir);
+            var ext = Path.GetExtension(file).ToLowerInvariant();
+            foreach (var old in Directory.GetFiles(dir, "bg-" + slot + ".*").Where(x => !x.EndsWith(".tmp") && !x.EndsWith(".name"))) File.Delete(old);
+            File.Move(file, Path.Combine(dir, "bg-" + slot + ext));
+            var name = (title ?? "").Trim();
+            if (name.Length > 40) name = name.Substring(0, 40);
+            File.WriteAllText(Path.Combine(dir, "bg-" + slot + ".name"), name);
+            job.Result = slot;
+            job.Note = ext == ".webm" ? "A looping video" : "A picture";
+            Log.Write("wallpapers: background " + slot + " set (" + new FileInfo(Path.Combine(dir, "bg-" + slot + ext)).Length / 1024 + " KB)");
+        }
+        finally { try { if (File.Exists(file)) File.Delete(file); } catch (Exception) { } }
+    }
+
     // A finished keyboard copy goes into the Centerpiece skin library; the file made here is then removed.
     static void Hand(Job job, string file, string title, string ext, double seconds)
     {
@@ -730,7 +825,8 @@ class WallpaperService : Service
                     {
                         tail = line;
                         var d = Regex.Match(line, @"Duration: (\d+):(\d+):([\d.]+)");
-                        if (d.Success && total == 0) total = Seconds(d);
+                        // A video shorter than the -t limit ends sooner: its own length is the measure (a GIF or a looped input reports one pass, so not for those).
+                        if (d.Success && (total == 0 || !args.Contains("-ignore_loop") && !args.Contains("-stream_loop") && Seconds(d) > 1 && Seconds(d) < total)) total = Seconds(d);
                         var t = Regex.Match(line, @"time=(\d+):(\d+):([\d.]+)");
                         if (t.Success && total > 0) j.Progress = Math.Min(0.99, Seconds(t) / total);
                     }

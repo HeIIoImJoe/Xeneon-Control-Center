@@ -1552,6 +1552,8 @@ function nextAlert() {
   // A sports moment (goal, win, kick-off...) can have its own sound under Sounds; otherwise the Sports alerts one
   const own = kind === 'sports' && a.moment && soundSettings()['sport_' + a.moment];
   const key = a.word + '|' + a.line + '|' + (a.sub || '');
+  // A moment can flash on the keyboard (its own Sounds row); the companion drops the repeat alertSound may send
+  if (kind === 'sports' && a.moment) alertFlash(soundSettings(), 'sports', a.moment, key, a.line);
   if (own) playSound(own, 'sports:' + key);
   else alertSound(kind, key, kind === 'sports' && a.sound ? (a.big ? 'fanfare' : 'chime') : '');
   setTimeout(close, a.small ? 5000 : 9000);

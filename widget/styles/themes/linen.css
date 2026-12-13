@@ -1,0 +1,34 @@
+/* Linen (theme pack, scripts/themes.js): clean and flat on warm paper. Hairline edges and no shadows, thin meters and
+   rings, quiet round buttons, numbers in the display face. Every rule sits under :root[data-style="linen"]. */
+
+:root[data-style="linen"] {
+  --t-edge: rgb(28 32 38 / 14%); --t-edge-width: 1px; --t-shadow: none;
+  --t-numbers: "Segoe UI Variable Display", "Segoe UI", sans-serif; --t-label: inherit;
+  --t-control: color-mix(in srgb, var(--text) 7%, transparent);
+  --t-meter: 4px; --t-glow: none;
+  --numbers: var(--t-numbers);
+}
+
+/* Tiles: a hairline, no shadow. Glass, Glowing tiles and notched tiles keep their own edge. */
+:root[data-style="linen"] #stage .tile { --surface: color-mix(in srgb, var(--tile) var(--opacity), transparent); }
+:root[data-style="linen"]:not([data-depth="glass"]):not([data-glow]) #stage .tile:not(.notched) { box-shadow: inset 0 0 0 var(--t-edge-width) var(--t-edge); }
+:root[data-style="linen"] #stage .label { font-weight: 600; letter-spacing: 0.005em; }
+
+/* Meters, rings, graphs and sliders */
+:root[data-style="linen"] #stage :is(.bar, .cards) .reading::after { height: var(--t-meter); border-radius: 2px; }
+:root[data-style="linen"] #stage .ring .reading::before { mask: radial-gradient(closest-side, transparent 88%, #000 89.5%); }
+:root[data-style="linen"] #stage .graph polyline { stroke-width: 2; }
+:root[data-style="linen"] #stage .fill { border-top-width: 3px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+:root[data-style="linen"] #stage .across > .fill { border-right-width: 3px; }
+:root[data-style="linen"] #stage .cards .reading { background: color-mix(in srgb, var(--text) 4%, transparent); box-shadow: inset 0 0 0 1px var(--t-edge); }
+:root[data-style="linen"] #stage :is(.value b, .clock b, .timer b) { font-weight: 600; }
+
+/* Buttons */
+:root[data-style="linen"] #stage .round:not(.main):not(.alert) { background: var(--t-control); }
+:root[data-style="linen"] #stage .round:not(.main):not(.alert):active { background: color-mix(in srgb, var(--text) 14%, transparent); }
+:root[data-style="linen"] #stage .switch:not(.on) .press .icon { background: var(--t-control); box-shadow: inset 0 0 0 1px var(--t-edge); }
+
+/* Pop-up cards, the top bar pill and the idle clock */
+:root[data-style="linen"] #sheet:not(.full) { border: 1px solid var(--t-edge); box-shadow: 0 18px 50px rgb(28 32 38 / 22%); }
+:root[data-style="linen"] #stage .tpPill { box-shadow: inset 0 0 0 1px var(--t-edge); }
+:root[data-style="linen"] #idle .idleTime { font-family: var(--t-numbers); font-weight: 200; }

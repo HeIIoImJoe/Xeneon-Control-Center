@@ -1,0 +1,51 @@
+/* Frostline (theme pack, scripts/themes.js): frosted glass. Tiles are translucent and blurred over a cool sky, or over
+   your own background picture, with a bright top edge. Text stays readable over bright pictures: the glass is darkened,
+   more as Tile opacity goes down. The blur is lighter than the Glass option's (14 px,
+   not 18) to spare the Edge's GPU. Choose "Solid tiles" under Depth to turn the glass off.
+   Every rule sits under :root[data-style="frostline"]. */
+
+:root[data-style="frostline"] {
+  --t-edge: rgb(255 255 255 / 22%); --t-edge-width: 1px; --t-shadow: 0 8px 24px rgb(0 0 0 / 22%);
+  --t-numbers: "Segoe UI Variable Display", "Segoe UI", sans-serif; --t-label: inherit;
+  --t-control: rgb(255 255 255 / 12%);
+  --t-meter: 6px; --t-glow: none;
+  --numbers: var(--t-numbers);
+  --line: color-mix(in srgb, var(--text) 18%, transparent);
+  --muted: color-mix(in srgb, var(--text) 76%, transparent);
+}
+
+/* The sky behind the tiles when there is no picture: two soft pools of colour, faded by Background opacity. */
+:root[data-style="frostline"] #stage { background-image:
+  radial-gradient(circle at 12% 0%, color-mix(in srgb, #2c4f84 var(--bg-opacity), transparent), transparent 55%),
+  radial-gradient(circle at 88% 100%, color-mix(in srgb, #1b6a72 var(--bg-opacity), transparent), transparent 55%); }
+
+/* Glass (main.css draws the frosted tile, so tiles that change colour when on or done keep doing so). A scrim drawn as a
+   background layer (kept on notched and glowing tiles too) darkens it, more as Tile opacity goes down, so text keeps AA contrast over bright pictures (tools/contrast.js). */
+:root[data-style="frostline"][data-depth="glass"] #stage .tile:not(.topPill) { backdrop-filter: blur(14px) saturate(1.35);
+  --scrim: rgb(8 16 28 / calc(42% + (100% - var(--opacity)) * 0.4)); background-image: linear-gradient(var(--scrim), var(--scrim)); }
+:root[data-style="frostline"][data-depth="glass"]:not([data-glow]) #stage .tile:not(.notched) {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 24%), inset 0 0 0 1px var(--t-edge), var(--t-shadow); }
+/* Solid tiles (Depth: Solid tiles) keep the bright edge. */
+:root[data-style="frostline"]:not([data-depth="glass"]) #stage .tile { --surface: color-mix(in srgb, var(--tile) var(--opacity), transparent); }
+:root[data-style="frostline"]:not([data-depth="glass"]):not([data-glow]) #stage .tile:not(.notched) { box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%), inset 0 0 0 1px var(--t-edge); }
+
+/* Meters, rings, graphs and sliders: rounded and a touch thicker, on a frosted track */
+:root[data-style="frostline"] #stage :is(.bar, .cards) .reading::after { height: var(--t-meter); border-radius: 3px;
+  background: linear-gradient(to right, var(--accent) calc(var(--level) * 100%), rgb(255 255 255 / 16%) 0); }
+:root[data-style="frostline"] #stage .columns .reading::after { background: linear-gradient(to top, var(--accent) calc(var(--level) * 100%), rgb(255 255 255 / 16%) 0); }
+:root[data-style="frostline"] #stage .ring .reading::before { background: conic-gradient(var(--accent) calc(var(--level) * 360deg), rgb(255 255 255 / 16%) 0);
+  mask: radial-gradient(closest-side, transparent 84%, #000 85.5%); }
+:root[data-style="frostline"] #stage .graph polyline { stroke-width: 2.5; stroke-linecap: round; }
+:root[data-style="frostline"] #stage .fill { border-top-width: 4px; background: rgb(255 255 255 / 10%); }
+:root[data-style="frostline"] #stage .across > .fill { border-right-width: 4px; }
+:root[data-style="frostline"] #stage .cards .reading { background: rgb(255 255 255 / 7%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%); }
+
+/* Buttons: frosted circles */
+:root[data-style="frostline"] #stage .round:not(.main):not(.alert) { background: var(--t-control); }
+:root[data-style="frostline"] #stage .round:not(.main):not(.alert):active { background: rgb(255 255 255 / 22%); }
+:root[data-style="frostline"] #stage .switch:not(.on) .press .icon { background: var(--t-control); box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%); }
+
+/* Pop-up cards, the top bar pill and the idle clock */
+:root[data-style="frostline"] #sheet:not(.full) { border: 1px solid var(--t-edge); }
+:root[data-style="frostline"] #stage .tpPill { box-shadow: inset 0 1px 0 rgb(255 255 255 / 22%), inset 0 0 0 1px var(--t-edge), 0 4px 14px rgb(0 0 0 / 25%); }
+:root[data-style="frostline"] #idle .idleTime { font-family: var(--t-numbers); font-weight: 200; color: #dcefff; }

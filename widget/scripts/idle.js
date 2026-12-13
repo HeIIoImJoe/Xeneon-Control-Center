@@ -80,17 +80,14 @@ TYPES.topPill.share = ['hour12', 'noDate', 'from', 'noMusic', 'fahrenheit'];
 
 /* ---------- The idle screen ---------- */
 
-// After a while without a touch (or while the PC is locked or idle, as chosen on the Look page) the panel goes black with a
-// dim clock and what is playing, moving a few pixels every minute. The first touch only wakes it.
-const idle = { on: false, why: '', touchedAt: Date.now(), lockedAt: 0, locked: false, node: null, box: null, shiftAt: 0, dimmed: false, music: null };
+// After a while without a touch (or while the PC is locked or idle, as chosen on the Look page) the panel shows a
+// screensaver (screensavers.js): by default black with a dim clock and what is playing. Every screensaver is dimmed to the
+// chosen level and moves a few pixels every minute. The first touch only wakes it.
+const idle = { on: false, why: '', touchedAt: Date.now(), lockedAt: 0, locked: false, node: null, scene: null, sceneAt: 0, sceneKey: '', dimmed: false };
 const idleSettingsNow = () => (S.config && S.config.idle) || {};
 
 function idleBuild() {
-  const time = h('b.idleTime'), date = h('span.idleDate'), song = h('span.idleSong');
-  // The cover sits beside the clock, dimmed with it and moving with it (hidden while nothing plays).
-  const art = h('img.idleArt', { alt: '' }), words = h('div.idleWords', null, time, date, song);
-  const box = h('div.idleBox', null, art, words);
-  const node = h('div', { id: 'idle', 'aria-label': 'Idle screen. Touch to wake.' }, box);
+  const node = h('div', { id: 'idle', 'aria-label': 'Idle screen. Touch to wake.' });
   let pressed = false;
   // The touch that wakes it is swallowed: it never reaches the tile underneath, nor turns a page.
   node.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); pressed = true; }, true);
@@ -99,12 +96,23 @@ function idleBuild() {
     if (!pressed) return;
     pressed = false;
     quietClicks(600); // the click that follows lands on the panel once this is gone
-    idleWake();
+    idleWake(false, 'touch');
   }, true);
   node.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); }, true);
-  idle.parts = { time, date, song, art, showArt: artFollower(art, 'media') };
   idle.node = node;
-  idle.box = box;
+}
+
+// Starts the screensaver that should show now (the chosen one, or the next in the rotation), replacing the one before.
+// A settings change while it shows (the editor on the PC) starts it again with the new settings.
+function idleScene() {
+  const s = idleSettingsNow(), kind = saverPick(s, idle.scene && idle.scene.kind, idle.sceneAt), key = kind + '|' + JSON.stringify(s, (k, v) => (['ddc', 'ddcLevel', 'after', 'lock', 'pcIdle', 'popups'].includes(k) ? undefined : v));
+  if (idle.scene && key === idle.sceneKey) return;
+  if (idle.scene) idle.scene.stop();
+  if (!idle.scene || idle.scene.kind !== kind) idle.sceneAt = Date.now();
+  idle.sceneKey = key;
+  idle.scene = saverScene(kind, s);
+  idle.node.replaceChildren(idle.scene.node);
+  idle.scene.start();
 }
 
 function idleEnter(why) {
@@ -112,7 +120,8 @@ function idleEnter(why) {
   if (!idle.node) idleBuild();
   idle.on = true;
   idle.why = why;
-  idle.shiftAt = 0;
+  idle.scene = null;
+  if (why !== 'manual') idle.trying = '';
   document.body.append(idle.node);
   document.documentElement.toggleAttribute('data-idle', true);
   if (!$('sheet').hidden) closeSheet();
@@ -136,36 +145,36 @@ function idleUndim() {
 }
 
 // A pop-up wakes it without counting as a touch, so it comes back as before once the pop-ups have gone.
-function idleWake(forPopup) {
+// why: what ended it, for the companion's log (each reason once per page load).
+function idleWake(forPopup, why) {
   if (!idle.on) return;
+  panelLog('idle screen off (' + (why || (forPopup ? 'pop-up' : 'other')) + ')');
   idle.on = false;
-  if (!forPopup) idle.touchedAt = Date.now();
-  if (idle.node) idle.node.remove();
+  if (!forPopup) { idle.touchedAt = Date.now(); idle.trying = ''; }
+  if (idle.scene) { idle.scene.stop(); idle.scene = null; }
+  if (idle.node) { idle.node.replaceChildren(); idle.node.remove(); }
   document.documentElement.toggleAttribute('data-idle', false);
   idleUndim();
 }
 
-// For the editor's Try it now button.
-function idleNow() { idleEnter('manual'); }
+// For the editor's Try it now buttons: the chosen screensaver, or one to try (kind).
+function idleNow(kind) {
+  if (kind) { idleWake(true, 'trying another'); idle.trying = kind; }
+  idleEnter('manual');
+}
 
 function idleDraw() {
-  const s = idleSettingsNow(), p = idle.parts;
-  idle.node.style.setProperty('--idle-level', clamp(Number(s.level) || 60, 10, 100) / 100);
-  setText(p.time, timeText(s.hour12));
-  setText(p.date, new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }));
+  const s = idleSettingsNow();
+  if (idle.trying) {
+    // Trying one from the Look page shows that one until the next touch.
+    if (!idle.scene || idle.scene.kind !== idle.trying) { if (idle.scene) idle.scene.stop(); idle.sceneKey = ''; idle.sceneAt = Date.now(); idle.scene = saverScene(idle.trying, s); idle.node.replaceChildren(idle.scene.node); idle.scene.start(); }
+  } else idleScene();
   // Reading the music while drawing tells the companion this screen still wants it.
-  const m = s.noMusic ? null : watch(() => playingNow(S.data, '')) ;
-  setText(p.song, m && m.playing ? m.title + (m.artist ? ' · ' + m.artist : '') : '');
-  const cover = !s.noArt && m && m.playing && m.art ? m : null;
-  // A cover that failed to load is left out rather than leaving an empty square.
-  idle.box.classList.toggle('withArt', !!cover && p.art.style.visibility !== 'hidden');
-  p.showArt(cover);
-  // Every minute everything moves a few pixels, inside a margin, so no pixel stays lit in one place.
-  if (Date.now() - idle.shiftAt >= 60000) {
-    idle.shiftAt = Date.now();
-    const [w, hgt] = view(), mx = Math.max(4, Math.min(40, w * 0.03)), my = Math.max(3, Math.min(24, hgt * 0.05));
-    idle.box.style.transform = 'translate(' + Math.round((Math.random() * 2 - 1) * mx) + 'px,' + Math.round((Math.random() * 2 - 1) * my) + 'px)';
-  }
+  const m = s.noMusic && idle.scene.kind !== 'nowPlaying' ? null : watch(() => playingNow(S.data, ''));
+  idle.scene.tick(m);
+  // Once per screensaver shown, after it has run a while: the frame rate it actually drew at, against its cap.
+  const st = idle.scene.stats();
+  if (st && !idle.scene.logged && Date.now() - idle.sceneAt >= 20000 && st.fps) { idle.scene.logged = true; panelLog('screensaver ' + idle.scene.kind + ': ' + st.fps + ' fps (cap ' + st.cap + ')'); }
 }
 
 function idleTick() {
@@ -178,7 +187,7 @@ function idleTick() {
   const pc = Number(s.pcIdle) || 0, after = Number(s.after) || 0, now = Date.now();
   if (idle.on) {
     // What brought it on has ended, or something needs to be seen (the doorbell, a reminder).
-    if ((idle.why === 'lock' && !fg.locked) || (idle.why === 'pc' && !(fg.idleMin >= pc)) || !$('door').hidden || !$('note').hidden) return idleWake();
+    if ((idle.why === 'lock' && !fg.locked) || (idle.why === 'pc' && !(fg.idleMin >= pc)) || !$('door').hidden || !$('note').hidden) return idleWake(false, !$('door').hidden ? 'doorbell' : !$('note').hidden ? 'reminder' : idle.why + ' ended');
     return idleDraw();
   }
   if (!inWidget || S.editing || !S.online || !slotIsReal() || !$('door').hidden || !$('note').hidden) return;
@@ -197,7 +206,8 @@ idle.popupAt = 0;
 new MutationObserver((changes) => {
   if (!changes.some((c) => [...c.addedNodes].some((n) => n.classList && n.classList.contains('spAlert')))) return;
   idle.popupAt = Date.now();
-  if (idle.on && popupsWake(idleSettingsNow())) idleWake(true);
+  const shown = changes.flatMap((c) => [...c.addedNodes]).find((n) => n.classList && n.classList.contains('spAlert'));
+  if (idle.on && popupsWake(idleSettingsNow())) idleWake(true, 'pop-up ' + String(shown.className).replace('spAlert', '').trim().slice(0, 40));
 }).observe($('stage'), { childList: true });
 
 // Any touch on the panel counts as use.

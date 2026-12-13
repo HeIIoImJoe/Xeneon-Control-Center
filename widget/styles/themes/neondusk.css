@@ -1,0 +1,47 @@
+/* Neon Dusk (theme pack, scripts/themes.js): a night sky with a magenta horizon. Tiles have a glowing edge in the
+   highlight colour; meters and rings run from the highlight to cyan; labels are upper case in Bahnschrift. Every glow
+   is still (box-shadow without animation), so it is drawn once and costs nothing while the panel runs.
+   Every rule sits under :root[data-style="neondusk"]. */
+
+:root[data-style="neondusk"] {
+  --t-accent2: #2de2ff;
+  --t-edge: color-mix(in srgb, var(--accent) 58%, transparent); --t-edge-width: 1px;
+  --t-shadow: 0 0 14px color-mix(in srgb, var(--accent) 26%, transparent);
+  --t-numbers: Bahnschrift, "Segoe UI", sans-serif; --t-label: Bahnschrift, "Segoe UI", sans-serif;
+  --t-control: color-mix(in srgb, var(--accent) 14%, transparent);
+  --t-meter: 5px; --t-glow: 0 0 10px color-mix(in srgb, var(--accent) 55%, transparent);
+  --numbers: var(--t-numbers);
+}
+
+/* The horizon: a band of the highlight colour along the bottom, faded by Background opacity. */
+:root[data-style="neondusk"] #stage { background-image:
+  linear-gradient(to top, color-mix(in srgb, var(--accent) calc(var(--bg-opacity) * 0.24), transparent), transparent 55%); }
+
+:root[data-style="neondusk"] #stage .tile { --surface: color-mix(in srgb, var(--tile) var(--opacity), transparent); }
+:root[data-style="neondusk"]:not([data-depth="glass"]):not([data-glow]) #stage .tile:not(.notched) { box-shadow: inset 0 0 0 var(--t-edge-width) var(--t-edge), var(--t-shadow); }
+:root[data-style="neondusk"] #stage .label { font-family: var(--t-label); text-transform: uppercase; letter-spacing: 0.03em; font-weight: 600; font-size: 0.94em; }
+:root[data-style="neondusk"] #stage .icon { -webkit-text-stroke: 0.35px currentColor; }
+
+/* Meters, rings, graphs and sliders: highlight to cyan. The fill is one gradient with colour stops, like main.css:
+   never background-size or position, which main.css's "transition: background" would animate at full frame rate on
+   every reading (measured on the Edge: 13% of a core against 2%). */
+:root[data-style="neondusk"] #stage :is(.bar, .cards) .reading::after { height: var(--t-meter); border-radius: 3px;
+  background: linear-gradient(to right, var(--accent), var(--t-accent2) calc(var(--level) * 100%), rgb(255 255 255 / 10%) 0); }
+:root[data-style="neondusk"] #stage .columns .reading::after { background: linear-gradient(to top, var(--accent), var(--t-accent2) calc(var(--level) * 100%), rgb(255 255 255 / 10%) 0); }
+:root[data-style="neondusk"] #stage .ring .reading::before { background: conic-gradient(var(--accent), var(--t-accent2) calc(var(--level) * 360deg), rgb(255 255 255 / 10%) 0);
+  mask: radial-gradient(closest-side, transparent 85%, #000 86.5%); }
+:root[data-style="neondusk"] #stage .graph polyline { stroke: var(--t-accent2); stroke-width: 2.5; }
+:root[data-style="neondusk"] #stage .fill { background: linear-gradient(to top, color-mix(in srgb, var(--accent) 24%, transparent), color-mix(in srgb, var(--t-accent2) 14%, transparent)); }
+:root[data-style="neondusk"] #stage .cards .reading { background: rgb(255 255 255 / 4%); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); }
+:root[data-style="neondusk"] #stage .face12 .sec { stroke: var(--t-accent2); }
+
+/* Buttons: the main one glows; the rest are tinted circles */
+:root[data-style="neondusk"] #stage .round:not(.main):not(.alert) { background: var(--t-control); }
+:root[data-style="neondusk"] #stage .round:not(.main):not(.alert):active { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+:root[data-style="neondusk"] #stage :is(.round.main, .pill, .switch.on .press .icon) { box-shadow: var(--t-glow); }
+:root[data-style="neondusk"] #stage .switch:not(.on) .press .icon { background: var(--t-control); }
+
+/* Pop-up cards, the top bar pill and the idle clock */
+:root[data-style="neondusk"] #sheet:not(.full) { border: 1px solid var(--t-edge); box-shadow: 0 24px 70px rgb(0 0 0 / 55%), var(--t-shadow); }
+:root[data-style="neondusk"] #stage .tpPill { box-shadow: inset 0 0 0 1px var(--t-edge), var(--t-shadow); }
+:root[data-style="neondusk"] #idle .idleTime { font-family: var(--t-numbers); font-weight: 300; color: #ffd9f4; }

@@ -25,6 +25,8 @@ partial class CenterpieceService
     static string[][] OptionsFor(string plugin)
     {
         if (plugin == "caps") return new string[0][];
+        var addin = OverlayAddins.Get(plugin);
+        if (addin != null && !addin.BuiltIn) return addin.CurrentOptions();
         string[][] own;
         var list = new List<string[]>(Options.TryGetValue(plugin, out own) ? own : new string[0][]);
         if (Readings.ContainsKey(plugin) || Groups.ContainsKey(plugin)) list.Add(OptGraph);
@@ -54,9 +56,11 @@ partial class CenterpieceService
         return item.S.Split(';').Contains("box=off") ? 0 : 100;
     }
 
-    string Opt(string key)
+    string Opt(string key) { return OptOf(ovDrawing, key); }
+
+    // An add-in's choice for one item (add-ins get their own item, so a model can read it outside drawing).
+    string OptOf(OvItem item, string key)
     {
-        var item = ovDrawing;
         var def = OptionsFor(item == null ? "" : item.P).FirstOrDefault(o => o[0] == key);
         string fallback = def == null ? "" : def[2];
         if (item == null || item.P == "caps" || string.IsNullOrEmpty(item.S)) return fallback;

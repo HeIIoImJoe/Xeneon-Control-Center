@@ -577,6 +577,7 @@ function applyTheme() {
   r.toggleAttribute('data-glow', !!t.glow);
   r.toggleAttribute('data-gradient', !!t.gradient);
   r.toggleAttribute('data-calm', !!t.calm);
+  if (typeof applyStyle === 'function') applyStyle(t); // theme packs (themes.js)
 }
 
 // A looping, muted video behind the tiles. It is fetched once with the key (as every picture from the companion is,
@@ -777,11 +778,12 @@ function shapeNotch(node) {
   const r = Math.min(Number(theme().radius) || 0, n.w / 2, n.h / 2), gap = Number(theme().gap) || 0;
   const pillR = Math.min((Number(theme().radius) || 0) * 1.6, barHeight());
   const path = notchPath(n.w, n.h, r, n.a, n.b, n.d, pillR + gap);
-  if (node.dataset.notch === path) return n; // unchanged since last time
-  node.dataset.notch = path;
-  node.style.clipPath = 'path("' + path + '")';
-  const depth = theme().depth, edge = depth === 'outline' ? [getComputedStyle(document.documentElement).getPropertyValue('--line').trim() || 'rgba(255,255,255,0.2)', 4]
+  const depth = theme().depth, packEdge = typeof styleEdge === 'function' ? styleEdge() : null; // a theme pack's own edge (themes.js)
+  const edge = packEdge ? packEdge : depth === 'outline' ? [getComputedStyle(document.documentElement).getPropertyValue('--line').trim() || 'rgba(255,255,255,0.2)', 4]
     : [depth === 'glass' ? 'rgba(255,255,255,0.14)' : depth === 'raised' ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.06)', 2];
+  if (node.dataset.notch === path + edge) return n; // unchanged since last time
+  node.dataset.notch = path + edge;
+  node.style.clipPath = 'path("' + path + '")';
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + n.w + ' ' + n.h + '" preserveAspectRatio="none"><path d="' + path + '" fill="none" stroke="' + edge[0] + '" stroke-width="' + edge[1] + '"/></svg>';
   node.style.setProperty('--notch-edge', 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")');
   return n;
@@ -1587,7 +1589,7 @@ const SOUND_GROUPS = ['Gentle', 'Clear', 'Urgent', 'Sports and fun'];
 const SOUND_CHOICES = [['off', 'Off'],
   ['chime', 'Chime', 'Gentle'], ['glow', 'Ready glow', 'Gentle'], ['blip', 'Message blip', 'Gentle'], ['tick', 'Soft tick', 'Gentle'],
   ['marimba', 'Marimba', 'Gentle'], ['harp', 'Harp sweep', 'Gentle'], ['allclear', 'All clear', 'Gentle'], ['headsup', 'Heads-up', 'Gentle'], ['charged', 'Charged', 'Gentle'],
-  ['homechime', 'Home chime', 'Gentle'], ['meeting', 'Meeting tone', 'Gentle'],
+  ['homechime', 'Home chime', 'Gentle'], ['meeting', 'Meeting tone', 'Gentle'], ['platform', 'Platform chime', 'Gentle'],
   ['ping', 'Ping', 'Clear'], ['pop', 'Pop', 'Clear'], ['bell', 'Bell', 'Clear'], ['doorbell', 'Ding-dong', 'Clear'], ['counter', 'Order-up bell', 'Clear'],
   ['knock', 'Knock knock', 'Clear'], ['ring', 'Call ring', 'Clear'], ['lowbatt', 'Low battery', 'Clear'], ['arcade', 'Arcade coin', 'Clear'], ['onair', 'On air', 'Clear'], ['golive', 'Go live', 'Clear'], ['windows', 'Windows notification', 'Clear'],
   ['alarm', 'Alarm beeps', 'Urgent'], ['kitchen', 'Kitchen timer', 'Urgent'], ['pulse', 'Alert pulse', 'Urgent'], ['buzzer', 'Final buzzer', 'Urgent'],
@@ -1604,10 +1606,25 @@ function playSound(name, key, evenHere) {
   api('do', { service: 'sounds', action: 'play', args: { sound: name, volume, key: key || '', ...device } }).catch(() => {});
 }
 // fallback: the sound when this kind has not been chosen yet (a sports tile with "Play a sound with alerts" ticked)
-function alertSound(kind, key, fallback) {
+function alertSound(kind, key, fallback, line) {
   const s = soundSettings(), part = String(key || '').split(':')[0];
+  alertFlash(s, kind, part, key, line);
   const own = SOUND_PARTS[kind] && SOUND_PARTS[kind].some((p) => p[0] === part) ? s[kind + '_' + part] : '';
   playSound(own || s[kind] || fallback || SOUND_DEFAULTS[kind + '_' + part] || SOUND_DEFAULTS[kind] || 'off', kind + ':' + (key || ''));
+}
+
+// A brief card on the Centerpiece keyboard's screen when an alert fires: off by default, switched on per alert row on
+// the Sounds page (sounds.flash, keyed like the row: kind or kind_part). Works whether that row's sound is on or off. Only the
+// panel sends it, and the companion drops a repeat of the same key within a minute. line: what happened, if the app has it.
+function alertFlash(s, kind, part, key, line) {
+  const f = s.flash || {};
+  // Sports moments are rows of their own (sport_<moment>, Sounds page), falling back to the Sports alerts row
+  const own = kind === 'sports' && f['sport_' + part] ? 'sport_' + part
+    : SOUND_PARTS[kind] && SOUND_PARTS[kind].some((p) => p[0] === part) ? kind + '_' + part : kind;
+  if (!inWidget || s.off || !f[own]) return; // 'Alert sounds on' off quiets the flashes too
+  const entry = SOUND_KINDS.find((x) => x[0] === kind) || [kind, kind];
+  const partLabel = ((SOUND_PARTS[kind] || []).find((p) => p[0] === part) || [])[1];
+  api('do', { service: 'centerpiece', action: 'overlayFlash', args: { word: entry[2] || entry[1], line: String(line || partLabel || entry[1]).slice(0, 60), key: kind + ':' + (key || '') } }).catch(() => {});
 }
 
 // A small card over the tiles for quick controls, closed by tapping outside it.

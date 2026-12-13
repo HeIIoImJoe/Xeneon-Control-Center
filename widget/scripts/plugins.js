@@ -203,7 +203,11 @@ function pluginAudio(d) {
 function pluginTheme(rec) {
   const style = getComputedStyle(rec.node), vars = {};
   for (const k of ['bg', 'tile', 'text', 'accent', 'ink', 'radius', 'gap', 'font', 'opacity', 'scale']) vars[k] = style.getPropertyValue('--' + k).trim();
-  return { mode: document.documentElement.dataset.mode || 'dark', vars };
+  // The theme pack's variables (themes.js), with the Classic look's values when no pack is on (docs\PLUGIN-SDK.md).
+  const classic = { edge: 'rgb(255 255 255 / 6%)', 'edge-width': '0px', shadow: '0 2px 6px rgb(0 0 0 / 18%)', numbers: 'Bahnschrift, "Segoe UI Variable Display", sans-serif', control: 'transparent', meter: '5px', glow: 'none' };
+  for (const k of Object.keys(classic)) vars[k] = style.getPropertyValue('--t-' + k).trim() || classic[k];
+  for (const k of ['muted', 'line']) vars[k] = style.getPropertyValue('--' + k).trim();
+  return { mode: document.documentElement.dataset.mode || 'dark', style: document.documentElement.dataset.style || 'classic', vars };
 }
 // The manifest's "secret" settings live in the PC's protected store (companion\Plugins.cs), never in the layout.
 const pluginSecretKeys = (p) => ((p && p.settings) || []).filter((s) => s.type === 'secret').map((s) => s.key);
@@ -284,6 +288,15 @@ async function pluginCall(rec, call, args) {
       await api('do', { service: 'actions', action: 'run', args: { steps: b.steps } });
       pollSoon();
       return true;
+    }
+    case 'keyboard': { // values for one of the plugin's keyboard add-ins (CenterpieceAddins.cs); no permission: it only shows them
+      const k = (p.keyboardAddins || []).find((x) => x.id === a.id);
+      if (!k) throw new Error('No keyboard add-in with that id in the manifest.');
+      const values = {};
+      for (const [key, v] of Object.entries(a.values && typeof a.values === 'object' ? a.values : {}).slice(0, 20))
+        if (/^[A-Za-z0-9_]{1,32}$/.test(key) && ['string', 'number', 'boolean'].includes(typeof v)) values[key] = String(v).slice(0, 60);
+      // At most one request every 500 ms per add-in; a quicker one waits, and only the latest values are sent
+      return pluginKeyboardSend('plugin:' + p.id + ':' + k.id, values);
     }
     case 'settings.get': return pluginSettings(t, await pluginSecrets(rec));
     case 'settings.set': {
@@ -389,12 +402,46 @@ function pluginFrame(p, page, node, t, spot) {
   return rec;
 }
 
+/* ---------- Plugin add-ins on the Centerpiece keyboard (CenterpieceAddins.cs) ---------- */
+
+// Each allowed plugin's manifest keyboardAddins entry becomes the overlay add-in 'plugin:<id>:<add-in>'. Only the panel
+// registers them: when the list changes, and every 10 minutes in case the companion restarted (overlayAddinKeep
+// drops plugin ones no longer listed; panel:<app> ones are left alone). Values come from the
+// plugin's own pages (xcc.keyboard), so they show "-" when none of its pages has sent any for 2 minutes.
+let pluginKeyboardSent = '', pluginKeyboardAt = 0;
+const pluginKeyboardQueue = new Map(); // add-in id -> { at, values, timer }
+function pluginKeyboardSend(id, values) {
+  const q = pluginKeyboardQueue.get(id) || { at: 0, values: null, timer: 0 };
+  pluginKeyboardQueue.set(id, q);
+  q.values = values;
+  const go = () => { q.timer = 0; q.at = Date.now(); const v = q.values; q.values = null;
+    api('do', { service: 'centerpiece', action: 'overlayValues', args: { id, values: v } }).catch(() => {}); };
+  if (q.timer) return true;
+  const wait = 500 - (Date.now() - q.at);
+  if (wait <= 0) go(); else q.timer = setTimeout(go, wait);
+  return true;
+}
+// Also on a timer: the plugin list can arrive after the first layout, and the companion may restart.
+setInterval(() => { try { pluginKeyboardSync(); } catch (e) { /* the next one tries again */ } }, 15000);
+function pluginKeyboardSync() {
+  if (!inWidget || !S.data.plugins) return;
+  const want = pluginList().filter((p) => !pluginNeedsOk(p)).flatMap((p) => (p.keyboardAddins || []).map((k) => ({
+    id: 'plugin:' + p.id + ':' + k.id, name: p.name + ': ' + k.label, w: k.w, h: k.h, template: k.template })));
+  const sig = JSON.stringify(want);
+  if (sig === pluginKeyboardSent && Date.now() - pluginKeyboardAt < 600000) return;
+  pluginKeyboardSent = sig; pluginKeyboardAt = Date.now();
+  // The whole list each time: the companion drops any plugin add-in not in it (also ones from before a reload)
+  api('do', { service: 'centerpiece', action: 'overlayAddinKeep', args: { ids: want.map((k) => k.id) } }).catch(() => {});
+  for (const k of want) api('do', { service: 'centerpiece', action: 'overlayAddin', args: k }).catch(() => {});
+}
+
 /* ---------- Plugin parts in the top bar (bar.js) ---------- */
 
 // Each manifest barParts entry becomes the bar part 'plugin:<id>:<part>'. Its settings live on the part (bar.js), and
 // reach the plugin read-only: a bar part cannot change its own settings, keep secrets, or open a sheet.
 const pluginBarKinds = new Set();
 function pluginBarSync(onRun) {
+  pluginKeyboardSync();
   if (typeof barPart !== 'function') return;
   // Parts of plugins taken out of data\plugins go, so the editor shows them as not available on this PC.
   const live = new Set(pluginList().flatMap((p) => (p.barParts || []).map((bp) => 'plugin:' + p.id + ':' + bp.id)));

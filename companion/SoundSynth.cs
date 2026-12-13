@@ -13,7 +13,7 @@ static class SoundSynth
     // Every sound made here; "windows" (Windows' own notification file) is played by SoundService. Labels and groups
     // live in the widget (SOUND_CHOICES in core.js). Never rename one: saved settings name them.
     public static readonly string[] Names = {
-        "chime", "glow", "blip", "tick", "marimba", "harp", "allclear", "headsup", "charged", "homechime", "meeting",
+        "chime", "glow", "blip", "tick", "marimba", "harp", "allclear", "headsup", "charged", "homechime", "meeting", "platform",
         "ping", "pop", "bell", "doorbell", "counter", "knock", "ring", "lowbatt", "arcade", "onair", "golive",
         "alarm", "kitchen", "pulse", "buzzer",
         "fanfare", "horn", "whistle", "crowd", "charge", "sad" };
@@ -80,6 +80,15 @@ static class SoundSynth
                     wet = 0.3; size = 0.82; trim = -1; break;
                 }
 
+            case "platform": // Platform chime (travel alerts): an open rising call on glass bars, E, A, then the octave E,
+                             // over a soft electric-piano body, spaced like an announcement about to start
+                m.Add(Bar(M(76), 1.4, 0.8), 0, -0.2, 0.9);
+                m.Add(EPiano(M(64), 1.4, 0.7), 0, -0.1, 0.35);
+                m.Add(Bar(M(81), 1.4, 0.8), 0.3, 0.05, 0.85);
+                m.Add(EPiano(M(69), 1.4, 0.7), 0.3, 0, 0.3);
+                m.Add(Bar(M(88), 2.0, 1.0), 0.6, 0.25, 0.75);
+                m.Add(EPiano(M(76), 2.0, 0.9), 0.6, 0.1, 0.35);
+                wet = 0.32; size = 0.85; trim = -2; break;
             case "homechime": // Home chime: three soft tubes stepping down, warm and unhurried
                 m.Add(Tube(M(79), 1.6), 0, -0.25, 0.9);
                 m.Add(Tube(M(76), 1.6), 0.2, 0, 0.9);

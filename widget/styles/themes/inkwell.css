@@ -1,0 +1,38 @@
+/* Inkwell (theme pack, scripts/themes.js): true black for OLED screens. Tiles are black on black, drawn by a dark
+   hairline; no shadows or glows (black pixels stay off). Thin numbers, thin meters, outlined buttons. Text is a soft
+   white rather than full white, a little kinder to OLED. Every rule sits under :root[data-style="inkwell"]. */
+
+:root[data-style="inkwell"] {
+  --t-edge: #2b2b2b; --t-edge-width: 1px; --t-shadow: none;
+  --t-numbers: "Segoe UI Variable Display", "Segoe UI", sans-serif; --t-label: inherit;
+  --t-control: transparent;
+  --t-meter: 3px; --t-glow: none;
+  --numbers: var(--t-numbers);
+  --line: color-mix(in srgb, var(--text) 16%, transparent);
+}
+
+:root[data-style="inkwell"] #stage .tile { --surface: color-mix(in srgb, var(--tile) var(--opacity), transparent); }
+:root[data-style="inkwell"]:not([data-depth="glass"]):not([data-glow]) #stage .tile:not(.notched) { box-shadow: inset 0 0 0 var(--t-edge-width) var(--t-edge); }
+:root[data-style="inkwell"] #stage .label { font-weight: 500; }
+:root[data-style="inkwell"] #stage :is(.value b, .clock b, .timer b) { font-weight: 300; }
+
+/* Meters, rings, graphs and sliders: thin lines in the highlight colour */
+:root[data-style="inkwell"] #stage :is(.bar, .cards) .reading::after { height: var(--t-meter); border-radius: 2px; }
+:root[data-style="inkwell"] #stage .ring .reading::before { mask: radial-gradient(closest-side, transparent 91%, #000 92.5%); }
+:root[data-style="inkwell"] #stage .graph polyline { stroke-width: 1.6; }
+:root[data-style="inkwell"] #stage .fill { border-top-width: 2px; background: color-mix(in srgb, var(--accent) 9%, transparent); }
+:root[data-style="inkwell"] #stage .across > .fill { border-right-width: 2px; }
+:root[data-style="inkwell"] #stage .cards .reading { background: none; box-shadow: inset 0 0 0 1px var(--t-edge); }
+:root[data-style="inkwell"] #stage .art { background: #0d0d0d; }
+
+/* Buttons: outlined circles; the main one and switches that are on stay filled so they read at a glance */
+:root[data-style="inkwell"] #stage .round:not(.main):not(.alert) { box-shadow: inset 0 0 0 1px var(--t-edge); }
+:root[data-style="inkwell"] #stage .round:not(.main):not(.alert):active { background: #1a1a1a; }
+:root[data-style="inkwell"] #stage .switch:not(.on) .press .icon { background: none; box-shadow: inset 0 0 0 1.5px #3a3a3a; }
+:root[data-style="inkwell"] #stage .switch.on { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+:root[data-style="inkwell"] #stage .press:active { background: #151515; }
+
+/* Pop-up cards, the top bar pill and the idle clock */
+:root[data-style="inkwell"] #sheet:not(.full) { border: 1px solid var(--t-edge); box-shadow: none; }
+:root[data-style="inkwell"] #stage .tpPill { box-shadow: inset 0 0 0 1px var(--t-edge); }
+:root[data-style="inkwell"] #idle .idleTime { font-family: var(--t-numbers); font-weight: 100; }

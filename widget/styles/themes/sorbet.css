@@ -1,0 +1,52 @@
+/* Sorbet (theme pack, scripts/themes.js): soft pastel tiles, round and friendly. Each tile takes one of five pastel
+   tints in turn (a tile with its own colour keeps it); meters are thick and round; buttons are white pebbles.
+   Every rule sits under :root[data-style="sorbet"]. */
+
+:root[data-style="sorbet"] {
+  --t-edge: rgb(110 70 120 / 10%); --t-edge-width: 1px; --t-shadow: 0 4px 14px rgb(110 70 120 / 12%);
+  --t-numbers: "Segoe UI Variable Display", "Segoe UI", sans-serif; --t-label: inherit;
+  --t-control: rgb(255 255 255 / 72%);
+  --t-meter: 8px; --t-glow: none;
+  --sb-track: color-mix(in srgb, var(--accent) 16%, rgb(255 255 255 / 70%));
+  --numbers: var(--t-numbers);
+  --muted: color-mix(in srgb, var(--text) 74%, transparent);
+  --line: color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+/* The tints, in turn, while the colours are light (a dark colour preset keeps its own tile colour). A tile coloured in its
+   own settings (an inline --tile) keeps its colour. */
+:root[data-style="sorbet"] #stage .tile { --surface: color-mix(in srgb, var(--tile) var(--opacity), transparent); }
+:root[data-style="sorbet"][data-mode="light"] #grid > .tile:not([style*="--tile:"]):nth-child(5n + 1) { --surface: color-mix(in srgb, #ffe4d6 var(--opacity), transparent); }
+:root[data-style="sorbet"][data-mode="light"] #grid > .tile:not([style*="--tile:"]):nth-child(5n + 2) { --surface: color-mix(in srgb, #dff3e8 var(--opacity), transparent); }
+:root[data-style="sorbet"][data-mode="light"] #grid > .tile:not([style*="--tile:"]):nth-child(5n + 3) { --surface: color-mix(in srgb, #e1ecfb var(--opacity), transparent); }
+:root[data-style="sorbet"][data-mode="light"] #grid > .tile:not([style*="--tile:"]):nth-child(5n + 4) { --surface: color-mix(in srgb, #efe3fb var(--opacity), transparent); }
+:root[data-style="sorbet"][data-mode="light"] #grid > .tile:not([style*="--tile:"]):nth-child(5n + 5) { --surface: color-mix(in srgb, #fff3cf var(--opacity), transparent); }
+:root[data-style="sorbet"]:not([data-depth="glass"]):not([data-glow]) #stage .tile:not(.notched) { box-shadow: inset 0 0 0 var(--t-edge-width) var(--t-edge), var(--t-shadow); }
+:root[data-style="sorbet"] #stage .label { font-weight: 650; }
+:root[data-style="sorbet"] #stage :is(.value b, .clock b, .timer b) { font-weight: 700; }
+:root[data-style="sorbet"] #stage .icon { -webkit-text-stroke: 0.3px currentColor; }
+
+/* Meters, rings, graphs and sliders: thick and round on a pale track (a tint of the highlight, so it shows on white
+   tiles too) */
+:root[data-style="sorbet"] #stage :is(.bar, .cards) .reading::after { height: var(--t-meter); border-radius: 99px;
+  background: linear-gradient(to right, var(--accent) calc(var(--level) * 100%), var(--sb-track) 0); }
+:root[data-style="sorbet"] #stage .columns .reading::after { border-radius: 99px; background: linear-gradient(to top, var(--accent) calc(var(--level) * 100%), var(--sb-track) 0); }
+:root[data-style="sorbet"] #stage .ring .reading::before { background: conic-gradient(var(--accent) calc(var(--level) * 360deg), var(--sb-track) 0);
+  mask: radial-gradient(closest-side, transparent 76%, #000 77.5%); }
+:root[data-style="sorbet"] #stage .graph polyline { stroke-width: 3.5; stroke-linecap: round; }
+:root[data-style="sorbet"] #stage .fill { border-top-width: 6px; background: rgb(255 255 255 / 55%); }
+:root[data-style="sorbet"] #stage .across > .fill { border-right-width: 6px; }
+:root[data-style="sorbet"] #stage .fader { border-radius: calc(var(--radius) * 0.8); }
+:root[data-style="sorbet"] #stage .cards .reading { background: rgb(255 255 255 / 55%); }
+:root[data-style="sorbet"] #stage .art { background: rgb(255 255 255 / 60%); }
+
+/* Buttons: white pebbles */
+:root[data-style="sorbet"] #stage .round:not(.main):not(.alert) { background: var(--t-control); box-shadow: 0 2px 6px rgb(110 70 120 / 12%); }
+:root[data-style="sorbet"] #stage .round:not(.main):not(.alert):active { background: #fff; }
+:root[data-style="sorbet"] #stage .switch:not(.on) .press .icon { background: var(--t-control); box-shadow: 0 2px 6px rgb(110 70 120 / 12%); }
+:root[data-style="sorbet"] #stage .switch.on { background: color-mix(in srgb, var(--accent) 22%, #fff); }
+
+/* Pop-up cards, the top bar pill and the idle clock */
+:root[data-style="sorbet"] #sheet:not(.full) { border: 0; box-shadow: 0 24px 60px rgb(110 70 120 / 28%); }
+:root[data-style="sorbet"] #stage .tpPill { box-shadow: var(--t-shadow); }
+:root[data-style="sorbet"] #idle .idleTime { font-family: var(--t-numbers); font-weight: 600; color: #f3dcff; }

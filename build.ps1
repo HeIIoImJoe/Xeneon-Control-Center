@@ -20,7 +20,11 @@ $refs = @("$net\System.Runtime.WindowsRuntime.dll", $runtime.FullName, $interop.
   ('Foundation', 'Media', 'Devices', 'Networking', 'Storage', 'System', 'Security', 'UI', 'ApplicationModel', 'Gaming' | ForEach-Object { "$meta\Windows.$_.winmd" })
 # scrapers.json (what the food and parcel readers look for) is built in as the fallback; see companion\Scrapers.cs.
 $options = @('/nologo', '/target:winexe', '/platform:x64', '/optimize+', "/out:$exe", "/resource:$root\companion\scrapers.json,scrapers.json") + ($refs | ForEach-Object { "/r:$_" }) + "$root\companion\*.cs"
-& "$net\csc.exe" $options
+# The version goes into the program's file properties, which code signing checks.
+$appVersion = (Get-Content "$root\widget\manifest.json" -Raw | ConvertFrom-Json).version
+$versionFile = Join-Path $env:TEMP "xcc-version-$appVersion.cs"
+[IO.File]::WriteAllText($versionFile, "[assembly: System.Reflection.AssemblyFileVersion(`"$appVersion`")]`r`n[assembly: System.Reflection.AssemblyInformationalVersion(`"$appVersion`")]`r`n")
+& "$net\csc.exe" ($options + $versionFile)
 if ($LASTEXITCODE -ne 0) { throw 'The companion did not compile.' }
 Write-Output "Built $exe"
 if ($CompanionOnly) { return }

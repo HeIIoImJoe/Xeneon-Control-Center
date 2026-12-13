@@ -93,7 +93,7 @@ class PluginService : Service
         var m = parsed as Dictionary<string, object>;
         if (m == null) throw new ArgumentException("manifest.json must hold one JSON object.");
         foreach (var k in m.Keys)
-            if (!new[] { "id", "name", "version", "entry", "size", "permissions", "hosts", "settings", "description", "author", "icon", "barParts", "needsConnection" }.Contains(k))
+            if (!new[] { "id", "name", "version", "entry", "size", "permissions", "hosts", "settings", "description", "author", "icon", "barParts", "keyboardAddins", "needsConnection" }.Contains(k))
                 throw new ArgumentException("Unknown manifest field: " + Clip(k, 40));
 
         if (J.S(m, "id") != id) throw new ArgumentException("The manifest's id must match its folder name.");
@@ -190,13 +190,39 @@ class PluginService : Service
             barParts.Add(J.O("id", pid, "label", Clip(J.S(bp, "label") == "" ? pid : J.S(bp, "label"), 40), "cells", cells, "page", page, "settings", partSettings.ToArray()));
         }
 
+        // Keyboard add-ins: a template the Centerpiece overlay draws, filled from values the plugin's pages send (xcc.keyboard).
+        var keyboardAddins = new List<object>();
+        var rawAddins = m.ContainsKey("keyboardAddins") ? m["keyboardAddins"] as object[] : new object[0];
+        if (rawAddins == null || rawAddins.Length > 4) throw new ArgumentException("keyboardAddins must be a list of at most 4.");
+        var addinIds = new HashSet<string>();
+        foreach (var o in rawAddins)
+        {
+            var ka = o as Dictionary<string, object>;
+            if (ka == null) throw new ArgumentException("Each keyboard add-in must be an object.");
+            foreach (var k in ka.Keys)
+                if (!new[] { "id", "label", "w", "h", "template" }.Contains(k)) throw new ArgumentException("Unknown keyboard add-in field: " + Clip(k, 40));
+            var kid = J.S(ka, "id");
+            if (!KeyRx.IsMatch(kid) || !addinIds.Add(kid)) throw new ArgumentException("Keyboard add-in ids must be unique words of letters, digits and _ (up to 32).");
+            var tpl = ka.ContainsKey("template") ? ka["template"] as Dictionary<string, object> : null;
+            if (tpl == null || tpl.Keys.Any(k => !new[] { "label", "value", "sub", "bar", "tone" }.Contains(k)) || J.S(tpl, "value") == "")
+                throw new ArgumentException("Keyboard add-in " + kid + ": template needs a value, and may have label, sub, bar and tone.");
+            Func<string, int, int, int, int> size = (k, def, lo, hi) =>
+            {
+                double d;
+                return ka.ContainsKey(k) && double.TryParse(Convert.ToString(ka[k], System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out d) ? (int)Math.Max(lo, Math.Min(hi, Math.Round(d))) : def;
+            };
+            keyboardAddins.Add(J.O("id", kid, "label", Clip(J.S(ka, "label") == "" ? kid : J.S(ka, "label"), 40), "w", size("w", 240, 96, 960), "h", size("h", 104, 48, 550),
+                "template", J.O("label", Clip(J.S(tpl, "label"), 80), "value", Clip(J.S(tpl, "value"), 80), "sub", Clip(J.S(tpl, "sub"), 80), "bar", Clip(J.S(tpl, "bar"), 80), "tone", Clip(J.S(tpl, "tone"), 80))));
+        }
+
 
         return new Plugin
         {
             Id = id, Folder = folder, Entry = entry, Permissions = permissions.ToArray(), Hosts = hosts,
             Info = J.O("id", id, "name", title, "version", version, "entry", entry, "description", description, "author", author, "icon", mark,
                 "size", J.O("w", Math.Max(w, minW), "h", Math.Max(hgt, minH), "min", new object[] { minW, minH }),
-                "permissions", permissions.ToArray(), "hosts", hostText.ToArray(), "settings", settings.ToArray(), "barParts", barParts.ToArray(), "needsConnection", needs)
+                "permissions", permissions.ToArray(), "hosts", hostText.ToArray(), "settings", settings.ToArray(), "barParts", barParts.ToArray(), "keyboardAddins", keyboardAddins.ToArray(), "needsConnection", needs)
         };
     }
 

@@ -20,16 +20,8 @@ partial class CenterpieceService
     static readonly string overlayFile = Path.Combine(dir, "overlay.json");
     const int ScreenW = 1920, ScreenH = 550;
 
-    // id, name, default width, default height (screen pixels; a key is about 107 x 110)
-    static readonly object[][] Plugins =
-    {
-        new object[] { "caps", "Caps Lock light", 186, 110 }, new object[] { "media", "Now playing", 420, 104 }, new object[] { "clock", "Clock", 200, 104 }, new object[] { "timer", "Timer", 200, 104 },
-        new object[] { "monitors", "PC monitors", 96, 397 }, new object[] { "network", "Network", 300, 104 }, new object[] { "game", "Game (FPS, temps)", 400, 104 },
-        new object[] { "batteries", "Batteries", 300, 104 }, new object[] { "parcels", "Parcels", 300, 104 }, new object[] { "discord", "Discord", 420, 104 },
-        new object[] { "cpu", "CPU graph", 200, 104 }, new object[] { "gpu", "GPU graph", 200, 104 }, new object[] { "ram", "RAM graph", 200, 104 },
-        new object[] { "gputemp", "GPU temp graph", 200, 104 }, new object[] { "cputemp", "CPU temp graph", 200, 104 }, new object[] { "fps", "FPS graph", 200, 104 },
-        new object[] { "down", "Download graph", 200, 104 }, new object[] { "up", "Upload graph", 200, 104 }, new object[] { "ping", "Ping graph", 200, 104 }
-    };
+    // The plugins are add-ins now: the original ones are BuiltInPlugins in CenterpieceAddins.cs, and apps register theirs
+    // with OverlayAddins.Register (see the notes at the top of CenterpieceAddins.cs).
     // Single readings: id -> label, unit, scale (0 = scale to the highest recent value)
     static readonly Dictionary<string, object[]> Readings = new Dictionary<string, object[]>
     {
@@ -73,7 +65,9 @@ partial class CenterpieceService
     // What the keyboard showed before, so turning off can put it back (saved in case the app closes first)
     int ovPrevSlot = -1, ovLegendsWere = -1;
     // Live state
-    bool ovReady; int[] ovSlots; Point[] ovKeys; int ovNative = -1;
+    bool ovReady; int[] ovSlots; Point[] ovKeys; int ovNative = -1; DateTime ovNativeAt;
+    volatile LegendStyle ovStyle = new LegendStyle();
+    int ovPreviewLayer = -1; // the editor's picture can show layer 1 (set under ovDraw)
     string ovModel = "", ovStatus = "", ovHotkeys = "";
     DateTime ovSentAt, ovCheckedAt, ovSampledAt; int ovFrames, ovSamples; string ovBlocked;
     string ovArtKey = ""; Image ovArt;
@@ -81,6 +75,7 @@ partial class CenterpieceService
 
     void OverlayInit()
     {
+        RegisterAddins();
         try
         {
             var s = File.Exists(overlayFile) ? J.Parse(File.ReadAllText(overlayFile)) : null;
@@ -89,6 +84,7 @@ partial class CenterpieceService
                 ovOn = J.B(s, "on"); ovUk = J.B(s, "uk");
                 ovLegends = J.Get(s, "legends") == null || J.B(s, "legends");
                 ovShow = J.Get(s, "show") == null || J.B(s, "show");
+                ovStyle = LegendStyle.Parse(J.Get(s, "legendStyle"));
                 if (J.Get(s, "items") != null) ovItems = ParseItems(J.Get(s, "items"));
                 // 2.31 kept the Caps Lock glow as a setting; it is now an item
                 if (J.Get(s, "caps") is bool && J.B(s, "caps") && !ovItems.Any(i => i.P == "caps")) ovItems.Insert(0, CapsItem());
@@ -108,7 +104,8 @@ partial class CenterpieceService
         foreach (var x in (list as object[] ?? new object[0]).Take(24))
         {
             var p = J.S(x, "p");
-            if (!Plugins.Any(q => (string)q[0] == p)) continue;
+            // Any well-formed id is kept, even while its add-in is missing (a plugin turned off): it is skipped when drawn
+            if (!System.Text.RegularExpressions.Regex.IsMatch(p ?? "", "^[a-z][A-Za-z0-9_.:-]{0,120}$")) continue;
             int w = Clamp((int)J.N(x, "w"), 48, ScreenW), h = Clamp((int)J.N(x, "h"), 48, ScreenH);
             items.Add(new OvItem { P = p, W = w, H = h, X = Clamp((int)J.N(x, "x"), 0, ScreenW - w), Y = Clamp((int)J.N(x, "y"), 0, ScreenH - h),
                 S = J.S(x, "s"), C = J.Get(x, "c") == null ? 0xFFC400 : Clamp((int)J.N(x, "c"), 0, 0xFFFFFF) });
@@ -126,7 +123,7 @@ partial class CenterpieceService
             {
                 Directory.CreateDirectory(dir);
                 File.WriteAllText(overlayFile, J.Text(J.O("on", ovOn, "uk", ovUk, "legends", ovLegends, "show", ovShow, "items", ItemsView(),
-                    "timerEnd", ovTimerEnd, "timerLength", ovTimerLength, "prevSlot", ovPrevSlot, "legendsWere", ovLegendsWere, "sleep", ovSleepMin)));
+                    "timerEnd", ovTimerEnd, "timerLength", ovTimerLength, "prevSlot", ovPrevSlot, "legendsWere", ovLegendsWere, "sleep", ovSleepMin, "legendStyle", ovStyle.View())));
             }
             catch (Exception e) { Log.Write("centerpiece overlay: save: " + e.Message); }
     }
@@ -135,8 +132,9 @@ partial class CenterpieceService
     {
         lock (ovGate)
             return J.O("on", ovOn, "uk", ovUk, "legends", ovLegends, "show", ovShow, "items", ItemsView(), "status", ovStatus, "frames", ovFrames,
-                "timerEnd", ovTimerEnd, "timerLength", ovTimerLength, "hotkeys", ovHotkeys, "sleep", ovSleepMin, "asleep", ovOn && ovAsleep != null,
-                "catalog", Plugins.Select(p => J.O("id", p[0], "name", p[1], "w", p[2], "h", p[3], "options", OptionsView((string)p[0]))).ToArray());
+                "timerEnd", ovTimerEnd, "timerLength", ovTimerLength, "hotkeys", ovHotkeys, "sleep", ovSleepMin, "asleep", ovOn && ovAsleep != null, "legendStyle", ovStyle.View(), "keyJobs", KeyJobsView(),
+                "styleChoices", J.O("fonts", LegendStyle.Fonts, "sizes", LegendStyle.Sizes, "weights", LegendStyle.Weights, "effects", LegendStyle.Effects),
+                "catalog", OverlayAddins.All().Select(a => J.O("id", a.Id, "name", a.Name, "w", a.W, "h", a.H, "x", a.X, "y", a.Y, "group", a.Group, "options", OptionsView(a.Id))).ToArray());
     }
 
     object OverlayDo(string action, object args)
@@ -144,6 +142,11 @@ partial class CenterpieceService
         switch (action)
         {
             case "overlay": return OverlayView();
+            case "overlayFlash": Interlocked.Exchange(ref quietRead, 1); return OverlayFlash(args);
+            case "overlayValues": Interlocked.Exchange(ref quietRead, 1); return AddinValues(args);
+            case "overlayAddin": { var r = OverlayAddinRegister(args); ovForce = true; ovWake.Set(); Changes.Bump(); return r; }
+            case "overlayAddinRemove": { var r = OverlayAddinRemove(args); ovForce = true; ovWake.Set(); Changes.Bump(); return r; }
+            case "overlayAddinKeep": { var r = OverlayAddinKeep(args); ovForce = true; ovWake.Set(); Changes.Bump(); return r; }
             case "overlaySet":
                 {
                     bool turnOn = false, turnOff = false;
@@ -152,6 +155,7 @@ partial class CenterpieceService
                         if (J.Get(args, "uk") is bool) ovUk = J.B(args, "uk");
                         if (J.Get(args, "legends") is bool) ovLegends = J.B(args, "legends");
                         if (J.Get(args, "show") is bool) ovShow = J.B(args, "show");
+                        if (J.Get(args, "legendStyle") != null) ovStyle = LegendStyle.Parse(J.Get(args, "legendStyle"));
                         if (J.Get(args, "items") != null) ovItems = ParseItems(J.Get(args, "items"));
                         var sleep = J.Get(args, "sleep");
                         if (sleep != null)
@@ -179,12 +183,20 @@ partial class CenterpieceService
                     else { ovForce = true; ovWake.Set(); }
                     return OverlayView();
                 }
+            case "overlayKeyJob": return KeyJobSet(args);
             case "overlayPreview":
                 {
                     // The whole screen as it would be sent (the editor lays it under the keys)
                     lock (ovGate) foreach (var i in ovItems) WantFor(i.P);
                     Sample(false);
-                    return "data:image/png;base64," + Convert.ToBase64String(Render(IsCaps(), true));
+                    // layer 1: how the legends look while L1 is held (for the legend style's layer tint)
+                    int layer = J.Get(args, "layer") is int ? Math.Max(0, Math.Min(1, (int)J.Get(args, "layer"))) : -1;
+                    lock (ovDraw)
+                    {
+                        ovPreviewLayer = layer;
+                        try { return "data:image/png;base64," + Convert.ToBase64String(Render(IsCaps(), true)); }
+                        finally { ovPreviewLayer = -1; }
+                    }
                 }
             case "overlayTimer":
                 {
@@ -208,6 +220,7 @@ partial class CenterpieceService
     {
         lock (ovGate) setting = !setting;
         OverlaySave(); ovForce = true; ovWake.Set();
+        Refresh(); // the panel's legends switch and the overlay sheet show the change too
     }
 
     void OverlayStart()
@@ -272,8 +285,8 @@ partial class CenterpieceService
         Sample(true);
         bool caps = IsCaps();
         string model;
-        lock (ovGate) model = string.Join(";", items.Select(i => i.P + "@" + i.X + "," + i.Y + "," + i.W + "," + i.H + "~" + i.S + "=" + PluginModel(i.P)))
-            + "|" + caps + ovUk + ovLegends + "|L" + ovLayer + "@" + ovKeymapAt.Ticks + "|F" + (ovFocus == null ? "" : ovFocus.P + ovFocus.X + "," + ovFocus.Y);
+        lock (ovGate) model = string.Join(";", items.Select(i => i.P + "@" + i.X + "," + i.Y + "," + i.W + "," + i.H + "~" + i.S + "=" + ItemModel(i)))
+            + "|" + caps + ovUk + ovLegends + "|S" + ovStyle.Key() + "|L" + ovLayer + "@" + ovKeymapAt.Ticks + "|F" + (ovFocus == null ? "" : ovFocus.P + ovFocus.X + "," + ovFocus.Y) + "|X" + FlashModel() + "|T" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(OverlayTheme.Current); // a new theme (OverlayTheme.Current replaced) redraws
         bool force = ovForce;
         if (model == ovModel && ovReady && !force) return;
         if (!force && (DateTime.UtcNow - ovSentAt).TotalMilliseconds < 1000) return;
@@ -291,7 +304,7 @@ partial class CenterpieceService
         }
         finally { Monitor.Exit(device); }
         ovModel = model; ovSentAt = DateTime.UtcNow; ovFrames++;
-        int n = items.Count(i => i.P != "caps");
+        int n = items.Count(i => i.P != "caps" && OverlayAddins.Get(i.P) != null); // missing add-ins are not drawn
         SetStatus(n == 0 ? (show ? "On: legends only" : "On: plugins hidden (Ctrl+Alt+P)") : "On: " + n + (n == 1 ? " plugin" : " plugins"));
         Changes.Bump();
     }
@@ -348,7 +361,7 @@ partial class CenterpieceService
         ovSlots = OwnedSlots();
         try { ovKeys = LegendPositions(link); } catch (Exception e) { ovKeys = null; Log.Write("centerpiece overlay: legend positions: " + e.Message); }
         int active = OverlaySlot(link);
-        ovNative = LegendsShown(link);
+        ovNative = LegendsShown(link); ovNativeAt = DateTime.UtcNow;
         bool save = false;
         lock (ovGate)
         {
@@ -376,7 +389,18 @@ partial class CenterpieceService
         // Native legends go off only once our own are on screen, and come back if ours are turned off.
         bool legends; lock (ovGate) legends = ovLegends;
         bool native = legends && !OwnLegends();
-        if (ovNative != (native ? 1 : 0)) { SetLegends(link, native); ovNative = native ? 1 : 0; }
+        // A safeguard: if the keyboard ever turns its own legends back on (e.g. Companion or XPANEL touched it), they would show
+        // under ours. So what it shows is read again every 20 seconds. (The bold layer-1 legends are a different thing: see KeyboardLabels.)
+        if ((DateTime.UtcNow - ovNativeAt).TotalSeconds >= 20)
+        {
+            try { ovNative = LegendsShown(link); } catch (Exception e) { Log.Write("centerpiece overlay: reading legends: " + e.Message); }
+            ovNativeAt = DateTime.UtcNow;
+        }
+        if (ovNative != (native ? 1 : 0))
+        {
+            if (ovFrames > 0 && !native) Log.Write("centerpiece overlay: the keyboard's own legends were back on; turned off again");
+            SetLegends(link, native); ovNative = native ? 1 : 0;
+        }
     }
 
     void OverlayRestore()
@@ -428,6 +452,8 @@ partial class CenterpieceService
 
     static void WantFor(string plugin)
     {
+        var addin = OverlayAddins.Get(plugin);
+        if (addin != null && !addin.BuiltIn) { foreach (var name in addin.Wants) { var s = Svc(name); if (s != null) s.Want(); } return; }
         var names = plugin == "media" ? new[] { "media" } : plugin == "discord" ? new[] { "discord" } : plugin == "parcels" ? new[] { "parcels" } : plugin == "batteries" ? new[] { "system" }
             : Groups.ContainsKey(plugin) || Readings.ContainsKey(plugin) ? new[] { "system", "sensors", "hardware" } : new string[0];
         foreach (var name in names) { var s = Svc(name); if (s != null) s.Want(); }
@@ -601,12 +627,15 @@ partial class CenterpieceService
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 OvItem[] all, items;
-                lock (ovGate) { all = ovItems.ToArray(); items = ovShow ? all.Where(i => i.P != "caps").ToArray() : new OvItem[0]; }
+                lock (ovGate) { all = ovItems.ToArray(); items = ovShow ? all.Where(i => i.P != "caps" && OverlayAddins.Get(i.P) != null).ToArray() : new OvItem[0]; }
                 // The Caps Lock light goes under the legends, so the key keeps its label; the editor always shows it
                 if (caps || forEditor) foreach (var i in all.Where(i => i.P == "caps")) DrawCaps(g, i);
                 if (OwnLegends()) DrawLegends(g, items);
                 foreach (var i in items) DrawItem(g, i);
+                // On top while L1 is held, so each key says what it does even under a plugin
+                if (!forEditor || ovPreviewLayer > 0) DrawShortcutKeys(g, items);
                 if (!forEditor) DrawFocus(g, items);
+                if (!forEditor) DrawFlash(g);
             }
             using (var ms = new MemoryStream()) { bmp.Save(ms, ImageFormat.Png); return ms.ToArray(); }
         }
@@ -685,34 +714,140 @@ partial class CenterpieceService
         return null;
     }
 
+    // Every legend in the one style (font, size, weight, colour, outline or shadow); keys that change on the layer being held
+    // can be tinted. Nothing is left from another layer: the whole picture is drawn afresh for each layer.
     void DrawLegends(Graphics g, OvItem[] items)
     {
         var hidden = new HashSet<int>(items.SelectMany(CoveredKeys));
-        int layer = ovLayer;
-        using (var big = new Font(FontFace, 21, FontStyle.Bold, GraphicsUnit.Pixel))
-        using (var small = new Font(FontFace, 14, FontStyle.Bold, GraphicsUnit.Pixel))
-        using (var symbol = new Font("Segoe UI Symbol", 20, FontStyle.Regular, GraphicsUnit.Pixel))
-        using (var white = new SolidBrush(Color.White))
-        using (var dim = new SolidBrush(Dim))
-        using (var centre = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-            for (int i = 0; i < 68; i++)
+        int layer = ovPreviewLayer >= 0 ? ovPreviewLayer : ovLayer;
+        var st = ovStyle;
+        float k = st.Size / 100f;
+        Color text = st.TextColour(), dim = Color.FromArgb(text.A * 170 / 255, text), tint = st.Layer1Colour() ?? text;
+        for (int i = 0; i < 68; i++)
+        {
+            if (hidden.Contains(i)) continue;
+            if (layer > 0 && KeyboardLabels(i, layer)) continue; // the keyboard draws this one itself while the layer is held
+            if (layer > 0 && ActionKey(i, layer) != null) continue; // lit up by DrawShortcutKeys instead
+            var p = LegendPoint(i);
+            // A remapped key shows what it does now (on the layer being held), not what its keycap says.
+            var mapped = MappedLegend(i, layer);
+            string main = mapped != null ? mapped[1] : LegendText(i), up = mapped != null ? mapped[0] : UkShift(i);
+            if (main == "") continue;
+            var base0 = layer > 0 ? MappedLegend(i, 0) : null;
+            bool changed = layer > 0 && !(base0 == null && mapped == null) && !SameLegend(base0, mapped);
+            var colour = changed ? tint : text;
+            bool sym = main.Length == 1 && main[0] > 0x2000;
+            float px = (sym ? 20 : main.Length > 3 ? 14 : 21) * k;
+            if (up != null)
             {
-                if (hidden.Contains(i)) continue;
-                var p = LegendPoint(i);
-                // A remapped key shows what it does now (on the layer being held), not what its keycap says.
-                var mapped = MappedLegend(i, layer);
-                string text = mapped != null ? mapped[1] : LegendText(i), up = mapped != null ? mapped[0] : UkShift(i);
-                if (text == "") continue;
-                bool sym = text.Length == 1 && text[0] > 0x2000;
-                var font = sym ? symbol : text.Length > 3 ? small : big;
-                if (up != null)
-                {
-                    g.DrawString(up, small, dim, new RectangleF(p.X - 50, p.Y - 28, 100, 20), centre);
-                    g.DrawString(text, font, white, new RectangleF(p.X - 50, p.Y - 6, 100, 28), centre);
-                }
-                else g.DrawString(text, font, white, new RectangleF(p.X - 50, p.Y - 16, 100, 32), centre);
+                st.Draw(g, up, 14 * k, changed ? Color.FromArgb(dim.A, tint) : dim, new RectangleF(p.X - 50, p.Y - 28 * k, 100, 20 * k), false);
+                st.Draw(g, main, px, colour, new RectangleF(p.X - 50, p.Y - 6 * k, 100, 28 * k), sym);
             }
+            else st.Draw(g, main, px, colour, new RectangleF(p.X - 50, p.Y - 16 * k, 100, 32 * k), sym);
+        }
     }
+
+    // While a layer is held the keyboard draws its own legend, in its own bold font and on top of ours, on every key that
+    // layer sends an F key or \ from (seen on the owner's keyboard; Home, End and keys with Ctrl/Alt get none),
+    // even with its own legends turned off. No command found turns that off (XPANEL's Masked Mode only blacks out the keys),
+    // so ours is left out there: one legend per key, not two.
+    bool KeyboardLabels(int key, int layer)
+    {
+        var map = ovKeymap;
+        if (map == null || layer >= map.Length) return false;
+        var b = map[layer][key];
+        if (b[0] == TransparentBehaviour) return false;
+        int code = PlainCode(b);
+        // Only what the keyboard was seen drawing: F keys and the backslash/hash keys (Home and End on layer 1 got nothing)
+        bool drawn = (code >= 58 && code <= 69) || (code >= 104 && code <= 115) || code == 49 || code == 50 || code == 100;
+        return drawn && (b[0] != map[0][key][0] || b[1] != map[0][key][1]);
+    }
+
+    // Keyboard functions (XPANEL's names, from its behaviour list) and the app's own shortcuts
+    const int SkinSelect = 23129, OverlaySelect = 42547, SkinNext = 3191, SkinPrev = 36620, OverlayNext = 7404, OverlayPrev = 28194,
+        LegendToggle = 20793, MaskToggle = 41877, PluginToggle = 60498, ProfileSelect = 52275;
+    static readonly Color SkinTone = Color.FromArgb(255, 190, 120, 255), OverlayTone = Color.FromArgb(255, 45, 226, 255),
+        PluginTone = Color.FromArgb(255, 90, 230, 120), ControlTone = Color.FromArgb(255, 255, 90, 170), KeyboardTone = Color.FromArgb(255, 255, 150, 60);
+
+    // What a key does on a held layer when that is a keyboard or app action worth lighting up: { name, line under it }
+    // and its colour; null for ordinary keys.
+    Tuple<string, string, Color> ActionKey(int key, int layer)
+    {
+        var map = ovKeymap;
+        if (map == null || layer >= map.Length) return null;
+        var b = map[layer][key];
+        if (b[0] == TransparentBehaviour) return null;
+        int p = b[1];
+        switch (b[0])
+        {
+            case SkinSelect: return Tuple.Create("Skin " + p, SkinName(p), SkinTone);
+            case OverlaySelect: return Tuple.Create("Overlay " + p, "", OverlayTone);
+            case SkinNext: return Tuple.Create("Skin +", "next", SkinTone);
+            case SkinPrev: return Tuple.Create("Skin -", "previous", SkinTone);
+            case OverlayNext: return Tuple.Create("Overlay +", "next", OverlayTone);
+            case OverlayPrev: return Tuple.Create("Overlay -", "previous", OverlayTone);
+            case LegendToggle: return Tuple.Create("Legends", "Finalmouse", KeyboardTone);
+            case MaskToggle: return Tuple.Create("Mask", "Finalmouse", KeyboardTone);
+            case PluginToggle: return Tuple.Create("Plugin mode", "Finalmouse", KeyboardTone);
+            case ProfileSelect: return Tuple.Create("Profile " + (p + 1), "", KeyboardTone);
+        }
+        var m = MappedLegend(key, layer);
+        if (m == null || m[0] != null) return null;
+        bool legends, show; lock (ovGate) { legends = ovLegends; show = ovShow; }
+        if (m[1] == "Legends") return Tuple.Create(legends ? "Legends on" : "Legends off", "this app", OverlayTheme.Current.Accent);
+        if (m[1] == "Plugins") return Tuple.Create(show ? "Plugins on" : "Plugins off", "tap: show/hide", PluginTone);
+        if (m[1] == "Plugin control") return Tuple.Create("Control", "next plugin", ControlTone);
+        return null;
+    }
+
+    // The largest size up to max (pixels) at which text fits the width, so short keys keep whole words
+    static float Fit(Graphics g, LegendStyle st, string text, float max, float width)
+    {
+        var face = st.Face();
+        for (float px = max; px > 9; px -= 1)
+            using (var f = new Font(face.Item1, px, face.Item2, GraphicsUnit.Pixel))
+                if (g.MeasureString(text, f).Width <= width) return px;
+        return 9;
+    }
+
+    // The name of the skin in a slot (1-5), short, without its file type
+    string SkinName(int slot)
+    {
+        object[] list; lock (gate) list = slots;
+        if (list == null || slot < 1 || slot > list.Length) return "";
+        var name = J.S(list[slot - 1], "name") ?? "";
+        if (name == "") return J.Get(list[slot - 1], "empty") is bool && (bool)J.Get(list[slot - 1], "empty") ? "empty" : "";
+        name = Path.GetFileNameWithoutExtension(name);
+        return name.Length > 14 ? name.Substring(0, 13) + "…" : name;
+    }
+
+    // While L1 is held, the keys that turn the legends and plugins on and off are lit up with their names, whether legends
+    // are shown or hidden: so the key that brings hidden legends back can always be found.
+    void DrawShortcutKeys(Graphics g, OvItem[] items)
+    {
+        int layer = ovPreviewLayer >= 0 ? ovPreviewLayer : ovLayer;
+        if (layer == 0 || ovKeymap == null) return;
+        var st = ovStyle;
+        for (int i = 0; i < 68; i++)
+        {
+            // Drawn over plugins too: while L1 is held, what the key does matters more than what sits on it
+            var a = ActionKey(i, layer);
+            if (a == null) continue;
+            var r = KeyRect(i);
+            r.Inflate(-6, -6);
+            // Bright, so what each key does is clear at a glance: a tinted fill and a solid edge in the action's colour
+            using (var path = Rounded(r, 10))
+            {
+                using (var fill = new SolidBrush(Color.FromArgb(150, a.Item3))) g.FillPath(fill, path);
+                using (var pen = new Pen(a.Item3, 4)) g.DrawPath(pen, path);
+            }
+            var c = new RectangleF(r.X + 2, r.Y + r.Height / 2 - (a.Item2 == "" ? 14 : 22), r.Width - 4, 26);
+            st.Draw(g, a.Item1, Fit(g, st, a.Item1, 20, r.Width - 8), Color.White, c, false);
+            if (a.Item2 != "") st.Draw(g, a.Item2, Fit(g, st, a.Item2, 13, r.Width - 8), Color.FromArgb(235, 255, 255, 255), new RectangleF(r.X + 2, c.Bottom, r.Width - 4, 18), false);
+        }
+    }
+
+    static bool SameLegend(string[] a, string[] b) { return a != null && b != null && a[0] == b[0] && a[1] == b[1]; }
 
     static GraphicsPath Rounded(RectangleF r, float radius)
     {
@@ -844,6 +979,14 @@ partial class CenterpieceService
                 case "batteries": DrawBatteries(g, r); break;
                 case "parcels": DrawParcels(g, r); break;
                 case "discord": DrawDiscord(g, r); break;
+                default:
+                    {
+                        var addin = OverlayAddins.Get(item.P);
+                        if (addin != null && !addin.BuiltIn)
+                            try { addin.Draw(new AddinContext(this, item), g, r); }
+                            catch (Exception e) { AddinFailed(item.P, e); }
+                        break;
+                    }
             }
         }
         finally { g.Restore(state); }

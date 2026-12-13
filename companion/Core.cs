@@ -17,6 +17,7 @@ using Windows.Foundation;
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly: System.Reflection.AssemblyTitle("Xeneon Control Center")]
 [assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyProduct("Xeneon Control Center")]
 
 // ---------- JSON helpers (objects are Dictionary<string, object>, arrays are object[]) ----------
 
@@ -77,7 +78,7 @@ static class Log
 
 static class Store
 {
-    public static readonly string Dir = Install.DataDir; // beside the app, or in %LOCALAPPDATA% for a WinGet install (Update.cs)
+    public static readonly string Dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data");
     public static string Token;
     public static int Revision = 1;
     public static bool FirstRun; // no key existed yet: this PC has never run the app
@@ -187,6 +188,7 @@ static class Store
             if (File.Exists(file)) File.Replace(file + ".new", file, file + ".bak");
             else File.Move(file + ".new", file);
         }
+        OverlayThemes.Apply(value); // a theme pack's colours on the keyboard overlay (Themes.cs)
     }
 
     public static string Secret(string key) { lock (gate) return J.S(secrets, key); }
@@ -311,6 +313,9 @@ abstract class Service
     long wantedAt = -60000;
     static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
     public bool Wanted { get { return AlwaysOn || clock.ElapsedMilliseconds - Interlocked.Read(ref wantedAt) < 10000; } }
+    // A screen (or the keyboard) shows something that uses this service, AlwaysOn aside: for services that read less
+    // while only listening for pop-ups (transport, traffic).
+    public bool Shown { get { return clock.ElapsedMilliseconds - Interlocked.Read(ref wantedAt) < 10000; } }
     public void Want()
     {
         bool was = Wanted;
@@ -382,6 +387,7 @@ static class Program
             if (!first) { System.Diagnostics.Process.Start(Server.Url); return; }
 
             Store.Load();
+            OverlayThemes.Apply(Store.Config); // a theme pack's colours on the keyboard overlay (Themes.cs)
             UpdateService.KeyWidget();
             // So a start at sign-in (or the lack of one) shows in the log.
             Log.Write("started" + (Environment.CurrentDirectory.Equals(Environment.SystemDirectory, StringComparison.OrdinalIgnoreCase) ? " with Windows" : ""));
@@ -394,7 +400,7 @@ static class Program
             ClipService.KillLeftovers();
             SpeedService.KillBrowsers();
             foreach (var s in new Service[] { new AudioService(), new MediaService(), new SonarService(), new SystemService(),
-                new NetworkService(), new DisplayService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService(), new CenterpieceService(), new SoundService(), new HardwareService(), new UpdateService(), new PluginService(), new PackService(), new ItService(), new ForegroundService(), new AppsService(), new ScrapersService(), new ControllersService(), new WhatsAppService(), new PuffcoService(), new CalendarService(), new ObsService(), new ObsMetersService(), new HassService(), new StreamsService(), new WallpaperService(), new DiagnosticsService() })
+                new NetworkService(), new DisplayService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService(), new CenterpieceService(), new SoundService(), new HardwareService(), new UpdateService(), new PluginService(), new PackService(), new ItService(), new ForegroundService(), new AppsService(), new ScrapersService(), new ControllersService(), new WhatsAppService(), new PuffcoService(), new CalendarService(), new ObsService(), new ObsMetersService(), new HassService(), new StreamsService(), new WallpaperService(), new PhotoService(), new TransportService(), new TrafficService(), new DiagnosticsService() })
             {
                 Services[s.Name] = s;
                 s.Start();

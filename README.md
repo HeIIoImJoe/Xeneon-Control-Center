@@ -40,6 +40,30 @@ One layout has one shape. If you use the Edge in iCUE and another screen as well
 
 ## Screenshots
 
+All screenshots use made-up sample data.
+
+![Six theme packs: Linen, Inkwell, Frostline, Neon Dusk, Sorbet and Phosphor](docs/screenshots/themes.jpg)
+*Theme packs restyle every tile: Linen, Inkwell, Frostline, Neon Dusk, Sorbet and Phosphor.*
+
+![Who's live and the mod chat](docs/screenshots/whos-live-mod-chat.jpg)
+*Who's live on Twitch, Kick and YouTube, beside a chat with moderation filters.*
+
+![UK travel tiles](docs/screenshots/uk-transport.jpg)
+*UK travel: TfL line status, National Rail departures with your train starred, and trip times with live traffic.*
+
+![The keyboard overlay with legend styles](docs/screenshots/keyboard-overlay-legends.jpg)
+*The Centerpiece keyboard overlay: add-ins, the legends switch, legend styles and the L1 keys.*
+
+| | |
+|---|---|
+| ![Rich Discord messages](docs/screenshots/discord-messages.jpg) Discord messages with pictures, replies and buttons | ![OBS and Home Assistant](docs/screenshots/obs-home-assistant.jpg) OBS Studio and Home Assistant |
+| ![IT and security](docs/screenshots/it-security.jpg) Service status, monitors and threat feeds | ![Calendar](docs/screenshots/calendar.jpg) Agenda, next meeting and the week |
+| ![Wallpaper Engine crop tool](docs/screenshots/wallpaper-engine.jpg) Cropping a Wallpaper Engine wallpaper for the panel and the keyboard | ![Screensavers](docs/screenshots/screensavers.jpg) Screensavers: aurora with the clock, and now playing |
+| ![Connections](docs/screenshots/connections.jpg) Connections: every service and whether it is working | ![A guided set-up page](docs/screenshots/connections-guided.jpg) A guided set-up page |
+
+![Round cooler screen layouts](docs/screenshots/round-pump.jpg)
+*Layouts for the round screens on Corsair coolers: PC, cooler, clock, music and weather.*
+
 | | |
 |---|---|
 | ![Keyboard overlay on the Centerpiece](docs/screenshots/keyboard-overlay.jpg) Live plugins on the Centerpiece keyboard's screen | ![Keyboard overlay editor](docs/screenshots/keyboard-overlay-editor.jpg) Keyboard overlay editor |
@@ -82,9 +106,10 @@ Windows SmartScreen may warn about the app because it is not code-signed. Choose
 - Clock, weather, timer, stopwatch, countdown, world clocks, notes, a checklist and a sticky-notes board
 - A speed test, using Cloudflare's servers
 - Live sports scores, fixtures and pop-ups: football, F1 (with live track maps), golf, darts, MMA, boxing and more, as a full tile or a scrolling ticker
-- Backgrounds and themes, several pages you swipe between (looping if you like), folders, and separate layouts for more than one screen
+- Theme packs that restyle every tile (Linen, Inkwell, Frostline, Neon Dusk, Sorbet, Phosphor), backgrounds and colour presets, several pages you swipe between (looping if you like), folders, and separate layouts for more than one screen
 - A top bar above the pages, built from parts of any app (time, weather, now playing, Discord, unread messages, parcels, who's live and more); tiles under it wrap around it
-- An idle screen that dims the panel and shows a clock and album art, and pages that follow the app you're using
+- Screensavers for when the panel is idle: a clock, now playing, a photo slideshow from a folder on your PC, aurora, a starfield or world clocks, one at a time or in rotation, dimmed and moved a little every minute; and pages that follow the app you're using
+- Layouts for round 480x480 cooler screens (Corsair Elite LCD, Nautilus and Titan with LCD) in iCUE: CPU and GPU, the cooler's liquid, pump and fans, a clock, now playing, weather, or a carousel of them. Set them in the editor under **Panels**, **Round cooler screens**
 - Alert sounds for each app, from a library of original sounds, with pop-ups you can switch on or off one by one
 - Plugins: build your own tiles with HTML and JavaScript (see `docs/PLUGIN-SDK.md`), and share layouts as `.xccpack` packs
 
@@ -104,7 +129,7 @@ Windows SmartScreen may warn about the app because it is not code-signed. Choose
 | Cameras | VLC media player (64-bit) installed. Add each camera's RTSP address in the editor under **Cameras**. |
 | Tapo doorbell | Set it up in the editor under **Cameras**. It uses the bundled go2rtc to show the video and to talk back. |
 | Web clip | Microsoft Edge (built into Windows). It shows a live, cropped part of any web page, with its own saved sign-in. |
-| Finalmouse | Centerpiece keyboard: switch, preview and install skins (.pak, MP4, MOV, AVI, PNG, JPEG) from a library or skin folders, change key actuation, rapid trigger and the keyboard's profiles, and put live plugins on the keyboard's own screen (now playing, Discord voice with speaking rings and notifications, clock, timer, PC readings and graphs, a Caps Lock light, UK and layer-aware legends). **Ctrl+Up** picks now playing, Discord or the timer, then Left, Right and Space control it and Esc lets go; **Ctrl+Alt+P** and **Ctrl+Alt+F11** show or hide the plugins and legends. Close Centerpiece Companion while the overlay is on. Mice (Starlight X, ULX): DPI, lift-off, TMR-DS clicks, Bhop mode, profiles, dongle LED, and polling rate and motion sync on a ULX. The keyboard and mice are only changed when you tap. |
+| Finalmouse | Centerpiece keyboard: switch, preview and install skins (.pak, MP4, MOV, AVI, PNG, JPEG) from a library or skin folders, change key actuation, rapid trigger and the keyboard's profiles, and put live plugins on the keyboard's own screen (now playing, Discord voice with speaking rings and notifications, clock, timer, PC readings and graphs, a Caps Lock light, UK and layer-aware legends). Add-ins put other apps there too: OBS, a Home Assistant entity, the next meeting, who's live on Twitch and Kick, Puffco, WhatsApp unread, IT monitors and status, the cooler's liquid and pump, the next train and a trip time. The overlay page sets the **legends** (the keyboard's own, UK, or hidden), their **style** (font, size, weight, colour, an outline or shadow edge, a colour for layer 1 keys, and **Show layer 1** to preview them) and the **L1 keys**: which key does what while L1 is held, saved on the keyboard. **Ctrl+Up** picks now playing, Discord or the timer, then Left, Right and Space control it and Esc lets go; **Ctrl+Alt+P** and **Ctrl+Alt+F11** show or hide the plugins and legends. Close Centerpiece Companion while the overlay is on. Mice (Starlight X, ULX): DPI, lift-off, TMR-DS clicks, Bhop mode, profiles, dongle LED, and polling rate and motion sync on a ULX. The keyboard and mice are only changed when you tap. |
 | Game library | Finds games installed through Steam, Xbox / Game Pass, Epic and Battle.net and launches them. Optionally sign in to Xbox (in the editor under **Connections**) to include your Game Pass and owned Xbox games. |
 | VPN | Proton VPN (the Windows app) or NordVPN (the Windows app). Connect to the fastest server or pick a country, and disconnect. Proton VPN is tested; NordVPN uses its official command line but has not been tested. |
 | Food delivery | Follows Uber Eats and Deliveroo orders: sign in once from the tile (a separate Edge window opens; the app never sees your password), and/or let Phone Link pass on your phone's order notifications. Shows each stage, the arrival time and a pop-up as it changes. |
@@ -119,6 +144,8 @@ Windows SmartScreen may warn about the app because it is not code-signed. Choose
 | Controllers | Xbox controllers on Bluetooth, USB or the Xbox adapter, including Elite and SCUF: battery levels and a low-battery alert. |
 | IT and security | Service status pages you pin (GitHub, Cloudflare, Microsoft 365 and many more), your own monitors (ping, ports, websites, DNS, certificate expiry), CISA and NVD vulnerability feeds, Cloudflare Radar (free API token, template **Read Cloudflare Radar data**), SonicWall Capture Labs threat metrics, and network tools. |
 | Parcels | Follows parcels from Shop (which finds orders in your e-mail), Amazon (UK), and tracking numbers you add (Royal Mail, Parcelforce, DPD, Evri, UPS, Yodel, DHL, InPost, FedEx). Sign in to Shop and Amazon once from the tile. Shows a list or a scrolling ticker, with pop-ups for each tracking update. Only the status is kept, never your address. |
+| UK travel | Set up under **Connections**, **Travel**. **TfL** line status and arrivals work without a key (a free TfL key is optional). **National Rail** departures need a free key from the Rail Data Marketplace (Live Departure Board); pin your trains to get a pop-up when one is late or cancelled. **Buses** outside London use the Bus Open Data Service: timetables need no key, live positions need a free BODS key, and stops are found in NaPTAN. **Trip time** needs one of: Google's Routes API (your own key, with billing on; the app stops at 4,500 calls a month by default, under Google's free allowance), TomTom (free key) for live traffic, or OpenRouteService (free key) for a time without traffic. Your trip addresses are encrypted with the sign-ins and never leave your PC except to the route service you pick. **Open in Waze** and **Open in Google Maps** open the route on the PC, or on your phone through a QR code. Top bar parts: Next train, Line status and Trip time. |
+| Screensavers | The photo slideshow shows pictures from a file or folder you choose on this PC; nothing is uploaded. The other screensavers need nothing. |
 
 Tiles for apps you don't use simply say what they need. Nothing else is affected.
 
@@ -126,15 +153,27 @@ Tiles for apps you don't use simply say what they need. Nothing else is affected
 
 - Everything runs on your PC. The tray app only answers requests from this PC, and every request needs a private key that is created on first run.
 - A new screen connects by typing the 8-digit code the PC shows. The download itself contains no key, and web pages can never ask to connect.
-- Sign-ins and keys (Discord, Twitch, Kick, OBS, Home Assistant, Steam, Cloudflare, camera addresses, printer access codes, web clip) are encrypted with your Windows account and never leave your PC.
-- The only internet requests are the ones you would expect: weather (open-meteo.com), the speed test (Cloudflare), album art and avatars (YouTube, Discord), sports scores (ESPN, OpenF1, TheSportsDB, MultiViewer), game details (Steam, Microsoft, Epic), the streaming, status and threat services you add (Twitch, Kick, Discord's media servers, status pages, CISA, NVD, Cloudflare Radar, SonicWall, ipinfo.io and ipify for your public IP), updates and the optional extra sensors (GitHub), and the sites you choose to sign in to (Discord, Xbox, Uber Eats, Deliveroo, Shop, Amazon, carriers' tracking pages, your web clips).
+- Sign-ins and keys (Discord, Twitch, Kick, OBS, Home Assistant, Steam, Cloudflare, camera addresses, printer access codes, web clip, the TfL, National Rail, BODS, Google, TomTom and OpenRouteService keys, and your trip addresses) are encrypted with your Windows account and never leave your PC.
+- The only internet requests are the ones you would expect: weather (open-meteo.com), the speed test (Cloudflare), album art and avatars (YouTube, Discord), sports scores (ESPN, OpenF1, TheSportsDB, MultiViewer), game details (Steam, Microsoft, Epic), the streaming, status and threat services you add (Twitch, Kick, Discord's media servers, status pages, CISA, NVD, Cloudflare Radar, SonicWall, ipinfo.io and ipify for your public IP), the UK travel services you set up (TfL's api.tfl.gov.uk, National Rail through the Rail Data Marketplace, the Bus Open Data Service and NaPTAN, and Google Routes, TomTom or OpenRouteService for trip times), updates and the optional extra sensors (GitHub), and the sites you choose to sign in to (Discord, Xbox, Uber Eats, Deliveroo, Shop, Amazon, carriers' tracking pages, your web clips).
 - Delivery and parcel sites are read in a separate, hidden Edge profile that lives in the `data` folder. Its sign-ins are yours alone, and deleting the folder signs it out. The panel without iCUE uses its own Edge profile there too, with no sign-in or sync.
 - The extra sensors helper only runs if you set it up. It reads hardware sensors with Windows' permission and sends the readings to the tray app on the same PC, nowhere else. **Remove extra sensors** on the Sensors page takes the helper away again; the PawnIO driver is removed like any app, in Windows Settings, Apps.
 - Your layout, key and settings are in the `data` folder. Back it up to keep your setup; delete it to start over. Deleting it also means pairing the screen again.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)
+
+Signing applies to `Xeneon Control Center.exe` from releases whose notes say it is signed. It is built from this repository by GitHub Actions ([release.yml](.github/workflows/release.yml)), and each signing request is approved by hand. Third-party programs in the zip (go2rtc) are included as their authors publish them.
+
+- **Committers and reviewers:** [HeIIoImJoe](https://github.com/HeIIoImJoe). Changes from anyone else are reviewed before they are merged.
+- **Approvers:** [HeIIoImJoe](https://github.com/HeIIoImJoe).
+- **Privacy:** the app has no telemetry and no account of its own. What it connects to, and what it keeps on your PC, is listed under [Privacy and security](#privacy-and-security).
+
+**Removing it:** right-click the tray icon, untick **Start with Windows**, choose **Exit**, then delete the folder. If you set up the extra sensors, first choose **Remove extra sensors** in the app; the PawnIO driver stays (other tools use it) and can be uninstalled from Windows' installed apps.
+
 ## Updates
 
-The app looks for a new version on GitHub every few hours. When one is out, a bar at the top of the panel offers **Install** (also in the tray menu as **Check for updates**, the editor's **Updates** button, and **Updates** on the panel when you hold a tile, where **Check now** shows the Install button straight away when there is one). It downloads the zip, checks it against GitHub's fingerprint (and the release's `SHA256SUMS.txt`, when it has one), checks every file in it against a list signed with the project's own key, installs it and restarts by itself. A copy installed with WinGet updates with `winget upgrade` instead: **Install** runs it for you. Your `data` folder (layout, settings and sign-ins) is kept.
+The app looks for a new version on GitHub every few hours. When one is out, a bar at the top of the panel offers **Install** (also in the tray menu as **Check for updates**, the editor's **Updates** button, and **Updates** on the panel when you hold a tile, where **Check now** shows the Install button straight away when there is one). It downloads the zip, checks it against GitHub's fingerprint (and the release's `SHA256SUMS.txt`, when it has one), checks every file in it against a list signed with the project's own key, installs it and restarts by itself. Your `data` folder (layout, settings and sign-ins) is kept.
 
 If the new version also changes the widget, the panel says **New panel widget**. Tap **How**: it opens the app folder with **Control Center.icuewidget** selected. In iCUE, remove the old widget and add the new one. Your layout is kept on the PC.
 

@@ -41,6 +41,7 @@
     const root = document.documentElement;
     Object.keys(theme.vars).forEach(function (k) { if (theme.vars[k]) root.style.setProperty('--xcc-' + k, theme.vars[k]); });
     root.dataset.mode = theme.mode || 'dark';
+    root.dataset.style = theme.style || 'classic'; // the theme pack: classic, linen, inkwell, frostline, neondusk, sorbet, phosphor
   }
 
   window.addEventListener('message', function (e) {
@@ -105,6 +106,9 @@
       get: function () { return call('settings.get'); },
       set: function (values) { return call('settings.set', values); }
     },
+
+    // Values for one of your manifest's keyboardAddins: xcc.keyboard('cpu', { load: 42 }). At most once a second.
+    keyboard: function (id, values) { return call('keyboard', { id: id, values: values || {} }); },
 
     // A web request, made by the app, only to the hosts in your manifest - needs network:fetch.
     // Resolves to { status, ok, type, headers: { location }, body, base64, text(), json() }. Redirects are not followed.

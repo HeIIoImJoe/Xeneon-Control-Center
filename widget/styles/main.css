@@ -2083,6 +2083,8 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .cpOvTools, .cpOvAdd, .cpOvOpts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cpOvTools b { font-size: 0.75em; }
 .cpOvHint { font-size: 0.55em; opacity: 0.6; margin-right: 8px; }
+.cpKeyJob { display: inline-flex; align-items: center; gap: 6px; margin: 2px 10px 2px 0; font-size: 0.6em; }
+.cpKeyJob select { font: inherit; padding: 2px 4px; }
 .cpOvLabel { font-size: 0.55em; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.7; margin: 0 6px 0 10px; }
 .cpOvLabel:first-child { margin-left: 0; }
 .cpOvSlider { width: 180px; accent-color: var(--fm-blue, #1e9bff); height: 32px; }
@@ -2090,6 +2092,7 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .fmList.row { flex-direction: row; width: auto; margin-left: auto; }
 .cpSwatch { width: 40px; height: 40px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25); padding: 0; }
 .cpSwatch.on { border-color: #fff; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.35); }
+.cpSwatch.cpSwatchNone { background: repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.18) 0 6px, transparent 6px 12px); } /* theme colour / no tint */
 .fmWhy { max-width: 260px; margin: 0; text-align: center; } .fmWhy.flash { animation: fmWhy 0.9s ease; } @keyframes fmWhy { 0%, 60% { color: #fff; text-shadow: 0 0 8px var(--fm-blue); } }
 .form .soundGroup { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; padding: 10px 14px; border-left: 3px solid var(--accent); background: rgba(255, 255, 255, 0.03); border-radius: 6px; }
 .form .soundGroup > b, .form .soundGroup > small { grid-column: 1 / -1; }
@@ -2203,16 +2206,83 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 @container (max-width: 460px) { .tpWeather, .tpArt { display: none; } }
 
 /* ---------- Idle screen against burn-in (idle.js) ---------- */
-#idle { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: #000; cursor: none; touch-action: none; user-select: none; }
-#idle .idleBox { display: flex; align-items: center; gap: 4vw; color: #fff; opacity: var(--idle-level, 0.6); transition: transform 3s ease-in-out; }
-.idleWords { display: flex; flex-direction: column; align-items: center; gap: 1vh; min-width: 0; }
-.idleArt { display: none; flex: none; width: min(42vh, 22vw); aspect-ratio: 1; object-fit: cover; border-radius: min(3vh, 1.5vw); filter: brightness(0.8) saturate(0.85); }
+/* The idle screen and its screensavers (idle.js, screensavers.js). Sizes use the scene's own size (cq units), so the
+   Look page's small previews look like the panel. Nothing here animates: screensavers draw from a capped timer. */
+#idle { position: fixed; inset: 0; z-index: 1000; background: #000; cursor: none; touch-action: none; user-select: none; }
+#idle > .saverScene { position: absolute; inset: 0; }
+.saverScene { position: relative; overflow: hidden; background: #000; container-type: size; contain: strict; }
+/* The stage is larger than the scene by the pixel shift's margin, so moving it never shows an edge. It carries the dim level. */
+.idleStage { --pad: 48px; position: absolute; inset: calc(-1 * var(--pad)); display: grid; place-items: center; opacity: var(--idle-level, 0.6); transition: transform 3s ease-in-out; }
+.saverPreview .idleStage { --pad: 4px; transition: none; }
+/* Its own stacking context, so the photo slides' z-index never covers the clock. */
+.saverLayer { position: absolute; inset: 0; overflow: hidden; z-index: 0; }
+.saverScene .idleBox { position: relative; z-index: 1; display: flex; align-items: center; gap: 4cqw; color: #fff; }
+.idleBox[hidden] { display: none; }
+.idleWords { display: flex; flex-direction: column; align-items: center; gap: 1cqh; min-width: 0; }
+.idleArt { display: none; flex: none; width: min(42cqh, 22cqw); aspect-ratio: 1; object-fit: cover; border-radius: min(3cqh, 1.5cqw); filter: brightness(0.8) saturate(0.85); }
 .idleBox.withArt .idleArt { display: block; }
 .idleBox.withArt .idleWords { align-items: flex-start; }
-.idleBox.withArt .idleSong { max-width: 52vw; }
-.idleTime { font-weight: 200; font-size: min(34vh, 16vw); line-height: 1; font-variant-numeric: tabular-nums; }
-.idleDate { font-size: min(6vh, 3vw); font-weight: 300; opacity: 0.55; }
-.idleSong { max-width: 80vw; font-size: min(5.5vh, 2.6vw); font-weight: 300; opacity: 0.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.idleBox.withArt .idleSong { max-width: 52cqw; }
+.idleTime { font-weight: 200; font-size: min(34cqh, 16cqw); line-height: 1; font-variant-numeric: tabular-nums; }
+.idleDate { font-size: min(6cqh, 3cqw); font-weight: 300; opacity: 0.55; }
+.idleSong { max-width: 80cqw; font-size: min(5.5cqh, 2.6cqw); font-weight: 300; opacity: 0.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The small clock over pictures, the aurora and the stars: in a corner that changes every hour (data-corner 0-3). */
+.saverScene .idleBox.corner { position: absolute; margin: calc(var(--pad) + 5cqh) calc(var(--pad) + 3cqw); text-shadow: 0 0 1.2cqh rgba(0, 0, 0, 0.7); }
+.idleBox.corner[data-corner="0"] { right: 0; bottom: 0; }
+.idleBox.corner[data-corner="1"] { left: 0; bottom: 0; }
+.idleBox.corner[data-corner="2"] { left: 0; top: 0; }
+.idleBox.corner[data-corner="3"] { right: 0; top: 0; }
+.idleBox.corner .idleWords { align-items: flex-start; gap: 0.4cqh; }
+.idleBox.corner[data-corner="0"] .idleWords, .idleBox.corner[data-corner="3"] .idleWords { align-items: flex-end; }
+.idleBox.corner .idleTime { font-size: min(14cqh, 7cqw); font-weight: 300; }
+.idleBox.corner .idleDate { font-size: min(4.2cqh, 2cqw); opacity: 0.7; }
+.idleBox.corner .idleSong { max-width: 40cqw; font-size: min(3.8cqh, 1.8cqw); opacity: 0.65; }
+
+/* Now playing: the cover large, over a blurred copy of it (a tiny canvas stretched: no blur filter per frame). */
+.npBack { position: absolute; inset: 0; width: 100%; height: 100%; display: none; }
+.npShade { position: absolute; inset: 0; display: none; background: linear-gradient(90deg, rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.6)); }
+.saverLayer.npOn .npBack, .saverLayer.npOn .npShade { display: block; }
+.npCard { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 4cqw; padding: 0 calc(var(--pad) + 6cqw); color: #fff; }
+.npCard[hidden] { display: none; }
+.npArt { flex: none; height: 72cqh; aspect-ratio: 1; object-fit: cover; border-radius: 2.5cqh; box-shadow: 0 2cqh 6cqh rgba(0, 0, 0, 0.5); }
+.npCard.noArt .npArt { display: none; }
+.npWords { display: flex; flex-direction: column; gap: 2cqh; min-width: 0; max-width: 55cqw; }
+.npTitle { font-size: min(13cqh, 5.5cqw); font-weight: 600; line-height: 1.05; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.npArtist { font-size: min(7cqh, 3cqw); font-weight: 300; opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.npTrack { height: max(2px, 0.8cqh); width: min(40cqw, 100%); margin-top: 2cqh; border-radius: 1cqh; background: rgba(255, 255, 255, 0.2); overflow: hidden; }
+.npTrack > i { display: block; height: 100%; width: 0; background: rgba(255, 255, 255, 0.85); }
+.npTimes { font-size: min(4.2cqh, 1.8cqw); opacity: 0.6; font-variant-numeric: tabular-nums; }
+
+/* Aurora and the slow gradient: drawn a few dozen pixels high and stretched smooth. Stars: drawn at the screen's size. */
+.auroraCanvas, .starCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+/* World clocks. */
+.worldBoard { position: absolute; inset: var(--pad); display: flex; align-items: center; justify-content: space-evenly; gap: 2cqw; padding: 0 3cqw; color: #fff; }
+.wcCity { display: flex; flex-direction: column; align-items: center; gap: 1.5cqh; min-width: 0; flex: 1 1 0; }
+.wcName { display: flex; align-items: center; gap: 1cqw; font-size: min(6.5cqh, 2.2cqw); font-weight: 400; opacity: 0.8; white-space: nowrap; }
+.wcDot { width: 1.6cqh; height: 1.6cqh; border-radius: 50%; background: #f5c451; flex: none; }
+.wcDot.night { background: transparent; box-shadow: inset 0.5cqh -0.3cqh 0 0 #9fb4d9; }
+.wcTime { font-size: min(22cqh, 7cqw); font-weight: 200; line-height: 1; font-variant-numeric: tabular-nums; }
+.wcDay { font-size: min(4.5cqh, 1.6cqw); opacity: 0.55; }
+
+/* The photo slideshow: two slides crossfading. A photo that does not fill the screen sits on a blurred copy of itself. */
+.ssSlide { position: absolute; inset: 0; opacity: 0; }
+.ssBack { position: absolute; inset: 0; width: 100%; height: 100%; display: none; }
+.ssSlide.whole .ssBack { display: block; }
+.ssPhoto { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform-origin: 50% 50%; }
+.ssSlide.whole .ssPhoto { object-fit: contain; }
+.ssNote { position: absolute; inset: 0; display: grid; place-items: center; color: rgba(255, 255, 255, 0.7); font-size: min(9cqh, 3cqw); text-align: center; }
+.ssNote[hidden] { display: none; }
+
+/* The Look page's previews. */
+.saverPicks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.saverPick { display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 10px; border: 2px solid transparent; background: color-mix(in srgb, var(--line) 50%, transparent); color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.saverPick.on { border-color: var(--accent); }
+.saverPick .saverScene { width: 100%; aspect-ratio: var(--saver-shape, 3.556); border-radius: 6px; }
+.saverPick > span { display: flex; justify-content: space-between; gap: 6px; font-size: 0.9em; }
+.saverPick > span small { opacity: 0.6; }
+.photoFolder { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.photoFolder > b { font-weight: 500; }
 html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 
 /* "Open <app>" on a tile whose app is closed (core.js appButton) */
@@ -2384,7 +2454,8 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .form .soundApps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 12px; align-items: start; }
 .form .soundApp { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 14px; border-radius: 12px; background: var(--bg); }
 .form .soundApp > .soundAppHead b { font-size: 1rem; color: var(--text); }
-.form .alertRow { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(120px, 200px) auto; align-items: center; gap: 10px; width: 100%; max-width: 680px; min-height: 52px; }
+.form .alertRow { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(120px, 200px) auto auto; align-items: center; gap: 10px; width: 100%; max-width: 780px; min-height: 52px; }
+.form .alertRow .soundFlash { display: flex; align-items: center; gap: 6px; min-height: 48px; color: var(--muted); font-size: 0.85rem; cursor: pointer; }
 .form .alertRow .soundOn { display: flex; align-items: center; gap: 12px; min-height: 48px; cursor: pointer; }
 .form .alertRow .soundOn input { flex: none; }
 .form .alertRow.off .soundOn span { color: var(--muted); }
@@ -2931,3 +3002,89 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 /* The guided page as a sheet on the panel (outside edit mode). */
 .form.connSheet { padding-bottom: 16px; overflow-y: auto; }
 [data-place="widget"] .form.connSheet:has(> .connSteps) { padding-bottom: 40vh; }
+
+/* ---------- Travel: line status, departures, bus stop, trip time and alerts (scripts/transport.js) ---------- */
+.trTile { flex-direction: column; gap: 8px; padding: 12px 14px; }
+.trTile > .top > .icon { font-size: 1.3em; padding-left: 4px; }
+.trTile > .top .sub { flex: none; }
+.trBody { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 6px; }
+.trNote { flex: none; font-size: 0.8em; color: var(--muted); white-space: normal; }
+.trNote:empty { display: none; }
+.trMsg { display: flex; gap: 6px; align-items: baseline; color: #f5a524; }
+.trCredit { flex: none; font-size: 0.7em; opacity: 0.7; }
+.trEmpty { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px; text-align: center; }
+.trEmpty .sub { white-space: normal; }
+.trEmpty .pill { display: inline-flex; align-items: center; gap: 6px; }
+
+/* A line's mark: its colour, or a route number on a bus. */
+.trMark { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 10px; height: 34px; padding: 0 4px; border-radius: 5px; background: var(--trline, #888); }
+.trMark:not(:empty) { min-width: 3.2em; padding: 0 6px; font-weight: 700; color: #fff; }
+.trBusNo { background: #dc241f; }
+.trAll { background: #30a46c; }
+
+.trLine { flex: none; display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 6px 12px 6px 8px; border-radius: 10px; background: color-mix(in srgb, var(--text) 7%, transparent); text-align: left; }
+.trLine b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trStatus { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.trLine.good .trStatus { color: #30a46c; }
+.trLine.warn .trStatus { color: #f5a524; }
+.trLine.bad .trStatus { color: #e5484d; }
+.trLine.quiet .trStatus { color: var(--muted); }
+.trLine.bad { background: color-mix(in srgb, #e5484d 16%, transparent); }
+.trLine.warn { background: color-mix(in srgb, #f5a524 14%, transparent); }
+
+.trRow { flex: none; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 12px 6px 8px; border-radius: 10px; background: color-mix(in srgb, var(--text) 7%, transparent); text-align: left; }
+.trWhat { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.trWhat b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.05em; }
+.trWhat .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trWhen { flex: none; font-family: var(--numbers); font-size: 1.25em; display: inline-flex; align-items: center; gap: 6px; }
+.trStd { flex: none; width: 3.2em; font-family: var(--numbers); font-size: 1.15em; }
+.trTrain.good .trWhen { color: #30a46c; }
+.trTrain.late .trWhen { color: #e8c547; }
+.trTrain.warn .trWhen { color: #f5a524; }
+.trTrain.bad .trWhen { color: #e5484d; }
+.trTrain.bad .trWhat b, .trTrain.bad .trStd { text-decoration: line-through; opacity: 0.7; }
+.trTrain.mine { box-shadow: inset 4px 0 0 var(--accent); }
+.trTrain.mine .trStd::after { content: " ★"; font-size: 0.7em; color: var(--accent); }
+.trLive { width: 0.55em; height: 0.55em; border-radius: 50%; background: #30a46c; animation: trPulse 1.8s ease-in-out infinite; }
+@keyframes trPulse { 50% { opacity: 0.3; } }
+.trRow.live .trWhen { color: #30a46c; }
+/* Wide tiles: the board in two columns. */
+.trTile.wide .trBoard { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; }
+.trTile.wide .trBoard > .trNote, .trTile.wide .trBoard > .trCredit, .trTile.wide .trBoard > .trEmpty { grid-column: 1 / -1; }
+
+.trTrips { gap: 8px; }
+.trTrip { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--text) 7%, transparent); text-align: left; }
+.trTrip.one { flex: 1; justify-content: center; background: none; padding: 0 4px; }
+.trTripHead { display: flex; align-items: baseline; gap: 12px; }
+.trTripHead > b:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.1em; }
+.trTripMins { flex: none; font-family: var(--numbers); font-size: 1.8em; line-height: 1; }
+.trTrip.one .trTripMins { font-size: 2.6em; }
+.trTrip.slow .trTripMins { color: #f5a524; }
+.trTrip .sub { white-space: normal; }
+.trTile.wide .trTrips { flex-direction: row; flex-wrap: wrap; }
+.trTile.wide .trTrip:not(.one) { flex: 1 1 260px; }
+.trGo { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.trGo .pill { display: inline-flex; align-items: center; gap: 6px; margin: 0; min-height: 44px; padding: 6px 14px; }
+
+.trQr { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px; }
+.trQr svg { width: min(360px, 60vh); height: auto; border-radius: 12px; }
+
+/* Settings: search pickers and trips. */
+.trPick input[type="search"] { width: 100%; }
+.trNow { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+.trResults { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; }
+.form .trPick button.trResult, .trPick .trResult { width: 100%; justify-content: center; margin: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 44px; padding: 6px 10px; border-radius: 8px; text-align: left; background: color-mix(in srgb, var(--text) 7%, transparent); }
+.trArea { display: flex; align-items: center; gap: 8px; }
+.trTripsForm { display: flex; flex-direction: column; gap: 8px; }
+.trTripItem { border-radius: 10px; padding: 6px 10px; background: color-mix(in srgb, var(--text) 6%, transparent); }
+.trTripItem > summary { min-height: 40px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.trTripEdit { display: flex; flex-direction: column; gap: 8px; padding: 6px 0; }
+.trArrive { display: flex; align-items: center; gap: 10px; }
+
+/* Alerts and top bar parts. */
+.trAlertRow { display: flex; align-items: stretch; gap: 10px; max-width: 90%; }
+.trAlertRow > .pill.big { pointer-events: auto; align-self: center; display: inline-flex; align-items: center; gap: 6px; padding: 14px 26px; font-size: 1.2em; }
+.trAlert .saCard { cursor: pointer; }
+[class*="bp-transport"][data-state="warn"] .bpText { color: #f5a524; }
+[class*="bp-transport"][data-state="bad"] .bpText { color: #e5484d; }
+.trProv { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; border-top: 1px solid color-mix(in srgb, var(--text) 12%, transparent); }

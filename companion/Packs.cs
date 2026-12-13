@@ -23,7 +23,7 @@ class PackService : Service
     const int Format = 1;
     const long MaxPack = 60L << 20, MaxJson = 4L << 20, MaxPicture = 25L << 20, MaxTotal = 120L << 20;
     static readonly string[] Common = { "type", "x", "y", "w", "h", "page", "parent", "label", "icon", "iconOn", "labelOn", "color", "bg", "textSize", "simple" };
-    static readonly string[] ThemeKeys = { "mode", "bg", "tile", "text", "accent", "bgOpacity", "picture", "opacity", "gap", "radius", "scale", "depth", "font", "glow", "gradient", "calm", "blur", "image" };
+    static readonly string[] ThemeKeys = { "mode", "bg", "tile", "text", "accent", "bgOpacity", "picture", "opacity", "gap", "radius", "scale", "depth", "font", "glow", "gradient", "calm", "blur", "image", "style" };
     static readonly string[] CommandKeys = { "steps", "stepsOff" };
     static readonly Regex NameRx = new Regex(@"^[A-Za-z0-9][A-Za-z0-9 _\-().]{0,60}\.xccpack$");
     static readonly Regex Picture = new Regex(@"^backgrounds/[A-Za-z0-9_\-]{1,40}\.(png|jpg|jpeg|webp)$");
