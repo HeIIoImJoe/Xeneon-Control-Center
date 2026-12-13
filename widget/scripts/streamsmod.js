@@ -278,7 +278,7 @@ function stDrawModBar(ctx) {
   ctx.bar.hidden = !ctx.modView && !mods.length;
   const parts = [];
   if (ctx.modView) {
-    parts.push(h('div.stFilters', null, h('button.chip' + (!ctx.filter ? '.on' : ''), { onclick: () => ctx.setFilter('') }, 'All'),
+    parts.push(h('div.stFilters.hStrip', null, h('button.chip' + (!ctx.filter ? '.on' : ''), { onclick: () => ctx.setFilter('') }, 'All'),
       ...Object.entries(ST_FILTERS).map(([k, f]) => h('button.chip' + (ctx.filter === k ? '.on' : ''), { onclick: () => ctx.setFilter(ctx.filter === k ? '' : k) }, f.label))));
   }
   if (mods.length) {

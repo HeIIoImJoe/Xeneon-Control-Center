@@ -224,7 +224,7 @@ TYPES.itthreats = {
     if (!itFeeds(t).some(([id]) => id === 'radar')) return;
     const box = h('input', { type: 'password', autocomplete: 'off', placeholder: itData().radarConnected ? 'Token saved. Paste a new one to replace it' : 'Cloudflare API token with Radar read access' });
     const save = async (value) => { if (await act('it', 'radarToken', { token: value }) !== undefined) { box.value = ''; toast(value ? 'Token saved.' : 'Token removed.'); } };
-    body.append(h('label.field.wide', null, h('span', null, 'Cloudflare Radar (free token from dash.cloudflare.com, My Profile, API Tokens)'), box,
+    body.append(h('label.field.wide', null, h('span', null, 'Cloudflare Radar (free token: dash.cloudflare.com, My Profile, API Tokens, Create token, then the Read Cloudflare Radar data template)'), box,
       h('div.chips', null, h('button', { onclick: (e) => { e.preventDefault(); if (box.value.trim()) save(box.value.trim()); } }, 'Save token'),
         h('button', { onclick: (e) => { e.preventDefault(); save(''); } }, 'Remove'))));
   },

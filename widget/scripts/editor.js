@@ -9,12 +9,33 @@ function startEditing() {
   // Hold a finger on any tile that is not a slider to start editing.
   let timer = 0, from = null;
   $('stage').addEventListener('pointerdown', (e) => {
-    if (S.editing || !$('sheet').hidden || e.target.closest('.fader, input')) return;
+    clearTimeout(timer);
+    if (S.editing || !$('sheet').hidden || e.target.closest('.fader, input, select, textarea')) return;
+    // With a mouse, holding the button on a control (a button, a link, a scrollbar) is using it, not asking to edit.
+    if (e.pointerType === 'mouse' && (onScrollbar(e) || controlUnder(e.target))) return;
     from = e;
     timer = setTimeout(() => { S.editing = true; layout(); }, 900);
   });
-  $('stage').addEventListener('pointermove', (e) => { if (from && Math.hypot(e.clientX - from.clientX, e.clientY - from.clientY) > 12) clearTimeout(timer); });
+  // Moving more than a few pixels (dragging a list, starting a swipe) is not a hold.
+  $('stage').addEventListener('pointermove', (e) => { if (from && Math.hypot(e.clientX - from.clientX, e.clientY - from.clientY) > 8) clearTimeout(timer); });
   for (const end of ['pointerup', 'pointercancel']) $('stage').addEventListener(end, () => clearTimeout(timer));
+  // Scrolling with the wheel while holding is not a hold either.
+  $('stage').addEventListener('wheel', () => clearTimeout(timer), { passive: true });
+}
+
+// A button or link inside a tile (not the tile itself, which a hold on is meant for).
+function controlUnder(target) {
+  const c = target.closest('button, a[href], [role="button"], [role="slider"], summary');
+  return !!c && !c.classList.contains('tile') && !c.classList.contains('cover');
+}
+
+// Whether a mouse press landed on an element's own scrollbar (outside its content box).
+function onScrollbar(e) {
+  const el = e.target;
+  if (!(el instanceof Element) || (el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth)) return false;
+  const r = el.getBoundingClientRect(), k = el.offsetWidth ? r.width / el.offsetWidth : 1;
+  const x = (e.clientX - r.left) / k - el.clientLeft, y = (e.clientY - r.top) / k - el.clientTop;
+  return x > el.clientWidth || y > el.clientHeight;
 }
 
 function stopEditing() {

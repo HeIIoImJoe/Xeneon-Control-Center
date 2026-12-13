@@ -1107,6 +1107,7 @@ function watchSwipes() {
   // to vertical sliders and scrolling lists; a vertical slider lets go as soon as the finger heads sideways.
   stage.addEventListener('pointerdown', (e) => {
     from = null;
+    S.scrollDrag = null; // a new press: any list drag before it is over, even one whose tile was redrawn mid-drag (vScroll)
     if (S.editing || S.folder || pageCount() < 2 || !$('sheet').hidden) return;
     if (e.target.closest('.fader.across, input, textarea, select, #dots, .noSwipe')) return;
     from = { x: e.clientX, y: e.clientY, id: e.pointerId, live: false };
@@ -1116,6 +1117,8 @@ function watchSwipes() {
     const dx = e.clientX - from.x, dy = e.clientY - from.y;
     // A vertical slider already being dragged keeps the gesture.
     if (!from.live && S.faderDrag === e.pointerId) { from = null; return; }
+    // So does a list being dragged up and down with the mouse (vScroll).
+    if (!from.live && S.scrollDrag === e.pointerId) { from = null; return; }
     if (!from.live && Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(dy) * 1.2) { from.live = true; S.pageSwipe = e.pointerId; }
     if (from.live) grid.style.transform = 'translateX(' + dx * 0.45 / (S.scale || 1) + 'px)';
   });
@@ -1178,6 +1181,75 @@ function armStrips() {
     }
     strip.arrows.show();
   }
+}
+
+// A list that scrolls up and down: by finger (the browser's own scrolling: the panel lets fingers pan up and down only),
+// by dragging with the mouse (with a short glide after letting go), and by the wheel. A sideways drag over it stays a
+// page swipe. No scrollbar: soft fades at the top and bottom edges say there is more (main.css .vScroll).
+function vScroll(node) {
+  if (node.vScroll) return node;
+  node.vScroll = true;
+  node.classList.add('vScroll');
+  const fades = () => {
+    node.classList.toggle('moreUp', node.scrollTop > 2);
+    node.classList.toggle('moreDown', node.scrollTop + node.clientHeight < node.scrollHeight - 2);
+  };
+  node.addEventListener('scroll', fades, { passive: true });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(fades).observe(node);
+  new MutationObserver(fades).observe(node, { childList: true });
+  let drag = null, glide = 0, draggedAt = 0;
+  node.addEventListener('pointerdown', (e) => {
+    cancelAnimationFrame(glide);
+    drag = null;
+    if (e.pointerType !== 'mouse' || e.button !== 0 || S.editing || e.target.closest('input, textarea, select, .fader, [data-wheel], .hStrip')) return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, top: node.scrollTop, live: false, v: 0, lastY: e.clientY, lastT: e.timeStamp };
+  });
+  node.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y, k = S.scale || 1;
+    if (!drag.live) {
+      if (Math.hypot(dx, dy) < 6) return;
+      // Mostly sideways: the page swipe's, not ours.
+      if (Math.abs(dy) <= Math.abs(dx)) { drag = null; return; }
+      drag.live = true;
+      S.scrollDrag = e.pointerId; // the page swipe leaves this gesture alone (core.js watchSwipes)
+      try { node.setPointerCapture(e.pointerId); } catch (err) { /* not a live pointer */ }
+      node.classList.add('dragging');
+      const sel = window.getSelection && window.getSelection();
+      if (sel) sel.removeAllRanges();
+    }
+    node.scrollTop = drag.top - dy / k;
+    const dt = Math.max(1, e.timeStamp - drag.lastT);
+    drag.v = 0.8 * ((e.clientY - drag.lastY) / dt / k) + 0.2 * drag.v; // px per ms, smoothed
+    drag.lastY = e.clientY; drag.lastT = e.timeStamp;
+  });
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const was = drag;
+    drag = null;
+    if (!was.live) return;
+    draggedAt = Date.now();
+    node.classList.remove('dragging');
+    setTimeout(() => { if (S.scrollDrag === e.pointerId) S.scrollDrag = null; });
+    // A short glide, slowing down, when let go while moving.
+    let v = e.timeStamp - was.lastT < 80 ? was.v : 0, at = performance.now();
+    const step = (now) => {
+      const dt = now - at; at = now;
+      v *= Math.pow(0.995, dt);
+      if (Math.abs(v) < 0.02) return;
+      node.scrollTop -= v * dt;
+      glide = requestAnimationFrame(step);
+    };
+    if (Math.abs(v) > 0.1) glide = requestAnimationFrame(step);
+  };
+  node.addEventListener('pointerup', end);
+  node.addEventListener('pointercancel', end);
+  // A picture in it is not picked up and dragged away (the browser's own drag would scroll the list by itself).
+  node.addEventListener('dragstart', (e) => e.preventDefault());
+  // Letting go after a drag is not a tap on whatever is under the pointer.
+  node.addEventListener('click', (e) => { if (Date.now() - draggedAt < 250) { e.stopPropagation(); e.preventDefault(); } }, true);
+  fades();
+  return node;
 }
 
 // In the editor on the PC: a screen asking to connect, with its code to compare, and Allow.

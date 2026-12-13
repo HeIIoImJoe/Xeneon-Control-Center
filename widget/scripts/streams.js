@@ -510,9 +510,9 @@ function stChatView(t, opts) {
   const node = h('div.stChat.noSwipe' + (t.font ? '.font-' + t.font : '') + (modView ? '.stModView' : ''));
   const channels = stParse(t.channels);
   let tab = t.view === 'tabs' && channels.length > 1 ? channels[0] : null, filter = '';
-  const tabs = h('div.stTabs', { hidden: !tab });
+  const tabs = h('div.stTabs.hStrip', { hidden: !tab }); // sideways, with tap arrows when long (core.js armStrips): a sideways drag stays a page swipe
   const modBar = h('div.stModBar', { hidden: true }), heldBox = h('div.stHeldBox', { hidden: true });
-  const list = h('div.stLines'), paused = h('button.pill.stPaused', { hidden: true, onclick: () => { stick = true; unseen = 0; paused.hidden = true; scrollDown(true); } });
+  const list = vScroll(h('div.stLines')), paused = h('button.pill.stPaused', { hidden: true, onclick: () => { stick = true; unseen = 0; paused.hidden = true; scrollDown(true); } });
   const status = h('div.stStatus');
   const holder = h('div.stLinesBox', null, list, paused);
   const send = h('form.stSend', { hidden: true });
@@ -766,6 +766,39 @@ setInterval(() => { try { if (S.config && S.data) stCheckLive(); } catch (e) { c
 
 /* ---------- Tiles ---------- */
 
+// The cards fill the tile: as many columns as fit its width and as many rows as fit its height, each card keeping
+// about the shape of a 16:9 picture over its three lines of words. More cards than fit scroll up and down (vScroll),
+// so a sideways swipe still turns the page.
+function stFitCards(body, thumbs) {
+  const fit = () => {
+    const W = body.clientWidth, H = body.clientHeight, gap = 10;
+    if (!W || !H) return;
+    const card = body.querySelector('.stCard:not(.off) .stInfo') || body.querySelector('.stInfo');
+    const info = (card ? card.offsetHeight : 52) + 24; // the words, the card's padding and the gap under the picture
+    const count = Math.max(1, body.querySelectorAll('.stCard:not(.off)').length); // offline pins are one short line each
+    let best = null, smallest = null;
+    for (let cols = 1; cols <= 12; cols++) {
+      const w = (W - (cols - 1) * gap) / cols;
+      if (cols > 1 && w < (thumbs ? 250 : 230)) break;
+      // The picture may give up to a fifth of its height (it is cropped to fill, not squashed).
+      const h = thumbs ? (w - 16) * 9 / 16 * 0.8 + info : info - 8;
+      smallest = { cols, rows: 1, used: 0 };
+      if (h > H) continue; // a card taller than the tile would lose most of its picture
+      const rows = Math.max(1, Math.floor((H + gap) / (h + gap)));
+      // As many cards in view as there are to show; with the same number in view, the bigger cards.
+      const used = Math.min(count, cols * rows);
+      if (!best || used > best.used) best = { cols, rows, used };
+    }
+    best = best || smallest;
+    body.style.setProperty('--cols', best.cols);
+    // With pictures, the rows share the height (the picture takes what the words leave); without, cards keep their size.
+    body.style.setProperty('--row', thumbs ? Math.floor((H - (best.rows - 1) * gap) / best.rows) + 'px' : 'auto');
+  };
+  if (typeof ResizeObserver === 'function') new ResizeObserver(fit).observe(body);
+  new MutationObserver(fit).observe(body, { childList: true });
+  fit();
+}
+
 // Who's live: the pinned streamers who are live, with thumbnail, title, game, viewers and time live.
 TYPES.streamslive = {
   fields: [['label', 'Title', 'text'], ['show', 'Show', 'select', () => [['', 'Live streamers only'], ['all', 'Offline pinned streamers too']]],
@@ -775,10 +808,10 @@ TYPES.streamslive = {
   compact: { label: 'Who\'s live', icon: 'video', when: (s) => s.w <= 3 && s.h <= 2,
     summary: (d) => { const n = (stData(d).live || []).length; return n ? n + ' live' : stPinned().length ? 'Nobody live' : ''; } },
   build(t, node, spot) {
-    const body = h('div.stLive'), sub = h('span.sub');
+    const body = vScroll(h('div.stLive')), sub = h('span.sub');
     node.classList.add('stTile');
-    node.classList.toggle('wide', spot.w >= spot.h * 2);
     node.append(h('div.top', null, icon('video'), h('b', null, t.label || 'Who\'s live'), sub), body);
+    stFitCards(body, !t.noThumbs);
     let key = '';
     return (d) => {
       const s = stData(d), live = (s.live || []).slice().sort((a, b) => b.viewers - a.viewers), off = t.show === 'all' ? s.off || [] : [];
