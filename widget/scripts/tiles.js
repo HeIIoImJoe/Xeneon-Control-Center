@@ -837,7 +837,7 @@ const TILE_SHARE = {
   stopwatch: [], note: ['size'], checklist: ['daily'], countdown: ['when'], worldclock: ['zones', 'hour12'],
   food: [], games: ['layout', 'source', 'noHeader'], cameras: [], lights: [], stickies: [], parcels: ['style', 'bigOnly'],
   sports: ['sports', 'leagues', 'tours', 'alerts', 'sound'], vpn: ['vpn', 'country', 'favs'],
-  controllers: ['warnAt', 'noPopups'], whatsapp: ['hidePreview', 'noPopups'], puffco: ['fahrenheit', 'noExtras', 'noReady', 'noEnding', 'noLowBattery', 'noCharged'],
+  controllers: ['warnAt', 'noPopups'], whatsapp: ['hidePreview', 'noPopups', 'noCallPopups'], puffco: ['fahrenheit', 'noExtras', 'noReady', 'noEnding', 'noLowBattery', 'noCharged'],
   // IT tiles: monitored hosts, status page addresses and the products searched for never travel (it.js).
   itstatus: ['services', 'quiet'], itmon: ['quiet'], itthreats: ['sources', 'alerts'], itmetrics: [], ittools: []
 };

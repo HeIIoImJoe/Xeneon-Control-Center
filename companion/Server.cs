@@ -56,7 +56,9 @@ static class Server
             else if (path == "/media/clip") Captures.Serve(c);
             else if (path == "/media/keyboard") CenterpieceService.Serve(c);
             else if (path == "/media/studio") CenterpieceService.ServeStudio(c);
+            else if (path == "/media/wallpaper") WallpaperService.Serve(c); // Wallpaper Engine wallpapers and Workshop previews (companion\Wallpapers.cs)
             else if (path == "/media/streams") StreamsService.Media(c); // Twitch and Kick pictures (companion\Streams.cs)
+            else if (path == "/media/discord") DiscordService.Media(c); // pictures in Discord messages, from Discord's hosts (companion\Discord.cs)
             else if (path == "/auth/kick") StreamsService.KickCallback(c); // Kick sends the browser back here after its sign-in
             // Plugin files need no key: they run sandboxed and could not use one (companion\Plugins.cs).
             else if (path.StartsWith("/plugins/")) PluginService.Serve(c, path.Substring(9));

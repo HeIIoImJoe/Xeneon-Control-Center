@@ -471,7 +471,7 @@ function packNeedsList(body, panelName, needs) {
   body.append(h('div.field.wide', null, h('span', null, 'Needs connecting'), h('div.backups', null, needs.map((n) => {
     const tile = () => (S.config.panels[panelName] && S.config.panels[panelName].tiles || []).find((x) => x.id === n.id);
     const page = n.page || (n.type === 'plugin' ? 'plugins' : 'tile');
-    const go = page === 'connections' && !inWidget ? () => openConnections() : page === 'cameras' && !inWidget ? () => openCameras()
+    const go = page === 'connections' ? () => openConnections() : page === 'cameras' ? () => openCameras()
       : page === 'plugins' ? () => openAdd() : page === 'tile' ? () => { if (S.panel !== panelName) setPanel(panelName); const t = tile(); if (t) { S.selected = t.id; layout(); openTile(t); } } : null;
     return h('div.backup', null, h('div', null, h('b', null, n.label || n.type), h('span.sub', null, n.why)), go ? h('button', { onclick: go }, 'Open') : null);
   }))));

@@ -1,0 +1,557 @@
+// ---------- Wallpaper Engine wallpapers: on the panel's background and the Centerpiece keyboard (companion\Wallpapers.cs) ----------
+// Yours: what Steam and Wallpaper Engine keep on this PC (Wallpaper Engine itself never has to run).
+// Workshop: browse and search with your own Steam Web API key; Get opens the item in Steam, which downloads it, and the
+// panel offers to apply it when it arrives. Nothing is downloaded or shared by this app.
+// The crop tool keeps one crop for the Edge (at this panel's shape) and one for the keyboard (1920 x 550), per wallpaper.
+
+const WP_CP = 1920 / 550;
+// replaceChildren writes null as text: leave out what is not there.
+const wpFill = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
+const wpNow = (d) => (d || S.data).wallpapers || {};
+const wpBase = () => API.replace(/\/api$/, '') + '/media/wallpaper';
+const wpPanelShape = () => { const p = panel(); return p && p.w && p.h ? p.w / p.h : 2560 / 720; };
+const wpKind = (p) => (p.kind === 'video' ? 'Video' : 'Preview of a ' + (p.type === 'web' ? 'web' : p.type === 'application' ? 'app' : 'scene') + ' wallpaper');
+const wpSource = { workshop: 'From the Workshop', mine: 'Made by you', builtin: 'Comes with Wallpaper Engine' };
+const WP_SHAPES = [['', 'Any shape'], ['Ultrawide 3440 x 1440', 'Ultrawide 3440'], ['Ultrawide 2560 x 1080', 'Ultrawide 2560'], ['Dual 3840 x 1080', 'Dual 3840 x 1080'], ['Dual 5120 x 1440', 'Dual 5120 x 1440'], ['3840 x 2160', '4K'], ['2560 x 1440', '1440p'], ['1920 x 1080', '1080p']];
+
+// A crop: x, y the middle of what shows (0-1 across the picture), z the zoom over just filling the frame.
+// Places a picture or video (natural size w x ht) in a box W x H, and says how much of it shows.
+function wpPlace(el, w, ht, W, H, c) {
+  if (!w || !ht || !W || !H) return 1;
+  c = c || { x: 0.5, y: 0.5, z: 1 };
+  const s = Math.max(W / w, H / ht) * clamp(c.z || 1, 1, 8), dw = w * s, dh = ht * s;
+  const left = clamp(W / 2 - c.x * dw, W - dw, 0), top = clamp(H / 2 - c.y * dh, H - dh, 0);
+  Object.assign(el.style, { position: 'absolute', inset: 'auto', left: left + 'px', top: top + 'px', width: dw + 'px', height: dh + 'px', objectFit: 'fill', maxWidth: 'none' });
+  return (W * H) / (dw * dh);
+}
+// The crop as fractions of the picture (for the keyboard copy), after the same clamping.
+function wpRect(w, ht, W, H, c) {
+  const s = Math.max(W / w, H / ht) * clamp(c.z || 1, 1, 8), dw = w * s, dh = ht * s;
+  const left = clamp(W / 2 - c.x * dw, W - dw, 0), top = clamp(H / 2 - c.y * dh, H - dh, 0);
+  return { x: -left / dw, y: -top / dh, w: W / dw, h: H / dh };
+}
+const wpShown = (a, b) => Math.min(a, b) / Math.max(a, b); // how much of a picture of shape a fills a frame of shape b at its least zoom
+const wpNatural = (el) => (el.tagName === 'VIDEO' ? [el.videoWidth, el.videoHeight] : [el.naturalWidth, el.naturalHeight]);
+
+/* ---------- Behind the tiles ---------- */
+
+// Called by applyTheme (core.js) with theme().wall or null. A video goes through the background video player (one
+// video at a time, paused while a tile's video plays); a GIF, picture or still goes in a picture of its own.
+let wpShowing = '', wpPicUrl = '';
+function backdropWall(wall) {
+  const key = wall ? [wall.id, wall.v, wall.still ? 's' : wall.kind, wall.webm ? 'w' : ''].join('|') : '';
+  if (key !== wpShowing) {
+    wpShowing = key;
+    const old = $('backdropWall');
+    if (old) old.remove();
+    if (wpPicUrl) { URL.revokeObjectURL(wpPicUrl); wpPicUrl = ''; }
+    if (wall && (wall.still || wall.kind !== 'video')) {
+      const img = h('img#backdropWall', { alt: '', 'aria-hidden': 'true', onload: () => wpPlaceBackdrop() });
+      $('backdrop').append(img);
+      const what = wall.still ? 'still' : 'preview';
+      fetch(wpBase() + '?id=' + encodeURIComponent(wall.id) + '&what=' + what + '&v=' + wall.v, { headers: { 'X-Key': window.CC_KEY || '' } })
+        .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+        .then((b) => { if (wpShowing !== key) return; wpPicUrl = URL.createObjectURL(b); img.src = wpPicUrl; })
+        .catch((e) => panelLog('wallpaper picture failed: ' + e.message));
+    }
+  }
+  wpPlaceBackdrop();
+  return wall && !wall.still && wall.kind === 'video' ? 'w|' + wall.id + '|' + (wall.webm ? 'webm' : 'video') + '|' + wall.v : '';
+}
+
+// Where the background video player fetches a wallpaper's video (core.js backdropVideo).
+const wpVideoUrl = (version) => { const [, id, what, v] = version.split('|'); return wpBase() + '?id=' + encodeURIComponent(id) + '&what=' + what + '&v=' + v; };
+
+function wpPlaceBackdrop() {
+  const t = theme(), wall = t.wall, box = $('backdrop');
+  const el = wall && (wall.still || wall.kind !== 'video' ? $('backdropWall') : $('backdropVideo'));
+  const v = $('backdropVideo');
+  if (v && v !== el) v.removeAttribute('style');
+  if (!el || !box) return;
+  const [w, ht] = wpNatural(el);
+  wpPlace(el, w, ht, box.clientWidth, box.clientHeight, wall.edge);
+}
+window.addEventListener('resize', () => { if (theme().wall) wpPlaceBackdrop(); });
+
+// The screen could not play the wallpaper's own video (iCUE has no H.264): ask for a WebM copy, and switch to it when ready.
+let wpCopying = '';
+async function wallVideoFailed() {
+  const t = theme(), wall = t.wall;
+  if (!wall || wall.webm || wpCopying === wall.id) return false;
+  wpCopying = wall.id;
+  toast('This screen cannot play that video as it is. Making a copy it can play...');
+  for (let i = 0; i < 600; i++) {
+    const r = await act('wallpapers', 'panelCopy', { id: wall.id });
+    if (!r) break;
+    if (r.ready || (r.done && !r.error)) {
+      const now = theme();
+      if (now.wall && now.wall.id === wall.id) { now.wall.webm = true; S.config.theme = now; commit(); }
+      break;
+    }
+    if (r.error) { toast(r.error); break; }
+    await new Promise((ok) => setTimeout(ok, 2000));
+  }
+  wpCopying = '';
+  return true;
+}
+
+/* ---------- The Wallpapers screen ---------- */
+
+let wpTab = 'yours', wpFind = '', wpRefresh = null;
+const wpQuery = { sort: 'trend', q: '', type: '', shape: '', questionable: false };
+
+function openWallpapers(tab) {
+  if (tab) wpTab = tab;
+  const at = sheetLayer(true);
+  const body = h('div.wpBody');
+  const tabs = h('div.wpTabs');
+  wpFill(at.node, h('div.sheetTop', null, press('back', 'Back', () => { stop(); at.close(); }), h('b', null, 'Wallpapers'), tabs), body);
+  // Keeps the companion reading while this is open.
+  let seen = '';
+  const timer = setInterval(() => {
+    if (!body.isConnected) return stop();
+    watch(() => S.data.wallpapers);
+    drawTabs();
+    // Redrawn when what is shown changes (a wallpaper arrives, the list is first read), not while typing a search.
+    const d = wpNow(), now = JSON.stringify([!!S.data.wallpapers, d.count, d.waiting, d.watching, (d.papers || []).map((p) => p.v).join(), theme().wall && theme().wall.id]);
+    if (now !== seen) { seen = now; if (!(document.activeElement && body.contains(document.activeElement) && document.activeElement.tagName === 'INPUT')) draw(); }
+  }, 1000);
+  const stop = () => { clearInterval(timer); wpRefresh = null; };
+  watch(() => S.data.wallpapers);
+  act('wallpapers', 'scan');
+  let tabKey = '';
+  const drawTabs = () => {
+    const d = wpNow(), key = [wpTab, d.count, d.waiting].join();
+    if (key === tabKey) return;
+    tabKey = key;
+    const tabBtn = (id, label) => h('button.pill' + (wpTab === id ? '.on' : '.quiet'), { onclick: () => { wpTab = id; tabKey = ''; drawTabs(); draw(); } }, label);
+    wpFill(tabs, tabBtn('yours', 'Yours' + (d.count ? ' (' + d.count + ')' : '')), tabBtn('workshop', 'Workshop'),
+      d.waiting ? tabBtn('waiting', 'Waiting for Steam (' + d.waiting + ')') : null);
+  };
+  const draw = () => { if (!body.isConnected) return; (wpTab === 'workshop' ? wpWorkshop : wpTab === 'waiting' ? wpWaiting : wpYours)(body); };
+  wpRefresh = draw;
+  drawTabs();
+  draw();
+}
+
+function wpCostNote(kind, still) {
+  if (still) return 'Still image: costs nothing once it is showing.';
+  if (kind === 'video') return 'Video: decoded by the graphics card, usually a few percent of it, and a little processor time. Paused while a tile plays a video.';
+  return 'Animated preview: drawn by the processor. Large GIFs cost more than a video; choose Still image to save power.';
+}
+
+// What is on this PC.
+function wpYours(body) {
+  const d = wpNow();
+  if (!S.data.wallpapers) { wpFill(body, h('p', null, 'Looking for wallpapers...')); return; }
+  const search = h('input.wpSearch', { type: 'search', placeholder: 'Find', value: wpFind, 'aria-label': 'Find a wallpaper', oninput: () => { wpFind = search.value; fill(); } });
+  const grid = h('div.wpGrid');
+  const t = theme();
+  const fill = () => {
+    const q = wpFind.trim().toLowerCase();
+    const list = (d.papers || []).filter((p) => !q || p.title.toLowerCase().includes(q) || (p.tags || []).some((x) => x.toLowerCase().includes(q)));
+    wpFill(grid, ...list.map((p) => {
+      const img = h('img', { alt: '', loading: 'lazy' });
+      wpThumb(img, p);
+      const on = t.wall && t.wall.id === p.id;
+      return h('button.wpCard' + (on ? '.on' : ''), { onclick: () => wpCrop(p) }, h('div.wpPic', null, img, h('span.wpBadge', null, p.kind === 'video' ? 'Video' : 'Preview')),
+        h('b', null, p.title), h('span.sub', null, on ? 'On the panel now' : wpSource[p.source] || ''));
+    }));
+    if (!list.length) wpFill(grid, h('p.sub', null, q ? 'Nothing matches.' : 'No wallpapers yet.'));
+  };
+  fill();
+  const off = t.wall ? h('button.pill.quiet', { onclick: () => { useBackground(null); wpRefresh && wpRefresh(); } }, 'Take the wallpaper off the panel') : null;
+  wpFill(body, 
+    !d.found ? h('p.problem', null, 'Wallpaper Engine was not found in your Steam libraries. Install it from Steam to use its wallpapers here.') : null,
+    h('div.wpBar', null, search, off, t.wall ? wpMeasureButton() : null, h('span.sub', null, 'Wallpaper Engine does not need to be running. Scene and web wallpapers show their preview, not the full live wallpaper.')),
+    d.waiting ? h('p.sub', null, d.waiting + ' more you subscribed to are not downloaded yet: Steam downloads them while it is open.') : null,
+    grid);
+}
+
+// Small pictures come with the key, so they are fetched and shown from memory.
+const wpThumbs = new Map();
+function wpThumb(img, p) {
+  const key = p.id + '|' + p.v;
+  if (wpThumbs.has(key)) { img.src = wpThumbs.get(key); return; }
+  fetch(wpBase() + '?id=' + encodeURIComponent(p.id) + '&what=thumb&v=' + p.v, { headers: { 'X-Key': window.CC_KEY || '' } })
+    .then((r) => (r.ok ? r.blob() : null)).then((b) => { if (!b) return; const u = URL.createObjectURL(b); wpThumbs.set(key, u); img.src = u; }).catch(() => {});
+}
+
+// What showing it costs on this PC: the whole PC's use with the wallpaper moving, then paused, a few seconds each.
+let wpMeasured = '';
+function wpMeasureButton() {
+  const note = h('span.sub', null, wpMeasured);
+  const b = h('button.pill.quiet', { onclick: async () => {
+    const t = theme(), wall = t.wall;
+    if (!wall) return;
+    b.disabled = true;
+    setText(note, 'Measuring for 10 seconds. Leave the panel as it is...');
+    const el = wall.still || wall.kind !== 'video' ? $('backdropWall') : $('backdropVideo');
+    // The background video starts again by itself when paused, unless something holds it (core.js holdBackdrop).
+    const holder = { isConnected: true, paused: false, offsetParent: document.body };
+    const playing = await act('wallpapers', 'measure', { seconds: 5 });
+    if (el) { if (el.tagName === 'VIDEO') holdBackdrop(holder, true); else el.style.display = 'none'; }
+    const paused = await act('wallpapers', 'measure', { seconds: 5 });
+    if (el) { if (el.tagName === 'VIDEO') holdBackdrop(holder, false); else el.style.display = ''; }
+    b.disabled = false;
+    if (!playing || !paused) { setText(note, ''); return; }
+    const diff = (a, z) => (a == null || z == null ? null : Math.max(0, Math.round((a - z) * 10) / 10));
+    const cpu = diff(playing.cpu, paused.cpu), gpu = diff(playing.gpu, paused.gpu), dec = diff(playing.decode, paused.decode);
+    wpMeasured = 'Showing it costs about ' + cpu + '% of the processor' + (gpu != null ? ', ' + gpu + '% of the graphics card' + (dec ? ' and ' + dec + '% of its video decoder' : '') : '') + ' (whole PC, measured just now)';
+    setText(note, wpMeasured);
+  } }, icon('gauge'), ' Measure the cost');
+  return h('span.wpMeasure', null, b, note);
+}
+
+/* ---------- The Workshop ---------- */
+
+let wpResults = null, wpNext = '', wpLoading = false, wpError = '';
+async function wpSearch(more) {
+  if (wpLoading) return;
+  wpLoading = true;
+  wpError = '';
+  if (wpRefresh) wpRefresh();
+  try {
+    const args = { sort: wpQuery.sort, q: wpQuery.q, tags: wpQuery.type ? [wpQuery.type] : [], shape: wpQuery.shape, questionable: wpQuery.questionable, cursor: more ? wpNext : '' };
+    const { result } = await api('do', { service: 'wallpapers', action: 'query', args });
+    if (result && result.needKey) wpResults = { needKey: true, items: [] };
+    else {
+      wpResults = { ...result, items: more && wpResults && wpResults.items ? wpResults.items.concat(result.items || []) : result.items || [] };
+      wpNext = result.next && result.next !== args.cursor && (result.items || []).length ? result.next : '';
+    }
+  } catch (e) { wpError = e.message || 'The Workshop could not be reached.'; }
+  wpLoading = false;
+  if (wpRefresh) wpRefresh();
+}
+
+function wpWorkshop(body) {
+  const d = wpNow();
+  if (!wpResults && !wpLoading && !wpError) { wpSearch(false); return; }
+  if (wpResults && wpResults.needKey) {
+    wpFill(body, h('div.wpKey', null, h('b', null, 'Browsing the Workshop needs your Steam Web API key'), wpKeySteps(),
+      inWidget && !standalone ? (typeof connSetupButton === 'function' ? connSetupButton('steam', 'Set up Steam') : null) : wpKeyBox(() => { wpResults = null; wpSearch(false); })));
+    return;
+  }
+  const chips = (list, key) => h('div.wpChips', null, list.map(([v, label]) => h('button.pill' + (wpQuery[key] === v ? '.on' : '.quiet'), { onclick: () => { wpQuery[key] = v; wpResults = null; wpSearch(false); } }, label)));
+  const q = h('input.wpSearch', { type: 'search', placeholder: 'Search the Workshop', value: wpQuery.q, 'aria-label': 'Search the Workshop',
+    onkeydown: (e) => { if (e.key === 'Enter') { wpQuery.q = q.value.trim(); wpResults = null; wpSearch(false); } } });
+  const go = h('button.pill', { onclick: () => { wpQuery.q = q.value.trim(); wpResults = null; wpSearch(false); } }, icon('globe'), ' Search');
+  const shape = wpPanelShape();
+  const items = (wpResults && wpResults.items) || [];
+  const watching = new Set(d.watching || []);
+  const grid = h('div.wpGrid', null, items.map((x) => {
+    const fit = x.w && x.h ? wpShown(x.w / x.h, shape) : 0;
+    const fitText = !fit ? 'Size not given' : fit > 0.85 ? 'Fits the Edge' : 'The Edge shows ' + Math.round(fit * 100) + '% of it';
+    const installed = x.installed || (d.papers || []).some((p) => p.id === x.id);
+    const action = installed ? h('button.pill', { onclick: (e) => { e.stopPropagation(); const p = (wpNow().papers || []).find((y) => y.id === x.id); if (p) wpCrop(p); } }, 'Crop and apply')
+      : watching.has(x.id) ? h('button.pill.quiet', { onclick: (e) => { e.stopPropagation(); act('wallpapers', 'get', { id: x.id }); } }, 'Waiting for Steam...')
+      : h('button.pill', { onclick: async (e) => { e.stopPropagation(); if (await act('wallpapers', 'get', { id: x.id })) toast('Opened in Steam: press Subscribe there, and it appears here when Steam has downloaded it.'); } }, icon('download'), ' Get in Steam');
+    return h('div.wpCard.ws', null,
+      h('div.wpPic', null, x.preview ? h('img', { src: API.replace(/\/api$/, '') + x.preview, alt: '', loading: 'lazy' }) : null, x.type ? h('span.wpBadge', null, x.type === 'Video' ? 'Video' : x.type + ': preview only') : null),
+      h('b', null, x.title), h('span.sub', null, [x.res || '', fitText].filter(Boolean).join(' · ')),
+      x.rating === 'Questionable' ? h('span.sub.wpWarn', null, 'Rated Questionable') : null, action);
+  }));
+  wpFill(body, 
+    d.mock ? h('p.wpMock', null, 'Sample results: add your Steam Web API key to browse the real Workshop. ', typeof connSetupButton === 'function' ? connSetupButton('steam', 'Set up Steam') : null) : null,
+    h('div.wpBar', null, q, go, chips([['trend', 'Trending'], ['subs', 'Most subscribed'], ['top', 'Top rated'], ['recent', 'Newest']], 'sort')),
+    h('div.wpBar', null, chips([['', 'Any type'], ['Video', 'Video'], ['Scene', 'Scene'], ['Web', 'Web']], 'type'), chips(WP_SHAPES, 'shape'),
+      h('label.wpCheck', null, h('input', { type: 'checkbox', checked: wpQuery.questionable, onchange: (e) => { wpQuery.questionable = e.target.checked; wpResults = null; wpSearch(false); } }), ' Include Questionable')),
+    h('p.sub', null, 'Video wallpapers play as they are. Scene and web wallpapers show their preview here. Get opens the item in Steam: subscribing there downloads it, for owners of Wallpaper Engine.'),
+    wpError ? h('p.problem', null, wpError) : null,
+    wpLoading && !items.length ? h('p', null, 'Loading...') : grid,
+    wpNext ? h('button.pill.quiet.wpMore', { disabled: wpLoading, onclick: () => wpSearch(true) }, wpLoading ? 'Loading...' : 'More') : null);
+}
+
+// Subscribed in Steam but not downloaded yet.
+let wpWaitList = null;
+function wpWaiting(body) {
+  if (!wpWaitList) {
+    wpFill(body, h('p', null, 'Loading...'));
+    act('wallpapers', 'waiting', { page: 0 }).then((r) => { wpWaitList = r || { items: [] }; if (wpRefresh) wpRefresh(); setTimeout(() => { wpWaitList = null; }, 60000); });
+    return;
+  }
+  wpFill(body, h('p.sub', null, 'You subscribed to these in Steam, and Steam has not downloaded them yet. Keep Steam open and they appear under Yours by themselves.'),
+    h('div.wpGrid', null, wpWaitList.items.map((x) => h('div.wpCard.ws', null,
+      h('div.wpPic', null, x.preview ? h('img', { src: API.replace(/\/api$/, '') + x.preview, alt: '', loading: 'lazy' }) : null),
+      h('b', null, x.title), h('span.sub', null, x.type || ''),
+      h('button.pill.quiet', { onclick: () => act('wallpapers', 'get', { id: x.id }) }, 'Open in Steam')))),
+    wpWaitList.total > wpWaitList.items.length ? h('p.sub', null, 'And ' + (wpWaitList.total - wpWaitList.items.length) + ' more.') : null);
+}
+
+/* ---------- The Steam Web API key (shared with the Games tile), on the Connections page ---------- */
+
+function wpKeySteps() {
+  return h('ol', null,
+    h('li', null, 'Sign in to Steam in your browser and open ', h('a', { href: 'https://steamcommunity.com/dev/apikey', target: '_blank', rel: 'noreferrer' }, 'steamcommunity.com/dev/apikey'), '.'),
+    h('li', null, 'For the domain name, type localhost. Agree to the terms and press Register.'),
+    h('li', null, 'Copy the key it shows into the box below and press Save. (Steam asks for Steam Guard on your account, and only gives keys to accounts that have bought something.)'));
+}
+
+function wpKeyBox(done) {
+  const has = (S.data.games && S.data.games.steam && S.data.games.steam.key) || wpNow().key;
+  const box = h('input', { type: 'password', placeholder: has ? 'Key saved. Paste a new one to replace it' : 'Steam Web API key', 'aria-label': 'Steam Web API key', autocomplete: 'off' });
+  const save = h('button', { onclick: async () => {
+    if (!box.value.trim()) { box.focus(); return; }
+    if (await act('games', 'steamKey', { key: box.value.trim() }) !== undefined) { toast('Key saved.'); if (done) done(); }
+    box.value = '';
+  } }, 'Save');
+  const remove = has ? h('button.quiet', { onclick: async () => { await act('games', 'steamKey', { key: '' }); toast('Key removed.'); if (done) done(); } }, 'Remove') : null;
+  return h('div', null, h('div.step', null, box, save, remove), h('p', null, 'The key stays on this PC, encrypted for your Windows account. It is the same key the Games tile uses.'));
+}
+
+function wallpapersCard() {
+  const has = (S.data.games && S.data.games.steam && S.data.games.steam.key) || wpNow().key;
+  return h('div.card', null, h('b', null, 'Steam Web API key' + (has ? ': saved' : '')),
+    h('p', null, 'Lets the Wallpapers screen browse and search the Steam Workshop for Wallpaper Engine, and the Games tile show your Steam profile and play time.'),
+    wpKeySteps(), wpKeyBox(() => setTimeout(() => { if (drawer) drawer(); }, 600)));
+}
+
+// On the editor's Look page, under the background library.
+function wallpaperButton() {
+  const w = theme().wall;
+  return h('div.field.wide', null, h('span', null, 'Wallpaper Engine'),
+    h('span', null, h('button', { onclick: (e) => { e.preventDefault(); openWallpapers('yours'); } }, w ? 'Change wallpaper' : 'Choose a wallpaper'),
+      w ? h('small.sub', null, ' ' + w.title + (w.still ? ' (still image)' : '')) : null));
+}
+
+/* ---------- The crop tool ---------- */
+
+function wpCrop(p) {
+  const d = wpNow();
+  const saved = (d.crops && d.crops[p.id]) || {};
+  const t = theme();
+  let trying = null; // the theme shown by "Try it", never saved
+  const onPanel = () => S.config.theme !== trying && theme().wall && theme().wall.id === p.id;
+  const crops = { edge: { x: 0.5, y: 0.5, z: 1, ...(onPanel() ? t.wall.edge : saved.edge) }, cp: { x: 0.5, y: 0.5, z: 1, ...saved.cp } };
+  let still = onPanel() ? !!t.wall.still : false;
+  let size = [0, 0];
+  const pop = sheetLayer(true);
+  const body = h('div.wpCrop');
+  wpFill(pop.node, h('div.sheetTop', null, press('back', 'Back', () => { pop.close(); if (wpRefresh) wpRefresh(); }), h('b', null, p.title),
+    h('span.sub', null, wpKind(p) + (p.kind === 'video' ? '' : ': the full live wallpaper only runs in Wallpaper Engine'))), body);
+
+  // One picture for both frames: a still frame of a video (two moving copies would cost twice), or the animated preview.
+  let url = '';
+  const media = [];
+  const frames = {};
+  const frame = (which, shape, label) => {
+    const box = h('div.wpFrame', { style: { aspectRatio: String(shape), width: 'min(100%, ' + Math.round(40 * shape) + 'vh)' } });
+    const info = h('span.sub');
+    frames[which] = { box, info, shape };
+    let pts = new Map(), last = null;
+    const move = (dx, dy) => {
+      const [w, ht] = size, W = box.clientWidth, H = box.clientHeight;
+      if (!w) return;
+      const s = Math.max(W / w, H / ht) * crops[which].z;
+      crops[which].x = clamp(crops[which].x - dx / (w * s), 0, 1);
+      crops[which].y = clamp(crops[which].y - dy / (ht * s), 0, 1);
+      changed(which);
+    };
+    const zoom = (f) => { crops[which].z = clamp(crops[which].z * f, 1, 8); changed(which); };
+    box.addEventListener('pointerdown', (e) => { box.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); last = null; e.preventDefault(); });
+    box.addEventListener('pointermove', (e) => {
+      if (!pts.has(e.pointerId)) return;
+      const before = pts.get(e.pointerId);
+      pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pts.size === 2) {
+        // Two fingers: pinch to zoom.
+        const [a, b] = [...pts.values()], dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (last) zoom(dist / last);
+        last = dist;
+      } else if (pts.size === 1) move(e.clientX - before[0], e.clientY - before[1]);
+    });
+    const up = (e) => { pts.delete(e.pointerId); last = null; };
+    box.addEventListener('pointerup', up);
+    box.addEventListener('pointercancel', up);
+    box.addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.pow(1.0015, -e.deltaY)); }, { passive: false });
+    return h('div.wpSide', null, h('div.wpHead', null, h('b', null, label),
+      press('remove', 'Zoom out', () => zoom(1 / 1.15)), press('add', 'Zoom in', () => zoom(1.15)),
+      h('button.pill.quiet', { onclick: () => { crops[which] = { x: 0.5, y: 0.5, z: 1 }; changed(which); } }, 'Fill')), box, info);
+  };
+  const place = () => {
+    for (const [which, f] of Object.entries(frames)) {
+      const el = f.box.firstChild;
+      if (!el || !size[0]) continue;
+      const shown = wpPlace(el, size[0], size[1], f.box.clientWidth, f.box.clientHeight, crops[which]);
+      // A small preview filling a big screen looks soft: say so (the Edge is 2560 wide, the keyboard 1920).
+      const need = which === 'edge' ? 2560 : 1920, have = wpRect(size[0], size[1], f.box.clientWidth, f.box.clientHeight, crops[which]).w * size[0];
+      setText(f.info, 'Shows ' + Math.round(shown * 100) + '% of the wallpaper (' + size[0] + ' x ' + size[1] + ').' + (have < need * 0.5 ? ' It is small for this screen, so it will look soft.' : '') + ' Drag to move, pinch or scroll to zoom.');
+    }
+  };
+  let saveTimer = 0;
+  const changed = (which) => {
+    place();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      act('wallpapers', 'crop', { id: p.id, which, crop: crops[which] });
+      // On the panel already: the Edge follows the crop as it changes.
+      if (which === 'edge' && onPanel()) { const now = theme(); now.wall.edge = { ...crops.edge }; S.config.theme = now; commit(); }
+    }, 400);
+  };
+  window.addEventListener('resize', place);
+
+  const stillBox = h('input', { type: 'checkbox', checked: still, onchange: () => { still = stillBox.checked; setText(cost, wpCostNote(p.kind, still)); if (onPanel()) apply(); } });
+  const cost = h('p.sub', null, wpCostNote(p.kind, still));
+  const apply = () => {
+    const now = theme();
+    delete now.video; delete now.picSlot; delete now.image;
+    now.wall = { id: p.id, title: p.title, kind: p.kind, type: p.type, v: p.v, still, edge: { ...crops.edge } };
+    S.config.theme = now;
+    commit();
+    toast('"' + p.title + '" is on the panel' + (still ? ' as a still image.' : p.kind === 'video' ? '. It loops, muted, behind the tiles.' : '. It is the wallpaper\'s preview, looping.'));
+    drawButtons();
+  };
+  // A look on this screen before applying it everywhere.
+  const tryIt = () => {
+    if (trying) return;
+    const was = S.config.theme;
+    trying = S.config.theme = { ...theme(), wall: { id: p.id, title: p.title, kind: p.kind, v: p.v, still, edge: { ...crops.edge } } };
+    delete trying.video; delete trying.picSlot; delete trying.image;
+    applyTheme();
+    $('sheet').style.visibility = 'hidden';
+    setTimeout(() => {
+      $('sheet').style.visibility = '';
+      // Put back only if nothing replaced the layout meanwhile (a newer one from another screen is the real one).
+      if (S.config.theme === trying) S.config.theme = was;
+      trying = null;
+      applyTheme();
+    }, 6000);
+  };
+
+  // The keyboard: a copy cropped to its screen goes into its skin library, then the tile's slot picker puts it on.
+  const kbNote = h('span.sub');
+  const keyboard = async (stillKb) => {
+    const f = frames.cp;
+    if (!size[0]) { toast('Wait for the wallpaper to load.'); return; }
+    const rect = wpRect(size[0], size[1], f.box.clientWidth, f.box.clientHeight, crops.cp);
+    act('wallpapers', 'crop', { id: p.id, which: 'cp', crop: crops.cp });
+    let r = await act('wallpapers', 'keyboard', { id: p.id, rect, still: stillKb });
+    while (r && !r.done && pop.node.isConnected) {
+      setText(kbNote, 'Making the keyboard copy... ' + Math.round((r.progress || 0) * 100) + '%');
+      await new Promise((ok) => setTimeout(ok, 1000));
+      r = await act('wallpapers', 'job', { key: 'keyboard:' + p.id });
+    }
+    if (!r) { setText(kbNote, ''); return; }
+    if (r.error) { setText(kbNote, r.error); return; }
+    setText(kbNote, (r.note || 'Done') + ', added to your keyboard skins.');
+    wpToKeyboard(r.result, p.title);
+  };
+  const cpState = () => { const c = S.data.centerpiece; return !c ? 'The Centerpiece keyboard part is not running.' : !c.plugged ? 'The Centerpiece keyboard is not plugged in. The copy still goes into its skin library.' : ''; };
+  const buttons = h('div.wpBar');
+  const drawButtons = () => wpFill(buttons, 
+    h('div.wpGroup', null, h('b', null, 'Edge panel'),
+      h('button.pill', { onclick: apply }, onPanel() ? 'Update the panel' : 'Show on the panel'),
+      h('button.pill.quiet', { onclick: tryIt }, 'Try it here for 6 s'),
+      h('label.wpCheck', null, stillBox, ' Still image'), onPanel() ? h('button.pill.quiet', { onclick: () => { useBackground(null); drawButtons(); } }, 'Take it off') : null, cost),
+    h('div.wpGroup', null, h('b', null, 'Centerpiece keyboard'),
+      p.kind === 'image' ? null : h('button.pill', { onclick: () => keyboard(false) }, 'Make a moving skin'),
+      h('button.pill' + (p.kind === 'image' ? '' : '.quiet'), { onclick: () => keyboard(true) }, 'Make a still skin'),
+      h('p.sub', null, (p.kind === 'image' ? '' : 'A moving skin is a loop of up to 30 seconds that the keyboard plays by itself: nothing runs on the PC, and it sleeps with the keyboard. ') + (cpState() || '')),
+      kbNote),
+    h('button.pill.quiet', { onclick: () => act('wallpapers', 'openFolder', { id: p.id }) }, icon('folder'), ' Show in folder'));
+  drawButtons();
+
+  wpFill(body, h('div.wpFrames', null, frame('edge', wpPanelShape(), 'Edge panel'), frame('cp', WP_CP, 'Centerpiece keyboard')), buttons);
+
+  const what = p.kind === 'video' ? 'still' : 'preview';
+  fetch(wpBase() + '?id=' + encodeURIComponent(p.id) + '&what=' + what + '&v=' + p.v, { headers: { 'X-Key': window.CC_KEY || '' } })
+    .then((r) => { if (!r.ok) throw new Error(r.status === 404 && p.kind === 'video' ? 'A still of this video needs the converter (ffmpeg).' : 'HTTP ' + r.status); return r.blob(); })
+    .then((b) => {
+      url = URL.createObjectURL(b);
+      for (const f of Object.values(frames)) {
+        const img = h('img', { src: url, alt: '', draggable: false });
+        media.push(img);
+        f.box.append(img);
+        img.onload = () => { size = [img.naturalWidth, img.naturalHeight]; place(); };
+      }
+    })
+    .catch((e) => { for (const f of Object.values(frames)) wpFill(f.box, h('p.problem', null, e.message)); });
+  // Frees the picture when the tool closes.
+  const watchClose = setInterval(() => { if (!pop.node.isConnected) { clearInterval(watchClose); window.removeEventListener('resize', place); if (url) URL.revokeObjectURL(url); } }, 2000);
+}
+
+// After a keyboard copy is in the skin library: the Centerpiece tile's own slot picker (the skin on show is never replaced).
+async function wpToKeyboard(libraryId, name) {
+  if (typeof cpInstall !== 'function') return;
+  const c = S.data.centerpiece;
+  if (!c || !c.plugged) { toast('Added to your keyboard skins. Put it on from the Centerpiece tile when the keyboard is plugged in.'); return; }
+  if (!c.slots) {
+    toast('Reading the keyboard\'s skin slots...');
+    await act('centerpiece', 'refresh');
+    for (let i = 0; i < 20 && !(S.data.centerpiece && S.data.centerpiece.slots); i++) await new Promise((ok) => setTimeout(ok, 500));
+  }
+  cpInstall({ id: libraryId, name });
+}
+
+/* ---------- When a wallpaper you got arrives ---------- */
+
+const wpHandled = new Set(JSON.parse(localStorage.getItem('wpArrived') || '[]'));
+setInterval(() => {
+  const d = S.data && S.data.wallpapers;
+  if (!d || !d.arrived || !d.arrived.length || !S.config) return;
+  for (const a of d.arrived) {
+    if (wpHandled.has(a.id)) continue;
+    wpHandled.add(a.id);
+    localStorage.setItem('wpArrived', JSON.stringify([...wpHandled].slice(-200)));
+    alertSound('wallpaper', a.id);
+    if ((S.config.wallpapers || {}).noPopup) continue;
+    const pop = popup('Wallpaper downloaded');
+    pop.body.append(h('p', null, '"' + a.title + '" is ready.'),
+      h('div.wpBar', null,
+        h('button.pill', { onclick: () => { pop.close(); act('wallpapers', 'dismiss', { id: a.id }); const p = (wpNow().papers || []).find((x) => x.id === a.id); if (p) { openWallpapers('yours'); wpCrop(p); } } }, 'Crop and apply'),
+        h('button.pill.quiet', { onclick: () => { pop.close(); act('wallpapers', 'dismiss', { id: a.id }); } }, 'Later')));
+  }
+}, 2000);
+
+/* ---------- Add, menus, sounds and the top bar ---------- */
+
+menus.wallpapers = ['Wallpapers', 'picture', () => openWallpapers()];
+CATALOG_GROUPS.push(['Wallpapers', 'Wallpaper Engine wallpapers behind the tiles and on the Centerpiece keyboard. Browsing the Workshop needs a Steam Web API key, added under Connections']);
+CATALOG.push(['Wallpapers', 'Wallpapers', 'picture', { type: 'menu', what: 'wallpapers', w: 2, h: 2 }]);
+SOUND_KINDS.push(['wallpaper', 'A wallpaper you got from the Workshop is downloaded', 'Wallpapers']);
+
+// While Steam downloads something you got: how many; then that it is ready. Hidden otherwise.
+barPart('wallpapers', { label: 'Wallpaper downloads', group: 'Wallpapers', icon: 'picture', cells: 3,
+  render(node) {
+    const text = h('span.bpText');
+    node.append(icon('download'), text);
+    return (d) => {
+      const w = wpNow(d), getting = (w.watching || []).length, ready = (w.arrived || []).length;
+      node.hidden = !getting && !ready;
+      setText(text, ready ? (ready === 1 ? 'Wallpaper ready' : ready + ' wallpapers ready') : 'Steam: getting ' + getting + (getting === 1 ? ' wallpaper' : ' wallpapers'));
+    };
+  },
+  tap: () => openWallpapers('yours') });
+
+document.head.append(h('style', null, `
+.wpTabs { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+.wpBody { padding: 4px 4px 20px; overflow-y: auto; flex: 1; min-height: 0; }
+.wpBar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+.wpChips { display: flex; flex-wrap: wrap; gap: 6px; }
+.wpSearch { min-width: 240px; flex: 0 1 360px; }
+.wpCheck { display: inline-flex; align-items: center; gap: 6px; }
+.wpGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-top: 8px; }
+.wpCard { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 8px; border-radius: calc(var(--radius) * 0.6); background: color-mix(in srgb, var(--tile) 85%, var(--text) 8%); color: var(--text); border: 2px solid transparent; min-width: 0; }
+.wpCard.on { border-color: var(--accent); }
+.wpCard b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wpCard .pill { align-self: flex-start; margin-top: 4px; }
+.wpPic { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: #0006; }
+.wpPic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wpBadge { position: absolute; left: 6px; bottom: 6px; padding: 2px 8px; border-radius: 99px; background: #000a; color: #fff; font-size: 0.8em; }
+.wpWarn { color: var(--accent); }
+.wpMock { padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 25%, transparent); }
+.wpKey { max-width: 760px; }
+.wpMore { margin: 14px auto; display: block; }
+.wpMeasure { display: inline-flex; align-items: center; gap: 8px; }
+.wpCrop { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; flex: 1; min-height: 0; padding: 4px; }
+.wpFrames { display: flex; gap: 16px; flex-wrap: wrap; }
+.wpSide { flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.wpHead { display: flex; align-items: center; gap: 8px; }
+.wpHead b { margin-right: auto; }
+.wpFrame { position: relative; width: 100%; overflow: hidden; border-radius: 10px; background: #000; touch-action: none; cursor: grab; outline: 2px solid var(--accent); }
+.wpFrame img { user-select: none; pointer-events: none; }
+.wpGroup { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 420px; padding: 8px; border-radius: 10px; background: color-mix(in srgb, var(--tile) 80%, transparent); }
+.wpGroup > b { width: 100%; }
+.wpGroup > p { width: 100%; margin: 0; }
+#backdropWall { position: absolute; pointer-events: none; }
+`));

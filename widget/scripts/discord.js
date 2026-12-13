@@ -210,31 +210,372 @@ function dcPerson(u) {
   tick();
 }
 
-/* ---------- Pictures, videos and GIFs in messages ---------- */
+/* ---------- Messages drawn the way Discord shows them ---------- */
+// Everything here comes from the message the companion read over Discord's local connection (companion\Discord.cs
+// Message). Message text and addresses are never logged or written anywhere: they only become nodes on screen.
 
-// Small pictures under a message; tapping one opens it in a pop-up, with a button for the PC's browser.
-function dcMedia(m) {
-  const items = (m.media || []).filter((x) => x.thumb || x.kind === 'file');
-  if (!items.length) return null;
-  return h('div.dcMedia', null, items.map((x) => {
-    const browse = ['Open in browser', () => act('discord', 'browse', { url: x.url }).then((r) => { if (r !== undefined) toast('Opened in your browser on the PC'); })];
-    if (x.kind === 'file') return h('button.dcFile', { onclick: browse[1] }, icon('file'), h('span', null, x.name || 'File'));
-    const ratio = x.w > 0 && x.h > 0 ? x.w / x.h : 16 / 9;
-    // The resized copy first, then the original, then an icon.
-    const pic = h('img', { src: x.thumb, alt: x.name || '', onerror: () => {
-      if (x.kind === 'image' && pic.src !== x.url) { pic.src = x.url; return; }
-      pic.replaceWith(icon(x.kind === 'video' ? 'video' : 'picture'));
-    } });
-    const open = () => {
-      if (x.kind === 'link') return browse[1]();
-      mediaPopup(m.author + (x.name ? ', ' + x.name : ''), x.url, x.kind === 'video' || x.kind === 'gif', [browse]);
-      // GIFs loop silently, as in Discord.
-      const v = $('sheet').querySelector('.player video:last-of-type');
-      if (v && x.kind === 'gif') { v.loop = true; v.muted = true; v.controls = false; }
-    };
-    return h('button.dcPic.' + x.kind, { onclick: open, style: { aspectRatio: String(Math.max(0.5, Math.min(2.4, ratio))) } }, pic,
-      x.kind === 'video' || x.kind === 'link' ? h('span.dcPlay', null, icon('play')) : x.kind === 'gif' ? h('span.dcBadge', null, 'GIF') : null);
-  }));
+// Pictures load through the companion (/media/discord: Discord's own hosts only, pictures only, with size limits).
+// Anything from another host gets no picture.
+const DC_HOSTS = /^(cdn\.discordapp\.com|media\.discordapp\.net|images-ext-[12]\.discordapp\.net)$/;
+function dcPic(url, full) {
+  let u;
+  try { u = new URL(url); } catch (e) { return ''; }
+  if (u.protocol !== 'https:' || u.port || !DC_HOSTS.test(u.hostname)) return '';
+  // Discord resizes its own copies on request: the full view asks for the panel's width at most.
+  if (full && u.hostname === 'media.discordapp.net' && !u.searchParams.has('width')) u.searchParams.set('width', '2560');
+  return API.replace(/\/api$/, '') + '/media/discord?' + (full ? 'full=1&' : '') + 'u=' + encodeURIComponent(u.href);
+}
+// A video plays straight from Discord (the companion copies pictures only), so only from Discord's own hosts.
+const dcVideoOk = (url) => { try { const u = new URL(url); return u.protocol === 'https:' && !u.port && DC_HOSTS.test(u.hostname); } catch (e) { return false; } };
+
+// Opens a link from a message in the PC's browser. Well-known sites open at once; for any other the companion answers
+// "ask", and the panel shows where it goes before opening it.
+async function dcLink(url) {
+  const r = await act('discord', 'browse', { url });
+  if (r === 'ask') {
+    let host = '';
+    try { host = new URL(url).hostname; } catch (e) { return; }
+    const pop = popup('Open this link?');
+    pop.body.append(h('div.dcAsk', null,
+      h('p', null, 'This opens ', h('b', null, host), ' in your browser on the PC.'),
+      h('p.sub.dcAskUrl', null, url.length > 300 ? url.slice(0, 300) + '...' : url),
+      h('div.dcButtons', null,
+        h('button.pill.yes', { onclick: async () => { pop.close(); if ((await act('discord', 'browse', { url, confirmed: true })) !== undefined) toast('Opened in your browser on the PC'); } }, 'Open on the PC'),
+        h('button.pill.quiet', { onclick: pop.close }, 'Cancel'))));
+  } else if (r !== undefined) toast('Opened in your browser on the PC');
+}
+
+// Pictures and GIF videos load only when scrolled near, and GIF videos play only while on screen, so a long chat
+// full of them costs little. One watcher per chat list.
+function dcLazy(root) {
+  const io = typeof IntersectionObserver === 'function' ? new IntersectionObserver((seen) => {
+    // The tile was rebuilt and this list is gone: let go of everything it watched.
+    if (!root.isConnected) { io.disconnect(); return; }
+    for (const e of seen) {
+      const n = e.target;
+      if (n.tagName === 'VIDEO') {
+        if (e.isIntersecting) { if (!n.getAttribute('src')) n.src = n.dataset.src; n.play().catch(() => {}); } else n.pause();
+      } else if (n.dataset.anim) {
+        // An animated avatar: moving while on screen, its still picture otherwise.
+        if (e.isIntersecting) n.src = n.dataset.anim; else if (n.getAttribute('src')) n.src = n.dataset.src;
+      } else if (e.isIntersecting) { n.src = n.dataset.src; io.unobserve(n); }
+    }
+  }, { root, rootMargin: '400px 0px' }) : null;
+  const lazy = (n, src, anim) => {
+    if (!src) return n;
+    if (!io) { n.src = src; if (n.tagName === 'VIDEO') n.play().catch(() => {}); return n; }
+    n.dataset.src = src;
+    if (anim) n.dataset.anim = anim;
+    io.observe(n);
+    return n;
+  };
+  // A message leaving the list: stop watching its pictures and videos, and let its videos go.
+  lazy.forget = (node) => {
+    for (const n of node.querySelectorAll('[data-src]')) {
+      if (io) io.unobserve(n);
+      if (n.tagName === 'VIDEO') { n.pause(); n.removeAttribute('src'); n.load(); }
+    }
+  };
+  return lazy;
+}
+
+const dcSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : b >= 1024 ? Math.round(b / 1024) + ' KB' : b > 0 ? b + ' bytes' : '');
+
+// A Discord timestamp (<t:1700000000:R>) in the style it asks for.
+function dcStamp(sec, style) {
+  const d = new Date(sec * 1000);
+  if (isNaN(d)) return '';
+  if (style === 'R') {
+    const s = (d - Date.now()) / 1000, a = Math.abs(s);
+    const [n, unit] = a < 60 ? [s, 'second'] : a < 3600 ? [s / 60, 'minute'] : a < 86400 ? [s / 3600, 'hour'] : a < 2592000 ? [s / 86400, 'day'] : a < 31536000 ? [s / 2592000, 'month'] : [s / 31536000, 'year'];
+    try { return new Intl.RelativeTimeFormat([], { numeric: 'auto' }).format(Math.round(n), unit); } catch (e) { return d.toLocaleString(); }
+  }
+  const o = { t: { timeStyle: 'short' }, T: { timeStyle: 'medium' }, d: { dateStyle: 'short' }, D: { dateStyle: 'long' }, F: { dateStyle: 'full', timeStyle: 'short' } }[style] || { dateStyle: 'long', timeStyle: 'short' };
+  try { return d.toLocaleString([], o); } catch (e) { return d.toLocaleString(); }
+}
+
+const dcEmojiUrl = (id, animated, size) => 'https://cdn.discordapp.com/emojis/' + id + '.' + (animated ? 'gif' : 'webp') + '?size=' + (size || 48) + (animated ? '' : '&quality=lossless');
+
+// Discord's markdown, inline: the earliest match wins, and at the same place the first pattern listed.
+const DC_INLINE = new RegExp([
+  '\\\\([^\\w\\s])', // 1: an escaped character
+  '(`+)([\\s\\S]*?[^`])\\2(?!`)', // 2, 3: code
+  '\\[([^\\]\\n]+)\\]\\(<?(https?:\\/\\/[^\\s)>]+)>?\\)', // 4, 5: [text](link)
+  '<(https?:\\/\\/[^\\s>]+)>', // 6: a link without preview
+  '(https?:\\/\\/[^\\s<]+[^\\s<.,:;"\'()\\]!?*_~|])', // 7: a bare link
+  '<@!?(\\d+)>', // 8: a person
+  '<@&(\\d+)>', // 9: a role
+  '<#(\\d+)>', // 10: a channel
+  '<(a?):(\\w+):(\\d+)>', // 11, 12, 13: a custom emoji
+  '<t:(-?\\d+)(?::([tTdDfFR]))?>', // 14, 15: a timestamp
+  '@(everyone|here)\\b', // 16
+  '\\|\\|([\\s\\S]+?)\\|\\|', // 17: spoiler
+  '\\*\\*([\\s\\S]+?)\\*\\*(?!\\*)', // 18: bold
+  '__([\\s\\S]+?)__(?!_)', // 19: underline
+  '~~([\\s\\S]+?)~~', // 20: strikethrough
+  '\\*(?=\\S)([\\s\\S]*?\\S)\\*(?!\\*)', // 21: italics
+  '\\b_(?=\\S)([\\s\\S]*?\\S)_\\b' // 22: italics
+].join('|'), 'g');
+
+function dcInline(text, m, ctx, depth) {
+  const out = [];
+  if (depth > 6) { out.push(text); return out; }
+  const re = new RegExp(DC_INLINE.source, 'g');
+  let at = 0, x;
+  const inner = (s) => dcInline(s, m, ctx, depth + 1);
+  while ((x = re.exec(text))) {
+    if (x.index > at) out.push(text.slice(at, x.index));
+    at = re.lastIndex;
+    if (x[1] !== undefined) out.push(x[1]);
+    else if (x[2] !== undefined) out.push(h('code.dcInlineCode', null, x[3].replace(/^ (.*) $/, '$1')));
+    else if (x[4] !== undefined) out.push(h('span.dcLink', { title: x[5], onclick: (e) => { e.stopPropagation(); dcLink(x[5]); } }, inner(x[4])));
+    else if (x[6] !== undefined || x[7] !== undefined) { const u = x[6] || x[7]; out.push(h('span.dcLink', { onclick: (e) => { e.stopPropagation(); dcLink(u); } }, u)); }
+    else if (x[8] !== undefined) {
+      const name = (m.names && m.names[x[8]]) || 'unknown-user';
+      out.push(h('span.dcMention' + (x[8] === dc().me ? '.me' : ''), null, '@' + name));
+    } else if (x[9] !== undefined) {
+      const r = (m.roles && m.roles[x[9]]) || { name: 'unknown-role', color: '' };
+      out.push(h('span.dcMention.role', { style: r.color ? { '--role': r.color } : {} }, '@' + r.name));
+    } else if (x[10] !== undefined) {
+      const id = x[10], name = (m.channels && m.channels[id]) || 'channel';
+      out.push(h('span.dcMention', { onclick: (e) => { e.stopPropagation(); if (ctx.openChannel) ctx.openChannel(id, name); } }, '#' + name));
+    } else if (x[11] !== undefined) {
+      out.push(ctx.lazy(h('img.dcEmoji', { alt: ':' + x[12] + ':', title: ':' + x[12] + ':', onerror: (e) => e.target.replaceWith(':' + x[12] + ':') }), dcPic(dcEmojiUrl(x[13], x[11] === 'a', ctx.jumbo ? 96 : 48))));
+    } else if (x[14] !== undefined) out.push(h('span.dcStamp', null, dcStamp(Number(x[14]), x[15])));
+    else if (x[16] !== undefined) out.push(h('span.dcMention' + (m.mentionsMe ? '.me' : ''), null, '@' + x[16]));
+    else if (x[17] !== undefined) out.push(h('span.dcSpoiler', { onclick: (e) => { if (!e.currentTarget.classList.contains('open')) { e.stopPropagation(); e.currentTarget.classList.add('open'); } } }, h('span.dcSpoilerIn', null, inner(x[17]))));
+    else if (x[18] !== undefined) out.push(h('b', null, inner(x[18])));
+    else if (x[19] !== undefined) out.push(h('u', null, inner(x[19])));
+    else if (x[20] !== undefined) out.push(h('s', null, inner(x[20])));
+    else if (x[21] !== undefined) out.push(h('i', null, inner(x[21])));
+    else if (x[22] !== undefined) out.push(h('i', null, inner(x[22])));
+    if (re.lastIndex === x.index) re.lastIndex++; // never stuck on an empty match
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return out;
+}
+
+// Only emoji (up to 27, as Discord counts): drawn big.
+const dcJumbo = (text) => {
+  const rest = text.replace(/<a?:\w+:\d+>/g, 'X').replace(/\s+/g, '');
+  if (!rest) return false;
+  try { return /^(?:X|\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|‍|️)+$/u.test(rest) && [...rest].filter((c) => c === 'X' || /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(c)).length <= 27; } catch (e) { return false; }
+};
+
+// Discord's markdown, by blocks: code blocks, quotes, headings, small text and lists; inline styles within each.
+function dcMarkdown(text, m, ctx) {
+  const out = [];
+  // Plain lines run together as one block (keeping their line breaks); headings, small text and list items stand alone.
+  const draw = (arr, into) => {
+    let para = [];
+    const flush = () => { if (para.length) { into.push(h('div.dcLine', null, para)); para = []; } };
+    for (const line of arr) {
+      const hd = /^(#{1,3}) (.+)$/.exec(line), sub = /^-# (.+)$/.exec(line), li = /^(\s*)[-*] (.+)$/.exec(line);
+      const node = hd ? h('div.dcH' + hd[1].length, null, dcInline(hd[2], m, ctx, 0))
+        : sub ? h('div.dcSub', null, dcInline(sub[1], m, ctx, 0))
+        : li ? h('div.dcLi', { style: { paddingLeft: (1 + Math.min(3, Math.floor(li[1].length / 2))) * 14 + 'px' } }, dcInline(li[2], m, ctx, 0))
+        : null;
+      if (node) { flush(); into.push(node); continue; }
+      if (para.length) para.push('\n');
+      para.push(...dcInline(line, m, ctx, 0));
+    }
+    flush();
+  };
+  // "> " quotes one line; ">>> " quotes everything after it.
+  const lines = (part) => {
+    const arr = part.split('\n');
+    let plain = [], quoted = [];
+    const flushPlain = () => { if (plain.length) { draw(plain, out); plain = []; } };
+    const flushQuote = () => { if (quoted.length) { const kids = []; draw(quoted, kids); out.push(h('div.dcQuote', null, kids)); quoted = []; } };
+    for (let k = 0; k < arr.length; k++) {
+      const multi = /^>>> ?([\s\S]*)$/.exec(arr[k]);
+      if (multi) { flushPlain(); flushQuote(); quoted = [multi[1], ...arr.slice(k + 1)]; break; }
+      if (/^> /.test(arr[k]) || arr[k] === '>') { flushPlain(); quoted.push(arr[k].slice(2)); } else { flushQuote(); plain.push(arr[k]); }
+    }
+    flushPlain();
+    flushQuote();
+  };
+  const re = /```(?:([\w+#.-]*)\n)?([\s\S]*?)```/g;
+  let at = 0, x;
+  while ((x = re.exec(text))) {
+    if (x.index > at) lines(text.slice(at, x.index).replace(/^\n|\n$/g, ''));
+    out.push(h('pre.dcCode', null, h('code', null, x[2].replace(/\n$/, ''))));
+    at = re.lastIndex;
+  }
+  if (at < text.length) lines(text.slice(at).replace(/^\n/, ''));
+  return out;
+}
+
+// The full-screen view of a picture or video from a message: tap outside it or Back to close, arrows for the others.
+function dcLightbox(items, index, title, opened) {
+  const shown = opened || new Set(); // indexes of spoilers already revealed
+  const at = sheetLayer(true);
+  let i = index;
+  const stage = h('div.dcStage', { onclick: (e) => { if (e.target === stage) at.close(); } });
+  const name = h('span.sub');
+  const prev = press('previous', 'Previous', () => show(i - 1)), next = press('next', 'Next', () => show(i + 1));
+  const draw = (x) => {
+    setText(name, x.name || '');
+    if ((x.kind === 'video' || x.kind === 'gif') && !dcVideoOk(x.url)) stage.replaceChildren(h('p.problem', null, 'This video is not on Discord\'s own servers. Use Open on the PC to watch it there.'));
+    else if (x.kind === 'video' || x.kind === 'gif') {
+      // Videos come straight from Discord when tapped (the companion's copy is for pictures only).
+      const v = h('video', { src: x.url, controls: x.kind === 'video', autoplay: true, loop: x.kind === 'gif', muted: x.kind === 'gif', playsInline: true, preload: 'auto',
+        onerror: () => stage.replaceChildren(h('p.problem', null, 'This screen cannot play that video. Use Open on the PC to watch it there.')) });
+      if (dcPic(x.thumb)) v.poster = dcPic(x.thumb);
+      stage.replaceChildren(v);
+    } else {
+      // The full-size copy, else the small one already seen in the list.
+      const src = dcPic(x.url, true), small = dcPic(x.thumb);
+      const failed = () => stage.replaceChildren(h('p.problem', null, 'The picture did not load.'));
+      const img = h('img', { alt: '', onerror: () => { if (small && img.src !== small) img.src = small; else failed(); } });
+      if (!src && !small) return failed();
+      img.src = src || small;
+      // A spoiler not yet revealed in the list stays blurred here too until tapped.
+      const k = i;
+      if (x.spoiler && !shown.has(k)) { img.classList.add('dcBlur'); img.onclick = () => { shown.add(k); img.classList.remove('dcBlur'); }; }
+      stage.replaceChildren(img);
+    }
+  };
+  const show = (n) => {
+    i = (n + items.length) % items.length;
+    stage.querySelectorAll('video').forEach((v) => v.pause());
+    draw(items[i]);
+    prev.hidden = next.hidden = items.length < 2;
+  };
+  at.node.replaceChildren(h('div.dcLight', null, h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, title), name,
+    h('button.pill.quiet', { onclick: () => dcLink(items[i].url) }, 'Open on the PC')), h('div.dcLightBody', null, prev, stage, next)));
+  show(i);
+}
+
+// Pictures, videos, GIFs, stickers and files under a message.
+function dcMedia(m, ctx) {
+  const all = m.media || [];
+  // A picture with no copy on Discord's hosts shows as a file to open on the PC instead.
+  const visual = all.filter((x) => (x.kind === 'image' || x.kind === 'video' || x.kind === 'gif') && dcPic(x.thumb));
+  const stickers = all.filter((x) => x.kind === 'sticker'), files = all.filter((x) => x.kind === 'file' || ((x.kind === 'image' || x.kind === 'video') && !dcPic(x.thumb)));
+  const parts = [];
+  if (visual.length) {
+    const one = visual.length === 1, opened = new Set(); // spoilers revealed in the list stay revealed in the full view
+    parts.push(h('div.dcGallery' + (one ? '.one' : ''), null, visual.map((x, n) => {
+      const ratio = x.w > 0 && x.h > 0 ? x.w / x.h : 16 / 9;
+      const pic = ctx.lazy(h('img', { alt: '', onerror: () => pic.replaceWith(icon(x.kind === 'video' ? 'video' : 'picture')), onload: ctx.grew }), dcPic(x.thumb));
+      // GIFs play in the list where this screen can play them (iCUE's own engine cannot); only while on screen.
+      const moving = x.kind === 'gif' && playsMp4 && dcVideoOk(x.url) ? ctx.lazy(h('video', { muted: true, loop: true, playsInline: true, preload: 'none', onerror: (e) => e.target.remove() }), x.url) : null;
+      const veil = x.spoiler ? h('span.dcVeil', null, 'SPOILER') : null;
+      const box = h('button.dcPic.' + x.kind, {
+        onclick: () => {
+          if (veil && !box.classList.contains('open')) { box.classList.add('open'); opened.add(n); return; }
+          dcLightbox(visual, n, m.author, opened);
+        },
+        // One picture shows at its own shape, up to 420 by 300; several sit side by side at the same height.
+        style: one ? (() => { const r = Math.max(0.4, Math.min(2.6, ratio)), hh = Math.min(300, 420 / r); return { width: Math.round(hh * r) + 'px', height: Math.round(hh) + 'px' }; })()
+          : { aspectRatio: String(Math.max(0.4, Math.min(2.6, ratio))) }
+      }, pic, moving, x.kind === 'video' ? h('span.dcPlay', null, icon('play')) : x.kind === 'gif' || x.gif ? h('span.dcBadge', null, 'GIF') : null, veil);
+      if (veil) box.classList.add('spoiler');
+      return box;
+    })));
+  }
+  for (const s of stickers) parts.push(ctx.lazy(h('img.dcSticker', { alt: s.name, title: s.name, onerror: (e) => e.target.replaceWith(h('span.sub', null, '[sticker: ' + s.name + ']')) }), dcPic(s.url)));
+  // Sound files and voice messages play here, straight from Discord's hosts, only when tapped (preload none).
+  for (const a of all.filter((x) => x.kind === 'audio')) {
+    const ok = dcVideoOk(a.url);
+    parts.push(h('div.dcAudio', null,
+      h('div.dcAudioTop', null, icon(a.voice ? 'mic' : 'music'), h('span.dcFileName', null, a.voice ? 'Voice message' : a.name || 'Audio'),
+        h('span.sub', null, [a.seconds ? clock(a.seconds) : '', dcSize(a.size)].filter(Boolean).join(', ')),
+        h('button.dcAudioOpen', { 'aria-label': 'Open on the PC', onclick: () => dcLink(a.url) }, icon('download'))),
+      ok ? h('audio', { src: a.url, controls: true, preload: 'none' }) : null));
+  }
+  if (files.length) parts.push(h('div.dcFiles', null, files.map((x) => h('button.dcFile', { onclick: () => dcLink(x.url) },
+    icon(x.kind === 'video' ? 'video' : x.kind === 'image' ? 'picture' : 'file'), h('span', null, h('span.dcFileName', null, x.name || 'File'), h('span.sub', null, dcSize(x.size))), icon('download')))));
+  return parts.length ? h('div.dcMedia', null, parts) : null;
+}
+
+// A link preview or bot card: the colour bar, site, author, title, text, fields and pictures.
+function dcEmbed(e, m, ctx) {
+  const big = e.play ? e.thumb || e.image : e.image;
+  const side = !e.play && e.thumb && !e.image ? e.thumb : '';
+  const authorIcon = e.authorIcon ? ctx.lazy(h('img.dcEmbedIcon', { alt: '' }), dcPic(e.authorIcon)) : null;
+  const ratio = (w, hh) => String(w > 0 && hh > 0 ? Math.max(0.5, Math.min(2.6, w / hh)) : 16 / 9);
+  const bigBox = big ? h('button.dcEmbedPic' + (e.play ? '.play' : ''), {
+    style: { aspectRatio: e.play ? ratio(e.tw, e.th) : ratio(e.iw, e.ih) },
+    onclick: () => (e.play && e.url ? dcLink(e.url) : dcLightbox([{ kind: 'image', url: big, thumb: big }], 0, e.title || m.author))
+  }, ctx.lazy(h('img', { alt: '', onload: ctx.grew, onerror: (x) => x.target.remove() }), dcPic(big)), e.play ? h('span.dcPlay', null, icon('play')) : null) : null;
+  return h('div.dcEmbed', { style: e.color ? { '--bar': e.color } : {} },
+    h('div.dcEmbedMain', null,
+      e.provider ? h('span.dcEmbedProvider', null, e.provider) : null,
+      e.author ? h('span.dcEmbedAuthor', null, authorIcon, e.author) : null,
+      e.title ? h(e.url ? 'span.dcEmbedTitle.dcLink' : 'span.dcEmbedTitle', e.url ? { onclick: () => dcLink(e.url) } : null, dcInline(e.title, m, ctx, 3)) : null,
+      e.desc ? h('div.dcEmbedText', null, dcMarkdown(e.desc, m, ctx)) : null,
+      (e.fields || []).length ? h('div.dcFields', null, e.fields.map((f) => h('div.dcField' + (f.inline ? '.inline' : ''), null, h('b', null, dcInline(f.name, m, ctx, 3)), h('div', null, dcMarkdown(f.value, m, ctx))))) : null,
+      bigBox,
+      e.footer ? h('span.dcEmbedFooter', null, e.footer) : null),
+    side ? h('button.dcEmbedThumb', { onclick: () => dcLightbox([{ kind: 'image', url: side, thumb: side }], 0, e.title || m.author) }, ctx.lazy(h('img', { alt: '' }), dcPic(side))) : null);
+}
+
+function dcReactions(m, ctx) {
+  const list = m.reactions || [];
+  if (!list.length) return null;
+  // Shown as Discord shows them; tapping one does nothing (the panel only reads).
+  return h('div.dcReacts', null, list.map((r) => h('span.dcReact' + (r.me ? '.me' : ''), { title: r.emoji },
+    r.id ? ctx.lazy(h('img.dcEmoji', { alt: r.emoji, onerror: (e) => e.target.replaceWith(':' + r.emoji + ':') }), dcPic(dcEmojiUrl(r.id, r.animated, 48))) : h('span', null, r.emoji),
+    h('span', null, r.count > 999 ? Math.round(r.count / 100) / 10 + 'k' : String(r.count || 1)))));
+}
+
+// The quoted line above a reply: who it answers and the start of what they said. Tapping it scrolls to it.
+// Discord's local connection does not send the original with the reply, so it is found among the messages shown.
+function dcReplyLine(r, ctx) {
+  if (!r) return null;
+  const o = r.missing ? ctx.byId && ctx.byId.get(r.id) : r;
+  if (!o) return h('div.dcReply', null, h('span.dcReplyCurve'), h('i.sub', null, 'Replying to an earlier message'));
+  const media = (o.media || []).length || (o.embeds || []).length;
+  const line = (o.text || '').replace(/\n/g, ' ').slice(0, 200);
+  const face = ctx.lazy(h('img', { alt: '' }), dcPic(o.avatar));
+  return h('div.dcReply', { onclick: () => ctx.jump(r.id) }, h('span.dcReplyCurve'), face,
+    h('b', { style: o.color ? { color: o.color } : {} }, o.author || 'Someone'),
+    h('span.dcReplyText', null, line ? dcInline(line, o, Object.assign({}, ctx, { openChannel: null }), 5) : media ? h('i', null, 'Click to see attachment') : ''));
+}
+
+// Messages Discord writes itself (pins, joins, boosts), as its one grey line. Types Discord did not explain show their text.
+const DC_SYSTEM = { 6: 'pinned a message to this channel.', 7: 'joined the server.', 8: 'boosted the server!', 9: 'boosted the server! It reached level 1.',
+  10: 'boosted the server! It reached level 2.', 11: 'boosted the server! It reached level 3.', 18: 'started a thread.', 46: 'ended a poll.' };
+
+// Bot buttons and menus, read-only like the rest; a link button opens its address.
+function dcButtons(m, ctx) {
+  const list = m.buttons || [];
+  if (!list.length) return null;
+  return h('div.dcButtonsRow', null, list.map((b) => h('span.dcBtn' + (b.url ? '.link' : '') + (b.menu ? '.menu' : '') + '.s' + (b.style || 1), b.url ? { onclick: () => dcLink(b.url) } : null,
+    b.emojiId ? ctx.lazy(h('img.dcEmoji', { alt: b.emoji }), dcPic(dcEmojiUrl(b.emojiId, b.animated, 48))) : b.emoji ? h('span', null, b.emoji) : null,
+    b.label ? h('span', null, b.label) : null, b.url ? icon('open') : b.menu ? icon('more') : null)));
+}
+
+// One message. same: it follows the same person within a few minutes, so no name or picture again.
+function dcMessage(m, same, ctx) {
+  const jumbo = !!m.text && dcJumbo(m.text);
+  const c = Object.assign({}, ctx, { jumbo });
+  const blocks = m.text ? dcMarkdown(m.text, m, c) : [];
+  // "(edited)" follows the last line of text, as in Discord.
+  if (m.edited && blocks.length) blocks[blocks.length - 1].append(h('span.dcEdited', null, ' (edited)'));
+  const text = blocks.length ? h('div.dcText' + (jumbo ? '.jumbo' : ''), null, blocks) : null;
+  // A kind of message Discord added that the panel does not know, with nothing it can show (seen live: types 35 and 67).
+  if (![0, 19, 20, 23].includes(m.type || 0) && !DC_SYSTEM[m.type] && !m.text && !(m.media || []).length && !(m.embeds || []).length && !(m.buttons || []).length) {
+    return h('div.dcMsg.dcSystem', { 'data-id': m.id }, h('div.dcRow', null, h('span.dcSysIcon', null, icon('chat')),
+      h('div.dcBubble', null, h('span', null, h('b', { style: m.color ? { color: m.color } : {} }, m.author), ' sent something Discord only shows in its own app. '), h('span.sub', null, dcTime(m.at)))));
+  }
+  if (DC_SYSTEM[m.type]) {
+    return h('div.dcMsg.dcSystem', { 'data-id': m.id }, h('div.dcRow', null, h('span.dcSysIcon', null, icon(m.type === 6 ? 'pin' : m.type === 46 ? 'list' : 'person')),
+      h('div.dcBubble', null, h('span', null, h('b', { style: m.color ? { color: m.color } : {} }, m.author), ' ' + DC_SYSTEM[m.type] + ' '), h('span.sub', null, dcTime(m.at)))));
+  }
+  const still = dcPic(m.avatar), anim = m.avatarAnim ? dcPic(m.avatarAnim) : '';
+  const face = same ? h('span.dcGap') : ctx.lazy(h('img.dcFace', { alt: '', onerror: (e) => { const n = e.target; if (n.dataset.anim) { delete n.dataset.anim; n.src = n.dataset.src; } } }), still, anim);
+  // A forward: Discord's local connection sends no copy of what was forwarded, so say where to see it.
+  const forward = m.forwarded ? h('div.dcForward', null, h('span.sub', null, icon('next'), ' Forwarded'),
+    !text && !(m.media || []).length && !(m.embeds || []).length ? h('i.sub', null, 'Discord only shows forwarded messages in its own app.') : null) : null;
+  return h('div.dcMsg' + (same ? '.same' : '') + (m.mentionsMe ? '.mine' : ''), { 'data-id': m.id },
+    dcReplyLine(m.reply, ctx),
+    h('div.dcRow', null, face,
+      h('div.dcBubble', null,
+        same ? null : h('div.dcWho', null, h('b', { style: m.color ? { color: m.color } : {} }, m.author), m.bot ? h('span.dcBot', null, 'APP') : null, h('span.sub', null, dcTime(m.at))),
+        forward, text, dcMedia(m, ctx), ...(m.embeds || []).map((e) => dcEmbed(e, m, ctx)), dcButtons(m, ctx), dcReactions(m, ctx))));
 }
 
 /* ---------- Your own microphone and speakers in Discord ---------- */
@@ -551,25 +892,62 @@ TYPES.discord = {
       for (const id of Object.keys(rows)) { if (!rows[id].seen) { rows[id].node.remove(); delete rows[id]; } else rows[id].seen = false; }
     };
 
+    // The chat list: each message's node is kept while the message is unchanged, so pictures are not fetched again
+    // and the list is not rebuilt every second. At most the last 60 messages (the companion keeps no more).
+    vScroll(chat);
+    const msgNodes = new Map(); // message id -> { sig, node }
+    const chatName = h('b'), chatOpen = h('button.pill.quiet', null, 'Open in Discord');
+    const chatHead = h('div.dcChatTop', null, icon('chat'), chatName, chatOpen);
+    let stick = true; // following the newest message: stays at the bottom as pictures load and messages arrive
+    chat.addEventListener('scroll', () => { stick = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60; }, { passive: true });
+    const ctx = {
+      lazy: dcLazy(chat),
+      grew: () => { if (stick) chat.scrollTop = chat.scrollHeight; },
+      jump: (id) => {
+        const n = [...chat.querySelectorAll('.dcMsg')].find((x) => x.dataset.id === id);
+        if (!n) return toast('That message is further back than the panel shows.');
+        n.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        n.classList.add('flash');
+        setTimeout(() => n.classList.remove('flash'), 1600);
+      },
+      openChannel: (id, name) => dcOpenChat(t, id, name)
+    };
+
     const drawChat = (x, view) => {
       const c = x.chat && x.chat.id === view ? x.chat : null;
-      const list = (c && c.messages) || [];
-      const key = view + ':' + list.map((m) => m.id + m.text.length + '.' + (m.media || []).length).join();
+      const list = ((c && c.messages) || []).slice(-60);
+      const key = view + ':' + (c ? c.name : '') + JSON.stringify(list);
       if (key === chatKey) return;
       chatKey = key;
-      const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60 || chatSeen !== view;
+      if (chatSeen !== view) { for (const v of msgNodes.values()) ctx.lazy.forget(v.node); msgNodes.clear(); stick = true; }
       chatSeen = view;
-      const head = h('div.dcChatTop', null, icon('chat'), h('b', null, (c && c.name) || dcNames[view] || 'Chat'),
-        h('button.pill.quiet', { onclick: () => act('discord', 'open', { channel: view, guild: c && c.guild }) }, 'Open in Discord'));
-      const items = list.map((m, i) => {
-        const same = i > 0 && list[i - 1].author === m.author;
-        return h('div.dcMsg' + (same ? '.same' : ''), null,
-          same ? h('span.dcGap') : h('img', { src: m.avatar, alt: '' }),
-          h('div', null, same ? null : h('div.dcWho', null, h('b', { style: m.color ? { color: m.color } : {} }, m.author), h('span.sub', null, dcTime(m.at))),
-            m.text ? h('p', null, m.text) : null, dcMedia(m)));
+      setText(chatName, (c && c.name) || dcNames[view] || 'Chat');
+      chatOpen.onclick = () => act('discord', 'open', { channel: view, guild: c && c.guild });
+      const byId = new Map(list.map((m) => [m.id, m]));
+      ctx.byId = byId;
+      const want = list.map((m, i) => {
+        const p = list[i - 1];
+        // Discord runs messages together when the same person writes again within seven minutes, unless it is a reply.
+        const same = !!p && p.author === m.author && !m.reply && !DC_SYSTEM[m.type] && !DC_SYSTEM[p.type] && Math.abs(new Date(m.at) - new Date(p.at)) < 420000;
+        // A reply's quoted line comes from the message it answers, so that message is part of what decides a redraw.
+        const to = m.reply && m.reply.missing ? byId.get(m.reply.id) : null;
+        const sig = (same ? 's' : 'n') + JSON.stringify(m) + (to ? JSON.stringify([to.author, to.text, to.avatar, to.color, (to.media || []).length]) : '');
+        const had = msgNodes.get(m.id);
+        if (had && had.sig === sig) return had.node;
+        if (had) ctx.lazy.forget(had.node); // changed: drawn again
+        const node = dcMessage(m, same, ctx);
+        msgNodes.set(m.id, { sig, node });
+        return node;
       });
-      chat.replaceChildren(head, ...(items.length ? items : [h('p.problem', null, c ? 'No recent messages.' : 'Loading...')]));
-      if (atBottom) chat.scrollTop = chat.scrollHeight;
+      const ids = new Set(list.map((m) => m.id));
+      for (const [id, v] of [...msgNodes]) if (!ids.has(id)) { ctx.lazy.forget(v.node); msgNodes.delete(id); }
+      if (!want.length) want.push(h('p.problem', null, c ? 'No recent messages.' : 'Loading...'));
+      // Only what changed moves: the nodes already in place stay put.
+      if (chat.firstChild !== chatHead) chat.prepend(chatHead);
+      let ref = chatHead.nextSibling;
+      for (const n of want) { if (n === ref) ref = ref.nextSibling; else chat.insertBefore(n, ref); }
+      while (ref) { const nx = ref.nextSibling; ref.remove(); ref = nx; }
+      if (stick) chat.scrollTop = chat.scrollHeight;
     };
 
     return (d) => {

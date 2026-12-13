@@ -28,6 +28,20 @@ const cpNow = (d) => (d || S.data).centerpiece;
 const cpKind = (ext) => (ext === 'pak' ? 'Skin' : ['mp4', 'mov', 'avi'].includes(ext) ? 'Video' : 'Picture');
 const cpKindIcon = (ext) => (ext === 'pak' ? 'palette' : ['mp4', 'mov', 'avi'].includes(ext) ? 'video' : 'picture');
 const cpSize = (n) => (n >= 1 << 20 ? (n / (1 << 20)).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+// Switching skins. A tap is ignored while the companion has not yet answered the last one (the buttons only grey out
+// once the companion says it is busy), so a quick second tap never asks for another switch. The slot marked as on show
+// is always the one the keyboard last confirmed; the one being switched to says so until the keyboard confirms it.
+let cpTapAt = 0;
+function cpSelect(c, slot) {
+  if (!c || c.doing || slot === c.active || Date.now() - cpTapAt < 2500) return;
+  cpTapAt = Date.now();
+  act('centerpiece', 'select', { slot });
+}
+const cpBusyText = (c) => {
+  const to = c.switching && (c.slots || []).find((s) => s.slot === c.switching);
+  if (to) return 'Switching to ' + (to.name || 'slot ' + to.slot) + '...';
+  return c.doing + (c.size ? ' ' + Math.round((c.sent / c.size) * 100) + '%' : '...');
+};
 let cpAsked = false; // the keyboard is read once when a tile first shows (and once more if the companion restarts and forgets it); after that only on Refresh or a change
 
 // A skin's face: its picture when there is one, else its kind.
@@ -85,7 +99,7 @@ function cpSkins() {
   const draw = (force) => {
     if (!body.isConnected) return clearInterval(timer);
     const c = cpNow();
-    const key = JSON.stringify([c && c.slots, c && c.active, c && c.library, c && c.doing, c && c.error, c && c.note, backgrounds && backgrounds.length, fold && (fold.items || []).length, fold && (fold.folders || []).join(), [...opened].join()]);
+    const key = JSON.stringify([c && c.slots, c && c.active, c && c.switching, c && c.library, c && c.doing, c && c.error, c && c.note, backgrounds && backgrounds.length, fold && (fold.items || []).length, fold && (fold.folders || []).join(), [...opened].join()]);
     if (c && c.folders !== folderCount) { if (folderCount !== -1) loadFolders(); folderCount = c.folders; }
     if (!force && key === shown) return;
     shown = key;
@@ -118,7 +132,7 @@ function cpSkins() {
 function cpStatus(c) {
   if (c.doing) {
     const share = c.size ? c.sent / c.size : 0;
-    return h('div.cpBusy', { style: { '--level': share } }, h('span', null, c.doing + (c.size ? ' ' + Math.round(share * 100) + '%' : '...')));
+    return h('div.cpBusy', { style: { '--level': share } }, h('span', null, cpBusyText(c)));
   }
   if (c.error) return h('div.cpMsg.bad', null, icon('warning'), h('span', null, c.error), h('button', { onclick: () => act('centerpiece', 'dismiss') }, icon('close')));
   if (c.note) return h('div.cpMsg', null, icon('check'), h('span', null, c.note), h('button', { onclick: () => act('centerpiece', 'dismiss') }, icon('close')));
@@ -130,9 +144,9 @@ function cpSlotCard(c, s) {
   const on = c.active === s.slot;
   return h('button.cpCard' + (on ? '.on' : '') + (s.empty ? '.empty' : ''), {
     disabled: s.empty || !!c.doing,
-    onclick: () => { if (!on) act('centerpiece', 'select', { slot: s.slot }); }
+    onclick: () => { if (!on) cpSelect(cpNow(), s.slot); }
   }, cpFace('', s, s.empty ? '' : 'thumb=' + s.id), h('span.cpName', null, s.empty ? 'Empty' : s.name),
-  h('span.sub', null, 'Slot ' + s.slot + (s.empty ? '' : ' · ' + cpKind(s.ext)) + (on ? ' · On show' : '')));
+  h('span.sub', null, 'Slot ' + s.slot + (s.empty ? '' : ' · ' + cpKind(s.ext)) + (on ? ' · On show' : c.doing && c.switching === s.slot ? ' · Switching...' : '')));
 }
 
 function cpLibraryCard(c, item) {
@@ -770,7 +784,7 @@ TYPES.centerpiece = {
       if (video.isConnected) { if (node.offsetParent === null) video.pause(); else if (video.paused) video.play().catch(() => {}); }
       // While the skin moves here, the panel's background video holds still (two videos at once made the page flicker)
       holdBackdrop(video, video.isConnected && !video.paused && node.offsetParent !== null);
-      const key = JSON.stringify(c ? [c.plugged, c.slots, c.active, c.doing, Math.round((c.sent / (c.size || 1)) * 50), c.error, c.note] : null);
+      const key = JSON.stringify(c ? [c.plugged, c.slots, c.active, c.switching, c.doing, Math.round((c.sent / (c.size || 1)) * 50), c.error, c.note] : null);
       if (key === shown) return;
       shown = key;
       if (!c || !c.plugged) {
@@ -780,7 +794,7 @@ TYPES.centerpiece = {
         return;
       }
       const slots = c.slots || [], now = slots.find((s) => s.slot === c.active);
-      setText(status, c.doing ? c.doing + (c.size ? ' ' + Math.round((c.sent / c.size) * 100) + '%' : '...') : now ? 'Slot ' + now.slot + ' · ' + cpKind(now.ext) : '');
+      setText(status, c.doing ? cpBusyText(c) : now ? 'Slot ' + now.slot + ' · ' + cpKind(now.ext) : '');
       heroName.textContent = now ? now.name : c.doing ? 'Reading the keyboard...' : 'Tap Skins to see what is on the keyboard';
       cpPic(now ? 'thumb=' + now.id + (now.big ? '&big=1' : '') : '', hero);
       // An interactive .pak skin the keyboard has no picture of yet: a placeholder, not an empty box
@@ -788,7 +802,7 @@ TYPES.centerpiece = {
       strip.replaceChildren(...slots.map((s) => {
         const on = s.slot === c.active;
         return h('button.cpSlot' + (on ? '.on' : '') + (s.empty ? '.empty' : ''), { disabled: s.empty || !!c.doing, 'aria-label': 'Show ' + (s.empty ? 'slot ' + s.slot : s.name),
-          onclick: () => { if (!on) act('centerpiece', 'select', { slot: s.slot }); } },
+          onclick: () => { if (!on) cpSelect(cpNow(), s.slot); } },
         cpFace('', s, s.empty ? '' : 'thumb=' + s.id), h('span.cpSlotName', null, s.empty ? 'Empty' : s.name));
       }));
       msg.replaceChildren(c.error || c.doing ? cpStatus(c) : '');

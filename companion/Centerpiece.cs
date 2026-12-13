@@ -33,8 +33,9 @@ partial class CenterpieceService : Service
     // Physical key i (left to right, top to bottom) is entry Codes[i]-1 in the keyboard's tables.
     static readonly int[] Codes = { 68, 67, 1, 24, 23, 22, 49, 50, 51, 52, 56, 55, 54, 53, 34, 35, 16, 15, 14, 2, 3, 8, 7, 6, 5, 17, 18, 19, 20, 21, 33, 36, 27, 28, 32, 31, 30, 29, 10, 11, 12, 13, 65, 66, 4, 61, 41, 42, 43, 44, 26, 25, 48, 47, 46, 45, 9, 37, 62, 63, 64, 57, 58, 59, 60, 40, 39, 38 };
 
-    readonly object device = new object(), gate = new object();
+    readonly object device = new object(), gate = new object(), jobGate = new object();
     volatile string doing = "";    // what the keyboard is busy with, shown on the tile
+    volatile int switchingTo;      // the skin slot a switch is on its way to, 0 = none
     long sent, size;               // upload progress
     string error = "", note = "";
     int active;                    // 0 = not read yet
@@ -57,7 +58,7 @@ partial class CenterpieceService : Service
         var studio = StudioView(known);
         StudioStillsWanted(known, studio); // a Studio skin new to the keyboard gets its full-size picture made, in the background
         lock (gate)
-            return J.O("plugged", plugged, "keys", Hid.Present(KeysId), "doing", doing, "sent", sent, "size", size, "error", error, "note", note,
+            return J.O("plugged", plugged, "keys", Hid.Present(KeysId), "doing", doing, "switching", switchingTo, "sent", sent, "size", size, "error", error, "note", note,
                 "active", active, "slots", slots, "readAt", slots == null ? 0 : (readAt - new DateTime(1970, 1, 1)).TotalMilliseconds,
                 "library", Library(), "folders", SkinFolders().Length, "otherApp", OtherApp(), "tuning", tuning == null ? null : TuningView(tuning),
                 "mouse", slx.Concat(ulx).Concat(ulxCable).Any(Hid.Present), "mice", new[] { slx.Any(Hid.Present) ? "slx" : null, ulx.Concat(ulxCable).Any(Hid.Present) ? "ulx" : null }.Where(x => x != null).ToArray(), "mouseNow", mouseNow, "overlay", OverlayView(), "studio", studio);
@@ -110,7 +111,12 @@ partial class CenterpieceService : Service
                 {
                     int slot = (int)J.N(args, "slot");
                     if (slot < 1 || slot > 5) throw new ArgumentException("Choose a skin slot from 1 to 5.");
-                    Run("Switching skin", false, link => { Select(link, slot); ReadSkins(link, false); });
+                    lock (jobGate)
+                    {
+                        // A second tap on the same skin while it is switching changes nothing: the switch is sent only once.
+                        if (doing != "" && switchingTo == slot) return null;
+                        Run("Switching skin", false, link => ReadSkins(link, false, ShowSkin(link, slot)), slot);
+                    }
                     return null;
                 }
             case "install": Install(J.S(args, "id"), (int)J.N(args, "slot"), J.B(args, "show"), J.S(args, "replacing")); return null;
@@ -137,12 +143,17 @@ partial class CenterpieceService : Service
 
     // ---------- One job at a time on the keyboard's screen connection, run in the background ----------
 
-    void Run(string what, bool change, Action<Link> job)
+    void Run(string what, bool change, Action<Link> job, int switching = 0)
     {
         if (change && OtherApp()) throw new ArgumentException("Close Centerpiece Companion first (right-click its tray icon, Quit companion): it uses the same keyboard connection.");
-        if (doing != "") throw new ArgumentException("The keyboard is busy: " + doing.ToLowerInvariant() + ".");
         if (!Hid.Present(ScreenId)) throw new ArgumentException("The Centerpiece keyboard is not plugged in.");
-        doing = what;
+        // Checked and claimed in one step, so two taps at once can never start two jobs
+        lock (jobGate)
+        {
+            if (doing != "") throw new ArgumentException("The keyboard is busy: " + doing.ToLowerInvariant() + ".");
+            doing = what;
+            switchingTo = switching;
+        }
         lock (gate) { error = ""; note = ""; }
         new Thread(() =>
         {
@@ -160,7 +171,7 @@ partial class CenterpieceService : Service
                 Log.Write("centerpiece: " + what + ": " + e.Message);
                 lock (gate) error = e.Message;
             }
-            finally { doing = ""; Interlocked.Exchange(ref sent, 0); Interlocked.Exchange(ref size, 0); Refresh(); Changes.Bump(); }
+            finally { lock (jobGate) { switchingTo = 0; doing = ""; } Interlocked.Exchange(ref sent, 0); Interlocked.Exchange(ref size, 0); Refresh(); Changes.Bump(); }
         }) { IsBackground = true, Name = "centerpiece" }.Start();
     }
 
@@ -177,11 +188,47 @@ partial class CenterpieceService : Service
 
     static byte[] Payload(byte[] r) { int n = r[1] | r[2] << 8; return r.Skip(4).Take(Math.Min(n, r.Length - 4)).ToArray(); }
 
+    // The skin slot on show; 0 if the keyboard gives no answer in time (it can be too busy while a skin loads),
+    // -1 if it answers with something that is not a skin slot.
+    static int PeekSlot(Link link, int ms)
+    {
+        link.Drain();
+        link.Screen(48, new byte[0]);
+        var r = link.Wait(x => x[3] == 48 && Payload(x).Length == 1, ms);
+        if (r == null) return 0;
+        int s = Payload(r)[0];
+        return s >= 1 && s <= 5 ? s : -1;
+    }
+
+    // One reading, asked again a couple of times if the keyboard is slow to answer.
     static int ActiveSlot(Link link)
     {
-        var p = Ask(link, 48, new byte[0], x => x.Length == 1, 5000);
-        if (p[0] < 1 || p[0] > 5) throw new IOException("The keyboard reported an unknown active skin.");
-        return p[0];
+        for (int i = 0; i < 3; i++)
+        {
+            int s = PeekSlot(link, i == 0 ? 5000 : 3000);
+            if (s > 0) return s;
+            if (s < 0) throw new IOException("The keyboard reported an unknown active skin.");
+        }
+        throw new TimeoutException("The keyboard did not say which skin is on show. Unplug it and plug it back in if this keeps happening.");
+    }
+
+    // Waits until the keyboard gives the same slot (want, or any when want is 0) for `hold` ms with nothing else in between.
+    // Its first answers after a switch can still be the old skin, an answer can come late, and it may not answer
+    // at all while a skin loads, so one reading is never taken as the truth. 0 if that does not happen in time.
+    static int Steady(Link link, int want, int seconds, int hold)
+    {
+        var until = DateTime.UtcNow.AddSeconds(seconds);
+        int seen = 0;
+        var since = DateTime.UtcNow;
+        while (DateTime.UtcNow < until)
+        {
+            int s = PeekSlot(link, 3000);
+            if (s <= 0 || want > 0 && s != want) seen = 0;
+            else if (s != seen) { seen = s; since = DateTime.UtcNow; }
+            else if ((DateTime.UtcNow - since).TotalMilliseconds >= hold) return s;
+            Thread.Sleep(s == 0 ? 100 : 300);
+        }
+        return 0;
     }
 
     static Dictionary<string, object> SlotInfo(Link link, int slot)
@@ -194,9 +241,12 @@ partial class CenterpieceService : Service
         return J.O("slot", slot, "empty", false, "name", J.S(info, "fileName"), "ext", J.S(info, "fileExtension").ToLowerInvariant(), "size", (long)J.N(info, "fileSize"), "id", J.S(info, "fileID"));
     }
 
-    void ReadSkins(Link link, bool pictures)
+    // known: the slot a switch has just confirmed, so it is not read again from a keyboard that may still be settling.
+    void ReadSkins(Link link, bool pictures, int known = 0)
     {
-        int now = ActiveSlot(link);
+        // Otherwise a steady reading, so a skin still loading (or a late answer) is not taken for the one on show
+        int now = known > 0 ? known : Steady(link, 0, 8, 1000);
+        if (now == 0) now = ActiveSlot(link);
         var list = new object[5];
         for (int s = 1; s <= 5; s++) list[s - 1] = SlotInfo(link, s);
         lock (gate) { active = now; slots = list; readAt = DateTime.UtcNow; }
@@ -318,23 +368,49 @@ partial class CenterpieceService : Service
         return null;
     }
 
-    static void Select(Link link, int slot)
+    // Switches to a skin and returns the slot the keyboard then confirms. Whatever happens, the tile is left showing the
+    // slot the keyboard really has on, so a switch that went through is never shown as the old skin.
+    int ShowSkin(Link link, int slot)
     {
-        if (ActiveSlot(link) == slot) return;
-        var p = Ask(link, 48, new[] { (byte)slot }, x => x.Length > 0 && x[0] == slot, 10000);
-        if (p.Length > 1)
+        try
+        {
+            int now = Select(link, slot);
+            lock (gate) active = now;
+            Changes.Bump();
+            return now;
+        }
+        catch (Exception)
+        {
+            // Not known for sure: shown as unknown (0) rather than as a slot that may be wrong, so every slot can still be tapped
+            try { int real = Steady(link, 0, 8, 1000); lock (gate) active = real; Changes.Bump(); }
+            catch (Exception e) { Log.Write("centerpiece: reading the skin on show after a failed switch: " + e.Message); }
+            throw;
+        }
+    }
+
+    // The switch (48 [slot]) is sent at most once: a second 48 [slot] is never sent to make sure, and nothing is sent
+    // when the keyboard already shows that slot. Only readings are repeated.
+    static int Select(Link link, int slot)
+    {
+        // Two readings that agree before anything is sent, so a late answer cannot make it look switched (or not) when it isn't
+        int now = Steady(link, 0, 10, 300);
+        if (now == 0) throw new TimeoutException("The keyboard did not say which skin is on show. Unplug it and plug it back in if this keeps happening.");
+        if (now == slot) return slot;
+        link.Drain();
+        link.Screen(48, new[] { (byte)slot });
+        // Its answer echoes the slot; anything after the slot says why it said no. A busy keyboard can answer late or
+        // not at all while it loads the skin, so no answer is not a failure: the readings below decide.
+        var r = link.Wait(x => x[3] == 48 && Payload(x).Length > 0 && Payload(x)[0] == slot, 10000);
+        var p = r == null ? null : Payload(r);
+        if (p != null && p.Length > 1)
         {
             string why = p[1] == 2 ? "that slot is empty" : "the skin may still be loading";
             if (p[1] == 1 && p.Length >= 4) { int n = p[2] | p[3] << 8; if (n > 0 && p.Length >= 4 + n) why = Encoding.UTF8.GetString(p, 4, n); }
             throw new IOException("The keyboard could not show skin " + slot + ": " + why + ".");
         }
-        // It loads the skin for a moment; wait until it reports it twice, a moment apart.
-        var until = DateTime.UtcNow.AddSeconds(15);
-        while (DateTime.UtcNow < until)
-        {
-            if (ActiveSlot(link) == slot) { Thread.Sleep(1500); if (ActiveSlot(link) == slot) return; }
-            Thread.Sleep(350);
-        }
+        // It loads the skin for a moment and can still report the old one; wait until it gives the new one for 1.5 s.
+        if (Steady(link, slot, 20, 1500) == slot) return slot;
+        if (r == null) throw new TimeoutException("The keyboard did not answer. Unplug it and plug it back in if this keeps happening.");
         throw new IOException("The keyboard did not finish loading skin " + slot + ".");
     }
 
@@ -415,8 +491,9 @@ partial class CenterpieceService : Service
             if (source != null) RememberSource(fileId, source);
             // A copy of the keyboard's own small picture comes from the library file for pictures.
             if (imageTypes.Contains(J.S(item, "ext"))) try { Directory.CreateDirectory(thumbDir); File.WriteAllBytes(Path.Combine(thumbDir, fileId + ".img"), bytes); } catch (Exception) { }
-            if (show) { doing = "Switching skin"; Select(link, slot); }
-            ReadSkins(link, true);
+            int shown = 0;
+            if (show) { lock (jobGate) { doing = "Switching skin"; switchingTo = slot; } Interlocked.Exchange(ref size, 0); shown = ShowSkin(link, slot); }
+            ReadSkins(link, true, shown);
             lock (gate) note = "\"" + name + "\" is in skin slot " + slot + (show ? " and on the keyboard now." : ".");
         });
     }

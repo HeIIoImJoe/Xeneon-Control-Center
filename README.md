@@ -1,6 +1,6 @@
 # Xeneon Control Center
 
-A touch control panel that works on any screen, and is made for small touchscreens: the Corsair Xeneon Edge, the HYTE Y70 Touch and Y70 Touch Infinite, and USB-C touch bars (1920x480, 1280x400 and similar). Control Windows audio, media, Spotify, YouTube Music, SteelSeries Sonar, Discord, Galaxy Buds, Bambu Lab 3D printers, SteelSeries Moments and NVIDIA game capture, Nanoleaf lights, the Finalmouse Centerpiece keyboard and Finalmouse mice, cameras, your game library, live sports scores, a VPN, food deliveries, parcels and more. Use it as a widget in iCUE, on the Xeneon Edge without iCUE, full screen on a Y70 Touch, a touch bar or any other monitor, or as a floating window. You lay the panel out yourself, in an editor in your browser.
+A touch control panel that works on any screen, and is made for small touchscreens: the Corsair Xeneon Edge, the HYTE Y70 Touch and Y70 Touch Infinite, and USB-C touch bars (1920x480, 1280x400 and similar). Control Windows audio, media, Spotify, YouTube Music, SteelSeries Sonar, Discord, Galaxy Buds, Bambu Lab 3D printers, SteelSeries Moments and NVIDIA game capture, Nanoleaf lights, the Finalmouse Centerpiece keyboard and Finalmouse mice, OBS Studio, Home Assistant, Twitch and Kick, WhatsApp, your Outlook calendar, Wallpaper Engine, Puffco Peak and Proxy, controllers, cameras, your game library, live sports scores, IT and security status, a VPN, food deliveries, parcels and more. Add your own tiles with plugins. Use it as a widget in iCUE, on the Xeneon Edge without iCUE, full screen on a Y70 Touch, a touch bar or any other monitor, or as a floating window. You lay the panel out yourself, in an editor in your browser.
 
 Free to use, change and share under the MIT licence (see `LICENSE`). Download the ready-to-run zip from the **[Releases page](https://github.com/HeIIoImJoe/Xeneon-Control-Center/releases/latest)**, or build it yourself from this source (see *Building from source*).
 
@@ -82,7 +82,11 @@ Windows SmartScreen may warn about the app because it is not code-signed. Choose
 - Clock, weather, timer, stopwatch, countdown, world clocks, notes, a checklist and a sticky-notes board
 - A speed test, using Cloudflare's servers
 - Live sports scores, fixtures and pop-ups: football, F1 (with live track maps), golf, darts, MMA, boxing and more, as a full tile or a scrolling ticker
-- Backgrounds and themes, several pages you swipe between, folders, and separate layouts for more than one screen
+- Backgrounds and themes, several pages you swipe between (looping if you like), folders, and separate layouts for more than one screen
+- A top bar above the pages, built from parts of any app (time, weather, now playing, Discord, unread messages, parcels, who's live and more); tiles under it wrap around it
+- An idle screen that dims the panel and shows a clock and album art, and pages that follow the app you're using
+- Alert sounds for each app, from a library of original sounds, with pop-ups you can switch on or off one by one
+- Plugins: build your own tiles with HTML and JavaScript (see `docs/PLUGIN-SDK.md`), and share layouts as `.xccpack` packs
 
 ## Optional connections
 
@@ -104,6 +108,16 @@ Windows SmartScreen may warn about the app because it is not code-signed. Choose
 | Game library | Finds games installed through Steam, Xbox / Game Pass, Epic and Battle.net and launches them. Optionally sign in to Xbox (in the editor under **Connections**) to include your Game Pass and owned Xbox games. |
 | VPN | Proton VPN (the Windows app) or NordVPN (the Windows app). Connect to the fastest server or pick a country, and disconnect. Proton VPN is tested; NordVPN uses its official command line but has not been tested. |
 | Food delivery | Follows Uber Eats and Deliveroo orders: sign in once from the tile (a separate Edge window opens; the app never sees your password), and/or let Phone Link pass on your phone's order notifications. Shows each stage, the arrival time and a pop-up as it changes. |
+| OBS Studio | OBS 28 or newer with its WebSocket server on (Tools, WebSocket Server Settings). Scenes, stream, record, replay buffer, audio sources and stats, with alerts when a stream drops. |
+| Home Assistant | Your Home Assistant address and a long-lived access token. Lights, switches, scenes, scripts, sensors with history, climate, covers and rooms, with alerts for doors, motion, smoke and leaks. Locks and alarms are never controlled from the panel, and garage doors can only be closed. |
+| Outlook calendar | Classic Outlook running on this PC (read locally, no sign-in), or a published calendar (ICS) link. Agenda, next meeting with Join for Teams, Zoom and Meet, a week strip and reminders. **Hide titles** keeps meeting names off the screen. |
+| Twitch and Kick | Pin streamers to see who's live and get go-live alerts; watch on the panel or pop out to your browser. Chat reads without signing in; sign in on Twitch's or Kick's own page to send messages and moderate (delete, timeouts, bans, chat modes, AutoMod). |
+| WhatsApp | WhatsApp Desktop with its Windows notifications on. Unread messages per chat, call alerts, and quick replies: link a chat to its number to open it straight away, or let the app find it by name. Sending stays with you unless you turn on **Send for me**. |
+| Discord messages | The same Discord connection as voice. Channels and DMs show pictures, GIFs, video, emoji, stickers, link previews, replies and reactions, as in Discord. |
+| Wallpaper Engine | Wallpaper Engine installed through Steam. Crop any of your wallpapers separately for the panel and the Centerpiece keyboard. Browse the Steam Workshop with your own free Steam Web API key; **Get in Steam** opens the item so Steam downloads it. |
+| Puffco | A Puffco Peak or Proxy paired with Windows over Bluetooth. Battery, heat cycles with a live countdown, profiles (pin your own), lantern colours and moods. Heat and lights change only when you tap. |
+| Controllers | Xbox controllers on Bluetooth, USB or the Xbox adapter, including Elite and SCUF: battery levels and a low-battery alert. |
+| IT and security | Service status pages you pin (GitHub, Cloudflare, Microsoft 365 and many more), your own monitors (ping, ports, websites, DNS, certificate expiry), CISA and NVD vulnerability feeds, Cloudflare Radar (free API token, template **Read Cloudflare Radar data**), SonicWall Capture Labs threat metrics, and network tools. |
 | Parcels | Follows parcels from Shop (which finds orders in your e-mail), Amazon (UK), and tracking numbers you add (Royal Mail, Parcelforce, DPD, Evri, UPS, Yodel, DHL, InPost, FedEx). Sign in to Shop and Amazon once from the tile. Shows a list or a scrolling ticker, with pop-ups for each tracking update. Only the status is kept, never your address. |
 
 Tiles for apps you don't use simply say what they need. Nothing else is affected.
@@ -111,9 +125,9 @@ Tiles for apps you don't use simply say what they need. Nothing else is affected
 ## Privacy and security
 
 - Everything runs on your PC. The tray app only answers requests from this PC, and every request needs a private key that is created on first run.
-- The widget gets that key only after you choose **Allow** on the PC. The download itself contains no key.
-- Sign-ins (Discord, camera addresses, printer access codes, web clip) are encrypted with your Windows account and never leave your PC.
-- The only internet requests are the ones you would expect: weather (open-meteo.com), the speed test (Cloudflare), album art and avatars (YouTube, Discord), sports scores (ESPN, OpenF1, TheSportsDB, MultiViewer), game details (Steam, Microsoft, Epic), updates and the optional extra sensors (GitHub), and the sites you choose to sign in to (Discord, Xbox, Uber Eats, Deliveroo, Shop, Amazon, carriers' tracking pages, your web clips).
+- A new screen connects by typing the 8-digit code the PC shows. The download itself contains no key, and web pages can never ask to connect.
+- Sign-ins and keys (Discord, Twitch, Kick, OBS, Home Assistant, Steam, Cloudflare, camera addresses, printer access codes, web clip) are encrypted with your Windows account and never leave your PC.
+- The only internet requests are the ones you would expect: weather (open-meteo.com), the speed test (Cloudflare), album art and avatars (YouTube, Discord), sports scores (ESPN, OpenF1, TheSportsDB, MultiViewer), game details (Steam, Microsoft, Epic), the streaming, status and threat services you add (Twitch, Kick, Discord's media servers, status pages, CISA, NVD, Cloudflare Radar, SonicWall, ipinfo.io and ipify for your public IP), updates and the optional extra sensors (GitHub), and the sites you choose to sign in to (Discord, Xbox, Uber Eats, Deliveroo, Shop, Amazon, carriers' tracking pages, your web clips).
 - Delivery and parcel sites are read in a separate, hidden Edge profile that lives in the `data` folder. Its sign-ins are yours alone, and deleting the folder signs it out. The panel without iCUE uses its own Edge profile there too, with no sign-in or sync.
 - The extra sensors helper only runs if you set it up. It reads hardware sensors with Windows' permission and sends the readings to the tray app on the same PC, nowhere else. **Remove extra sensors** on the Sensors page takes the helper away again; the PawnIO driver is removed like any app, in Windows Settings, Apps.
 - Your layout, key and settings are in the `data` folder. Back it up to keep your setup; delete it to start over. Deleting it also means pairing the screen again.

@@ -349,31 +349,206 @@ class DiscordService : Service
         return "";
     }
 
-    Dictionary<string, object> Message(object m)
+    // People named in bot cards (embeds) by id only: looked up with GET_USER, from Read (never from the reader thread,
+    // which would wait on itself), and remembered.
+    readonly ConcurrentDictionary<string, string> userNames = new ConcurrentDictionary<string, string>();
+    readonly ConcurrentDictionary<string, bool> wantedUsers = new ConcurrentDictionary<string, bool>();
+    static readonly System.Text.RegularExpressions.Regex userMention = new System.Text.RegularExpressions.Regex(@"<@!?(\d{5,25})>");
+
+    void NameEmbedPeople(object m, Dictionary<string, object> names)
     {
-        var text = J.S(m, "content");
-        var media = Media(m, ref text);
-        if (text == "" && media.Count == 0)
-            text = J.A(m, "attachments").Length > 0 ? "[attachment]" : J.A(m, "embeds").Length > 0 ? "[embed]" : "";
-        return J.O("id", J.S(m, "id"), "author", Author(m), "avatar", Avatar(J.S(m, "author.id"), J.S(m, "author.avatar")), "color", J.S(m, "author_color"),
-            "text", text, "at", J.S(m, "timestamp"), "self", J.S(m, "author.id") == me, "media", media.ToArray());
+        foreach (var e in J.A(m, "embeds").Take(5))
+        {
+            var text = J.S(e, "title") + " " + J.S(e, "description") + " " + J.S(e, "footer.text") + " " + string.Join(" ", J.A(e, "fields").Select(x => J.S(x, "name") + " " + J.S(x, "value")));
+            foreach (System.Text.RegularExpressions.Match x in userMention.Matches(text))
+            {
+                var id = x.Groups[1].Value;
+                string name;
+                if (names.ContainsKey(id)) continue;
+                if (userNames.TryGetValue(id, out name)) { if (name != "") names[id] = name; }
+                else if (wantedUsers.Count < 200) wantedUsers[id] = true;
+            }
+        }
     }
 
-    // Pictures, videos, GIFs and stickers in a message: { kind: image|video|gif|link|file, url, thumb, name, w, h }.
+    // A few unknown people at a time, then the open chat's messages learn their names.
+    void FindPeople()
+    {
+        // Three at most, each given a moment and no more, so a slow Discord never holds up voice and calls.
+        var ids = wantedUsers.Keys.Take(3).ToArray();
+        if (ids.Length == 0) return;
+        if (userNames.Count > 5000) userNames.Clear();
+        foreach (var id in ids)
+        {
+            bool x;
+            wantedUsers.TryRemove(id, out x);
+            try { var u = Ask("GET_USER", J.O("id", id), null, 1500); userNames[id] = J.S(u, "global_name") != "" ? J.S(u, "global_name") : J.S(u, "username"); }
+            catch (TimeoutException) { wantedUsers[id] = true; break; } // Discord is busy: try again on a later read
+            catch (Exception) { userNames[id] = ""; } // not found: not asked again
+        }
+        // A changed message is replaced, never edited in place: an earlier snapshot of it may still be being sent.
+        lock (live)
+            for (int i = 0; i < chat.Count; i++)
+            {
+                var old = chat[i]["names"] as Dictionary<string, object>;
+                if (old == null) continue;
+                var embeds = string.Join(" ", (chat[i]["embeds"] as object[] ?? new object[0]).Select(e => J.S(e, "title") + " " + J.S(e, "desc") + " " + J.S(e, "footer") + " " +
+                    string.Join(" ", J.A(e, "fields").Select(x => J.S(x, "name") + " " + J.S(x, "value")))));
+                var names = new Dictionary<string, object>(old);
+                foreach (var id in ids)
+                {
+                    string n;
+                    var named = embeds.IndexOf("<@" + id + ">", StringComparison.Ordinal) >= 0 || embeds.IndexOf("<@!" + id + ">", StringComparison.Ordinal) >= 0;
+                    if (named && !names.ContainsKey(id) && userNames.TryGetValue(id, out n) && n != "") names[id] = n;
+                }
+                if (names.Count == old.Count) continue;
+                var copy = new Dictionary<string, object>(chat[i]);
+                copy["names"] = names;
+                chat[i] = copy;
+            }
+    }
+
+    int fieldsLogged; // the names (never the values) of the fields Discord sends with a message, logged once to learn its shape
+
+    // One message as the panel draws it, close to how Discord shows it. The panel does the markdown itself (from text);
+    // names, roles and channels that the raw text only gives as ids come in lookup tables beside it.
+    Dictionary<string, object> Message(object m)
+    {
+        if (Interlocked.Exchange(ref fieldsLogged, 1) == 0)
+        {
+            var d = m as IDictionary<string, object>;
+            if (d != null) Log.Write("discord: message fields seen: " + string.Join(" ", d.Keys.OrderBy(k => k)));
+        }
+        var text = J.S(m, "content");
+        var media = Media(m, ref text);
+        var embeds = Embeds(m);
+        if (text == "" && media.Count == 0 && embeds.Count == 0)
+            text = J.A(m, "attachments").Length > 0 ? "[attachment]" : J.A(m, "embeds").Length > 0 ? "[embed]" : "";
+        var names = new Dictionary<string, object>();
+        var roles = new Dictionary<string, object>();
+        var channels = new Dictionary<string, object>();
+        foreach (var u in J.A(m, "mentions"))
+            if (J.S(u, "id") != "") names[J.S(u, "id")] = J.S(u, "global_name") != "" ? J.S(u, "global_name") : J.S(u, "username");
+        // Discord's own parse of the text (content_parsed, where it sends one) names people as this server shows
+        // them, and roles with their colour; only those names are kept from it.
+        int seen = 0;
+        Lookups(J.Get(m, "content_parsed"), names, roles, channels, 0, ref seen);
+        NameEmbedPeople(m, names);
+        var mine = J.B(m, "mention_everyone") || J.A(m, "mentions").Any(u => J.S(u, "id") == me);
+        var hash = J.S(m, "author.avatar");
+        return J.O("id", J.S(m, "id"), "author", Author(m), "avatar", Avatar(J.S(m, "author.id"), hash), "color", J.S(m, "author_color"),
+            // An animated avatar (its hash starts a_): the panel plays it only while it is on screen.
+            "avatarAnim", hash.StartsWith("a_") ? "https://cdn.discordapp.com/avatars/" + J.S(m, "author.id") + "/" + hash + ".gif?size=128" : "",
+            "text", text, "at", J.S(m, "timestamp"), "edited", J.S(m, "edited_timestamp") != "", "self", J.S(m, "author.id") == me, "bot", J.B(m, "author.bot") || J.B(m, "bot"),
+            "type", J.N(m, "type"), "mentionsMe", mine, "media", media.ToArray(), "embeds", embeds.ToArray(), "reactions", Reactions(m), "reply", ReplyTo(m),
+            // Seen live: a forward is message_reference.type 1, and Discord's local connection sends no copy of what was forwarded.
+            "forwarded", J.Get(m, "message_reference") != null && J.N(m, "message_reference.type") == 1,
+            "buttons", Buttons(m), "names", names, "roles", roles, "channels", channels);
+    }
+
+    // Bot buttons and menus, shown as Discord shows them but read-only; a link button opens its address.
+    static object[] Buttons(object m)
+    {
+        return J.A(m, "components").SelectMany(row => J.A(row, "components")).Where(c => J.N(c, "type") >= 2 && J.N(c, "type") <= 8).Take(10).Select(c => (object)J.O(
+            "label", Clip(J.S(c, "label") != "" ? J.S(c, "label") : J.S(c, "placeholder"), 80), "emoji", J.S(c, "emoji.name"), "emojiId", J.S(c, "emoji.id"),
+            "animated", J.B(c, "emoji.animated"), "url", J.S(c, "url"), "style", J.N(c, "style"), "menu", J.N(c, "type") != 2)).ToArray();
+    }
+
+    static string Clip(string s, int max) { return s.Length <= max ? s : s.Substring(0, max).TrimEnd() + "..."; }
+    static string Hex(double colour) { return colour > 0 ? "#" + ((int)colour & 0xFFFFFF).ToString("x6") : ""; }
+
+    // Every text piece under a parsed node, joined: "@name" for a mention.
+    static string Flat(object node, int depth)
+    {
+        if (depth > 8 || node == null) return "";
+        if (node is string) return (string)node;
+        var list = node as object[];
+        if (list != null) return string.Concat(list.Take(50).Select(n => Flat(n, depth + 1)));
+        return Flat(J.Get(node, "content"), depth + 1);
+    }
+
+    static void Lookups(object node, Dictionary<string, object> names, Dictionary<string, object> roles, Dictionary<string, object> channels, int depth, ref int seen)
+    {
+        if (node == null || depth > 8 || ++seen > 600) return;
+        var list = node as object[];
+        if (list != null) { foreach (var n in list) Lookups(n, names, roles, channels, depth + 1, ref seen); return; }
+        if (!(node is IDictionary<string, object>)) return;
+        var type = J.S(node, "type");
+        var label = Clip(Flat(J.Get(node, "content"), 0).TrimStart('@', '#'), 80);
+        // Seen live (2026-12-13): role mentions carry roleId, roleName and roleColor; people userId or parsedUserId.
+        var user = J.S(node, "userId") != "" ? J.S(node, "userId") : J.S(node, "parsedUserId");
+        var roleName = J.S(node, "roleName") != "" ? Clip(J.S(node, "roleName").TrimStart('@'), 80) : label;
+        if (type == "mention" && J.S(node, "roleId") != "" && roleName != "") roles[J.S(node, "roleId")] = J.O("name", roleName, "color", Hex(J.N(node, "roleColor")));
+        else if (type == "mention" && user != "" && label != "") names[user] = label;
+        else if (type.StartsWith("channel") && J.S(node, "channelId") != "" && label != "") channels[J.S(node, "channelId")] = label;
+        Lookups(J.Get(node, "content"), names, roles, channels, depth + 1, ref seen);
+    }
+
+    // The message this one answers, as the short quoted line Discord shows above it.
+    object ReplyTo(object m)
+    {
+        var r = J.Get(m, "referenced_message");
+        if (r != null && J.S(r, "id") != "")
+        {
+            var text = J.S(r, "content");
+            var hasMedia = J.A(r, "attachments").Length > 0 || J.A(r, "embeds").Length > 0 || J.A(r, "sticker_items").Length > 0;
+            return J.O("id", J.S(r, "id"), "author", Author(r), "avatar", Avatar(J.S(r, "author.id"), J.S(r, "author.avatar")), "color", J.S(r, "author_color"),
+                "text", Clip(text.Replace('\n', ' '), 160), "media", hasMedia, "self", J.S(r, "author.id") == me);
+        }
+        // Seen live (2026-12-13): Discord's local connection sends only message_reference, never the message itself,
+        // so the panel finds the original among the messages it has (and says so when it is further back).
+        var to = J.S(m, "message_reference.message_id");
+        return to != "" && J.N(m, "type") == 19 ? J.O("id", to, "author", "", "text", "", "missing", true) : null;
+    }
+
+    // The reactions under a message: { emoji (the character, or a custom emoji's name), id (custom only), animated, count, me }.
+    static object[] Reactions(object m)
+    {
+        return J.A(m, "reactions").Take(20).Select(r => (object)J.O("emoji", J.S(r, "emoji.name"), "id", J.S(r, "emoji.id"), "animated", J.B(r, "emoji.animated"),
+            "count", J.N(r, "count") > 0 ? J.N(r, "count") : J.N(r, "count_details.normal") + J.N(r, "count_details.burst"), "me", J.B(r, "me") || J.B(r, "me_burst"))).ToArray();
+    }
+
+    // Link previews and bot cards: { color, provider, author, title, url, desc, fields, thumb, image, play, footer }.
+    // GIFs and plain pictures are drawn as media instead (see Media).
+    static List<object> Embeds(object m)
+    {
+        var list = new List<object>();
+        foreach (var e in J.A(m, "embeds").Take(5))
+        {
+            var type = J.S(e, "type");
+            if (type == "gifv" || type == "image") continue;
+            Func<string, string> pic = (path) => J.S(e, path + ".proxy_url") != "" ? J.S(e, path + ".proxy_url") : J.S(e, path + ".url");
+            var fields = J.A(e, "fields").Take(10).Select(f => (object)J.O("name", Clip(J.S(f, "name"), 256), "value", Clip(J.S(f, "value"), 600), "inline", J.B(f, "inline"))).ToArray();
+            var item = J.O("color", Hex(J.N(e, "color")), "provider", Clip(J.S(e, "provider.name"), 80), "author", Clip(J.S(e, "author.name"), 120), "authorIcon", pic("author.icon"),
+                "title", Clip(J.S(e, "title"), 256), "url", J.S(e, "url"), "desc", Clip(J.S(e, "description"), 1000), "fields", fields,
+                "thumb", pic("thumbnail"), "tw", J.N(e, "thumbnail.width"), "th", J.N(e, "thumbnail.height"),
+                "image", pic("image"), "iw", J.N(e, "image.width"), "ih", J.N(e, "image.height"),
+                // A video from YouTube and the like plays only on its site: shown as a big picture with play.
+                "play", type == "video" || J.Get(e, "video") != null, "footer", Clip(J.S(e, "footer.text"), 200));
+            if (J.S(e, "title") == "" && J.S(e, "description") == "" && fields.Length == 0 && pic("thumbnail") == "" && pic("image") == "") continue;
+            list.Add(item);
+        }
+        return list;
+    }
+
+    // Pictures, videos, GIFs, stickers and files in a message: { kind: image|video|gif|sticker|file, url, thumb, name, w, h, size, spoiler }.
     // A link that is only there to show its GIF or picture is left out of the text, as Discord does.
     static List<object> Media(object m, ref string text)
     {
         var list = new List<object>();
         Func<string, int, string> small = (url, width) => url == "" || !url.Contains("media.discordapp.net") ? url : url + (url.Contains("?") ? "&" : "?") + "width=" + width;
-        foreach (var a in J.A(m, "attachments"))
+        foreach (var a in J.A(m, "attachments").Take(10))
         {
             var type = J.S(a, "content_type");
             var url = J.S(a, "url"); var proxy = J.S(a, "proxy_url") == "" ? url : J.S(a, "proxy_url");
-            var kind = type.StartsWith("image/") ? "image" : type.StartsWith("video/") ? "video" : "file";
+            // Voice messages are audio with flag 8192.
+            var kind = type.StartsWith("image/") ? "image" : type.StartsWith("video/") ? "video" : type.StartsWith("audio/") || ((long)J.N(a, "flags") & 8192) != 0 ? "audio" : "file";
+            var spoiler = J.S(a, "filename").StartsWith("SPOILER_") || ((long)J.N(a, "flags") & 8) != 0;
             list.Add(J.O("kind", kind, "url", kind == "image" ? proxy : url, "thumb", kind == "image" ? small(proxy, 480) : kind == "video" ? small(proxy, 480) + (proxy.Contains("?") ? "&" : "?") + "format=webp" : "",
-                "name", J.S(a, "filename"), "w", J.N(a, "width"), "h", J.N(a, "height")));
+                "name", J.S(a, "filename"), "w", J.N(a, "width"), "h", J.N(a, "height"), "size", J.N(a, "size"), "spoiler", spoiler, "gif", type == "image/gif",
+                "seconds", J.N(a, "duration_secs"), "voice", ((long)J.N(a, "flags") & 8192) != 0));
         }
-        foreach (var e in J.A(m, "embeds"))
+        foreach (var e in J.A(m, "embeds").Take(5))
         {
             var type = J.S(e, "type");
             var thumb = J.S(e, "thumbnail.proxy_url") != "" ? J.S(e, "thumbnail.proxy_url") : J.S(e, "thumbnail.url");
@@ -383,13 +558,9 @@ class DiscordService : Service
             object item = null;
             if (type == "gifv" && video != "") item = J.O("kind", "gif", "url", video, "thumb", small(thumb, 480), "name", J.S(e, "provider.name"), "w", J.N(e, "video.width"), "h", J.N(e, "video.height"));
             else if (type == "image" && (thumb != "" || image != "")) item = J.O("kind", "image", "url", image != "" ? image : thumb, "thumb", small(image != "" ? image : thumb, 480), "name", "", "w", J.N(e, "thumbnail.width"), "h", J.N(e, "thumbnail.height"));
-            else if (type == "video" && thumb != "")
-                // Most are YouTube and the like: Discord gives a picture, and the video only plays on their site.
-                item = J.O("kind", "link", "url", link, "thumb", small(thumb, 480), "name", J.S(e, "title"), "w", J.N(e, "thumbnail.width"), "h", J.N(e, "thumbnail.height"));
-            else if (image != "") item = J.O("kind", "image", "url", image, "thumb", small(image, 480), "name", J.S(e, "title"), "w", J.N(e, "image.width"), "h", J.N(e, "image.height"));
             if (item == null) continue;
             list.Add(item);
-            if ((type == "gifv" || type == "image") && link != "" && text.Trim() == link) text = "";
+            if (link != "" && text.Trim() == link) text = "";
         }
         foreach (var s in J.A(m, "sticker_items"))
         {
@@ -400,6 +571,69 @@ class DiscordService : Service
         }
         return list;
     }
+
+    // ---------- Pictures from messages: /media/discord?u=... from Discord's own hosts only ----------
+
+    // Attachments and stickers (media.discordapp.net), avatars and custom emoji (cdn.discordapp.com), and the copies
+    // Discord makes of pictures from other sites for link previews and GIFs (images-ext-1/2.discordapp.net).
+    static readonly string[] mediaHosts = { "cdn.discordapp.com", "media.discordapp.net", "images-ext-1.discordapp.net", "images-ext-2.discordapp.net" };
+    static readonly Dictionary<string, Tuple<byte[], DateTime>> pictures = new Dictionary<string, Tuple<byte[], DateTime>>();
+    static readonly SemaphoreSlim fetching = new SemaphoreSlim(4);
+    static long pictureBytes;
+    public static bool MediaHost(Uri u) { return SafeWeb.Listed(u, mediaHosts); }
+
+    public static void Media(System.Net.HttpListenerContext c)
+    {
+        if (!SafeWeb.Cors(c)) return;
+        Uri u;
+        if (!Uri.TryCreate(c.Request.QueryString["u"] ?? "", UriKind.Absolute, out u) || !MediaHost(u)) { c.Response.StatusCode = 400; return; }
+        // A full-size picture (the panel's lightbox) may be bigger than the small copies in the list.
+        var full = c.Request.QueryString["full"] == "1";
+        var url = u.AbsoluteUri;
+        byte[] data = null;
+        lock (pictures) { Tuple<byte[], DateTime> have; if (pictures.TryGetValue(url, out have) && DateTime.UtcNow - have.Item2 < TimeSpan.FromHours(6)) data = have.Item1; }
+        if (data == null)
+        {
+            if (!fetching.Wait(15000)) { c.Response.StatusCode = 503; return; }
+            try
+            {
+                int status;
+                try { status = SafeWeb.Get(url, mediaHosts, (full ? 16 : 6) * 1024 * 1024, "image/*", out data); }
+                catch (Exception) { c.Response.StatusCode = 404; return; } // never logged: the address names the channel and file
+                if (status < 200 || status >= 300 || PictureType(data) == null) { c.Response.StatusCode = 404; return; }
+                lock (pictures)
+                {
+                    Tuple<byte[], DateTime> old;
+                    if (pictures.TryGetValue(url, out old)) pictureBytes -= old.Item1.Length;
+                    pictures[url] = Tuple.Create(data, DateTime.UtcNow);
+                    pictureBytes += data.Length;
+                    // At most about 64 MB in memory (never on disk): the oldest go first.
+                    if (pictureBytes > 64L * 1024 * 1024 || pictures.Count > 2000)
+                        foreach (var k in pictures.OrderBy(x => x.Value.Item2).Take(pictures.Count / 3 + 1).Select(x => x.Key).ToList()) { pictureBytes -= pictures[k].Item1.Length; pictures.Remove(k); }
+                }
+            }
+            finally { fetching.Release(); }
+        }
+        c.Response.ContentType = PictureType(data);
+        c.Response.Headers["Cache-Control"] = "private, max-age=21600";
+        c.Response.ContentLength64 = data.Length;
+        c.Response.OutputStream.Write(data, 0, data.Length);
+    }
+
+    // Pictures only, told by their first bytes (never what the server says they are).
+    static string PictureType(byte[] d)
+    {
+        if (d == null || d.Length < 12) return null;
+        if (d[0] == 0x89 && d[1] == 0x50 && d[2] == 0x4E && d[3] == 0x47) return "image/png";
+        if (d[0] == 0xFF && d[1] == 0xD8) return "image/jpeg";
+        if (d[0] == 0x47 && d[1] == 0x49 && d[2] == 0x46) return "image/gif";
+        if (d[0] == 0x52 && d[1] == 0x49 && d[2] == 0x46 && d[3] == 0x46 && d[8] == 0x57 && d[9] == 0x45 && d[10] == 0x42 && d[11] == 0x50) return "image/webp";
+        return null;
+    }
+
+    // Sites a link from a message opens on without asking first. Anything else, the panel asks before opening it.
+    static readonly string[] knownSites = { "discord.com", "discord.gg", "discordapp.com", "discordapp.net", "youtube.com", "youtu.be", "twitch.tv", "kick.com",
+        "tenor.com", "giphy.com", "github.com", "x.com", "twitter.com", "reddit.com", "wikipedia.org", "steampowered.com", "steamcommunity.com", "spotify.com", "imgur.com" };
 
     object Person(object v)
     {
@@ -448,6 +682,7 @@ class DiscordService : Service
             callDirty = true;
         }
         FindDms();
+        FindPeople();
         FindCalls(id);
         var users = J.A(c, "voice_states").Select(Person).ToArray();
         // Your own camera and screen share, from your voice state where Discord gives it.
@@ -590,6 +825,16 @@ class DiscordService : Service
             }
             return null;
         }
+        // A picture, video or link from a message, in the PC's browser (needs no Discord connection).
+        // Sites not on the known list open only once the panel has asked ("ask": the panel shows the address first).
+        if (action == "browse")
+        {
+            Uri web;
+            if (!Uri.TryCreate(J.S(a, "url"), UriKind.Absolute, out web) || (web.Scheme != "https" && web.Scheme != "http") || web.UserInfo != "") throw new ArgumentException("Not a web address.");
+            if (!J.B(a, "confirmed") && !(web.Scheme == "https" && SafeWeb.Listed(web, knownSites))) return "ask";
+            Process.Start(new ProcessStartInfo(web.AbsoluteUri) { UseShellExecute = true });
+            return null;
+        }
         SignIn();
         switch (action)
         {
@@ -667,12 +912,6 @@ class DiscordService : Service
                 var guild = J.S(a, "guild");
                 if (guild == "") guild = J.S(Ask("GET_CHANNEL", J.O("channel_id", channel)), "guild_id");
                 Process.Start("discord://-/channels/" + (guild == "" ? "@me" : guild) + "/" + channel);
-                return null;
-            // A picture, video or link from a message, in the PC's browser.
-            case "browse":
-                Uri web;
-                if (!Uri.TryCreate(J.S(a, "url"), UriKind.Absolute, out web) || (web.Scheme != "https" && web.Scheme != "http")) throw new ArgumentException("Not a web address.");
-                Process.Start(new ProcessStartInfo(web.AbsoluteUri) { UseShellExecute = true });
                 return null;
             case "sounds":
                 return (Ask("GET_SOUNDBOARD_SOUNDS", J.O()) as object[] ?? new object[0]).Where(s => J.B(s, "available")).Select(s => J.O("id", J.S(s, "sound_id"), "guild", J.S(s, "guild_id"), "name", J.S(s, "name"), "emoji", J.S(s, "emoji_name"))).ToArray();

@@ -52,17 +52,19 @@ function calStatus(c) {
   if (c.problem && c.outlook === 'running') return { title: 'Outlook could not be read', text: c.problem };
   if (c.problem && c.ics) return { title: 'The calendar link did not work', text: c.problem };
   if (c.outlook === 'closed') return { title: 'Outlook is closed', text: c.newOutlook ? 'This reads classic Outlook. The new Outlook cannot share its calendar with other apps.' : 'Your calendar shows here while classic Outlook is open.', outlook: true };
-  if (c.outlook === 'newOnly') return { title: 'Only the new Outlook is here', text: 'It cannot share its calendar with other apps. Add a published calendar (ICS) link in this tile\'s settings instead.' };
-  return { title: 'No calendar yet', text: 'Open classic Outlook on this PC, or add a published calendar (ICS) link in this tile\'s settings.' };
+  if (c.outlook === 'newOnly') return { title: 'Only the new Outlook is here', text: 'It cannot share its calendar with other apps. Add a published calendar (ICS) link instead.', link: true };
+  return { title: 'No calendar yet', text: 'Open classic Outlook on this PC, or add a published calendar (ICS) link.', link: true };
 }
 
 const calOpenOutlook = () => { act('calendar', 'openOutlook'); toast('Opening Outlook on your PC.'); };
 const calJoin = (e) => { act('calendar', 'join', { id: e.id }); toast('Opening ' + (CAL_JOIN[e.join] || 'the meeting') + ' on your PC.'); };
 const calJoinButton = (e) => (e.join ? h('button.pill.calJoin', { onclick: (ev) => { ev.stopPropagation(); calJoin(e); } }, icon('video'), h('span', null, 'Join')) : null);
 
-function calEmpty(s) {
+// t: the tile, for the Add a calendar link button (its settings hold the link).
+function calEmpty(s, t) {
   return h('div.calEmpty', null, h('span.calMark', null, '📅'), h('b', null, s.title), s.text ? h('span.sub', null, s.text) : null,
-    s.outlook ? h('button.pill.openApp', { onclick: (e) => { e.stopPropagation(); calOpenOutlook(); } }, icon('open'), h('span', null, 'Open Outlook')) : null);
+    s.outlook ? h('button.pill.openApp', { onclick: (e) => { e.stopPropagation(); calOpenOutlook(); } }, icon('open'), h('span', null, 'Open Outlook')) : null,
+    s.link && t && typeof connTileSettings === 'function' ? h('button.pill.connSetup.noSwipe', { onclick: (e) => { e.stopPropagation(); connTileSettings(t); } }, icon('link'), h('span', null, 'Add a calendar link')) : null);
 }
 
 // A note under the list: the copy shown is from before Outlook closed, or a problem with an otherwise working source.
@@ -124,7 +126,7 @@ TYPES.calendar = {
       setText(sub, status ? '' : c.source === 'ics' ? 'Published calendar' : 'Outlook');
       setText(note, calNote(c));
       calDraw(body, [status, list, t.hideTitles], () => {
-        if (status) return [calEmpty(status)];
+        if (status) return [calEmpty(status, t)];
         if (!list.length) return [h('div.calEmpty', null, h('span.calMark', null, '☕'), h('b', null, 'Nothing on'), h('span.sub', null, days === 1 ? 'No more events today.' : 'No events in the next ' + days + ' days.'))];
         const out = [];
         let day = null;
@@ -160,7 +162,7 @@ TYPES.calendarNext = {
       const c = calData(d), now = Date.now(), status = calStatus(c);
       const list = status ? [] : calUpcoming(c, now), e = list[0], after = list[1];
       calDraw(body, [status, e, after && after.start, t.hideTitles, e && calIn(e, now)], () => {
-        if (status) return [calEmpty(status)];
+        if (status) return [calEmpty(status, t)];
         if (!e) return [h('div.calEmpty', null, h('span.calMark', null, '☕'), h('b', null, 'No more meetings'), h('span.sub', null, 'Nothing in the next two weeks.'))];
         const soon = e.start - now < 15 * 60000;
         return [
@@ -191,7 +193,7 @@ TYPES.calendarWeek = {
       const c = calData(d), now = Date.now(), status = calStatus(c), today = calDayStart(now);
       const per = Math.max(1, Math.floor(spot.h * 1.2) - 1);
       calDraw(body, [status, status ? null : c.events, t.hideTitles], () => {
-        if (status) return [calEmpty(status)];
+        if (status) return [calEmpty(status, t)];
         return Array.from({ length: 7 }, (_, i) => {
           // Noon, so a day that changes the clocks still lands on its own date.
           const start = calDayStart(today + i * 86400000 + 43200000), end = calDayStart(start + 86400000 + 43200000);

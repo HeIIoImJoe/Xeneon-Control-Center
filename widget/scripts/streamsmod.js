@@ -285,7 +285,7 @@ function stDrawModBar(ctx) {
     const sites = [...new Set(mods.map((c) => c.p))];
     parts.push(h('span.stActing', null, 'Acting as ' + sites.map((p) => stActingAs(p) + (sites.length > 1 ? ' (' + ST_SITES[p] + ')' : '')).join(', ')));
     parts.push(...mods.slice(0, 3).map((c) => h('button.pill.quiet.stToolsBtn', { onclick: () => stTools(c.p, c.name, ctx.layered()) }, icon('settings'), h('span', null, mods.length > 1 ? c.name : 'Mod tools'))));
-  } else if (ctx.modView) parts.push(h('span.sub', null, s.twitch && s.twitch.signedIn || s.kick && s.kick.signedIn ? 'You do not moderate the channels shown.' : 'Sign in with chat tools under Connections to moderate.'));
+  } else if (ctx.modView) parts.push(h('span.sub', null, s.twitch && s.twitch.signedIn || s.kick && s.kick.signedIn ? 'You do not moderate the channels shown.' : 'Sign in with chat tools to moderate.'), ...(!(s.twitch && s.twitch.signedIn || s.kick && s.kick.signedIn) && typeof connSetupButton === 'function' ? [connSetupButton('twitch', 'Sign in')] : []));
   ctx.bar.replaceChildren(...parts);
   ctx.held.hidden = !held.length;
   ctx.held.replaceChildren(...held.slice(0, 3).map(stHeldCard), ...(held.length > 3 ? [h('button.pill.quiet', { onclick: () => stTools('twitch', held[0].ch, ctx.layered()) }, held.length - 3 + ' more held')] : []));
@@ -353,10 +353,10 @@ function stTools(p, ch, layered) {
         return card;
       }));
     }
-    if (!s.twitch.scopes || !s.twitch.scopes.includes('moderator:manage:chat_settings')) body.append(h('p.sub', null, 'Your Twitch sign-in is from before the moderation tools: sign in again under Connections, with chat tools ticked, for chat modes, AutoMod, warnings, shoutouts and unban requests.'));
+    if (!s.twitch.scopes || !s.twitch.scopes.includes('moderator:manage:chat_settings')) body.append(h('p.sub', null, 'Your Twitch sign-in is from before the moderation tools: sign in again, with chat tools ticked, for chat modes, AutoMod, warnings, shoutouts and unban requests.'));
   } else {
     body.append(h('p.sub', null, 'Kick\'s API covers deleting messages, timeouts, bans and unbans: tap a message. Chat modes, AutoMod and unban requests stay on kick.com.'));
-    if (!stHas('kick', 'moderation:ban')) body.append(h('p.sub', null, 'Your Kick sign-in has no moderation: tick the moderation scopes on your Kick app and sign in again under Connections.'));
+    if (!stHas('kick', 'moderation:ban')) body.append(h('p.sub', null, 'Your Kick sign-in has no moderation: tick the moderation scopes on your Kick app and sign in again.'), typeof connSetupButton === 'function' ? connSetupButton('kick', 'Open Kick setup') : null);
   }
   body.append(h('p.sub', null, 'Pinned messages: neither Twitch nor Kick lets apps pin messages yet.'));
 

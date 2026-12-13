@@ -60,7 +60,7 @@ function bambuSheet(serial) {
   };
   return openSheet(title, async () => {
     const p = bambuFind(serial);
-    if (!p) return [{ title: 'No printer added yet', sub: 'Add it under Connections in the editor', icon: 'printer' }];
+    if (!p) return [{ title: 'No printer added yet', sub: 'Tap to add one', icon: 'printer', tap: () => { if (typeof connGo === 'function') connGo('bambu'); } }];
     if (!p.state) return [{ title: bambuStatus(p), sub: p.problem || 'Waiting for the printer', icon: p.status === 'online' ? 'printer' : 'warning' }];
     const busy = bambuBusy(p);
     const watch = p.camera ? [{ title: 'Watch the camera', sub: 'Fills the screen; tap it to come back', icon: 'video', stay: true, tap: () => openCamera('bambu:' + p.serial) }] : [];

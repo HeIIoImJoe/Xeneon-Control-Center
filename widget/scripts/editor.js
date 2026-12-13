@@ -161,7 +161,8 @@ function drawBar() {
   $('bar').hidden = false;
   $('bar').replaceChildren(
     tool('add', 'Add', openAdd), tool('apps', 'Pages', openPages), tool('layers', 'Top bar', openTopBar), tool('palette', 'Look', openLook), tool('rule', 'Rules', openRules), tool('bell', 'Alert sounds', () => openSounds()), tool('gauge', 'Sensors', () => sensorsSheet()), tool('download', 'Backups', openBackups), tool('restart', 'Updates', () => updateSheet()),
-    ...(inWidget ? [] : [tool('plug', 'Connections', openConnections), tool('video', 'Cameras', openCameras), tool('screen', 'Panels', openPanels)]),
+    tool('plug', 'Connections', () => openConnections()), tool('video', 'Cameras', openCameras),
+    ...(inWidget ? [] : [tool('screen', 'Panels', openPanels)]),
     tool('undo', 'Undo', undoLast, !undo.length),
     ...(inWidget ? [tool('check', 'Done', stopEditing)] : []),
     ...(S.hidden > 0 ? [h('span.note', null, S.hidden + (S.hidden === 1 ? ' tile does' : ' tiles do') + ' not fit')] : []));
@@ -489,6 +490,7 @@ function openAdd() {
           S.selected = t.id;
           commit();
           if (TYPES[t.type].fields.length || TYPES[t.type].form) openTile(t);
+          if (typeof connAfterAdd === 'function') connAfterAdd(t); // connections.js: asks to connect what it needs
         } }, icon(mark), name)))));
     }
     pluginAddExtras(body);
@@ -573,11 +575,11 @@ function openLook() {
     body.append(h('div.field.wide', null, h('div.themes', null, Object.entries(THEMES).map(([name, x]) =>
       h('button', { style: { background: x.bg, color: x.text }, onclick: () => { Object.assign(t, x); commit(); drawer(); } },
         h('i', { style: { background: x.tile } }), h('i', { style: { background: x.accent } }), name)))));
-    const pictured = () => !!(t.image || t.video || t.picSlot);
+    const pictured = () => !!(t.image || t.video || t.picSlot || t.wall);
     const hadPicture = pictured();
     const changed = () => { commit(); if (pictured() !== hadPicture) drawer(); };
     const add = (list) => { for (const f of list) body.append(field(t, f, changed, applyTheme)); };
-    body.append(section('Background'), backgroundLibrary(t));
+    body.append(section('Background'), backgroundLibrary(t), typeof wallpaperButton === 'function' && wallpaperButton()); // wallpapers.js
     // With a picture or video it fills the panel, and only its brightness changes; without one the colour can let iCUE's own background through.
     add([pictured() ? ['picture', 'Picture brightness', 'range', [10, 100]] : ['bgOpacity', 'Background opacity', 'range', [0, 100]],
       ...(pictured() ? [['blur', 'Soften the background', 'range', [0, 30]]] : [])]);
@@ -902,38 +904,4 @@ function downloadLayout() {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
-function openConnections() {
-  openDrawer('Connections', (body) => {
-    const d = S.data.discord || {}, y = S.data.ytm || {};
-    const id = h('input', { type: 'text', placeholder: 'Application ID', 'aria-label': 'Discord application ID', autocomplete: 'off' });
-    const secret = h('input', { type: 'password', placeholder: 'Client secret', 'aria-label': 'Discord client secret', autocomplete: 'off' });
-    const connect = (button, service, action, args, name) => async () => {
-      button.disabled = true;
-      const ok = await act(service, action, args());
-      button.disabled = false;
-      if (ok !== undefined) { toast(name + ' is connected.'); setTimeout(() => { if (drawer) drawer(); }, 1500); }
-    };
-    const discord = h('button', null, d.status === 'setup' ? 'Connect Discord' : 'Connect again');
-    discord.onclick = connect(discord, 'discord', 'connect', () => ({ id: id.value, secret: secret.value }), 'Discord');
-    const music = h('button', null, y.status === 'setup' ? 'Connect YouTube Music' : 'Connect again');
-    music.onclick = connect(music, 'ytm', 'pair', () => ({}), 'YouTube Music');
-    body.append(
-      h('div.card', null, h('b', null, 'Discord' + (d.status === 'connected' ? ': connected' : '')),
-        h('ol', null,
-          h('li', null, 'Open ', h('a', { href: 'https://discord.com/developers/applications', target: '_blank', rel: 'noreferrer' }, 'Discord\'s developer page'), ' and create a New Application. Any name works.'),
-          h('li', null, 'On its OAuth2 page, add the redirect http://localhost and save.'),
-          h('li', null, 'Copy the Client ID and Client Secret from that page into the boxes below.'),
-          h('li', null, 'Press Connect, then choose Authorize in the Discord app.')),
-        id, secret, discord, h('p', null, 'These stay on this PC, encrypted for your Windows account.')),
-      h('div.card', null, h('b', null, 'YouTube Music' + (y.status === 'connected' ? ': connected' : '')),
-        h('ol', null, h('li', null, 'In YouTube Music Desktop App, open Settings, then Integrations, and turn on "Enable companion authorization".'), h('li', null, 'Press Connect, then choose Allow in that app.')), music),
-      // In the Add screen's order.
-      h('div.card', null, h('b', null, 'SteelSeries Sonar' + (S.data.sonar && !S.data.sonar.error ? ': connected' : '')), h('p', null, (S.data.sonar && S.data.sonar.error) || 'Works by itself while SteelSeries GG is running.')),
-      lightCard(),
-      bambuCard(),
-      typeof obsCard === 'function' && obsCard(), // obs.js
-      typeof hassCard === 'function' && hassCard(), // hass.js
-      typeof streamsCard === 'function' && streamsCard(), // streams.js
-      clipCard());
-  });
-}
+// Connections: an overview and a guided page per service, on the PC and on the Edge (connections.js).

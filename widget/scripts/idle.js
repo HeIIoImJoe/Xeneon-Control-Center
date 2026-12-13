@@ -119,8 +119,13 @@ function idleEnter(why) {
   idleDraw();
   const s = idleSettingsNow();
   // A panel on its own screen can turn that monitor's brightness down too (companion: foreground.dim, DDC/CI).
-  if (s.ddc && standalone) api('do', { service: 'foreground', action: 'dim', args: { value: true, level: Number(s.ddcLevel) || 0 } })
-    .then((r) => { idle.dimmed = !!(r && r.result); if (idle.dimmed && !idle.on) idleUndim(); }).catch(() => {});
+  // Counted as dimmed from the moment it is asked, so waking always asks for the brightness back, even if this answer
+  // is lost or comes late (asking when nothing was lowered does nothing).
+  if (s.ddc && standalone) {
+    idle.dimmed = true;
+    api('do', { service: 'foreground', action: 'dim', args: { value: true, level: Number(s.ddcLevel) || 0 } })
+      .then((r) => { if (idle.on) idle.dimmed = !!(r && r.result); else if (r && r.result) { idle.dimmed = true; idleUndim(); } }).catch(() => {});
+  }
   panelLog('idle screen on (' + why + ')');
 }
 
@@ -165,6 +170,8 @@ function idleDraw() {
 
 function idleTick() {
   if (!S.config) return;
+  // A page loaded fresh (the kiosk restarted or reloaded while dimmed) is awake: the screen gets its brightness back.
+  if (standalone && S.online && !idle.undimAsked) { idle.undimAsked = true; if (!idle.on) api('do', { service: 'foreground', action: 'dim', args: { value: false } }).catch(() => {}); }
   const s = idleSettingsNow(), fg = (S.data && S.data.foreground) || {};
   if (fg.locked && !idle.locked) idle.lockedAt = Date.now();
   idle.locked = !!fg.locked;

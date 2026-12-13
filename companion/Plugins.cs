@@ -93,7 +93,7 @@ class PluginService : Service
         var m = parsed as Dictionary<string, object>;
         if (m == null) throw new ArgumentException("manifest.json must hold one JSON object.");
         foreach (var k in m.Keys)
-            if (!new[] { "id", "name", "version", "entry", "size", "permissions", "hosts", "settings", "description", "author", "icon", "barParts" }.Contains(k))
+            if (!new[] { "id", "name", "version", "entry", "size", "permissions", "hosts", "settings", "description", "author", "icon", "barParts", "needsConnection" }.Contains(k))
                 throw new ArgumentException("Unknown manifest field: " + Clip(k, 40));
 
         if (J.S(m, "id") != id) throw new ArgumentException("The manifest's id must match its folder name.");
@@ -140,6 +140,29 @@ class PluginService : Service
 
         var settings = ParseSettings(m.ContainsKey("settings") ? m["settings"] as object[] : new object[0], "");
 
+        // A connection the tile cannot work without: some of its own settings (usually a secret key). The panel asks for
+        // it when the tile is added and shows a Set up button on the tile until they are filled (widget connections.js).
+        Dictionary<string, object> needs = null;
+        if (m.ContainsKey("needsConnection"))
+        {
+            var nc = m["needsConnection"] as Dictionary<string, object>;
+            if (nc == null) throw new ArgumentException("needsConnection must be an object with label and settings.");
+            foreach (var k in nc.Keys)
+                if (k != "label" && k != "settings") throw new ArgumentException("Unknown needsConnection field: " + Clip(k, 40));
+            var keys = nc.ContainsKey("settings") ? nc["settings"] as object[] : null;
+            if (keys == null || keys.Length == 0 || keys.Length > 5) throw new ArgumentException("needsConnection.settings must list 1 to 5 of the plugin's setting keys.");
+            var known = new HashSet<string>(settings.OfType<Dictionary<string, object>>().Select(s => J.S(s, "key")));
+            var needKeys = new List<object>();
+            foreach (var o in keys)
+            {
+                var key = o as string;
+                if (key == null || !known.Contains(key)) throw new ArgumentException("needsConnection.settings: " + Clip(Convert.ToString(o), 40) + " is not one of the plugin's settings.");
+                if (!needKeys.Contains(key)) needKeys.Add(key);
+            }
+            var label = J.S(nc, "label").Trim();
+            needs = J.O("label", Clip(label == "" ? title : label, 40), "settings", needKeys.ToArray());
+        }
+
         // Small parts for the panel's top bar: each its own page in the plugin's folder, with its own settings.
         var barParts = new List<object>();
         var rawParts = m.ContainsKey("barParts") ? m["barParts"] as object[] : new object[0];
@@ -173,7 +196,7 @@ class PluginService : Service
             Id = id, Folder = folder, Entry = entry, Permissions = permissions.ToArray(), Hosts = hosts,
             Info = J.O("id", id, "name", title, "version", version, "entry", entry, "description", description, "author", author, "icon", mark,
                 "size", J.O("w", Math.Max(w, minW), "h", Math.Max(hgt, minH), "min", new object[] { minW, minH }),
-                "permissions", permissions.ToArray(), "hosts", hostText.ToArray(), "settings", settings.ToArray(), "barParts", barParts.ToArray())
+                "permissions", permissions.ToArray(), "hosts", hostText.ToArray(), "settings", settings.ToArray(), "barParts", barParts.ToArray(), "needsConnection", needs)
         };
     }
 

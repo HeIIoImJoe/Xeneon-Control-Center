@@ -94,6 +94,7 @@ each up to 20 MB. File and folder names may use letters, digits, `_`, `-` and do
 | `hosts` | with `network:fetch` | Hosts it may reach, see `network:fetch`. |
 | `settings` | no | Up to 30 settings shown in the tile's form in the editor. |
 | `barParts` | no | Up to 4 small parts for the panel's top bar. See [Top bar parts](#top-bar-parts). |
+| `needsConnection` | no | Settings the tile cannot work without, such as an API key. See [Needs a connection](#needs-a-connection). |
 
 Any other field refuses the plugin, so a typo never goes unnoticed. If a plugin is refused, the reason shows under
 *Your plugins* at the bottom of **Add**.
@@ -109,6 +110,28 @@ Any other field refuses the plugin, so a typo never goes unnoticed. If a plugin 
 | `secret` | hidden text box | For API keys and tokens. Stored in the PC's protected store (Windows DPAPI, `signins.bin`), never in the layout, its backups or layout packs, and never shown again in the editor. Your plugin gets it in `ready` and `settings.get`; `settings.set` on a secret key stores it the same way. |
 
 Each tile has its own settings: the same plugin can be on the panel twice with different settings.
+
+### Needs a connection
+
+If your tile shows nothing useful until the user signs in or pastes a key, say so in the manifest, and the panel asks
+for it the same way it does for its own services:
+
+```json
+"settings": [
+  { "key": "token", "type": "secret", "label": "Acme API token" },
+  { "key": "site", "type": "text", "label": "Site name" }
+],
+"needsConnection": { "label": "Acme", "settings": ["token", "site"] }
+```
+
+- `label`: the service's name, up to 40 characters (the plugin's name if left out). The prompt reads "Acme needs connecting".
+- `settings`: 1 to 5 keys from your own `settings`. The tile counts as connected once every one of them has a value
+  (a `secret` one once it is saved on the PC; a setting with a `default` counts as filled).
+
+When someone adds the tile and a listed setting is empty, the panel asks right away, with **Set up now** and **Later**.
+Until they are filled, the tile shows "Acme needs connecting" and a **Set up** button over your page. Both open the
+tile's settings, where your fields are, on the PC and on the Edge alike. Your page still loads underneath, so
+`ready` and `settings.get` work as usual; show your own empty state too if you like.
 
 ## Permissions
 

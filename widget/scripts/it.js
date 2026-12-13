@@ -201,7 +201,8 @@ function itThreatRows(feed, data) {
     h('div', null, h('b', null, x.title), h('span.sub', null, [x.id, x.sub].filter(Boolean).join(' · '))),
     h('span.itDate', null, x.fresh ? h('i.itNew', null, 'New') : null, x.date));
   if (feed === 'radar') {
-    if (!data.radar) return [itEmpty(data.connected ? 'Waiting for Cloudflare' : 'Not connected', data.connected ? 'The first answer is on its way.' : 'Add a free Cloudflare API token in this tile\'s settings.')];
+    if (!data.radar && data.connected) return [itEmpty('Waiting for Cloudflare', 'The first answer is on its way.')];
+    if (!data.radar) { const e = itEmpty('Not connected', 'A free Cloudflare token shows attack and outage trends here.'); if (typeof connSetupButton === 'function') e.append(connSetupButton('radar', 'Set up Cloudflare Radar')); return [e]; }
     const line = (x) => h('button.itRow', { onclick: () => itOpen(x.link) }, h('div', null, h('b', null, x.title), h('span.sub', null, x.sub)));
     return [...data.radar.attacks.map(line), ...data.radar.outages.map(line), data.radar.outages.length ? null : h('span.sub.itNote', null, 'No internet outages in the last week.')];
   }

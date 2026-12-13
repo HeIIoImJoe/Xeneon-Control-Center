@@ -558,14 +558,19 @@ const theme = () => Object.assign({}, DEFAULT_THEME, S.config && S.config.theme)
 
 function applyTheme() {
   const t = theme(), root = document.documentElement.style;
-  const vars = { bg: t.bg, tile: t.tile, text: t.text, accent: t.accent, ink: inkOn(t.accent), opacity: t.opacity + '%', 'bg-opacity': (t.image || t.video || t.picSlot ? 100 : t.bgOpacity) + '%', picture: (t.image || t.video || t.picSlot ? t.picture : t.bgOpacity) + '%', gap: t.gap + 'px', radius: t.radius + 'px', scale: t.scale / 100, font: '"' + t.font + '"' };
+  const vars = { bg: t.bg, tile: t.tile, text: t.text, accent: t.accent, ink: inkOn(t.accent), opacity: t.opacity + '%', 'bg-opacity': (t.image || t.video || t.picSlot || t.wall ? 100 : t.bgOpacity) + '%', picture: (t.image || t.video || t.picSlot || t.wall ? t.picture : t.bgOpacity) + '%', gap: t.gap + 'px', radius: t.radius + 'px', scale: t.scale / 100, font: '"' + t.font + '"' };
   for (const [name, value] of Object.entries(vars)) root.setProperty('--' + name, value);
   document.documentElement.dataset.mode = t.mode;
   document.documentElement.dataset.depth = t.depth;
   // A picture from the library (fetched with the key, like the video), or one kept in the layout by earlier versions.
-  if (t.picSlot) backdropPicture(t.picSlot + '-' + (t.picAt || 1));
-  else { backdropPicture(''); $('backdrop').style.backgroundImage = t.image ? 'url("' + t.image + '")' : ''; }
-  backdropVideo(t.video ? (t.videoSlot || 'v1') + '-' + (t.videoAt || 1) : '');
+  // A Wallpaper Engine wallpaper (wallpapers.js) takes the place of the library's picture or video.
+  const wallVideo = typeof backdropWall === 'function' ? backdropWall(t.wall || null) : '';
+  if (t.wall) { backdropPicture(''); $('backdrop').style.backgroundImage = ''; backdropVideo(wallVideo); }
+  else {
+    if (t.picSlot) backdropPicture(t.picSlot + '-' + (t.picAt || 1));
+    else { backdropPicture(''); $('backdrop').style.backgroundImage = t.image ? 'url("' + t.image + '")' : ''; }
+    backdropVideo(t.video ? (t.videoSlot || 'v1') + '-' + (t.videoAt || 1) : '');
+  }
   const r = document.documentElement;
   r.style.setProperty('--blur', (t.blur || 0) + 'px');
   r.style.setProperty('--blur-scale', 1 + (t.blur || 0) / 250);
@@ -589,8 +594,11 @@ async function backdropVideo(version) {
     v.addEventListener('error', () => {
       const code = v.error && v.error.code;
       panelLog('background video error ' + code + ' ' + ((v.error && v.error.message) || ''));
+      // A Wallpaper Engine video this screen cannot play gets a WebM copy made (wallpapers.js).
+      if (code === 4 && String(v.dataset.version).startsWith('w|') && typeof wallVideoFailed === 'function') { wallVideoFailed(); return; }
       if (code === 4) toast('This screen cannot play that video. Choose it again in the editor so it is converted to WebM.');
     });
+    v.addEventListener('loadedmetadata', () => { if (typeof wpPlaceBackdrop === 'function') wpPlaceBackdrop(); });
     v.addEventListener('playing', () => { if (!v.dataset.told) { v.dataset.told = 1; panelLog('background video playing ' + v.videoWidth + 'x' + v.videoHeight); } });
     // Kept going if something pauses it (a sleeping screen waking, for one), unless a tile's video has the screen.
     v.addEventListener('pause', () => { if (v.isConnected && v.src && !document.hidden && !backdropHeld()) v.play().catch(() => {}); });
@@ -600,7 +608,8 @@ async function backdropVideo(version) {
   for (let tries = 0; tries < 4; tries++) {
     try {
       const [slot, at] = version.split('-');
-      const r = await fetch(API.replace(/\/api$/, '') + '/media/background?slot=' + slot + '&v=' + at, { headers: { 'X-Key': window.CC_KEY || '' } });
+      const url = version.startsWith('w|') ? wpVideoUrl(version) : API.replace(/\/api$/, '') + '/media/background?slot=' + slot + '&v=' + at;
+      const r = await fetch(url, { headers: { 'X-Key': window.CC_KEY || '' } });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const blob = await r.blob();
       if (videoWant !== version) return; // changed again while this one loaded
@@ -662,6 +671,7 @@ async function backgroundList() {
 function useBackground(item) {
   const t = S.config.theme = theme();
   delete t.image;
+  delete t.wall; // a Wallpaper Engine wallpaper (wallpapers.js)
   if (!item) { delete t.video; delete t.picSlot; }
   else if (item.slot[0] === 'v') { t.video = item.name || 'Video'; t.videoSlot = item.slot; t.videoAt = item.at; delete t.picSlot; }
   else { t.picSlot = item.slot; t.picAt = item.at; delete t.video; }
@@ -990,6 +1000,9 @@ function tileNode(t, spot, area) {
   if (type) {
     const run = watch(() => buildTile(t, node, inside));
     if (run) updaters.push(run);
+    // A tile waiting for its service to be connected shows a Set up button (connections.js).
+    const wait = typeof connTileWatch === 'function' && connTileWatch(t, node);
+    if (wait) updaters.push(wait);
   }
   if (S.editing) editTile(node, t, spot, area);
   return node;

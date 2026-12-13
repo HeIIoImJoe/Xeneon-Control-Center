@@ -323,6 +323,36 @@ class DisplayService : Service
 
     static byte[] Night() { using (var k = Registry.CurrentUser.OpenSubKey(NightKey)) return k == null ? null : k.GetValue("Data") as byte[]; }
 
+    // Told when the owner sets a screen's brightness themself ("" = every screen), so the idle screen keeps their choice.
+    public static event Action<string> BrightnessSet;
+
+    // One monitor's DDC brightness now in percent, or null when it does not answer (no DDC/CI, or just waking up).
+    public double? BrightnessOf(string device)
+    {
+        double? found = null;
+        Each((id, h) =>
+        {
+            int value, max;
+            if (id == device && GetVCPFeatureAndVCPFeatureReply(h, 0x10, IntPtr.Zero, out value, out max) && max > 0) found = Math.Round(100.0 * value / max);
+        });
+        return found;
+    }
+
+    // Sets one monitor's brightness; false when it did not take it.
+    public bool SetBrightness(string device, double percent)
+    {
+        bool ok = false;
+        percent = Math.Max(0, Math.Min(100, percent));
+        Each((id, h) =>
+        {
+            int value, max;
+            if (id != device || !GetVCPFeatureAndVCPFeatureReply(h, 0x10, IntPtr.Zero, out value, out max) || max <= 0) return;
+            ok = SetVCPFeature(h, 0x10, (int)Math.Round(percent * max / 100));
+            if (ok) monitors = monitors.Select(m => J.S(m, "id") == id ? J.O("id", id, "name", NameOf(id), "brightness", percent) : m).ToArray();
+        });
+        return ok;
+    }
+
     protected override object Read()
     {
         // Rarely: asking monitors for their settings can cause a stutter in games.
@@ -357,6 +387,8 @@ class DisplayService : Service
                     SetVCPFeature(h, 0x10, (int)Math.Round(percent * max / 100));
                     monitors = monitors.Select(m => J.S(m, "id") == id ? J.O("id", id, "name", NameOf(id), "brightness", percent) : m).ToArray();
                 });
+                var told = BrightnessSet;
+                if (told != null) told(target);
                 return null;
             case "inputs":
                 var found = new List<object>();
@@ -654,6 +686,7 @@ class ForegroundService : Service
         var t = new Thread(Hook) { IsBackground = true, Name = "foreground-hook" };
         t.SetApartmentState(ApartmentState.STA);
         t.Start();
+        new Thread(() => { Thread.Sleep(5000); try { DimStart(); } catch (Exception e) { Log.Write("idle dim: " + e.Message); } }) { IsBackground = true, Name = "idle-dim-start" }.Start();
     }
 
     public override bool AlwaysOn { get { return true; } } // an event and one cheap call a second
@@ -784,32 +817,133 @@ class ForegroundService : Service
 
     // The idle screen on a panel without iCUE can also turn its monitor's own brightness down (DDC/CI), and back up on wake.
     // Only the screen the panel fills, never a floating window's; nothing in Windows' settings changes.
-    object Dim(bool down, double level)
+    // The brightness from before is kept in idle-dim.json until it is back, so a restart, a crash or Windows sleeping
+    // in between still brings it back, and the next dim never mistakes the dimmed level for the owner's own.
+    static readonly string dimFile = Path.Combine(Store.Dir, "idle-dim.json");
+    double dimmedTo; // what the idle screen set it to
+    bool restoreWanted; // woken, but the monitor has not taken the old brightness back yet
+    int dimRun; // bumped to stop a restore that is still trying
+    bool dimStarted;
+
+    static DisplayService Display()
     {
         Service s;
-        if (!Program.Services.TryGetValue("display", out s)) return false;
+        return Program.Services.TryGetValue("display", out s) ? s as DisplayService : null;
+    }
+
+    // Once, a few seconds after start: hears of owner changes and Windows waking, and finishes a restore left over from last time.
+    void DimStart()
+    {
+        lock (dimming)
+        {
+            if (dimStarted) return;
+            dimStarted = true;
+        }
+        DisplayService.BrightnessSet += (id) =>
+        {
+            lock (dimming)
+                if (dimmed != null && (id == "" || id == dimmed))
+                {
+                    Log.Write("idle dim: brightness set by hand while dimmed, keeping it");
+                    DimForget();
+                }
+        };
+        try { SystemEvents.PowerModeChanged += (s, e) => { if (e.Mode == PowerModes.Resume) lock (dimming) if (restoreWanted) DimRestore(); }; }
+        catch (Exception e) { Log.Write("idle dim: power events unavailable: " + e.Message); }
+        try
+        {
+            if (!File.Exists(dimFile)) return;
+            var d = J.Parse(File.ReadAllText(dimFile));
+            lock (dimming)
+            {
+                if (dimmed != null || J.S(d, "id") == "") return;
+                dimmed = J.S(d, "id"); dimmedFrom = J.N(d, "from"); dimmedTo = J.N(d, "to");
+                Log.Write("idle dim: putting back the brightness left lowered last time");
+                restoreWanted = true;
+                DimRestore();
+            }
+        }
+        catch (Exception e) { Log.Write("idle dim: idle-dim.json unreadable: " + e.Message); }
+    }
+
+    // Under dimming.
+    void DimForget()
+    {
+        dimmed = null; restoreWanted = false; dimRun++;
+        try { File.Delete(dimFile); } catch (Exception) { }
+    }
+
+    // Under dimming. Tries until the monitor shows the old brightness again: one that is just waking (after its own
+    // sleep or Windows') does not answer DDC for a few seconds. A level the owner set on the monitor meanwhile is kept.
+    void DimRestore()
+    {
+        var run = ++dimRun;
+        string id = dimmed; double from = dimmedFrom, to = dimmedTo;
+        new Thread(() =>
+        {
+            try
+            {
+                int writes = 0;
+                double? odd = null; // a level that is neither: the owner's own only if the monitor says it twice
+                for (var i = 0; i < 45; i++)
+                {
+                    if (i > 0) Thread.Sleep(2000);
+                    var d = Display();
+                    if (d == null) continue;
+                    lock (dimming)
+                    {
+                        if (run != dimRun) return; // dimmed again, or forgotten
+                        var now = d.BrightnessOf(id);
+                        if (now == null) continue;
+                        if (Math.Abs(now.Value - from) <= 1) { DimForget(); if (writes > 1) Log.Write("idle dim: brightness back after " + writes + " tries"); return; }
+                        if (writes == 0 && Math.Abs(now.Value - to) > 1 && now.Value > 0)
+                        {
+                            if (odd == now.Value) { Log.Write("idle dim: brightness changed on the monitor while dimmed, keeping it"); DimForget(); return; }
+                            odd = now.Value; // a monitor just waking can report something passing: look again
+                            continue;
+                        }
+                        if (d.SetBrightness(id, from)) writes++;
+                    }
+                }
+                Log.Write("idle dim: the screen did not take its brightness back; trying again when Windows wakes or the app starts");
+            }
+            catch (Exception e) { Log.Write("idle dim: restore failed: " + e.Message); }
+        }) { IsBackground = true, Name = "idle-undim" }.Start();
+    }
+
+    object Dim(bool down, double level)
+    {
+        var s = Display();
+        if (s == null) return false;
+        DimStart();
         lock (dimming)
         {
             if (!down)
             {
                 if (dimmed == null) return false;
-                var id = dimmed;
-                dimmed = null;
-                s.Do("brightness", J.O("id", id, "value", dimmedFrom));
+                restoreWanted = true;
+                DimRestore();
                 return true;
             }
-            if (dimmed != null) return true;
+            if (dimmed != null)
+            {
+                // Still lowered (or its restore not finished): keep the brightness from before, and lower it again.
+                restoreWanted = false; dimRun++;
+                s.SetBrightness(dimmed, dimmedTo);
+                return true;
+            }
             var screen = Standalone.On ? Standalone.ChosenScreen() : null;
             if (screen == null) return false;
-            var mine = (s.Do("screens", null) as object[] ?? new object[0]).FirstOrDefault(m => J.S(m, "id") == screen.DeviceName);
-            var now = J.Get(mine, "brightness");
+            var now = s.BrightnessOf(screen.DeviceName);
             if (now == null) return false; // this monitor does not take DDC/CI
-            dimmedFrom = Convert.ToDouble(now);
-            var target = Math.Max(0, Math.Min(dimmedFrom, level));
-            if (target >= dimmedFrom) return false;
-            dimmed = screen.DeviceName;
-            s.Do("brightness", J.O("id", dimmed, "value", target));
-            return true;
+            var target = Math.Max(0, Math.Min(now.Value, level));
+            if (target > now.Value - 2) return false; // already that low, or too close to tell apart
+            dimmed = screen.DeviceName; dimmedFrom = now.Value; dimmedTo = target;
+            try { File.WriteAllText(dimFile, J.Text(J.O("id", dimmed, "from", dimmedFrom, "to", dimmedTo))); }
+            catch (Exception e) { Log.Write("idle dim: could not save the brightness: " + e.Message); }
+            if (s.SetBrightness(dimmed, target)) return true;
+            DimForget();
+            return false;
         }
     }
 }
