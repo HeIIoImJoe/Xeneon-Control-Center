@@ -186,6 +186,18 @@ function chosen(tile) {
   return (tile.ids || []).flatMap((id) => (id.endsWith('*') ? Object.values(all).filter((m) => m.id.startsWith(id.slice(0, -1))) : all[id] ? [all[id]] : []));
 }
 
+// How worrying a reading is, for the colour of its meter and a small warning mark: 'warn', 'bad' or ''.
+// Batteries worry when low; load, memory, storage used and temperatures when high. Other readings never do.
+function readingSeverity(m) {
+  const v = m.value, id = m.id || '';
+  if (!Number.isFinite(v)) return '';
+  if (/^bat:/.test(id)) return /charging/i.test(m.name || '') ? '' : v <= 10 ? 'bad' : v <= 20 ? 'warn' : '';
+  if (/^disk:/.test(id)) { const used = m.max > 0 ? v / m.max : 0; return used >= 0.97 ? 'bad' : used >= 0.9 ? 'warn' : ''; } // value is GB used of max
+  if (m.unit === '%' && m.max === 100 && (/^(cpu|gpu|ram)/.test(id) || /^nv:\d+:load$/.test(id))) return v >= 97 ? 'bad' : v >= 90 ? 'warn' : '';
+  if (m.unit === '\u00B0C') return v >= 95 ? 'bad' : v >= 85 ? 'warn' : '';
+  return '';
+}
+
 function graph(values, max) {
   const top = max || Math.max(1, ...values) * 1.15;
   return values.map((v, i) => (i * 100 / 59).toFixed(1) + ',' + (40 - clamp(v / top, 0, 1) * 38).toFixed(1)).join(' ');
@@ -443,6 +455,7 @@ const TYPES = {
           if (await act('ytm', 'pair') !== undefined) toast('YouTube Music is connected.');
         }
       }, spotify ? 'Open Spotify' : 'Connect');
+      const openYtm = ytm && appButton('ytm'); // while YouTube Music Desktop App is closed (core.js)
       const movie = ytm && musicVideo(t, node);
       let held = false, artKey = '';
       seek.addEventListener('input', () => { held = true; setText(now, clock(seek.value)); paint(); });
@@ -457,7 +470,7 @@ const TYPES = {
       node.append(...[
         h('button.art',{ 'aria-label': 'Browse music', onclick: () => { if (ytm) menus.music[2](); else if (spotify) act('spotify', 'open'); } }, art, icon('music')),
         movie && movie.screen,
-        h('div.info', null, movie && movie.versions, title, artist, setup),
+        h('div.info', null, movie && movie.versions, title, artist, setup, openYtm),
         h('div.seek', null, seek, h('div.times', null, now, total)),
         h('div.controls', null, shuffle, press('previous', 'Previous', () => act(service, 'previous')), play, press('next', 'Next', () => act(service, 'next')), like || repeat),
         queue
@@ -491,6 +504,7 @@ const TYPES = {
         setText(artist, m.title ? m.artist : (spotify ? { idle: 'Play a song in Spotify to control it from here' }
           : { setup: 'In its settings, turn on companion authorization', pairing: 'Check it matches, then choose Allow in YouTube Music' })[m.status] || '');
         setup.hidden = spotify ? m.status !== 'closed' : m.status !== 'setup';
+        if (openYtm) openYtm.show(m.title ? {} : d);
         node.classList.toggle('empty', !m.title);
         if (movie) movie.update(m);
         if (queue) drawQueue(m);
@@ -500,7 +514,7 @@ const TYPES = {
         if (shuffle) shuffle.classList.toggle('lit', !!m.shuffle);
         if (repeat) { repeat.classList.toggle('lit', m.repeat === 'list' || m.repeat === 'track'); setIcon(repeat.firstChild, m.repeat === 'track' ? 'repeatOne' : 'repeat'); }
         if (ytm) setImage(art, m.art);
-        else if ((m.art || '') !== artKey) { artKey = m.art || ''; setImage(art, artKey ? await act(service, 'art') : ''); }
+        else if ((m.art || '') !== artKey) { const key = artKey = m.art || '', got = await coverArt(service, key); if (artKey === key) setImage(art, got); }
       };
     }
   },
@@ -599,17 +613,19 @@ const TYPES = {
         const f = fader(source('sonar:' + id));
         return { f, node: h('div.column', null, f.node, spot.h > 3 && press('mixer', SONAR[id][0] + ' presets and output', () => sonarSheet(id))) };
       });
-      const problem = h('p.problem');
-      node.append(h('div.columns', null, columns.map((c) => c.node)), problem);
+      const problem = h('p.problem'), openGg = appButton('gg'); // while SteelSeries GG is closed (core.js)
+      node.append(h('div.columns', null, columns.map((c) => c.node)), problem, openGg);
       return (d) => {
         columns.forEach((c) => c.f.update(d));
         setText(problem, (d.sonar && d.sonar.error) || '');
+        openGg.show(d.sonar && d.sonar.error ? d : {});
       };
     }
   },
 
   sensor: {
-    fields: [['ids', 'Readings', 'metrics'], ['style', 'Show as', 'select', () => [['number', 'Big numbers'], ['bar', 'Bars'], ['ring', 'Rings'], ['graph', 'Graphs of the last minute'], ...VIEWS]],
+    // Each style named with the job it does best, so the choice is easy.
+    fields: [['ids', 'Readings', 'metrics'], ['style', 'Show as', 'select', () => [['number', 'Big numbers: the value at a glance'], ['bar', 'Bars: how full (storage, batteries)'], ['ring', 'Rings: a share of the whole'], ['graph', 'Graphs: the last minute, to see change'], ...VIEWS.map(([v, n]) => [v, n + (v === 'columns' ? ': compare readings side by side' : v === 'cards' ? ': several readings, each with a bar' : ': names and values only')])]],
       ['diskUnit', 'Storage shown as', 'select', () => [['gb', 'GB free'], ['tb', 'TB free'], ['percent', 'Percent used']], (t) => (t.ids || []).some((i) => i.startsWith('disk:'))], ['label', 'Title', 'text']],
     build(t, node, spot) {
       const list = h('div.readings.' + (!t.style || t.style === 'number' ? 'plain' : t.style));
@@ -643,6 +659,8 @@ const TYPES = {
           setText(r.value, value);
           setText(r.unit, unit);
           r.node.style.setProperty('--level', clamp(m.value / (m.max || Math.max(1, ...(S.history[m.id] || [1]))), 0, 1));
+          const sev = readingSeverity(m);
+          if ((r.node.dataset.sev || '') !== sev) { if (sev) r.node.dataset.sev = sev; else delete r.node.dataset.sev; }
           if (r.line) r.line.setAttribute('points', graph(S.history[m.id] || [], m.max));
           if (r.stats) {
             const past = S.history[m.id] || [], f = (v) => reading({ ...m, value: v }, t)[0];
@@ -801,6 +819,25 @@ const TYPES = {
 for (const k of ['fader', 'toggle', 'menu', 'button', 'folder', 'sensor', 'clock', 'weather', 'timer', 'top']) TYPES[k].grow = true;
 // Tiles that add more on a big tile (a forecast, a queue, quick buttons); the editor offers to keep them plain.
 for (const k of ['sensor', 'clock', 'weather', 'timer', 'media', 'menu']) TYPES[k].extras = true;
+
+// What each tile type may put in a layout pack (companion\Packs.cs), on top of its size, place, name, icon and colours.
+// An allow-list: a setting not named here never leaves this PC. Left out on purpose: anything naming a device or
+// account (printer serials, camera ids, Discord pins, monitor ids), your town, notes and checklist items, your teams.
+// Commands (steps) are separate: they go in only when the person exporting ticks Include custom commands.
+// A type missing here shares nothing but its place; a type can also set share: [...] itself.
+const TILE_SHARE = {
+  fader: ['source'], toggle: ['what'], menu: ['what'], media: ['from'], mixer: [], winmixer: ['noMic', 'noMeters'], sonar: ['channels'],
+  sensor: ['ids', 'names', 'style', 'diskUnit'], button: ['toggles'], folder: [], clock: ['style', 'hour12', 'noDate'], weather: ['fahrenheit', 'plainSky'],
+  timer: [], top: ['style', 'count'], speed: [],
+  bambu: ['camera'], bambuCam: [], buds: [], moments: ['noClips'], nvidia: ['noClips'], capbutton: ['what'], clips: ['from'],
+  centerpiece: ['style'], fmmouse: ['style'], clip: [], discord: ['look', 'layout', 'style', 'noCards', 'confirmLeave'],
+  stopwatch: [], note: ['size'], checklist: ['daily'], countdown: ['when'], worldclock: ['zones', 'hour12'],
+  food: [], games: ['layout', 'source', 'noHeader'], cameras: [], lights: [], stickies: [], parcels: ['style', 'bigOnly'],
+  sports: ['sports', 'leagues', 'tours', 'alerts', 'sound'], vpn: ['vpn', 'country', 'favs'],
+  controllers: ['warnAt', 'noPopups'], whatsapp: ['hidePreview', 'noPopups'], puffco: ['fahrenheit', 'noExtras', 'noReady', 'noEnding', 'noLowBattery', 'noCharged'],
+  // IT tiles: monitored hosts, status page addresses and the products searched for never travel (it.js).
+  itstatus: ['services', 'quiet'], itmon: ['quiet'], itthreats: ['sources', 'alerts'], itmetrics: [], ittools: []
+};
 
 // A clock face; the second hand is left off when the tile is kept simple.
 function analogClock(t, node, spot) {
@@ -1063,6 +1100,17 @@ function musicVideo(tile, node) {
     }
   };
   window.addEventListener('message', listen);
+  // Swiping to another page (or opening a folder) removes the tile and its video with it: hand the sound back to
+  // YouTube Music at the video's time, so the music carries on instead of stopping.
+  let wasShown = false;
+  const madeAt = Date.now();
+  const watchGone = setInterval(() => {
+    if (node.isConnected) { wasShown = true; return; }
+    if (!wasShown && Date.now() - madeAt < 10000) return; // not placed on the page yet (a tile never shown is dropped)
+    clearInterval(watchGone);
+    window.removeEventListener('message', listen);
+    stopLead();
+  }, 400);
 
   // YouTube Music goes back to where it waited, if it was waiting for this video.
   function stopLead() {
@@ -1178,26 +1226,37 @@ async function loadWeather(city, fahrenheit) {
 
 /* ---------- What the Add screen offers: [group, name, icon, tile] ---------- */
 
-// The Add screen's groups, one per plugin, in this order, each with a line on what it needs. Other files add tiles to these by name.
+// The Add screen's sections, in this order, each with a line on what it needs. Other files add tiles to these by name.
+// CATALOG_SECTIONS keeps this order and these lines even if another file pushes or splices CATALOG_GROUPS later.
 const CATALOG_GROUPS = [
   ['Windows audio and media', 'Built in: speakers, microphone, app volumes and whatever is playing'],
   ['Windows system tools', 'Built in: switches, screens, power and readings from this PC'],
+  ['Panel', 'The panel itself: backgrounds and themes, and folders'],
   ['Everyday', 'Clocks, timers, notes and weather: no setup needed'],
-  ['Shortcuts', 'Your own buttons, sliders and folders'],
+  ['Shortcuts', 'Your own buttons and sliders'],
   ['Spotify', 'Needs the Spotify desktop app'],
   ['YouTube Music', 'Needs YouTube Music Desktop App, connected under Connections'],
   ['SteelSeries Sonar', 'Needs SteelSeries GG with Sonar on'],
+  ['Games and controllers', 'Steam and Xbox games on this PC, PC Game Pass, and controller batteries'],
   ['SteelSeries Moments', 'Needs SteelSeries GG with Moments on. Buttons press your Moments hotkeys'],
   ['NVIDIA capture', 'Needs NVIDIA App with the overlay on. Buttons press your NVIDIA hotkeys'],
-  ['Games', 'Steam and Xbox games on this PC, plus PC Game Pass'],
   ['Discord', 'Needs the Discord app, connected under Connections'],
+  ['WhatsApp', 'Needs the WhatsApp app with its Windows notifications on'],
+  ['Nanoleaf', 'Needs Nanoleaf lights, added under Connections'],
+  ['Cameras and doorbell', 'RTSP cameras need VLC; cameras and the Tapo doorbell are set up under Cameras'],
   ['Galaxy Buds', 'Needs Galaxy Buds connected to this PC over Bluetooth'],
   ['Bambu Lab printers', 'Any Bambu Lab 3D printer on your network, added under Connections'],
-  ['Nanoleaf', 'Needs Nanoleaf lights, added under Connections'],
-  ['RTSP cameras (CCTV)', 'Needs VLC, and your cameras added under Cameras'],
-  ['Tapo doorbell', 'Needs the doorbell set up under Cameras'],
-  ['Web clip', 'A live view of part of any web page, set up under Connections']
+  ['Centerpiece and Finalmouse', 'The Centerpiece keyboard and Finalmouse mice plugged into this PC: skins, key actuation and mouse settings. The mouse tiles work without the keyboard'],
+  ['Puffco', 'Puffco Peak or Proxy, paired over Bluetooth'],
+  ['Food delivery', 'Uber Eats and Deliveroo: sign in to the websites on this PC, or let Phone Link pass on your phone\'s notifications'],
+  ['Parcels', 'Parcels from the shops and carriers you sign in to on this PC'],
+  ['Sports', 'Live scores, results and fixtures: no setup needed'],
+  ['IT and security', 'Status pages, your own monitors, security feeds and network tools: no setup needed'],
+  ['VPN', 'Needs Proton VPN or NordVPN on this PC'],
+  ['Web clip', 'A live view of part of any web page, set up under Connections'],
+  ['Plugins', 'Tiles from data\\plugins on this PC. Each asks before it can use anything']
 ];
+const CATALOG_SECTIONS = CATALOG_GROUPS.map((g) => g.slice());
 
 const CATALOG = [
   ['Windows audio and media', 'Now playing', 'play', { type: 'media', from: 'windows', w: 6, h: 4 }],
@@ -1230,7 +1289,7 @@ const CATALOG = [
   ['Windows system tools', 'Monitor input', 'screen', { type: 'menu', what: 'monitorInput', w: 2, h: 2 }],
   ['Windows system tools', 'Power', 'power', { type: 'menu', what: 'power', w: 2, h: 2 }],
   ['Shortcuts', 'Custom button', 'bolt', { type: 'button', w: 2, h: 2 }],
-  ['Shortcuts', 'Folder', 'folder', { type: 'folder', w: 2, h: 2 }],
+  ['Panel', 'Folder', 'folder', { type: 'folder', w: 2, h: 2 }],
   ['Shortcuts', 'Custom slider', 'script', { type: 'fader', source: 'script', w: 2, h: 4 }],
   ['Everyday', 'Clock', 'clock', { type: 'clock', w: 4, h: 2 }],
   ['Everyday', 'Weather', 'weather', { type: 'weather', w: 4, h: 2 }],

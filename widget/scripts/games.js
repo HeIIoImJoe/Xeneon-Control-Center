@@ -560,4 +560,4 @@ function gmEpicSignIn(d, draw) {
       code, h('button.gmBtn', { onclick: save }, 'Save'))];
 }
 
-CATALOG.push(['Games', 'Game library', 'game', { type: 'games', w: 30, h: 8 }], ['Games', 'Game library (small)', 'game', { type: 'games', w: 10, h: 4 }]);
+CATALOG.push(['Games and controllers', 'Game library', 'game', { type: 'games', w: 30, h: 8 }], ['Games and controllers', 'Game library (small)', 'game', { type: 'games', w: 10, h: 4 }]);

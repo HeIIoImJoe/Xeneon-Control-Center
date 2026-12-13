@@ -56,6 +56,8 @@ static class Server
             else if (path == "/media/clip") Captures.Serve(c);
             else if (path == "/media/keyboard") CenterpieceService.Serve(c);
             else if (path == "/media/studio") CenterpieceService.ServeStudio(c);
+            // Plugin files need no key: they run sandboxed and could not use one (companion\Plugins.cs).
+            else if (path.StartsWith("/plugins/")) PluginService.Serve(c, path.Substring(9));
             else if (path.StartsWith("/api/")) Api(c, path.Substring(5));
             else Page(c, path);
         }
@@ -84,14 +86,45 @@ static class Server
         h["Cache-Control"] = "no-store";
         if (c.Request.HttpMethod == "OPTIONS") { c.Response.StatusCode = 204; return; }
 
-        // The only calls without the key: a new screen asking to be let in, and checking whether it has been.
+        // The only calls without the key: a new screen asking to be let in, checking on it, and typing the code that this
+        // PC shows (companion\Pairing.cs).
         try
         {
-            if (path == "pair/start" && c.Request.HttpMethod == "POST") { Reply(c, 200, J.Text(Pairing.Start())); return; }
+            if (path == "pair/start" && c.Request.HttpMethod == "POST")
+            {
+                string refused;
+                var from = Pairing.Who(c.Request, out refused);
+                if (refused != null) { Reply(c, 403, J.Text(J.O("error", refused))); return; }
+                if (c.Request.QueryString["pad"] != "1") { Reply(c, 200, J.Text(Pairing.StartOld())); return; } // a widget from before 2.43
+                Reply(c, 200, J.Text(Pairing.Start(from, (c.Request.Headers["Origin"] ?? "") + "|" + (c.Request.UserAgent ?? ""))));
+                return;
+            }
+            if (path == "pair/show-file" && c.Request.HttpMethod == "POST")
+            {
+                var buffer = new char[256];
+                int got;
+                using (var r = new StreamReader(c.Request.InputStream, Encoding.UTF8)) got = r.ReadBlock(buffer, 0, buffer.Length);
+                object asked = null;
+                try { asked = J.Parse(new string(buffer, 0, got)); } catch (Exception) { }
+                if (Pairing.ShowFile(J.S(asked, "id"))) Reply(c, 200, J.Text(J.O("ok", true)));
+                else Reply(c, 409, J.Text(J.O("error", "Ask for a new code first.")));
+                return;
+            }
             if (path == "pair/check") { Reply(c, 200, J.Text(Pairing.Check(c.Request.QueryString["id"]))); return; }
+            if (path == "pair/answer" && c.Request.HttpMethod == "POST")
+            {
+                var buffer = new char[1024];
+                int got;
+                using (var r = new StreamReader(c.Request.InputStream, Encoding.UTF8)) got = r.ReadBlock(buffer, 0, buffer.Length);
+                object answer = null;
+                try { answer = J.Parse(new string(buffer, 0, got)); } catch (Exception) { }
+                Reply(c, 200, J.Text(Pairing.Answer(J.S(answer, "id"), J.S(answer, "code"))));
+                return;
+            }
         }
         catch (InvalidOperationException e) { Reply(c, 429, J.Text(J.O("error", e.Message))); return; }
         if (c.Request.Headers["X-Key"] != Store.Token) { Reply(c, 401, "{\"error\":\"This screen is not connected to the PC yet.\"}"); return; }
+        if (path == "pack") { PackService.Transfer(c); return; } // a layout pack's bytes, up or down (companion\Packs.cs)
 
         object body = null;
         if (c.Request.HasEntityBody)
@@ -115,10 +148,7 @@ static class Server
                     all["pairing"] = Pairing.Waiting();
                     Reply(c, 200, J.Text(all));
                     break;
-                case "pair/allow":
-                    Pairing.Answer(J.S(body, "id"), J.B(body, "allow"));
-                    Reply(c, 200, J.Text(J.O("pairing", Pairing.Waiting())));
-                    break;
+
                 case "frames":
                     var frames = ((CameraService)Program.Services["cameras"]).Frames(body);
                     c.Response.ContentType = "application/octet-stream";
@@ -323,69 +353,5 @@ static class Server
         var text = File.ReadAllText(file);
         if (path == "/index.html") text = text.Replace("<script src=\"scripts/key.js\"></script>", "<script>window.CC_KEY='" + Store.Token + "';</script>");
         Reply(c, 200, text, type);
-    }
-}
-
-// ---------- Pairing: how the iCUE widget gets the key without it being in the download ----------
-// The widget asks to connect and shows a 6-digit code; the same code shows in the editor on this PC,
-// and only once someone there chooses Allow does the widget receive the key. Requests end after 10 minutes.
-static class Pairing
-{
-    class Ask { public string Id, Code; public DateTime At; public bool Allowed; }
-    static readonly List<Ask> asks = new List<Ask>();
-    static readonly System.Security.Cryptography.RandomNumberGenerator rng = System.Security.Cryptography.RandomNumberGenerator.Create();
-
-    static void Prune() { asks.RemoveAll(a => (DateTime.Now - a.At).TotalMinutes > 10); }
-
-    public static object Start()
-    {
-        Ask ask;
-        lock (asks)
-        {
-            Prune();
-            if (asks.Count >= 5) throw new InvalidOperationException("Too many screens are waiting to connect. Try again in a few minutes.");
-            var bytes = new byte[20];
-            rng.GetBytes(bytes);
-            ask = new Ask { Id = BitConverter.ToString(bytes, 0, 16).Replace("-", "").ToLowerInvariant(), Code = (BitConverter.ToUInt32(bytes, 16) % 1000000).ToString("000000"), At = DateTime.Now };
-            asks.Add(ask);
-        }
-        Changes.Bump();
-        Program.Notify("A screen wants to connect", "Code " + ask.Code.Substring(0, 3) + " " + ask.Code.Substring(3) + ". Click here to allow it.");
-        return J.O("id", ask.Id, "code", ask.Code);
-    }
-
-    public static object Check(string id)
-    {
-        lock (asks)
-        {
-            Prune();
-            var ask = asks.FirstOrDefault(a => a.Id == id);
-            if (ask == null) return J.O("status", "gone");
-            if (!ask.Allowed) return J.O("status", "waiting");
-            asks.Remove(ask); // the key goes out once
-            return J.O("status", "allowed", "key", Store.Token);
-        }
-    }
-
-    public static object[] Waiting()
-    {
-        lock (asks)
-        {
-            Prune();
-            return asks.Where(a => !a.Allowed).Select(a => (object)J.O("id", a.Id, "code", a.Code)).ToArray();
-        }
-    }
-
-    public static void Answer(string id, bool allow)
-    {
-        Ask ask;
-        lock (asks)
-        {
-            ask = asks.FirstOrDefault(a => a.Id == id);
-            if (ask == null) throw new ArgumentException("That request has ended. The screen will show a new code.");
-            if (allow) ask.Allowed = true; else asks.Remove(ask);
-        }
-        Log.Write("pairing: code " + ask.Code + (allow ? " allowed" : " ignored") + " in the editor");
-        Changes.Bump();
     }
 }

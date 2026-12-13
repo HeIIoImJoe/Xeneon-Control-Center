@@ -1,0 +1,20 @@
+{
+  "id": "xcc.starter",
+  "name": "Now playing + CPU",
+  "version": "1.0.0",
+  "entry": "index.html",
+  "description": "A starter plugin: what is playing, with play, pause and skip, and one reading from this PC.",
+  "author": "Xeneon Control Center",
+  "icon": "music",
+  "size": { "w": 5, "h": 2, "min": [3, 2] },
+  "permissions": ["metrics:read", "media:read", "media:control", "storage"],
+  "settings": [
+    { "key": "label", "type": "text", "label": "Title", "default": "Now playing" },
+    { "key": "reading", "type": "select", "label": "Reading", "default": "cpu", "options": [["cpu", "Processor"], ["ram", "Memory"]] },
+    { "key": "showBar", "type": "check", "label": "Show a bar under the reading", "default": true }
+  ],
+  "barParts": [
+    { "id": "reading", "label": "One reading", "cells": 2, "page": "bar.html",
+      "settings": [ { "key": "reading", "type": "select", "label": "Reading", "default": "cpu", "options": [["cpu", "Processor"], ["ram", "Memory"]] } ] }
+  ]
+}

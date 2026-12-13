@@ -478,7 +478,8 @@ TYPES.discord = {
     const room = spot ? spot.w - (wide ? 5 : 0) : 0;
     const split = (t.layout === 'call' || t.layout === 'chat') && room >= 9 && spot.h >= 4;
     const body = h('div.dcBody' + (split ? '.split.' + t.layout + 'Big' : ''), null, people, chat);
-    main.append(h('div.top', null, h('div.dcTitle', null, title, sub), browse, join, leave), controls, tabs, chips, body, note);
+    const openDc = appButton('discord'); // while the Discord app is closed (core.js)
+    main.append(h('div.top', null, h('div.dcTitle', null, title, sub), browse, join, leave), controls, tabs, chips, body, note, openDc);
     if (wide) { node.classList.add('dcWide'); node.append(side.node, main); }
 
     const rows = {};
@@ -632,6 +633,7 @@ TYPES.discord = {
       setText(note, live ? (x.channel || users.length ? '' : t.defVoice ? '' : 'Tap the list button to browse servers and join a voice channel.')
         : x.status === 'setup' ? 'Set up Discord once on your PC: open the editor from the tray icon, then Connections.' : x.error || x.problem || 'Discord is closed.');
       if (preview && !users.length) setText(note, '');
+      openDc.show(live || x.status === 'setup' ? {} : d);
     };
   }
 };
@@ -648,10 +650,12 @@ function dcMini(t, node, spot) {
   const more = press('full', 'Open the full Discord tile', () => openTileSheet(t, 'Discord'));
   const buttons = h('div.dcControls', null, mic, deaf, leave, join, more);
   const showFaces = spot.h >= 3 && spot.w >= 3;
-  node.append(h('button.dcTitle', { onclick: () => openTileSheet(t, 'Discord') }, title, sub), ...(showFaces ? [faces] : []), buttons);
+  const openDc = appButton('discord'); // while the Discord app is closed (core.js)
+  node.append(h('button.dcTitle', { onclick: () => openTileSheet(t, 'Discord') }, title, sub), ...(showFaces ? [faces] : []), buttons, openDc);
   let faceKey = '';
   return (d) => {
     const x = d.discord || {}, live = x.status === 'connected';
+    openDc.show(live || x.status === 'setup' ? {} : d);
     setText(title, live ? (x.channel ? x.channel.name : 'Not in voice') : 'Discord');
     setText(sub, live ? (x.channel ? (x.users || []).length + ' in channel' : t.defVoiceName ? 'Tap the phone to join ' + t.defVoiceName : 'Tap to open') : x.status === 'setup' ? 'Set up in the editor' : 'Discord is closed');
     buttons.hidden = !live;
@@ -703,3 +707,30 @@ function dcShowNote(n, more) {
   clearTimeout(dcNoteTimer);
   dcNoteTimer = setTimeout(close, 12000);
 }
+
+/* ---------- Top bar part (bar.js): who is in your voice channel, with mute and deafen ---------- */
+barPart('discord', { label: 'Voice channel: faces, mute and deafen', group: 'Discord', icon: 'headphones', cells: 5,
+  fields: [['noButtons', 'Hide mute and deafen', 'check']],
+  render(node, x) {
+    const heads = h('span.bpHeads'), openDc = appButton('discord');
+    const mic = press('mic', 'Mute microphone', () => act('discord', 'mute', { value: !dc().mute }));
+    const deaf = press('headphones', 'Deafen', () => act('discord', 'deafen', { value: !dc().deaf }));
+    node.append(heads, x.noButtons ? null : mic, x.noButtons ? null : deaf, openDc);
+    let key = '';
+    return (d) => {
+      const v = d.discord || {}, live = v.status === 'connected' && !!v.channel;
+      openDc.show(v.status === 'connected' || v.status === 'setup' ? {} : d);
+      heads.hidden = mic.hidden = deaf.hidden = !live;
+      node.hidden = !live && openDc.hidden;
+      if (!live) return;
+      const users = (v.users || []).slice(0, 6);
+      const next = users.map((u) => u.id + (u.speaking ? '*' : '')).join(',');
+      if (next !== key) {
+        key = next;
+        heads.replaceChildren(...users.map((u) => h('img' + (u.speaking ? '.speaking' : ''), { src: u.avatar || '', alt: '' })));
+      }
+      setIcon(mic.firstChild, v.mute || v.deaf ? 'micOff' : 'mic');
+      mic.classList.toggle('alert', !!(v.mute || v.deaf));
+      deaf.classList.toggle('alert', !!v.deaf);
+    };
+  } });

@@ -77,7 +77,7 @@ static class Log
 
 static class Store
 {
-    public static readonly string Dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data");
+    public static readonly string Dir = Install.DataDir; // beside the app, or in %LOCALAPPDATA% for a WinGet install (Update.cs)
     public static string Token;
     public static int Revision = 1;
     public static bool FirstRun; // no key existed yet: this PC has never run the app
@@ -190,6 +190,7 @@ static class Store
     }
 
     public static string Secret(string key) { lock (gate) return J.S(secrets, key); }
+    public static string[] SecretNames() { lock (gate) return secrets.Keys.ToArray(); }
 
     public static void SetSecret(string key, string value)
     {
@@ -390,7 +391,7 @@ static class Program
             ClipService.KillLeftovers();
             SpeedService.KillBrowsers();
             foreach (var s in new Service[] { new AudioService(), new MediaService(), new SonarService(), new SystemService(),
-                new NetworkService(), new DisplayService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService(), new CenterpieceService(), new SoundService(), new HardwareService(), new UpdateService() })
+                new NetworkService(), new DisplayService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService(), new CenterpieceService(), new SoundService(), new HardwareService(), new UpdateService(), new PluginService(), new PackService(), new ItService(), new ForegroundService(), new AppsService(), new ScrapersService(), new ControllersService(), new WhatsAppService(), new PuffcoService(), new DiagnosticsService() })
             {
                 Services[s.Name] = s;
                 s.Start();
@@ -421,8 +422,15 @@ static class Program
                 else if (snap == null) Notify("Updating", "Downloading version " + latestOffered + ". The app restarts by itself when it is done.");
             }) { IsBackground = true }.Start();
             menu.Items.Add(updateItem);
+            // A redacted report for a support request (Diagnostics.cs); it refuses to copy if anything private survives.
+            menu.Items.Add("Copy diagnostic report", null, (s, e) => new System.Threading.Thread(() =>
+            {
+                try { var n = Diagnostics.Copy(); Notify("Diagnostic report copied", n + " lines, with private details removed. Paste it into your support request."); }
+                catch (Exception x) { Notify("Diagnostic report not copied", x.Message); }
+            }) { IsBackground = true }.Start());
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Choose how to use it...", null, (s, e) => Welcome.Show());
+            menu.Items.Add("Let screens connect again", null, (s, e) => Pairing.Reset()); // after too many wrong codes (companion\Pairing.cs)
             Standalone.AddMenu(menu);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit", null, (s, e) => Application.Exit());
@@ -462,6 +470,16 @@ static class Program
     {
         var c = ui;
         if (c != null) c.Post(_ => Application.Exit(), null); else Environment.Exit(0);
+    }
+
+    // Runs a piece of window code on the tray's UI thread, from any thread (companion\Pairing.cs's code window).
+    // False while the tray is still starting, when there is no UI thread to run it on yet.
+    public static bool OnUi(Action a)
+    {
+        var c = ui;
+        if (c == null) return false;
+        c.Post(_ => { try { a(); } catch (Exception e) { Log.Write("window: " + e.Message); } }, null);
+        return true;
     }
 
     // A Windows notification from the tray icon; clicking it opens the editor.

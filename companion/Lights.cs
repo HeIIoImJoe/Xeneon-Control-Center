@@ -263,8 +263,10 @@ class LightService : Service
         usbSeen = level != null;
         var usb = level == null ? null : J.O("id", Usb, "name", "Lightstrip", "on", on[0] == 1, "brightness", Math.Round(level[0] / 2.55), "effect", "", "effects", 0);
         if (usb != null) list.Add(usb);
+        var nanoleaf = ExtrasState();
         return J.O("list", list.ToArray(), "rooms", Rooms(lamps, app, usb), "lamps", lamps, "app", app.Select(l => J.O("name", J.S(l, "name"), "room", J.S(l, "room"), "problem", J.S(l, "problem"))).ToArray(),
-            "appRunning", appRunning, "mirror", mirror, "pairing", pairing == 1, "waiting", waiting);
+            "appRunning", appRunning, "mirror", mirror, "pairing", pairing == 1, "waiting", waiting,
+            "nanoleaf", nanoleaf, "power", PowerState(nanoleaf), "playlists", playlists);
     }
 
     // Every light on its own, in the same rooms as Nanoleaf Desktop and in its order, for the lights menu.
@@ -357,8 +359,9 @@ class LightService : Service
                     var was = appRunning;
                     appRunning = found != null;
                     appDevices = found == null ? new object[0] : found.Select(x => (object)J.O("serial", J.S(x, "id"), "name", J.S(x, "name"), "room", J.S(x, "room"), "model", J.S(x, "model"),
-                        "scenes", J.A(x, "fixtures").Any(f => J.B(f, "supportsScenes")))).ToArray();
-                    if (found == null) { lock (appLights) appLights.Clear(); mirror = null; }
+                        "scenes", J.A(x, "fixtures").Any(f => J.B(f, "supportsScenes")), "firmware", J.S(x, "firmwareVersion"),
+                        "fixtures", J.A(x, "fixtures").Select(f => (object)J.O("id", (int)J.N(f, "id"), "name", J.S(f, "name"))).ToArray())).ToArray();
+                    if (found == null) { lock (appLights) appLights.Clear(); lock (extras) extras.Clear(); mirror = null; }
                     if (was != appRunning) { Log.Write(appRunning ? "nanoleaf desktop found, " + appDevices.Length + " lights" : "nanoleaf desktop closed"); Refresh(); }
                 }
                 if (appRunning && (DateTime.Now - mirrorAt).TotalSeconds > 5) ReadMirror();
@@ -370,6 +373,19 @@ class LightService : Service
                         lock (appLights) { if (l.Busy || DateTime.Now < l.NextAt) continue; l.Busy = true; }
                         ThreadPool.QueueUserWorkItem(_ => AskLight(serial, l));
                     }
+                // The rest of what Nanoleaf Desktop offers (layouts, power, circadian, 4D), only while a screen shows lights.
+                if (appRunning && Wanted)
+                {
+                    foreach (var d in appDevices)
+                    {
+                        var serial = J.S(d, "serial");
+                        var x = ExtraOf(serial);
+                        lock (extras) { if (asking >= 3 || x.Busy || DateTime.Now < x.PauseUntil || !Due(x).Any()) continue; x.Busy = true; asking++; }
+                        var dev = d;
+                        ThreadPool.QueueUserWorkItem(_ => AskExtras(dev, x));
+                    }
+                    if ((DateTime.Now - playlistsAt).TotalMinutes > 5) { playlistsAt = DateTime.Now; ThreadPool.QueueUserWorkItem(_ => ReadPlaylists()); }
+                }
             }
             catch (Exception e) { Log.Write("nanoleaf app: " + e.Message); }
             Thread.Sleep(1500);
@@ -544,6 +560,507 @@ class LightService : Service
         mirrorAt = DateTime.Now.AddSeconds(5);
     }
 
+    // ---------- Everything else Nanoleaf Desktop offers: layouts, scene making, power, circadian, 4D and Sync+ ----------
+    // Each light is asked on its own in the background, like its state, so one that does not answer never holds up the rest.
+    // What a light reports it lacks is hidden from the panel; Nanoleaf Desktop's own refusal says so ("does not support").
+
+    class NanoleafClosed : InvalidOperationException { public NanoleafClosed() : base("Open Nanoleaf Desktop on this PC first.") { } }
+
+    class Extra
+    {
+        public string Key = "";              // model and firmware: a change reads everything again
+        public readonly Dictionary<string, object> Got = new Dictionary<string, object>();   // feature -> last answer
+        public readonly Dictionary<string, string> Lacks = new Dictionary<string, string>(); // feature -> why it is not offered
+        public readonly Dictionary<string, DateTime> At = new Dictionary<string, DateTime>(); // feature -> when to ask again
+        public bool Busy;
+        public DateTime PauseUntil;          // not answering: left alone until then
+        public string Problem = "";
+    }
+    readonly Dictionary<string, Extra> extras = new Dictionary<string, Extra>();
+    object[] playlists = new object[0];
+    DateTime playlistsAt;
+    int asking; // lights being asked right now: Nanoleaf Desktop slows down for everything when asked about many at once
+
+    // Seconds between asks. Layout and scene options rarely change; power, 4D and Sync+ can change any time.
+    static readonly string[] features = { "layout", "caps", "fourD", "camera", "sync", "circadian", "power" };
+    static readonly Dictionary<string, int> every = new Dictionary<string, int> { { "layout", 21600 }, { "caps", 21600 }, { "fourD", 20 }, { "camera", 60 }, { "sync", 30 }, { "circadian", 120 }, { "power", 30 } };
+
+    Extra ExtraOf(string serial)
+    {
+        lock (extras)
+        {
+            Extra x;
+            if (!extras.TryGetValue(serial, out x)) extras[serial] = x = new Extra();
+            return x;
+        }
+    }
+
+    // Features due to be asked again; the camera and Sync+ only on a light that has 4D.
+    IEnumerable<string> Due(Extra x)
+    {
+        var now = DateTime.Now;
+        foreach (var f in features)
+        {
+            DateTime at;
+            if (x.At.TryGetValue(f, out at) && now < at) continue;
+            if ((f == "camera" || f == "sync") && !x.Got.ContainsKey("fourD")) continue;
+            yield return f;
+        }
+    }
+
+    // A light known not to answer (its state read waited a minute for nothing) is not asked for anything else either.
+    bool Unanswering(string serial)
+    {
+        lock (appLights) { AppLight l; return appLights.TryGetValue(serial, out l) && l.Answered && l.Problem == "Not answering"; }
+    }
+
+    // One device's answer from a tool that takes a list of devices.
+    static object One(string tool, string list, object entry, int timeout = 75000)
+    {
+        var r = NanoleafApp.Call(tool, J.O(list, new object[] { entry }), timeout);
+        if (r == null) throw new NanoleafClosed();
+        var s = r.FirstOrDefault();
+        if (s == null) throw new InvalidOperationException("No answer.");
+        if (!J.B(s, "ok")) throw new InvalidOperationException(J.S(s, "error"));
+        return J.Get(s, "data") ?? J.O();
+    }
+
+    static object Ask(string feature, string serial)
+    {
+        var me = J.O("device", serial);
+        switch (feature)
+        {
+            case "layout": return One("get_layout", "devices", me);
+            case "caps":
+                var raw = NanoleafApp.Raw("get_scene_capabilities", J.O("devices", new object[] { me }), 75000);
+                if (raw == null) throw new NanoleafClosed();
+                var mine = J.A(raw, "devices").FirstOrDefault();
+                if (mine == null || !J.B(mine, "ok")) throw new InvalidOperationException(mine == null ? "No answer." : J.S(mine, "error"));
+                return J.Get(mine, "data");
+            case "power": return One("get_power_draw", "devices", me);
+            case "circadian": 
+                try { return One("get_circadian_lighting_config", "devices", me); }
+                catch (InvalidOperationException e)
+                {
+                    // Supported, but never set up: shown with its switch off and the timing to fill in.
+                    if (e is NanoleafClosed || !e.Message.Contains("no circadian lighting settings stored")) throw;
+                    return J.O("config", null, "fixtures", new object[0]);
+                }
+            case "fourD": return J.O("mode", J.S(One("get_4d_mode", "devices", me), "mode"), "rhythm", J.B(One("get_4d_rhythm", "devices", me), "enabled"));
+            case "camera": return One("get_4d_camera_parameters", "devices", me);
+            case "sync": return One("get_sync_plus_config", "devices", me);
+        }
+        throw new ArgumentException(feature);
+    }
+
+    // Nanoleaf Desktop's words for "this light can't do that", as opposed to "this light did not answer".
+    static bool Lacking(string why)
+    {
+        var s = why.ToLowerInvariant();
+        return s.Contains("not support") || s.Contains("only supported") || s.Contains("only the nanoleaf") || s.Contains("firmware") || s.Contains("cannot display")
+            || s.Contains("not available") || s.Contains("this device model");
+    }
+
+    void AskExtras(object d, Extra x)
+    {
+        var serial = J.S(d, "serial");
+        bool changed = false;
+        try
+        {
+            var key = J.S(d, "model") + "/" + J.S(d, "firmware");
+            lock (extras) if (x.Key != key) { x.Key = key; x.Got.Clear(); x.Lacks.Clear(); x.At.Clear(); changed = true; }
+            if (Unanswering(serial)) { lock (extras) x.PauseUntil = DateTime.Now.AddMinutes(2); return; }
+            List<string> due;
+            lock (extras) due = Due(x).ToList();
+            foreach (var f in due)
+            {
+                object got;
+                try { got = Ask(f, serial); }
+                catch (NanoleafClosed) { throw; }
+                catch (System.Net.WebException) { lock (extras) { x.Problem = "Not answering"; x.PauseUntil = DateTime.Now.AddMinutes(2); } changed = true; break; }
+                catch (InvalidOperationException e)
+                {
+                    var why = e.Message.Replace("Nanoleaf app: ", "");
+                    lock (extras)
+                    {
+                        if (Lacking(why))
+                        {
+                            // Asked again in an hour, in case the light was updated meanwhile.
+                            changed |= !x.Lacks.ContainsKey(f) || x.Got.ContainsKey(f);
+                            x.Lacks[f] = why; x.Got.Remove(f); x.At[f] = DateTime.Now.AddHours(1);
+                            continue;
+                        }
+                        changed |= x.Problem != why;
+                        x.Problem = why; x.PauseUntil = DateTime.Now.AddMinutes(2);
+                    }
+                    break;
+                }
+                lock (extras)
+                {
+                    object was;
+                    changed |= !x.Got.TryGetValue(f, out was) || J.Text(was) != J.Text(got) || x.Problem != "";
+                    x.Got[f] = got; x.Lacks.Remove(f); x.Problem = "";
+                    x.At[f] = DateTime.Now.AddSeconds(every[f]);
+                }
+            }
+        }
+        catch (NanoleafClosed) { }
+        catch (Exception e) { Log.Write("nanoleaf extras: " + e.Message); lock (extras) x.PauseUntil = DateTime.Now.AddMinutes(2); }
+        finally { lock (extras) { x.Busy = false; asking--; } }
+        if (changed) Refresh();
+    }
+
+    void ReadPlaylists()
+    {
+        try
+        {
+            var r = NanoleafApp.Call("get_playlists", J.O(), 20000);
+            if (r == null) return;
+            var next = r.Select(p => (object)J.O("uuid", J.S(p, "uuid"), "name", J.S(p, "name"), "type", (int)J.N(p, "type"), "count", J.A(p, "effectNames").Length)).ToArray();
+            if (J.Text(next) != J.Text(playlists)) { playlists = next; Refresh(); }
+        }
+        // Nanoleaf Desktop can be slow while every light is asked at start-up: try again in half a minute.
+        catch (Exception e) { Log.Write("nanoleaf playlists: " + e.Message); playlistsAt = DateTime.Now.AddMinutes(-4.5); }
+    }
+
+    // Every id the panel may use for this light: its own, its room's, the Wi-Fi pairing's and the USB lightstrip's.
+    List<string> IdsOf(object d)
+    {
+        var serial = J.S(d, "serial");
+        var ids = new List<string> { "nl:" + serial, AppGroup(d) };
+        foreach (var s in Saved.Where(s => J.S(s, "serial") == serial)) { ids.Add(J.S(s, "id")); ids.Add(RoomId(s)); }
+        if (usbSeen && J.S(d, "model").StartsWith("NL82")) ids.Add(Usb);
+        return ids.Distinct().ToList();
+    }
+
+    // What the panel needs to draw each light's extra controls. Big answers (layouts, scene options) come on request.
+    object[] ExtrasState()
+    {
+        return appDevices.Select(d =>
+        {
+            var serial = J.S(d, "serial");
+            var x = ExtraOf(serial);
+            // A light that stopped answering shows none of its last readings, so nothing stale is counted or tapped.
+            var gone = Unanswering(serial);
+            bool windowOnly = IsUi(d), off;
+            lock (appLights) { AppLight l; off = appLights.TryGetValue(serial, out l) && l.Fixture != null && l.Problem == "" && !J.B(l.Fixture, "power"); }
+            lock (extras)
+            {
+                gone |= DateTime.Now < x.PauseUntil;
+                Func<string, object> got = f => { object v; return !gone && x.Got.TryGetValue(f, out v) ? v : null; };
+                var layout = got("layout");
+                var geometry = J.S(layout, "geometry");
+                var circadian = got("circadian");
+                var power = got("power");
+                // Nanoleaf's estimate is a fixed figure for the model, so a light that is off counts as nothing.
+                var estimated = J.S(power, "source") != "measured";
+                var watts = estimated && off ? 0 : Math.Round(J.N(power, "powerDraw_W"), 1);
+                // Lights Nanoleaf Desktop refuses (old firmware) or cannot reach get no controls here.
+                string refused;
+                var controllable = !gone && !windowOnly && !(x.Lacks.TryGetValue("caps", out refused) && refused.Contains("firmware"));
+                var fixtures = J.A(d, "fixtures").Select(f =>
+                {
+                    var c = J.A(circadian, "fixtures").FirstOrDefault(cf => (int)J.N(cf, "id") == (int)J.N(f, "id"));
+                    return (object)J.O("id", (int)J.N(f, "id"), "name", J.S(f, "name"), "circadian", circadian == null ? null : (object)(c != null && J.B(c, "enabled")));
+                }).ToArray();
+                var sync = got("sync");
+                return (object)J.O("serial", serial, "name", J.S(d, "name"), "room", J.S(d, "room"), "model", J.S(d, "model"), "ids", IdsOf(d).ToArray(),
+                    "geometry", geometry, "parts", geometry == "panels" ? J.A(layout, "panels").Length : geometry == "zones" ? (int)J.N(layout, "zoneCount") : 0,
+                    "paint", J.B(layout, "supportsStaticScenes"), "shape", Shape(layout),
+                    "make", J.A(got("caps"), "motions").Length > 0, "palette", (int)J.N(got("caps"), "maxPaletteSize"),
+                    "fixtures", fixtures, "circadian", circadian != null, "circadianConfig", J.Get(circadian, "config"),
+                    "power", power == null ? null : J.O("watts", watts, "estimated", estimated), "controllable", controllable,
+                    "fourD", got("fourD"), "camera", got("camera"),
+                    "sync", sync == null ? null : J.A(sync, "devices").Select(r => (object)J.O("id", J.S(r, "deviceId"), "model", J.S(r, "modelNumber"), "enabled", J.B(r, "enabled"),
+                        "name", SyncName(d, r))).ToArray(),
+                    "problem", DateTime.Now < x.PauseUntil ? x.Problem : "");
+            }
+        }).ToArray();
+    }
+
+    // The layout, small enough to send with every update: each panel as [id, x, y, rotation, shape], or a strip's zone count.
+    static object Shape(object layout)
+    {
+        switch (J.S(layout, "geometry"))
+        {
+            case "panels":
+                return J.O("side", J.N(layout, "sideLength"), "bounds", J.Get(layout, "bounds"),
+                    "panels", J.A(layout, "panels").Select(p => (object)new object[] { (int)J.N(p, "id"), J.N(p, "x"), J.N(p, "y"), J.N(p, "orientation"), J.S(p, "shape") }).ToArray());
+            case "zones": return J.O("zones", (int)J.N(layout, "zoneCount"));
+        }
+        return null;
+    }
+
+    // A Sync+ receiver only gives its model and address; it is named after the one light of that model in the controller's room.
+    string SyncName(object controller, object receiver)
+    {
+        var same = appDevices.Where(d => J.S(d, "room") == J.S(controller, "room") && J.S(d, "model") == J.S(receiver, "modelNumber")).ToArray();
+        return same.Length == 1 ? J.S(same[0], "name") : J.S(receiver, "modelNumber") == "" ? "Light" : J.S(receiver, "modelNumber");
+    }
+
+    // Power readings for the PC readings list: the total and each light. Nanoleaf only measures light panels; the rest are its estimates.
+    object[] PowerState(object[] state)
+    {
+        var known = state.Where(e => J.Get(e, "power") != null).ToArray();
+        if (known.Length == 0) return new object[0];
+        var each = known.Select(e => (object)J.O("id", "nl:power:" + J.S(e, "serial"), "name", J.S(e, "name") + " power" + (J.B(e, "power.estimated") ? " (estimated)" : ""),
+            "value", J.N(e, "power.watts"), "unit", "W", "max", 50, "estimated", J.B(e, "power.estimated")));
+        var total = Math.Round(known.Sum(e => J.N(e, "power.watts")), 1);
+        var guessed = known.Any(e => J.B(e, "power.estimated"));
+        return new object[] { J.O("id", "nl:power", "name", "Nanoleaf power" + (guessed ? " (estimated)" : ""), "value", total, "unit", "W", "max", known.Length * 25, "estimated", guessed) }
+            .Concat(each).ToArray();
+    }
+
+    // Lights in Nanoleaf Desktop that an id names: one light, a room, or all of them.
+    object[] DevicesFor(string id)
+    {
+        return appDevices.Where(d => id == "" || IdsOf(d).Contains(id)).ToArray();
+    }
+
+    object DeviceOf(string serial)
+    {
+        var d = appDevices.FirstOrDefault(x => J.S(x, "serial") == serial);
+        if (d == null) throw new InvalidOperationException(appRunning ? "That light is not in Nanoleaf Desktop." : "Open Nanoleaf Desktop on this PC first.");
+        return d;
+    }
+
+    // Changes go only to lights that answer: a light that does not answer would hold the change up for a minute.
+    bool Answers(object d)
+    {
+        var serial = J.S(d, "serial");
+        if (Unanswering(serial)) return false;
+        lock (extras) { Extra x; return !(extras.TryGetValue(serial, out x) && DateTime.Now < x.PauseUntil); }
+    }
+
+    // Answers, and Nanoleaf Desktop takes its commands (not refused for old firmware, not only switchable through its window).
+    bool Controllable(object d)
+    {
+        if (!Answers(d) || IsUi(d)) return false;
+        var x = ExtraOf(J.S(d, "serial"));
+        lock (extras) { string why; return !(x.Lacks.TryGetValue("caps", out why) && why.Contains("firmware")); }
+    }
+
+    object Usable(string serial)
+    {
+        var d = DeviceOf(serial);
+        if (!Answers(d)) throw new InvalidOperationException(J.S(d, "name") + " is not answering, so nothing was sent to it.");
+        if (!Controllable(d)) throw new InvalidOperationException(J.S(d, "name") + ": Nanoleaf Desktop can't control this light (its firmware is too old). Use the Nanoleaf app.");
+        return d;
+    }
+
+    // Per-device results: throws when every device failed; otherwise names the ones that did.
+    object Outcome(object[] results)
+    {
+        NanoleafApp.Check(results);
+        var failed = results.Where(r => !J.B(r, "ok")).Select(r =>
+        {
+            var d = appDevices.FirstOrDefault(x => J.S(x, "serial") == J.S(r, "device"));
+            return (object)((d == null ? "A light" : J.S(d, "name")) + ": " + J.S(r, "error"));
+        }).ToArray();
+        return failed.Length == 0 ? null : J.O("failed", failed);
+    }
+
+    // Ask a feature again soon, so the panel shows the change.
+    void Soon(string serial, params string[] which)
+    {
+        var x = ExtraOf(serial);
+        lock (extras) foreach (var f in which) x.At[f] = DateTime.Now.AddSeconds(1);
+    }
+
+    // Scenes made on this panel: only these can be renamed or deleted here.
+    static readonly string madeFile = Path.Combine(Store.Dir, "nanoleaf-scenes.json");
+    readonly object madeGate = new object();
+    List<object> Made()
+    {
+        lock (madeGate)
+            try { return ((J.Parse(File.Exists(madeFile) ? File.ReadAllText(madeFile) : "") as object[]) ?? new object[0]).ToList(); }
+            catch (Exception) { return new List<object>(); }
+    }
+    void SetMade(IEnumerable<object> list) { lock (madeGate) File.WriteAllText(madeFile, J.Text(list.ToArray())); }
+    bool IsMade(string serial, string name) { return Made().Any(m => J.S(m, "serial") == serial && J.S(m, "name") == name); }
+
+    static object Hsv(string hex)
+    {
+        hex = (hex ?? "").TrimStart('#');
+        int n;
+        if (hex.Length != 6 || !int.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out n)) throw new ArgumentException("That is not a colour.");
+        var c = System.Drawing.Color.FromArgb(n >> 16, (n >> 8) & 255, n & 255);
+        int top = Math.Max(c.R, Math.Max(c.G, c.B)), low = Math.Min(c.R, Math.Min(c.G, c.B));
+        return J.O("h", Math.Round(c.GetHue()), "s", top == 0 ? 0 : Math.Round(100.0 * (top - low) / top), "v", Math.Round(100.0 * top / 255));
+    }
+
+    object DoExtra(string action, object a)
+    {
+        var serial = J.S(a, "serial");
+        switch (action)
+        {
+            // Layout, scene options, circadian ramp and the scenes stored on one light, for the scene maker and paint mode.
+            case "nlInfo":
+            {
+                var d = Usable(serial);
+                var x = ExtraOf(serial);
+                Func<string, object> fresh = f =>
+                {
+                    lock (extras) { object v; if (x.Got.TryGetValue(f, out v)) return v; if (x.Lacks.ContainsKey(f)) return null; }
+                    try { var v = Ask(f, serial); lock (extras) { x.Got[f] = v; x.At[f] = DateTime.Now.AddSeconds(every[f]); } return v; }
+                    catch (InvalidOperationException e) { if (!Lacking(e.Message)) throw; return null; }
+                };
+                var stored = One("list_scenes", "devices", J.O("device", serial), 15000);
+                return J.O("name", J.S(d, "name"), "layout", fresh("layout"), "caps", fresh("caps"),
+                    "scenes", J.A(stored, "effects").Select(e => J.S(e, "name")).Where(n => n != "").ToArray(),
+                    "made", Made().Where(m => J.S(m, "serial") == serial).Select(m => J.S(m, "name")).ToArray());
+            }
+            // Motions and palette size every chosen light shares.
+            case "sceneCaps":
+            {
+                var chosen = DevicesFor(J.S(a, "id")).Where(Controllable).ToArray();
+                if (chosen.Length == 0) throw new InvalidOperationException("None of those lights is answering in Nanoleaf Desktop.");
+                var raw = NanoleafApp.Raw("get_scene_capabilities", J.O("devices", chosen.Select(d => (object)J.O("device", J.S(d, "serial"))).ToArray()), 20000);
+                if (raw == null) throw new NanoleafClosed();
+                var ok = J.A(raw, "devices").Where(r => J.B(r, "ok") && J.A(r, "data.motions").Length > 0).Select(r => J.S(r, "device")).ToArray();
+                if (ok.Length == 0) throw new InvalidOperationException("Those lights can't make scenes here.");
+                return J.O("serials", ok, "names", chosen.Where(d => ok.Contains(J.S(d, "serial"))).Select(d => (object)J.S(d, "name")).ToArray(),
+                    "caps", ok.Length == 1 ? J.Get(J.A(raw, "devices").First(r => J.S(r, "device") == ok[0]), "data") : J.Get(raw, "common"));
+            }
+            case "preview":
+            case "saveScene":
+            {
+                var scenes = J.A(a, "scenes");
+                if (scenes.Length == 0) throw new ArgumentException("Nothing to show.");
+                foreach (var s in scenes) Usable(J.S(s, "device"));
+                if (action == "preview")
+                    return Outcome(NanoleafApp.Call("display_scene", J.O("scenes", scenes), 20000));
+                // Never overwrite a scene this panel did not make.
+                foreach (var s in scenes)
+                {
+                    var name = J.S(s, "effect.name").Trim();
+                    if (name == "") throw new ArgumentException("Give the scene a name.");
+                    var stored = One("list_scenes", "devices", J.O("device", J.S(s, "device")), 15000);
+                    if (J.A(stored, "effects").Any(e => J.S(e, "name") == name) && !IsMade(J.S(s, "device"), name))
+                        throw new InvalidOperationException(J.S(DeviceOf(J.S(s, "device")), "name") + " already has a scene called " + name + ". Pick another name.");
+                }
+                var results = NanoleafApp.Call("save_scene", J.O("scenes", scenes), 20000);
+                var outcome = Outcome(results);
+                var saved = results.Where(r => J.B(r, "ok")).Select(r => J.S(r, "device")).ToList();
+                SetMade(Made().Concat(scenes.Where(s => saved.Contains(J.S(s, "device"))).Select(s => (object)J.O("serial", J.S(s, "device"), "name", J.S(s, "effect.name").Trim())))
+                    .GroupBy(m => J.S(m, "serial") + "\n" + J.S(m, "name")).Select(g => g.First()));
+                return outcome;
+            }
+            case "renameScene":
+            case "deleteScene":
+            {
+                Usable(serial);
+                var name = J.S(a, "name");
+                if (!IsMade(serial, name)) throw new InvalidOperationException("Only scenes made on this panel can be changed here.");
+                if (action == "deleteScene")
+                {
+                    NanoleafApp.Check(NanoleafApp.Call("delete_scene", J.O("scenes", new object[] { J.O("device", serial, "name", name) }), 15000));
+                    SetMade(Made().Where(m => !(J.S(m, "serial") == serial && J.S(m, "name") == name)));
+                    return null;
+                }
+                var to = J.S(a, "newName").Trim();
+                if (to == "") throw new ArgumentException("Give the scene a name.");
+                NanoleafApp.Check(NanoleafApp.Call("rename_scene", J.O("scenes", new object[] { J.O("device", serial, "name", name, "newName", to) }), 15000));
+                SetMade(Made().Select(m => J.S(m, "serial") == serial && J.S(m, "name") == name ? J.O("serial", serial, "name", to) : m));
+                return null;
+            }
+            case "playlists": ReadPlaylists(); return playlists;
+            case "playlist":
+            {
+                // Only light panels play playlists; other lights are skipped.
+                var chosen = DevicesFor(J.S(a, "id")).Where(Controllable).Where(d => { var g = J.S(ExtraValue(d, "layout"), "geometry"); return g == "panels"; }).ToArray();
+                if (chosen.Length == 0) throw new InvalidOperationException("None of those lights can play a playlist right now.");
+                return Outcome(NanoleafApp.Call("play_playlist", J.O("devices", chosen.Select(d => (object)J.S(d, "serial")).ToArray(), "uuid", J.S(a, "uuid")), 20000));
+            }
+            case "identify":
+            {
+                var chosen = (serial != "" ? new[] { Usable(serial) } : DevicesFor(J.S(a, "id")).Where(Controllable).ToArray());
+                if (chosen.Length == 0) throw new InvalidOperationException("None of those lights is answering in Nanoleaf Desktop.");
+                return Outcome(NanoleafApp.Call("identify_device", J.O("targets", chosen.Select(d => (object)J.O("device", J.S(d, "serial"))).ToArray()), 15000));
+            }
+            // A colour for a few seconds, then each light goes back to what it was showing by itself.
+            case "flash":
+            {
+                var colour = Hsv(J.S(a, "color"));
+                var seconds = (int)Math.Max(1, Math.Min(3600, J.N(a, "seconds") == 0 ? 3 : J.N(a, "seconds")));
+                var colours = J.S(a, "style") == "hold" ? new object[] { colour } : new object[] { colour, J.O("h", 0, "s", 0, "v", 0) };
+                var chosen = DevicesFor(J.S(a, "id")).Where(Controllable).Where(d => J.A(d, "fixtures").Length == 0 || J.B(d, "scenes")).ToArray();
+                if (chosen.Length == 0) { if (J.S(a, "id") == "") return null; throw new InvalidOperationException("None of those lights is answering in Nanoleaf Desktop."); }
+                return Outcome(NanoleafApp.Call("show_temporary_colour", J.O("requests", chosen.Select(d => (object)J.O("device", J.S(d, "serial"), "colours", colours, "seconds", seconds,
+                    "secondsPerColour", Math.Max(0.1, J.N(a, "every") == 0 ? 0.5 : J.N(a, "every")))).ToArray()), 20000));
+            }
+            case "circadian":
+            {
+                Usable(serial);
+                var entry = J.O("device", serial, "enabled", J.B(a, "value"));
+                if (J.Get(a, "fixture") != null) entry["fixtureIds"] = new object[] { (int)J.N(a, "fixture") };
+                NanoleafApp.Check(NanoleafApp.Call("set_circadian_lighting", J.O("settings", new object[] { entry }), 15000));
+                Soon(serial, "circadian");
+                return null;
+            }
+            case "circadianConfig":
+            {
+                Usable(serial);
+                var c = J.Get(a, "config") as Dictionary<string, object>;
+                if (c == null) throw new ArgumentException("No settings.");
+                // The light refuses a ramp until it knows the time.
+                var offset = (long)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalSeconds;
+                NanoleafApp.Check(NanoleafApp.Call("set_device_time", J.O("times", new object[] { J.O("device", serial, "timezoneOffsetSeconds", offset) }), 15000));
+                var config = new Dictionary<string, object>();
+                foreach (var k in new[] { "daylightTargetK", "eveningTargetK", "morningTargetK", "riseRampMinutes", "fallRampMinutes", "morningRampMinutes", "sunriseOffsetMinutes", "sunsetOffsetMinutes", "riseTimeOfDayMinutes", "fallTimeOfDayMinutes" })
+                    if (c.ContainsKey(k) && c[k] != null) config[k] = (int)J.N(c, k);
+                var r = NanoleafApp.Call("set_circadian_lighting_config", J.O("settings", new object[] { J.O("device", serial, "config", config) }), 15000);
+                NanoleafApp.Check(r);
+                Soon(serial, "circadian");
+                var clamped = J.Get(r, "0.data") as Dictionary<string, object>;
+                return clamped != null && clamped.Count > 0 ? J.O("clamped", clamped) : null;
+            }
+            case "fourD":
+                Usable(serial);
+                NanoleafApp.Check(NanoleafApp.Call("set_4d_mode", J.O("modes", new object[] { J.O("device", serial, "mode", J.S(a, "mode")) }), 20000));
+                Soon(serial, "fourD");
+                return null;
+            case "rhythm":
+                Usable(serial);
+                NanoleafApp.Check(NanoleafApp.Call("set_4d_rhythm", J.O("settings", new object[] { J.O("device", serial, "enabled", J.B(a, "value")) }), 15000));
+                Soon(serial, "fourD");
+                return null;
+            case "camera":
+            {
+                Usable(serial);
+                if (J.B(a, "reset")) NanoleafApp.Check(NanoleafApp.Call("reset_4d_camera_parameters", J.O("devices", new object[] { J.O("device", serial) }), 15000));
+                else
+                {
+                    var entry = J.O("device", serial);
+                    if (J.S(a, "preset") != "") entry["preset"] = J.S(a, "preset");
+                    else entry["parameters"] = J.Get(a, "parameters") ?? J.O();
+                    NanoleafApp.Check(NanoleafApp.Call("set_4d_camera_parameters", J.O("settings", new object[] { entry }), 15000));
+                }
+                Soon(serial, "camera");
+                return null;
+            }
+            case "syncPlus":
+            {
+                Usable(serial);
+                var entry = J.O("device", serial, "enabled", J.B(a, "value"));
+                if (J.S(a, "receiver") != "") entry["deviceIds"] = new object[] { J.S(a, "receiver") };
+                NanoleafApp.Check(NanoleafApp.Call("set_sync_plus_device_enabled", J.O("settings", new object[] { entry }), 15000));
+                Soon(serial, "sync");
+                return null;
+            }
+        }
+        return null;
+    }
+
+    object ExtraValue(object d, string feature)
+    {
+        var x = ExtraOf(J.S(d, "serial"));
+        lock (extras) { object v; return x.Got.TryGetValue(feature, out v) ? v : null; }
+    }
+
+    static readonly HashSet<string> extraActions = new HashSet<string> { "nlInfo", "sceneCaps", "preview", "saveScene", "renameScene", "deleteScene", "playlists", "playlist", "identify", "flash",
+        "circadian", "circadianConfig", "fourD", "rhythm", "camera", "syncPlus" };
+
     // The router may have given a light a new address.
     void Follow(object d)
     {
@@ -625,6 +1142,12 @@ class LightService : Service
     public override object Do(string action, object a)
     {
         var id = J.S(a, "id"); // empty means every light
+        if (extraActions.Contains(action))
+        {
+            var answer = DoExtra(action, a);
+            Refresh();
+            return answer;
+        }
         switch (action)
         {
             case "power":
@@ -669,7 +1192,7 @@ class LightService : Service
                 {
                     var first = Reachable(AppChosen(id)).FirstOrDefault(d => J.B(d, "scenes"));
                     if (first == null) return new object[0];
-                    var stored = NanoleafApp.Call("list_scenes", J.O("devices", new object[] { J.O("device", J.S(first, "serial")) }));
+                    var stored = NanoleafApp.Call("list_scenes", J.O("devices", new object[] { J.O("device", J.S(first, "serial")) }), 15000);
                     NanoleafApp.Check(stored);
                     return J.A(stored[0], "data.effects").Select(e => J.O("name", J.S(e, "name"), "active", false)).ToArray();
                 }

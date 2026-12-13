@@ -161,3 +161,6 @@ TYPES.parcels = {
 CATALOG.push(['Parcels', 'Parcel tracking', 'parcel', { type: 'parcels', w: 6, h: 4 }],
   ['Parcels', 'Parcel ticker', 'parcel', { type: 'parcels', style: 'ticker', w: 12, h: 1 }],
   ['Parcels', 'Parcel tracking settings', 'settings', { type: 'menu', what: 'parcels', w: 2, h: 2 }]);
+
+/* ---------- Top bar part (bar.js): how many parcels are coming (never tracking codes) ---------- */
+barSummaryPart('parcels', 'parcels', { label: 'Parcels on their way', group: 'Parcels', quiet: ['Nothing on its way'] });

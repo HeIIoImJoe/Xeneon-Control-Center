@@ -16,22 +16,24 @@ class FoodService : Service
     class Entry { public uint Id; public string App, Title, Text, Stage; public DateTime At; public bool Problem; }
 
     static readonly string[] Stages = { "placed", "preparing", "onway", "arriving", "delivered" };
-    static readonly Regex uber = new Regex(@"uber\s?eats", RegexOptions.IgnoreCase), deliveroo = new Regex(@"deliveroo", RegexOptions.IgnoreCase);
 
-    // Words each service uses at each step, latest step first so "arriving" wins over "on its way" in the same message.
-    static readonly Tuple<string, Regex>[] Words = {
-        Tuple.Create("delivered", new Regex(@"\b(delivered|enjoy your (meal|food|order)|has been dropped off|dropped off|left (it |your order )?(at|by) |order (is|has) arrived|has arrived|receipt|how was your)", RegexOptions.IgnoreCase)),
-        Tuple.Create("arriving", new Regex(@"\b(arriving (now|soon|shortly)|is arriving|nearly (there|here)|almost (there|here)|around the corner|(is|are) outside|at your door|is here\b|([1-5]|a few|a couple of|couple of) (minutes?|mins?) away|approaching|close by|nearby|get ready)", RegexOptions.IgnoreCase)),
-        Tuple.Create("onway", new Regex(@"\b(on (its|the|their) way|picked up|has collected|collected your|heading (to you|your way|over)|en route|out for delivery|on route|is delivering|rider is on)", RegexOptions.IgnoreCase)),
-        Tuple.Create("preparing", new Regex(@"\b(preparing|being prepared|is cooking|being made|started (making|preparing|on)|in the kitchen|accepted your order|order (was |has been )?accepted|finding (a|your) (rider|courier|driver)|looking for a (rider|courier))", RegexOptions.IgnoreCase)),
-        Tuple.Create("placed", new Regex(@"\b(order (placed|confirmed|received|sent)|thanks for (your )?order|we('ve| have) (got|received) your order|order is confirmed|confirmed your order)", RegexOptions.IgnoreCase)) };
-    internal static readonly Regex trouble = new Regex(@"\b(cancel+ed|cancel+ation|delayed|running late|taking longer|refund|problem with|issue with|couldn'?t|unable to)", RegexOptions.IgnoreCase);
+    // Words each service uses at each step (scrapers.json food.stages), latest step first so "arriving" wins over
+    // "on its way" in the same message.
+    static List<Tuple<string, Regex>> Words { get { return Scrapers.Pairs("food.stages"); } }
+    internal static Regex trouble { get { return Scrapers.Rx("food.trouble"); } }
 
     // The step a piece of text describes, or null.
     internal static string StageIn(string text)
     {
         if (string.IsNullOrEmpty(text)) return null;
         foreach (var w in Words) if (w.Item2.IsMatch(text)) return w.Item1;
+        return null;
+    }
+
+    // Which delivery app a notification is from, or null.
+    internal static string AppOf(string text)
+    {
+        foreach (var a in Scrapers.Pairs("food.apps")) if (a.Item2.IsMatch(text)) return a.Item1;
         return null;
     }
 
@@ -95,10 +97,10 @@ class FoodService : Service
         }
         catch (Exception) { }
         var all = appName + " " + string.Join(" ", texts);
-        var app = uber.IsMatch(all) ? "Uber Eats" : deliveroo.IsMatch(all) ? "Deliveroo" : null;
+        var app = AppOf(all);
         if (app == null) return null;
         // Phone Link and some apps put the app's own name first: skip it so the title is the message.
-        var lines = texts.Where(t => !Regex.IsMatch(t, @"^(uber\s?eats|deliveroo|phone link)$", RegexOptions.IgnoreCase)).ToList();
+        var lines = texts.Where(t => !Scrapers.Rx("food.appLine").IsMatch(t)).ToList();
         var body = string.Join(" ", lines);
         // The headline says the step; the rest may mention later ones ("we will tell you when it is on the way").
         string stage = null;
@@ -161,9 +163,9 @@ class FoodService : Service
         foreach (var e in o.AsEnumerable().Reverse())
         {
             var s = e.Title + ". " + e.Text;
-            var m = Regex.Match(s, @"\b(?:order|food|meal) (?:from|with) ([A-Z0-9][^.!?,\n]{1,40}?)(?=\s+(?:is|has|was|will|are)\b|[.!?,]|$)");
-            if (!m.Success) m = Regex.Match(s, @"^([A-Z0-9][^.!?,\n]{1,40}?) (?:is preparing|has accepted|accepted|is making|started)");
-            if (m.Success && !Regex.IsMatch(m.Groups[1].Value, @"^(Your|The|We|Uber|Deliveroo)\b")) return m.Groups[1].Value.Trim();
+            Match m = null;
+            foreach (var p in Scrapers.Strings("food.place")) { m = Scrapers.Rx("food.place", p).Match(s); if (m.Success) break; }
+            if (m != null && m.Success && !Scrapers.Rx("food.placeNot").IsMatch(m.Groups[1].Value)) return m.Groups[1].Value.Trim();
         }
         return null;
     }
@@ -171,11 +173,11 @@ class FoodService : Service
     // The rider: "Sam is on the way", "Sam has picked up your order".
     internal static string Courier(string s)
     {
-        var m = Regex.Matches(s, @"\b([A-Z][a-z]{1,15})(?: [A-Z]\.?)? (?:is (?:on (?:the|their|his|her) way|heading|picking|collecting|nearby|arriving|outside|almost|close|delivering|at the)|has (?:picked up|collected|arrived))");
+        var m = Scrapers.Rx("food.courier").Matches(s);
         for (int i = m.Count - 1; i >= 0; i--)
         {
             var name = m[i].Groups[1].Value;
-            if (!Regex.IsMatch(name, @"^(Your|The|Order|Food|It|We|Driver|Rider|Courier|Everything|Dinner|Lunch|Breakfast)$")) return name;
+            if (!Scrapers.Rx("food.courierNot").IsMatch(name)) return name;
         }
         return null;
     }
@@ -194,7 +196,7 @@ class FoodService : Service
     internal static object EtaIn(string s, DateTime at)
     {
         {
-            var clock = Regex.Match(s, @"\b(\d{1,2})[:.](\d{2})\s*(am|pm)?\b", RegexOptions.IgnoreCase);
+            var clock = Scrapers.Rx("food.etaClock").Match(s);
             if (clock.Success)
             {
                 int hh = int.Parse(clock.Groups[1].Value), mm = int.Parse(clock.Groups[2].Value);
@@ -209,9 +211,9 @@ class FoodService : Service
                     return J.O("at", Ms(t), "said", clock.Value);
                 }
             }
-            var range = Regex.Match(s, @"\b(\d{1,3})\s*(?:-|\u2013|to)\s*(\d{1,3})\s*(?:min|mins|minutes)\b", RegexOptions.IgnoreCase);
+            var range = Scrapers.Rx("food.etaRange").Match(s);
             if (range.Success) return J.O("at", Ms(at.AddMinutes(int.Parse(range.Groups[1].Value))), "late", Ms(at.AddMinutes(int.Parse(range.Groups[2].Value))), "said", range.Value);
-            var mins = Regex.Match(s, @"\b(\d{1,3})\s*(?:min|mins|minutes)\b", RegexOptions.IgnoreCase);
+            var mins = Scrapers.Rx("food.etaMinutes").Match(s);
             if (mins.Success) return J.O("at", Ms(at.AddMinutes(int.Parse(mins.Groups[1].Value))), "said", mins.Value);
         }
         return null;

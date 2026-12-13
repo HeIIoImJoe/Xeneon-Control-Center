@@ -89,10 +89,10 @@ static class Welcome
         new Thread(() => Standalone.Use(on, monitor, floatOn)) { IsBackground = true }.Start();
         Program.Notify(on ? "Panel set up" : "Using iCUE",
             on ? "Right-click the tray icon to change the screen, or to hide the panel for a while (Desktop mode)."
-               : "Drag Control Center.icuewidget into iCUE's widgets for the Xeneon Edge, then choose Allow if it asks. Double-click the tray icon to open the editor.");
+               : "Drag Control Center.icuewidget into iCUE's widgets for the Xeneon Edge. If it asks for a code, type the one this PC shows. Double-click the tray icon to open the editor.");
     }
 
-    static void ShowWidgetFile()
+    public static void ShowWidgetFile() // also from a screen asking to connect (companion\Pairing.cs)
     {
         var dir = AppDomain.CurrentDomain.BaseDirectory;
         var file = Path.Combine(dir, "Control Center.icuewidget");

@@ -92,25 +92,104 @@ function setIcon(node, name) {
 // The downloaded widget carries no key. It asks the PC to connect, shows a code, and keeps the key once allowed there.
 const KEY_STORE = 'cc-key';
 if (!window.CC_KEY) window.CC_KEY = localStorage.getItem(KEY_STORE) || '';
-const pairing = { id: '', code: '' };
+// Pairing (companion\Pairing.cs): this screen asks, the PC shows a code in a window, and the code is typed here.
+const pairing = { id: '', digits: 8, typed: '', note: '', error: '', paused: false };
 
 async function pairStep() {
   try {
     if (!pairing.id) {
-      const r = await fetch(API + '/pair/start', { method: 'POST' });
+      if (pairing.paused) return; // a request ended (cancelled on the PC, too many tries): ask again only on a tap
+      // pad=1: this screen can type a code. Older widgets, which cannot, are told to update instead (companion\Pairing.cs).
+      const r = await fetch(API + '/pair/start?pad=1', { method: 'POST' });
       const data = await r.json();
-      if (!r.ok) throw new Error(data.error);
-      Object.assign(pairing, { id: data.id, code: data.code });
-      return;
+      if (!r.ok) { Object.assign(pairing, { error: data.error || 'Your PC did not accept the request.', wantFile: false }); return pairPadDraw(); }
+      Object.assign(pairing, { id: data.id, digits: data.digits || 8, typed: '', note: '', error: '' });
+      if (pairing.wantFile) { pairing.wantFile = false; return pairShowFile(); }
+      return pairPadDraw();
     }
     const data = await (await fetch(API + '/pair/check?id=' + encodeURIComponent(pairing.id))).json();
+    if (data.status === 'gone') pairEnded('That request ended (cancelled or timed out on your PC).');
+  } catch (e) { /* the companion is restarting; try again shortly */ }
+}
+
+// The widget file in the app's folder is set up for this PC and connects by itself. Only while a request is open, so
+// a page cannot open folders on the PC at will.
+async function pairShowFile() {
+  if (!pairing.id) { Object.assign(pairing, { wantFile: true, paused: false, note: '', error: '' }); pairPadDraw(); return pollSoon(); } // after a new request
+
+  try {
+    const r = await fetch(API + '/pair/show-file', { method: 'POST', body: JSON.stringify({ id: pairing.id }) });
+    pairing.note = r.ok ? 'The folder is open on your PC, with the file selected.' : 'Wait a moment, then tap Show me the file again.';
+  } catch (e) { pairing.note = 'Could not reach your PC. Try again.'; }
+  pairPadDraw();
+}
+
+function pairEnded(note) {
+  Object.assign(pairing, { id: '', typed: '', note, paused: true });
+  pairPadDraw();
+}
+
+// The typed code goes to the PC: right gives this screen the key; wrong leaves fewer tries.
+async function pairSend() {
+  if (!pairing.id || pairing.typed.length !== pairing.digits) return;
+  const code = pairing.typed;
+  pairing.typed = '';
+  try {
+    const r = await fetch(API + '/pair/answer', { method: 'POST', body: JSON.stringify({ id: pairing.id, code }) });
+    const data = await r.json();
     if (data.status === 'allowed') {
       localStorage.setItem(KEY_STORE, data.key);
       window.CC_KEY = data.key;
-      Object.assign(pairing, { id: '', code: '' });
-    } else if (data.status === 'gone') Object.assign(pairing, { id: '', code: '' }); // expired: a new code next time
-  } catch (e) { /* the companion is restarting; try again shortly */ }
+      Object.assign(pairing, { id: '', typed: '', note: '', error: '' });
+      pollSoon();
+      return;
+    }
+    if (data.status === 'wrong') pairing.note = 'That is not the code. ' + data.left + (data.left === 1 ? ' try' : ' tries') + ' left.';
+    else return pairEnded(data.error || 'That request ended (cancelled or timed out on your PC).');
+  } catch (e) { pairing.note = 'Could not reach your PC. Try again.'; }
+  pairPadDraw();
 }
+
+// The number pad, big enough for a finger on the Xeneon Edge. It is drawn once and updated in place, so the panel's
+// redraws never swallow a tap.
+// It covers the whole window, over any wallpaper, whatever the panel's size or shape.
+function pairPad() {
+  const key = (label, act, cls) => h('button.pairKey' + (cls || ''), { onclick: act }, label);
+  const type = (d) => () => { if (pairing.typed.length < pairing.digits) { pairing.typed += d; pairing.note = ''; pairPadDraw(); if (pairing.typed.length === pairing.digits) pairSend(); } };
+  const steps = (...lines) => h('ol.pairSteps', null, ...lines.map((line) => h('li', null, line)));
+  // A widget copied into iCUE (not a page from the companion) can be swapped for the app's own file, which needs no code.
+  const fromFile = location.port !== '47820';
+  return h('div', { id: 'pairScreen' }, h('div.pairCard', null,
+    h('div.pairText', null,
+      h('b.pairTitle', null, 'Connect this screen to your PC'),
+      steps("A code window has opened on your PC's main screen.", 'Type its 8 digits here.'),
+      h('strong.pairCode'), h('span.pairNote'),
+      h('button.pairAgain', { onclick: () => { Object.assign(pairing, { paused: false, note: '', error: '' }); pairPadDraw(); pollSoon(); } }, 'Ask for a new code'),
+      fromFile ? h('div.pairInstall', null,
+        h('b', null, 'Or use the widget made for this PC. It connects without a code:'),
+        steps('Tap Show me the file. Its folder opens on your PC.', 'In iCUE, import Control Center.icuewidget and choose Replace.'),
+        h('button.pairShow', { onclick: pairShowFile }, 'Show me the file')) : ''),
+    h('div.pairKeys', null, ...'123456789'.split('').map((d) => key(d, type(d))),
+      key('Clear', () => { pairing.typed = ''; pairPadDraw(); }, '.small'), key('0', type('0')),
+      key('Back', () => { pairing.typed = pairing.typed.slice(0, -1); pairPadDraw(); }, '.small'))));
+}
+function pairPadDraw() {
+  const pad = $('pairScreen');
+  if (!pad) return;
+  const open = !!pairing.id; // a code window is showing on the PC
+  const shown = (pairing.typed + '-'.repeat(pairing.digits)).slice(0, pairing.digits);
+  pad.querySelector('.pairCode').textContent = shown.slice(0, 4) + ' ' + shown.slice(4);
+  pad.querySelector('.pairNote').textContent = open ? pairing.note : pairing.note || pairing.error || 'Asking your PC for a code...';
+  pad.querySelector('.pairNote').classList.toggle('alone', !open);
+  for (const n of [pad.querySelector('.pairText > .pairSteps'), pad.querySelector('.pairCode'), pad.querySelector('.pairKeys')]) n.hidden = !open;
+  pad.querySelector('.pairAgain').hidden = !pairing.paused;
+}
+// A keyboard works too, where there is one.
+document.addEventListener('keydown', (e) => {
+  if (!$('pairScreen') || !pairing.id) return;
+  if (/^[0-9]$/.test(e.key) && pairing.typed.length < pairing.digits) { pairing.typed += e.key; pairPadDraw(); if (pairing.typed.length === pairing.digits) pairSend(); }
+  else if (e.key === 'Backspace') { pairing.typed = pairing.typed.slice(0, -1); pairPadDraw(); }
+});
 
 async function api(path, body) {
   const response = await fetch(API + '/' + path, {
@@ -198,7 +277,7 @@ async function poll() {
       if (localStorage.getItem(KEY_STORE) === window.CC_KEY && window.CC_KEY) localStorage.removeItem(KEY_STORE); // the PC's key changed
       await pairStep();
     }
-    const problem = unpaired ? (pairing.code ? 'pair:' + pairing.code : 'Asking your PC to connect...')
+    const problem = unpaired ? 'pair' // the connect card shows why, when the PC refused (companion\Pairing.cs)
       : e instanceof TypeError ? 'Start Xeneon Control Center on your PC. This panel reconnects by itself.' : e.message;
     if (S.online !== false || S.problem !== problem) {
       S.online = false;
@@ -216,12 +295,14 @@ async function loadConfig() {
   const { rev, config } = await api('config');
   S.rev = rev;
   S.config = config || { theme: {}, panels: {}, rules: [] };
+  migrateBar(S.config); // bar.js: the top bar pill tile and tiles in the bar become the bar's setting
   ensurePanel();
   applyTheme();
   layout();
 }
 
 function setPanel(name) {
+  S.home = name; // the panel this screen was set to show (app rules may show another for a while)
   if (name === S.panel) return;
   S.panel = name;
   S.folder = null;
@@ -304,7 +385,9 @@ function metrics() {
   const all = {};
   const local = Object.values(S.sensors);
   for (const m of [...((S.data.system && S.data.system.metrics) || []), ...((S.data.hardware && S.data.hardware.list) || []),
-    ...(local.length ? local : S.data.sensors || [])]) {
+    ...(local.length ? local : S.data.sensors || []),
+    // Nanoleaf power use, the total and each light; ones Nanoleaf only estimates say "(estimated)" (lights.js).
+    ...(typeof nanoleafPower === 'function' ? nanoleafPower() : [])]) {
     if (Number.isFinite(m.value)) all[m.id] = m;
   }
   // FPS from the helper stands in for iCUE's, so FPS tiles work either way.
@@ -371,15 +454,70 @@ function recordHistory() {
 
 const ruleState = {};
 function runRules() {
-  if (!inWidget || S.editing || !slotIsReal()) return;
+  // While editing, app rules wait; the app in front is looked at afresh once editing ends.
+  if (!inWidget || S.editing || !slotIsReal()) { appRule.app = null; return; }
+  runAppRules();
   const all = metrics();
   for (const rule of S.config.rules || []) {
+    if (rule.when === 'foreground') continue;
     const m = all[rule.metric];
     if (!rule.on || !m) continue;
     const met = rule.op === 'below' ? m.value < rule.value : m.value > rule.value;
     if (met && ruleState[rule.id] === false) act('actions', 'run', { rule: rule.id, cooldown: rule.cooldown || 60, steps: rule.steps || [] });
     ruleState[rule.id] = met;
   }
+}
+
+// App rules: { when: 'foreground', app, panel, show: 'page:2' or 'folder:<id>', back, everywhere }. When that app comes to the
+// front this screen shows the page or folder, and goes back to where it was when the app leaves the front (unless back is false).
+// Only the latest app counts, so the most recent match wins; the place to go back to is the one from before the first match.
+const appRule = { active: null, shown: null, before: null, app: null };
+const appName = (s) => String(s || '').trim().replace(/\.exe$/i, '').toLowerCase();
+const viewNow = () => ({ panel: S.panel, page: S.page, folder: S.folder });
+const sameView = (a, b) => !!a && !!b && a.panel === b.panel && a.page === b.page && (a.folder || null) === (b.folder || null);
+
+function showView(v) {
+  if (!S.config.panels[v.panel]) return false;
+  if (v.folder && !S.config.panels[v.panel].tiles.some((t) => t.id === v.folder && t.type === 'folder')) return false;
+  const turn = v.panel === S.panel && v.page !== S.page ? (v.page > S.page ? 1 : -1) : 0;
+  S.panel = v.panel;
+  S.pageOf = v.panel; // a page chosen by a rule is not remembered as this screen's own
+  S.page = v.page;
+  S.folder = v.folder || null;
+  S.selected = null;
+  layout();
+  if (turn) { const g = $('grid'); g.classList.remove('edgeLeft', 'edgeRight', 'fromLeft', 'fromRight'); void g.offsetWidth; g.classList.add(turn > 0 ? 'fromRight' : 'fromLeft'); }
+  return true;
+}
+
+function runAppRules() {
+  const fg = S.data.foreground;
+  const now = appName(fg && fg.app);
+  if (!fg || now === appRule.app) return;
+  appRule.app = now;
+  const home = S.home || S.panel;
+  const rule = (S.config.rules || []).filter((r) => r.on && r.when === 'foreground' && appName(r.app) && appName(r.app) === now
+    && (r.everywhere || (r.panel || home) === home)).pop();
+  if (rule) {
+    const [kind, value] = String(rule.show || 'page:0').split(':');
+    const target = { panel: rule.panel || home, page: kind === 'page' ? Number(value) || 0 : 0, folder: kind === 'folder' ? value : null };
+    // A folder opens on the page it sits on.
+    if (target.folder) { const f = ((S.config.panels[target.panel] || {}).tiles || []).find((t) => t.id === target.folder); target.page = (f && f.page) || 0; }
+    if (!S.config.panels[target.panel]) return;
+    target.page = clamp(target.page, 0, Math.max(1, S.config.panels[target.panel].pages || 1) - 1);
+    // Someone moved on since the last rule: what they chose is the place to go back to now.
+    if (!appRule.active || !sameView(viewNow(), appRule.shown)) appRule.before = viewNow();
+    if (!sameView(viewNow(), target) && !showView(target)) return;
+    appRule.active = rule.id;
+    appRule.shown = viewNow();
+    // Not going back: a plain move, so a later rule returns here.
+    if (rule.back === false) appRule.active = appRule.shown = appRule.before = null;
+    return;
+  }
+  if (!appRule.active) return;
+  // The app left the front: back to where this screen was, if it still shows what the rule put up.
+  if (appRule.before && sameView(viewNow(), appRule.shown) && !S.editing) showView(appRule.before);
+  appRule.active = appRule.shown = appRule.before = null;
 }
 
 /* ---------- Theme ---------- */
@@ -542,9 +680,56 @@ function nativeSize() {
   return SLOTS.slice().sort((a, b) => score(a) - score(b))[0];
 }
 
+// The pages' grid: the panel's cells, less the top bar's rows when it is a full-width strip.
 function gridSize() {
   const { w, h } = panel();
-  return { cols: Math.round(w / CELL), rows: Math.round(h / CELL) };
+  return { cols: Math.round(w / CELL), rows: Math.round(h / CELL) - (barWraps() ? 0 : barRows()) };
+}
+
+/* ---------- The top bar: a row of tiles above the pages that stays put while they swipe ---------- */
+
+// panel().bar = { on, rows }. It shows only when at least two rows are left for the pages.
+function barRows() {
+  const p = panel(), b = p && p.bar;
+  if (!b || !b.on) return 0;
+  const rows = clamp(b.rows || 1, 1, 2);
+  return Math.round(p.h / CELL) - rows >= 2 ? rows : 0;
+}
+const barSize = () => ({ cols: Math.round(panel().w / CELL), rows: barRows() });
+// The bar holds parts (bar.js), not tiles: older layouts' tiles in it are moved out when they load (migrateBar).
+const barTiles = () => [];
+// Shaped as a pill the page fits around (the default), the bar takes only the cells of its pill and the pages' tiles
+// wrap around it; as a pill in its own row or a full-width strip, it takes whole rows.
+const barWraps = () => barRows() > 0 && barShape() === 'wrap';
+// The cells the bar's pill covers, in the pages' grid ({x, y, w, h}), or null.
+function barSpace() {
+  if (!barWraps() || !((panel().bar || {}).parts || []).length) return null;
+  const cols = Math.round(panel().w / CELL), w = barCells();
+  return { x: Math.floor((cols - w) / 2), y: 0, w, h: barRows() };
+}
+// Where the page's tiles show with the bar in their way: one that overlaps it, or a tile pushed down before it, moves
+// down just below, keeping its column. Only for showing: the layout keeps where each tile was put.
+function pushedAround(tiles, space) {
+  if (!space) return tiles;
+  const held = [space], hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const order = tiles.filter((t) => Number.isInteger(t.x)).sort((a, b) => (a.y - b.y) || (a.x - b.x));
+  const moved = new Map();
+  for (const t of order) {
+    const s = { x: t.x, y: t.y, w: t.w, h: t.h };
+    for (let clash; (clash = held.filter((r) => hit(r, s))).length;) s.y = Math.max(...clash.map((r) => r.y + r.h));
+    held.push(s);
+    if (s.y !== t.y) moved.set(t.id, { ...t, y: s.y });
+  }
+  return tiles.map((t) => moved.get(t.id) || t);
+}
+// Rounds the corners of the tiles next to the bar that face it, so they curve around it.
+function hugBar(node, s, space) {
+  if (!space || panel().bar.curve === false) return;
+  const right = space.x + space.w, bottom = space.y + space.h, under = s.y === bottom && s.x < right && space.x < s.x + s.w;
+  if (s.y < bottom && s.x + s.w === space.x) node.classList.add('hugR', ...(s.y + s.h <= bottom ? ['hugRB'] : []));
+  if (s.y < bottom && s.x === right) node.classList.add('hugL', ...(s.y + s.h <= bottom ? ['hugLB'] : []));
+  if (under && s.x >= space.x) node.classList.add('hugTL');
+  if (under && s.x + s.w <= right) node.classList.add('hugTR');
 }
 
 // Draws the panel at its real pixel size, then scales it to the space available.
@@ -598,16 +783,15 @@ function layout() {
   const grid = $('grid');
   updaters = [];
   document.documentElement.toggleAttribute('data-editing', S.editing);
+  if ((S.online || S.problem !== 'pair') && $('pairScreen')) $('pairScreen').remove();
   if (!S.online || !S.config) {
     if ($('dots')) $('dots').hidden = true;
+    if ($('topbar')) { $('topbar').hidden = true; grid.style.top = ''; }
     if (!S.config) { // no layout yet to size the panel by: fill the screen, so the message below can be seen
       const [w, h] = view(), stage = $('stage');
       Object.assign(stage.style, { width: w + 'px', height: h + 'px', left: '0', transform: '' });
     }
-    const code = (S.problem || '').startsWith('pair:') ? S.problem.slice(5) : '';
-    if (code) grid.replaceChildren(h('div.offline.pairing', null, h('b', null, 'Connect this screen to your PC'),
-      h('strong.pairCode', null, code.slice(0, 3) + ' ' + code.slice(3)),
-      h('span', null, 'On your PC, click the Xeneon Control Center notification (or open the editor from its tray icon) and choose Allow next to this code.')));
+    if (S.problem === 'pair') { grid.replaceChildren(); if (!$('pairScreen')) document.body.append(pairPad()); pairPadDraw(); }
     else if (inWidget || S.online === false) grid.replaceChildren(h('div.offline', null, h('b', null, S.online === null ? 'Connecting' : 'Companion not connected'), h('span', null, S.problem)));
     return;
   }
@@ -615,36 +799,72 @@ function layout() {
   const size = gridSize();
   grid.style.gridTemplateColumns = 'repeat(' + size.cols + ', 1fr)';
   grid.style.gridTemplateRows = 'repeat(' + size.rows + ', 1fr)';
+  // Tiles still marked for the old top bar (from an older pack or backup) go back to the page (bar.js).
+  if (panel().tiles.some((t) => t.bar)) migrateBar({ panels: { [S.panel]: panel() } });
+  const barHidden = drawTopBar();
 
   if (S.pageOf !== S.panel) { S.pageOf = S.panel; S.page = Number(localStorage.getItem('page:' + S.panel)) || 0; }
   S.page = clamp(S.page || 0, 0, pageCount() - 1);
   drawDots();
-  const tiles = panel().tiles.filter(onScreen);
-  const spots = place(tiles, size, S.folder ? [BACK] : []);
+  const tiles = panel().tiles.filter(onScreen), space = barSpace();
+  // In a folder, Back moves below a wrapping bar that would cover it.
+  const back = space && BACK.x < space.x + space.w && space.x < BACK.x + BACK.w ? { ...BACK, y: space.y + space.h } : BACK;
+  const spots = place(pushedAround(tiles, space), size, [...(S.folder ? [back] : []), ...(space ? [space] : [])]);
   const nodes = [];
   if (S.folder) {
-    const back = h('button.tile.press', { id: 'folderBack', onclick: () => { S.folder = null; layout(); } }, icon('back'), h('span.label', null, 'Back'));
-    put(back, BACK);
-    nodes.push(back);
-  }
-  for (const t of tiles) {
-    if (!spots[t.id]) continue;
-    const node = h('div.tile', { 'data-id': t.id });
-    put(node, spots[t.id]);
-    if (t.color) { node.style.setProperty('--accent', t.color); node.style.setProperty('--ink', inkOn(t.color)); }
-    if (t.bg) { node.style.setProperty('--tile', t.bg); node.style.setProperty('--text', inkOn(t.bg)); }
-    const type = TYPES[t.type];
-    if (type) {
-      const run = watch(() => buildTile(t, node, spots[t.id]));
-      if (run) updaters.push(run);
-    }
-    if (S.editing) editTile(node, t, spots[t.id]);
+    const node = h('button.tile.press', { id: 'folderBack', onclick: () => { S.folder = null; layout(); } }, icon('back'), h('span.label', null, 'Back'));
+    put(node, back);
     nodes.push(node);
   }
+  for (const t of tiles) if (spots[t.id]) { const node = tileNode(t, spots[t.id]); hugBar(node, spots[t.id], space); nodes.push(node); }
   grid.replaceChildren(...nodes);
-  S.hidden = tiles.length - Object.keys(spots).length;
+  S.hidden = tiles.length - Object.keys(spots).length + barHidden;
   update();
   if (S.editing) drawBar();
+}
+
+// One tile, ready for the pages' grid or the top bar (area 'bar').
+function tileNode(t, spot, area) {
+  const node = h('div.tile', { 'data-id': t.id });
+  put(node, spot);
+  if (t.color) { node.style.setProperty('--accent', t.color); node.style.setProperty('--ink', inkOn(t.color)); }
+  if (t.bg) { node.style.setProperty('--tile', t.bg); node.style.setProperty('--text', inkOn(t.bg)); }
+  const type = TYPES[t.type];
+  if (type) {
+    const run = watch(() => buildTile(t, node, spot));
+    if (run) updaters.push(run);
+  }
+  if (S.editing) editTile(node, t, spot, area);
+  return node;
+}
+
+// The top bar: its own grid above the pages, outside the one that swipes, so it stays put. It takes whole rows of the
+// panel's cells, so its tiles are as tall as on the pages. Returns how many of its tiles did not fit.
+function drawTopBar() {
+  if (typeof pluginBarSync === 'function') pluginBarSync((run) => updaters.push(run)); // plugins' bar parts (plugins.js)
+  const rows = barRows(), grid = $('grid');
+  let bar = $('topbar');
+  if (!rows) {
+    if (bar) { bar.hidden = true; bar.replaceChildren(); }
+    grid.style.top = '';
+    return 0;
+  }
+  if (!bar) { bar = h('div', { id: 'topbar' }); grid.before(bar); }
+  bar.hidden = false;
+  const all = Math.round(panel().h / CELL), gap = Number(theme().gap) || 0, wraps = barWraps();
+  bar.classList.toggle('wrap', wraps);
+  // Wrapping, it lies over the pages' top rows, so it takes their cells' height; as a strip, it pushes the pages down.
+  if (wraps) grid.style.top = '';
+  const tall = wraps ? grid.clientHeight + 2 * gap : parseFloat($('stage').style.height) || panel().h;
+  const cell = (tall - 2 * gap - (all - 1) * gap) / all;
+  const height = rows * cell + (rows - 1) * gap;
+  bar.style.height = height + 'px';
+  if (!wraps) grid.style.top = 2 * gap + height + 'px';
+  const size = barSize();
+  bar.style.gridTemplateColumns = 'repeat(' + size.cols + ', 1fr)';
+  bar.style.gridTemplateRows = 'repeat(' + size.rows + ', 1fr)';
+  drawBarParts(bar, size, (run) => updaters.push(run)); // bar.js
+  return 0;
 }
 
 /* ---------- Tiles that fit their size ---------- */
@@ -694,11 +914,14 @@ function openTileSheet(t, title) {
 /* ---------- Pages: swipe sideways for another set of tiles ---------- */
 
 const pageCount = () => Math.max(1, (panel() && panel().pages) || 1);
-// Tiles showing right now: the open folder's, or the current page's.
-const onScreen = (t) => (S.folder ? (t.parent || null) === S.folder : !t.parent && (t.page || 0) === S.page);
+// Tiles showing right now: the open folder's, or the current page's (top bar tiles are drawn apart).
+const onScreen = (t) => (S.folder ? (t.parent || null) === S.folder : !t.parent && !t.bar && (t.page || 0) === S.page);
+// Swiping past the last page comes round to the first, and back (on unless turned off under Pages).
+const pagesLoop = () => !!panel() && panel().loop !== false && pageCount() > 1;
 
 function goPage(n, dir) {
-  n = clamp(n, 0, pageCount() - 1);
+  const count = pageCount();
+  n = pagesLoop() ? ((n % count) + count) % count : clamp(n, 0, count - 1);
   const g = $('grid');
   if (n === S.page) {
     // Nothing further that way: a small nudge says so.
@@ -806,18 +1029,13 @@ function armStrips() {
 function showPairing() {
   const waiting = S.data.pairing || [];
   let bar = $('pairBar');
-  const key = waiting.map((p) => p.id).join();
+  const key = waiting.map((p) => p.from).join();
   if (!waiting.length) { if (bar) bar.remove(); return; }
   if (bar && bar.dataset.key === key) return;
   if (bar) bar.remove();
-  const p = waiting[0];
-  const answer = async (allow) => {
-    try { await api('pair/allow', { id: p.id, allow }); toast(allow ? 'The screen is connected.' : 'Request ignored.'); }
-    catch (e) { toast(e.message); }
-    pollSoon();
-  };
-  bar = h('div', { id: 'pairBar' }, h('span', null, 'A screen wants to connect. Its code:'), h('b', null, p.code.slice(0, 3) + ' ' + p.code.slice(3)),
-    h('button.yes', { onclick: () => answer(true) }, 'Allow'), h('button', { onclick: () => answer(false) }, 'Ignore'));
+  // Nothing to allow here: the code is in a window on this PC, and is typed on the screen that asks (companion\Pairing.cs).
+  bar = h('div', { id: 'pairBar' }, h('span', null, 'A screen is asking to connect' + (waiting[0].from ? ', from ' + waiting[0].from : '') +
+    '. Its code is in a window on this PC: type it on that screen. If you did not ask, choose Cancel in that window.'));
   bar.dataset.key = key;
   document.body.append(bar);
 }
@@ -911,6 +1129,20 @@ function fader(o) {
 }
 
 const press = (name, label, onclick) => h('button.round', { onclick, 'aria-label': label }, icon(name));
+
+// "Open <app>" on a tile whose app is closed. The companion opens only apps it knows (companion\Apps.cs).
+const APP_NAMES = { ytm: 'YouTube Music', discord: 'Discord', spotify: 'Spotify', gg: 'SteelSeries GG', proton: 'Proton VPN', nord: 'NordVPN', nanoleaf: 'Nanoleaf Desktop', nvidia: 'NVIDIA App', phonelink: 'Phone Link' };
+// True only once the companion has seen that the app is installed and not running, so nothing flickers while it looks.
+const appClosed = (d, id) => { const a = d && d.apps; return !!(a && a.installed && a.installed[id] && a.running && a.running[id] === false); };
+async function openApp(id) {
+  if (await act('apps', 'launch', { app: id }) !== undefined) toast('Opening ' + (APP_NAMES[id] || 'the app') + ' on your PC...');
+}
+// A button that shows itself only while the app is closed: call its show(d) from the tile's update.
+function appButton(id) {
+  const button = h('button.pill.openApp', { hidden: true, onclick: (e) => { e.stopPropagation(); openApp(id); } }, icon('open'), h('span', null, 'Open ' + APP_NAMES[id]));
+  button.show = (d) => { button.hidden = !appClosed(d, id); return !button.hidden; };
+  return button;
+}
 
 function toast(text) {
   const node = $('toast');
@@ -1021,7 +1253,30 @@ setTimeout(() => panelLog('video support: H.264 ' + playsMp4 + ', AV1 ' + playsA
 
 // Alert sounds: each kind of pop-up can play a sound on the PC (the panel itself has no speaker), chosen under Sounds.
 // Only the panel on the Edge asks for them (not the editor in a browser), and the PC plays one key once if two screens ask.
-const SOUND_KINDS = [['parcels', 'Parcels'], ['food', 'Food orders'], ['door', 'Doorbell'], ['timer', 'Timers'], ['sports', 'Sports alerts'], ['discord', 'Discord messages and calls']];
+// [kind, label, app]: app is the Add section the kind belongs to (its block under Sounds). Files may push [kind, label]
+// alone: SOUND_APPS, then the kind's name, decide its app (see soundApp).
+const SOUND_KINDS = [['timer', 'Timer finished', 'Everyday'], ['discord', 'Calls and messages', 'Discord'], ['door', 'Doorbell rings', 'Cameras and doorbell'],
+  ['food', 'Order updates', 'Food delivery'], ['parcels', 'Parcel updates', 'Parcels'], ['sports', 'Any sports alert', 'Sports']];
+const SOUND_APPS = { controllers: 'Games and controllers', whatsapp: 'WhatsApp', puffco: 'Puffco', monitors: 'IT and security', status: 'IT and security', threats: 'IT and security' };
+// The sound a kind (or kind_part) plays when none is chosen, as its alertSound fallback, so Sounds shows it as on. Optional.
+// Puffco's Ready chimes unless something else is picked (puffco.js passes the same fallback).
+const SOUND_DEFAULTS = { puffco_ready: 'chime' };
+// Kinds whose alerts can each have their own sound, told apart by the start of the key ("ready:..."): saved as kind_part,
+// and an empty one plays the kind's own sound. Sports moments are saved as sport_<moment> and played by sports.js itself.
+const SOUND_PARTS = {
+  puffco: [['ready', 'Ready to use'], ['ending', 'Session ending'], ['low', 'Battery low'], ['full', 'Fully charged']],
+  discord: [['call', 'Calls'], ['note', 'Messages and mentions']]
+};
+function soundApp(entry) {
+  const [kind, , app] = entry;
+  if (app) return app;
+  if (SOUND_APPS[kind]) return SOUND_APPS[kind];
+  if (/^puff/i.test(kind)) return 'Puffco';
+  if (/^(controller|pad)/i.test(kind)) return 'Games and controllers';
+  if (/^whatsapp/i.test(kind)) return 'WhatsApp';
+  if (/^(monitor|status|threat|it)/i.test(kind)) return 'IT and security';
+  return 'Other alerts';
+}
 const SOUND_CHOICES = [['off', 'Off'], ['chime', 'Chime'], ['bell', 'Bell'], ['doorbell', 'Ding-dong'], ['fanfare', 'Fanfare'], ['pop', 'Pop'], ['alarm', 'Alarm beeps'], ['marimba', 'Marimba'], ['harp', 'Harp sweep'], ['ping', 'Ping'], ['arcade', 'Arcade coin'], ['horn', 'Goal horn'], ['whistle', 'Referee whistle'], ['crowd', 'Crowd cheer'], ['charge', 'Stadium organ'], ['buzzer', 'Final buzzer'], ['sad', 'Sad trombone'], ['windows', 'Windows notification']];
 // Sports moments that can each have their own sound; empty means the Sports alerts sound
 const SPORT_MOMENTS = [['goal', 'Your side scores'], ['against', 'Other side scores'], ['win', 'Your side wins'], ['loss', 'Your side loses'], ['start', 'Kick-off, lights out'], ['lead', 'Lead change'], ['end', 'Full time, result, flag']];
@@ -1033,7 +1288,9 @@ function playSound(name, key, evenHere) {
 }
 // fallback: the sound when this kind has not been chosen yet (a sports tile with "Play a sound with alerts" ticked)
 function alertSound(kind, key, fallback) {
-  playSound(soundSettings()[kind] || fallback || 'off', kind + ':' + (key || ''));
+  const s = soundSettings(), part = String(key || '').split(':')[0];
+  const own = SOUND_PARTS[kind] && SOUND_PARTS[kind].some((p) => p[0] === part) ? s[kind + '_' + part] : '';
+  playSound(own || s[kind] || fallback || SOUND_DEFAULTS[kind + '_' + part] || SOUND_DEFAULTS[kind] || 'off', kind + ':' + (key || ''));
 }
 
 // A small card over the tiles for quick controls, closed by tapping outside it.
@@ -1071,6 +1328,8 @@ function start() {
 
 // Remembers the size of the slot this panel sits in, so the editor can show it exactly.
 function matchSlot() {
+  // Not while an app rule shows another panel here: this screen's size belongs to its own panel.
+  if (S.home && S.panel !== S.home) return false;
   const [w, h] = nativeSize(), p = panel();
   if (p.w === w && p.h === h) return false;
   p.w = w; p.h = h;

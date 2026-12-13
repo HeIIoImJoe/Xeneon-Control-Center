@@ -1,0 +1,22 @@
+/* The panel's look arrives as CSS variables (see docs/PLUGIN-SDK.md, Theming), with fallbacks for a first paint. */
+html, body { margin: 0; height: 100%; background: transparent; color: var(--xcc-text, #edf1f5);
+  font-family: var(--xcc-font, "Segoe UI Variable Text"), "Segoe UI", sans-serif; overflow: hidden; user-select: none; }
+main { box-sizing: border-box; height: 100%; padding: 14px 16px; display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: center; }
+.song { min-width: 0; display: grid; gap: 4px; }
+.label, .sub { opacity: 0.7; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+b { font-size: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.controls { display: flex; gap: 8px; margin-top: 4px; }
+button { width: 40px; height: 40px; border: 0; border-radius: 50%; font-size: 16px; color: inherit; cursor: pointer;
+  background: color-mix(in srgb, var(--xcc-text, #fff) 12%, transparent); }
+button.main { background: var(--xcc-accent, #ff7a45); color: var(--xcc-ink, #000); }
+button:active { transform: scale(0.94); }
+.reading { display: grid; justify-items: end; gap: 4px; min-width: 90px; }
+.reading b { font-size: 30px; font-variant-numeric: tabular-nums; }
+.bar { width: 90px; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--xcc-text, #fff) 15%, transparent); overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: var(--xcc-accent, #ff7a45); transition: width 0.4s; }
+/* Narrow tiles: just the song. */
+@media (max-width: 300px) { main { grid-template-columns: 1fr; } .reading { display: none; } }
+
+/* The top bar part (bar.html): one line, the bar's height, never wrapping. */
+body.barPart { display: flex; align-items: center; justify-content: center; gap: 0.4em; height: 100vh; margin: 0; overflow: hidden; white-space: nowrap; font: 600 clamp(12px, 45vh, 26px) var(--xcc-font, sans-serif); color: var(--xcc-text, #fff); }
+body.barPart #name { opacity: 0.7; font-weight: 500; }

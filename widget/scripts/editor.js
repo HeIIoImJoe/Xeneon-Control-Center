@@ -70,17 +70,19 @@ function settle(first) {
   for (const t of tiles) if (spots[t.id]) Object.assign(t, spots[t.id]);
 }
 
-function editTile(node, t, spot) {
+function editTile(node, t, spot, area) {
   node.classList.toggle('selected', S.selected === t.id);
   const grip = h('div.grip', { 'aria-label': 'Resize' });
   const cover = h('div.cover', null, grip);
   node.append(cover);
+  const inBar = area === 'bar';
 
   cover.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     cover.setPointerCapture(e.pointerId);
-    const resizing = e.target === grip, { cols, rows } = gridSize();
-    const box = $('grid').getBoundingClientRect(), zoom = box.width / $('grid').offsetWidth;
+    const resizing = e.target === grip, { cols, rows } = inBar ? barSize() : gridSize();
+    const holder = inBar ? $('topbar') : $('grid');
+    const box = holder.getBoundingClientRect(), zoom = box.width / holder.offsetWidth;
     const cw = box.width / cols, ch = box.height / rows;
     let dx = 0, dy = 0, moved = false;
     S.dragging = true;
@@ -105,8 +107,10 @@ function editTile(node, t, spot) {
       }
       if (resizing) {
         t.w = clamp(Math.round(spot.w + dx / cw), 2, cols - spot.x);
-        t.h = clamp(Math.round(spot.h + dy / ch), 2, rows - spot.y);
+        t.h = clamp(Math.round(spot.h + dy / ch), Math.min(2, rows), rows - spot.y);
         Object.assign(t, { x: spot.x, y: spot.y });
+      } else if (inBar) {
+        t.x = clamp(Math.round(spot.x + dx / cw), 0, cols - spot.w); t.y = clamp(Math.round(spot.y + dy / ch), 0, rows - spot.h); t.w = spot.w; t.h = spot.h;
       } else {
         const under = document.elementsFromPoint(m.clientX, m.clientY).map((n) => n.closest('.tile')).find((n) => n && n !== node);
         const target = under && panel().tiles.find((x) => x.id === under.dataset.id);
@@ -130,7 +134,7 @@ function drawBar() {
   const tool = (name, label, onclick, disabled) => h('button.tool', { onclick, disabled: !!disabled }, icon(name), h('span', null, label));
   $('bar').hidden = false;
   $('bar').replaceChildren(
-    tool('add', 'Add', openAdd), tool('apps', 'Pages', openPages), tool('palette', 'Look', openLook), tool('rule', 'Rules', openRules), tool('bell', 'Sounds', openSounds), tool('gauge', 'Sensors', () => sensorsSheet()), tool('download', 'Backups', openBackups), tool('restart', 'Updates', () => updateSheet()),
+    tool('add', 'Add', openAdd), tool('apps', 'Pages', openPages), tool('layers', 'Top bar', openTopBar), tool('palette', 'Look', openLook), tool('rule', 'Rules', openRules), tool('bell', 'Alert sounds', () => openSounds()), tool('gauge', 'Sensors', () => sensorsSheet()), tool('download', 'Backups', openBackups), tool('restart', 'Updates', () => updateSheet()),
     ...(inWidget ? [] : [tool('plug', 'Connections', openConnections), tool('video', 'Cameras', openCameras), tool('screen', 'Panels', openPanels)]),
     tool('undo', 'Undo', undoLast, !undo.length),
     ...(inWidget ? [tool('check', 'Done', stopEditing)] : []),
@@ -140,6 +144,8 @@ function drawBar() {
 function openDrawer(title, fill) {
   drawer = () => {
     const body = h('div.form');
+    // Leaves out false, null and undefined, so a page can write cond && part (DOM append would show them as text).
+    body.append = (...kids) => Element.prototype.append.apply(body, kids.filter((k) => k !== false && k !== null && k !== undefined));
     fill(body);
     const top = $('drawer').scrollTop;
     $('drawer').replaceChildren(h('div.drawerTop', null, h('b', null, title), press('close', 'Close', closeDrawer)), body);
@@ -170,6 +176,8 @@ function field(target, [key, label, kind, options, when], done, live) {
     case 'textarea': return h('label.field.wide', null, h('span', null, label), h('textarea', { rows: 6, value: value || '', onchange: (e) => apply(e.target.value) }));
     case 'number': return wrap(h('input', { type: 'number', value: value === undefined ? '' : value, onchange: (e) => apply(Number(e.target.value)) }));
     case 'check': return wrap(h('input', { type: 'checkbox', checked: !!value, onchange: (e) => { apply(e.target.checked); drawer(); } }));
+    // A switch that is on by default and stores its "turned off" key (noPopups and the like), so older saves still read right.
+    case 'checkOff': return h('label.field.check', null, h('span', null, label), h('input', { type: 'checkbox', checked: !value, onchange: (e) => { apply(e.target.checked ? null : true); drawer(); } }));
     case 'select': return wrap(h('select', { onchange: (e) => { apply(e.target.value); drawer(); } },
       options().map(([id, name]) => h('option', { value: id, selected: id === value }, name))));
     case 'range': return wrap(h('input', { type: 'range', min: options[0], max: options[1], value, oninput: (e) => { set(Number(e.target.value)); if (live) live(); }, onchange: (e) => apply(Number(e.target.value)) }));
@@ -216,7 +224,7 @@ function imageButton(size, done, text) {
 
 // Five videos and five pictures kept by the companion; tap one to show it behind the tiles.
 function backgroundLibrary(t) {
-  const box = h('div.field.wide.bgLibrary', null, h('span', null, 'Backgrounds'), h('p.sub', null, 'Loading...'));
+  const box = h('div.field.wide.bgLibrary', null, h('p.sub', null, 'Loading...'));
   const base = API.replace(/\/api$/, '') + '/media/background';
   const send = async (query, body) => {
     const r = await fetch(base + '?' + query, { method: 'POST', headers: { 'X-Key': window.CC_KEY || '' }, body });
@@ -262,7 +270,7 @@ function backgroundLibrary(t) {
         h('button', { onclick: (e) => { e.preventDefault(); pick.click(); } }, 'Change'),
         h('button', { onclick: async (e) => { e.preventDefault(); await send('slot=' + slot + '&remove=1').catch(() => {}); if (active(slot)) useBackground(null); drawer(); } }, 'Remove')));
     };
-    box.replaceChildren(h('span', null, 'Backgrounds'),
+    box.replaceChildren(
       h('p.sub', null, 'Keep up to five videos and five pictures, and tap one to show it. You can also switch between them on the Edge with a Backgrounds button.'),
       h('b.bgHead', null, 'Videos'), h('div.bgRow', null, ['v1', 'v2', 'v3', 'v4', 'v5'].map(card)),
       h('b.bgHead', null, 'Pictures'), h('div.bgRow', null, ['p1', 'p2', 'p3', 'p4', 'p5'].map(card)),
@@ -371,13 +379,16 @@ function metricsField(target, label, done) {
     return h('input', { type: 'text', placeholder: m.name, 'aria-label': 'Name for ' + m.name, value: (target.names || {})[id] || '', onchange: (e) => { target.names = { ...target.names, [id]: e.target.value }; done(); } });
   });
   return h('div.field.wide', null, h('span', null, label),
-    h('div.chips', null, all.map((m) => h('button' + (ids.includes(m.id) ? '.on' : ''), { onclick: () => { target.ids = ids.includes(m.id) ? ids.filter((i) => i !== m.id) : [...ids, m.id]; done(); drawer(); } }, m.name))),
+    // Each reading shows its value now, so it is clear what it measures before it is picked.
+    h('div.chips.metricChips', null, all.map((m) => h('button' + (ids.includes(m.id) ? '.on' : ''), { onclick: () => { target.ids = ids.includes(m.id) ? ids.filter((i) => i !== m.id) : [...ids, m.id]; done(); drawer(); } },
+      m.name, Number.isFinite(m.value) ? h('small.metricNow', null, reading(m, target).join(' ').trim()) : null))),
     rename.length ? h('div.renames', null, h('span', null, 'Your own names'), rename) : null);
 }
 
 /* ---------- Custom actions ---------- */
 
-const STEP_KINDS = [['open', 'Open an app, file or website'], ['keys', 'Press keys'], ['control', 'Use a built-in control'], ['powershell', 'Run PowerShell'], ['http', 'Send a web request'], ['wait', 'Wait']];
+const STEP_KINDS = [['open', 'Open an app, file or website'], ['keys', 'Press keys'], ['control', 'Use a built-in control'], ['powershell', 'Run PowerShell'], ['http', 'Send a web request'], ['wait', 'Wait'],
+  ['nanoleaf', 'Nanoleaf lights: flash, scene, playlist, 4D']]; // saved as a 'control' step marked nl (lights.js)
 const CONTROLS = [
   ['Mute microphone', 'audio.mute', { flow: 'in', value: true }], ['Unmute microphone', 'audio.mute', { flow: 'in', value: false }],
   ['Mute speakers', 'audio.mute', { flow: 'out', value: true }], ['Unmute speakers', 'audio.mute', { flow: 'out', value: false }],
@@ -396,6 +407,7 @@ function stepsField(target, key, label, done) {
   const changed = () => { target[key] = steps; done(); };
   const text = (step, name, hint, tag) => h(tag || 'input', { value: step[name] || '', placeholder: hint, 'aria-label': hint, spellcheck: false, onchange: (e) => { step[name] = e.target.value; changed(); } });
   const controls = (step) => {
+    if (step.nl) return nanoleafStepControls(step, changed);
     switch (step.kind) {
       case 'open': return [text(step, 'text', 'C:\\Games\\game.exe or https://...'), text(step, 'args', 'Arguments (optional)')];
       case 'keys': return [text(step, 'text', 'ctrl+shift+m, win+alt+b, f13')];
@@ -414,7 +426,8 @@ function stepsField(target, key, label, done) {
   };
   return h('div.field.wide', null, h('span', null, label),
     h('div.steps', null, steps.map((step, i) => h('div.step', null,
-      h('select', { 'aria-label': 'Step', onchange: (e) => { steps[i] = { kind: e.target.value }; changed(); drawer(); } }, STEP_KINDS.map(([id, name]) => h('option', { value: id, selected: id === step.kind }, name))),
+      h('select', { 'aria-label': 'Step', onchange: (e) => { steps[i] = e.target.value === 'nanoleaf' ? nanoleafStep({ kind: 'control' }) : { kind: e.target.value }; changed(); drawer(); } },
+        STEP_KINDS.map(([id, name]) => h('option', { value: id, selected: id === (step.nl ? 'nanoleaf' : step.kind) }, name))),
       ...controls(step), press('trash', 'Remove step', () => { steps.splice(i, 1); changed(); drawer(); })))),
     h('div.chips', null,
       h('button', { onclick: () => { steps.push({ kind: 'open' }); changed(); drawer(); } }, 'Add step'),
@@ -425,13 +438,20 @@ function stepsField(target, key, label, done) {
 
 function openAdd() {
   openDrawer('Add a tile', (body) => {
-    // Groups in the set order; any group not listed there goes last.
-    const known = CATALOG_GROUPS.map((g) => g[0]);
-    const groups = [...new Set([...known, ...CATALOG.map((c) => c[0])])].filter((g) => CATALOG.some((c) => c[0] === g));
+    pluginCatalog(); // installed plugins (plugins.js)
+    // Sections in the set order (tiles.js, CATALOG_SECTIONS); any other group goes last.
+    const known = [...CATALOG_SECTIONS, ...CATALOG_GROUPS];
+    const groups = [...new Set([...known.map((g) => g[0]), ...CATALOG.map((c) => c[0])])].filter((g) => CATALOG.some((c) => c[0] === g));
+    // A row of section names that jump down to each, so a short screen need not scroll through all of them.
+    const heads = {};
+    body.append(h('div.field.wide.addJump', null, h('span', null, 'Jump to'), h('div.chips', null, groups.map((g) =>
+      h('button', { onclick: () => { if (heads[g]) heads[g].scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, g)))));
     for (const group of groups) {
-      const note = (CATALOG_GROUPS.find((g) => g[0] === group) || [])[1];
-      body.append(h('div.field.wide', null, h('span.catalogHead', null, h('b', null, group), note ? h('small', null, note) : null), h('div.catalog', null, CATALOG.filter((c) => c[0] === group).map(([, name, mark, tile]) =>
-        h('button', { onclick: () => {
+      const note = (known.find((g) => g[0] === group) || [])[1];
+      body.append(heads[group] = h('div.field.wide.addGroup', null, h('span.catalogHead', null, h('b', null, group), note ? h('small', null, note) : null), h('div.catalog', null, CATALOG.filter((c) => c[0] === group).map(([, name, mark, tile]) =>
+        h('button', { onclick: async () => {
+          // A plugin shows what it asks for first, and is added only once allowed.
+          if (tile.type === 'plugin' && (!pluginInfo(tile.plugin) || pluginNeedsOk(pluginInfo(tile.plugin))) && !(await pluginAllow(tile.plugin))) return;
           const t = { id: newId(), ...JSON.parse(JSON.stringify(tile)), parent: S.folder };
           if (!S.folder && S.page) t.page = S.page;
           const spot = place([...siblings(), t], gridSize(), S.folder ? [BACK] : [])[t.id];
@@ -440,15 +460,16 @@ function openAdd() {
           panel().tiles.push(Object.assign(t, spot));
           S.selected = t.id;
           commit();
-          if (TYPES[t.type].fields.length) openTile(t);
+          if (TYPES[t.type].fields.length || TYPES[t.type].form) openTile(t);
         } }, icon(mark), name)))));
     }
+    pluginAddExtras(body);
   });
 }
 
 function openTile(tile) {
   const id = tile.id;
-  openDrawer('Tile', (body) => {
+  openDrawer(tileName(tile), (body) => {
     const t = panel().tiles.find((x) => x.id === id);
     if (!t) return body.append(h('p', null, 'This tile was removed.'));
     body.append(h('div.field.wide', null, h('div.chips', null,
@@ -469,14 +490,16 @@ function openTile(tile) {
       } }, icon('trash'), t.type === 'folder' ? 'Remove folder and its tiles' : 'Remove'))));
     if (!t.parent && pageCount() > 1) {
       body.append(h('div.field.wide', null, h('span', null, 'Page'), h('div.chips', null, Array.from({ length: pageCount() }, (_, i) =>
-        h('button' + ((t.page || 0) === i ? '.on' : ''), { onclick: () => {
-          if ((t.page || 0) === i) return;
+        h('button' + (!t.bar && (t.page || 0) === i ? '.on' : ''), { onclick: () => {
+          if (!t.bar && (t.page || 0) === i) return;
           const moved = { ...t, page: i };
           delete moved.x;
-          const others = panel().tiles.filter((x) => !x.parent && (x.page || 0) === i);
+          delete moved.bar;
+          const others = panel().tiles.filter((x) => !x.parent && !x.bar && (x.page || 0) === i);
           const spot = place([...others, moved], gridSize(), [])[t.id];
           if (!spot) return toast('There is no room on page ' + (i + 1) + '.');
           Object.assign(t, spot);
+          delete t.bar;
           if (i) t.page = i; else delete t.page;
           commit();
           goPage(i, i > S.page ? 1 : -1);
@@ -484,63 +507,151 @@ function openTile(tile) {
           layout();
         } }, 'Page ' + (i + 1))))));
     }
-    const fields = [...TYPES[t.type].fields,
+    // Its own settings first, then a link to its app's alert sounds, then how it looks.
+    const app = tileApp(t);
+    const sounds = app && SOUND_KINDS.some((k) => soundApp(k) === app) && (app !== 'Everyday' || t.type === 'timer');
+    if (TYPES[t.type].fields.length || TYPES[t.type].form || sounds) body.append(section('Settings'));
+    if (TYPES[t.type].form) TYPES[t.type].form(t, body, commit); // a plugin's own settings (plugins.js)
+    for (const f of TYPES[t.type].fields) body.append(...[field(t, f, commit)].filter(Boolean));
+    if (sounds) body.append(h('div.field.wide', null, h('div.chips', null, h('button', { onclick: () => openSounds(app) }, icon('bell'), 'Alert sounds for ' + app))));
+    body.append(section('Look'));
+    for (const f of [
       ['textSize', 'Text size', 'select', () => [['', 'Normal'], ['small', 'Smaller'], ['large', 'Larger'], ['huge', 'Largest']]],
-      ...(TYPES[t.type].extras ? [['simple', 'Keep it simple when big (no extra detail)', 'check']] : []),
-      ['color', 'Highlight colour', 'color'], ['bg', 'Tile colour', 'color']];
-    for (const f of fields) body.append(...[field(t, f, commit)].filter(Boolean));
+      ['color', 'Highlight colour', 'color'], ['bg', 'Tile colour', 'color'],
+      ...(TYPES[t.type].extras ? [['simple', 'Keep it simple when big (no extra detail)', 'check']] : [])
+    ]) body.append(...[field(t, f, commit)].filter(Boolean));
   });
+}
+
+// The Add entry a tile came from: same type, and the same kind of menu, player, slider or plugin.
+function tileEntry(t) {
+  if (t.type === 'plugin') pluginCatalog(); // plugin entries join CATALOG only when asked (plugins.js)
+  const same = CATALOG.filter((c) => c[3].type === t.type);
+  const sameAs = (c, k) => c[3][k] === undefined || (k === 'source' ? String(c[3][k]).split(':')[0] === String(t[k] || '').split(':')[0] : k === 'ids' ? JSON.stringify(c[3][k]) === JSON.stringify(t[k]) : c[3][k] === t[k]);
+  return same.find((c) => ['what', 'from', 'source', 'plugin', 'ids'].every((k) => sameAs(c, k))) || same.find((c) => ['what', 'from', 'source', 'plugin'].every((k) => sameAs(c, k))) || same[0];
+}
+const tileApp = (t) => { const e = tileEntry(t); return e ? e[0] : ''; };
+const tileName = (t) => { const e = tileEntry(t); return e ? e[1] : 'Tile'; };
+
+// A heading inside a drawer, with an optional line under it.
+function section(title, note) {
+  return h('div.field.wide.section', null, h('b', null, title), note ? h('small', null, note) : null);
 }
 
 function openLook() {
   openDrawer('Look', (body) => {
     const t = S.config.theme = theme();
-    body.append(h('div.field.wide', null, h('span', null, 'Themes'), h('div.themes', null, Object.entries(THEMES).map(([name, x]) =>
+    body.append(section('Theme', 'A starting point: change any colour below afterwards'));
+    body.append(h('div.field.wide', null, h('div.themes', null, Object.entries(THEMES).map(([name, x]) =>
       h('button', { style: { background: x.bg, color: x.text }, onclick: () => { Object.assign(t, x); commit(); drawer(); } },
         h('i', { style: { background: x.tile } }), h('i', { style: { background: x.accent } }), name)))));
-    body.append(backgroundLibrary(t));
     const pictured = () => !!(t.image || t.video || t.picSlot);
-    const fields = [
-      ['accent', 'Highlight', 'color', t.accent], ['bg', 'Background', 'color', t.bg], ['tile', 'Tiles', 'color', t.tile], ['text', 'Text', 'color', t.text],
-      // With a picture or video it fills the panel, and only its brightness changes; without one the colour can let iCUE's own background through.
-      pictured() ? ['picture', 'Picture brightness', 'range', [10, 100]] : ['bgOpacity', 'Background opacity', 'range', [0, 100]],
-      ...(pictured() ? [['blur', 'Soften the background', 'range', [0, 30]]] : []),
+    const hadPicture = pictured();
+    const changed = () => { commit(); if (pictured() !== hadPicture) drawer(); };
+    const add = (list) => { for (const f of list) body.append(field(t, f, changed, applyTheme)); };
+    body.append(section('Background'), backgroundLibrary(t));
+    // With a picture or video it fills the panel, and only its brightness changes; without one the colour can let iCUE's own background through.
+    add([pictured() ? ['picture', 'Picture brightness', 'range', [10, 100]] : ['bgOpacity', 'Background opacity', 'range', [0, 100]],
+      ...(pictured() ? [['blur', 'Soften the background', 'range', [0, 30]]] : [])]);
+    body.append(section('Colours'));
+    add([['accent', 'Highlight', 'color', t.accent], ['bg', 'Background', 'color', t.bg], ['tile', 'Tiles', 'color', t.tile], ['text', 'Text', 'color', t.text]]);
+    body.append(section('Tiles and text'));
+    add([
       ['opacity', 'Tile opacity', 'range', [20, 100]], ['gap', 'Spacing', 'range', [2, 24]], ['radius', 'Corners', 'range', [0, 42]], ['scale', 'Text size', 'range', [80, 140]],
       ['depth', 'Depth', 'select', () => [['flat', 'Flat'], ['soft', 'Soft'], ['raised', 'Raised'], ['outline', 'Outline'], ['glass', 'Glass (best over a background image)']]],
       ['font', 'Font', 'select', () => ['Segoe UI Variable Text', 'Bahnschrift', 'Cascadia Mono', 'Consolas', 'Candara', 'Corbel', 'Trebuchet MS', 'Verdana', 'Georgia', 'Segoe Print'].map((f) => [f, f.replace(' Variable Text', '')])],
       ['glow', 'Glowing tiles (a soft glow in the highlight colour)', 'check'],
       ['gradient', 'Tinted tiles (a wash of the highlight colour)', 'check'],
       ['calm', 'Less movement (turns off animations)', 'check']
-    ];
-    const hadPicture = pictured();
-    const changed = () => { commit(); if (pictured() !== hadPicture) drawer(); };
-    for (const f of fields) body.append(field(t, f, changed, applyTheme));
+    ]);
+    idleSettings(body);
   });
+}
+
+// The idle screen (idle.js): black with a dim clock that moves a few pixels each minute, against OLED burn-in.
+function idleSettings(body) {
+  const s = S.config.idle = S.config.idle || {};
+  if (s.level == null) s.level = 60;
+  if (s.ddcLevel == null) s.ddcLevel = 10;
+  if (s.popups == null) s.popups = true;
+  const minutes = (list) => () => [['', 'Never'], ...list.map((m) => [String(m), m + (m === 1 ? ' minute' : ' minutes')])];
+  body.append(section('Idle screen', 'Protects OLED screens like the Xeneon Edge from burn-in: the panel goes black with a dim clock and what is playing, moving a few pixels every minute. The first touch wakes it and presses nothing.'));
+  for (const f of [
+    ['after', 'After this long without a touch', 'select', minutes([1, 2, 5, 10, 15, 30, 60])],
+    ['lock', 'When the PC is locked', 'check'],
+    ['pcIdle', 'When the PC has had no mouse or keyboard input for', 'select', minutes([5, 10, 15, 30, 60])],
+    ['level', 'Brightness of the idle clock', 'range', [10, 100]],
+    ['hour12', '12-hour clock', 'check'],
+    ['noMusic', 'Hide what is playing', 'check'],
+    ['noArt', 'Hide the album art', 'check', (x) => !x.noMusic],
+    ['popups', 'Pop-ups wake the idle screen (scores, devices, deliveries, monitors)', 'check'],
+    ['ddc', 'Also turn down the screen\'s own brightness (panel without iCUE, on its own screen)', 'check'],
+    ['ddcLevel', 'Screen brightness while idle', 'range', [0, 60], (x) => x.ddc]
+  ]) body.append(...[field(s, f, commit)].filter(Boolean));
+  body.append(h('div.field.wide', null, h('div.chips', null, h('button', { onclick: () => { closeDrawer(); idleNow(); } }, icon('moon'), 'Try it now'))));
 }
 
 function openRules() {
   openDrawer('Rules', (body) => {
     const rules = S.config.rules = S.config.rules || [];
     const all = Object.values(metrics());
-    body.append(h('p', null, 'Rules run while the panel is open on your Edge, each time a reading crosses its limit.'));
+    body.append(h('p', null, 'Rules run while the panel is open on your Edge: reading rules each time a reading crosses its limit, app rules when an app comes to the front of your PC.'));
+    body.append(h('div.field.wide', null, h('div.chips', null,
+      h('button', { onclick: () => { rules.push({ id: newId(), on: false, metric: 'cpu', op: 'above', value: 90, cooldown: 60, steps: [] }); commit(); drawer(); } }, icon('add'), 'Add a reading rule'),
+      h('button', { onclick: () => { rules.push({ id: newId(), when: 'foreground', on: true, app: '', panel: S.panel, show: 'page:' + S.page, back: true }); commit(); drawer(); } }, icon('add'), 'Add an app rule'))));
+    if (!rules.length) body.append(h('p.sub', null, 'No rules yet. A reading rule can, say, run a script when the CPU runs hot; an app rule can show your games page when a game comes to the front.'));
     for (const rule of rules) {
+      if (rule.when === 'foreground') { body.append(appRuleForm(rule)); continue; }
       const options = () => (all.some((m) => m.id === rule.metric) ? all : [{ id: rule.metric, name: rule.metric }, ...all]).map((m) => [m.id, m.name]);
-      body.append(h('div.rule', null,
+      body.append(h('div.rule', null, h('b.ruleTitle', null, 'When a reading crosses a limit'),
         field(rule, ['on', 'On', 'check'], commit), field(rule, ['metric', 'When', 'select', options], commit),
         field(rule, ['op', 'Is', 'select', () => [['above', 'above'], ['below', 'below']]], commit), field(rule, ['value', 'Limit', 'number'], commit),
         field(rule, ['cooldown', 'Seconds between runs', 'number'], commit), field(rule, ['steps', 'Do this', 'steps'], commit),
-        h('button', { onclick: () => { S.config.rules = rules.filter((r) => r !== rule); commit(); drawer(); } }, 'Remove rule')));
+        h('div.field.wide', null, h('div.chips', null, h('button', { onclick: () => { S.config.rules = rules.filter((r) => r !== rule); commit(); drawer(); } }, icon('trash'), 'Remove rule')))));
     }
-    body.append(h('div.field.wide', null, h('div.chips', null, h('button', { onclick: () => { rules.push({ id: newId(), on: false, metric: 'cpu', op: 'above', value: 90, cooldown: 60, steps: [] }); commit(); drawer(); } }, 'Add rule'))));
   });
 }
 
-// A sound on the PC for each kind of pop-up, the same on every panel
-function openSounds() {
-  openDrawer('Sounds', (body) => {
+// When an app comes to the front of the PC, show a page or a folder; and go back when it leaves (core.js, runAppRules).
+// Only the program's name is kept, never a window title.
+function appRuleForm(rule) {
+  const of = () => S.config.panels[rule.panel] || panel();
+  const shows = () => {
+    const p = of();
+    return [...Array.from({ length: Math.max(1, p.pages || 1) }, (_, i) => ['page:' + i, 'Page ' + (i + 1)]),
+      ...p.tiles.filter((t) => t.type === 'folder').map((t) => ['folder:' + t.id, 'Folder: ' + (t.label || 'Folder')])];
+  };
+  const picks = h('div.chips');
+  const pick = h('button', { onclick: async (e) => {
+    e.preventDefault();
+    picks.replaceChildren(h('span.sub', null, 'Looking...'));
+    const list = await act('foreground', 'apps');
+    if (!picks.isConnected) return;
+    picks.replaceChildren(...(list && list.length ? list.map((a) => h('button' + (appName(a.app) === appName(rule.app) ? '.on' : ''),
+      { onclick: () => { rule.app = a.app; commit(); drawer(); } }, a.name)) : [h('span.sub', null, 'No apps with a window were found.')]));
+  } }, icon('apps'), 'Pick from the apps open now');
+  const fg = S.data.foreground;
+  return h('div.rule.appRule', null, h('b.ruleTitle', null, 'When an app is in front'),
+    field(rule, ['on', 'On', 'check'], commit),
+    field(rule, ['app', 'When this app is in front (its program name, such as notepad)', 'text'], commit),
+    h('div.field.wide', null, h('div.chips', null, pick, fg && fg.app ? h('span.sub', null, 'In front now: ' + (fg.name || fg.app)) : null), picks),
+    field(rule, ['panel', 'Panel', 'select', () => Object.keys(S.config.panels).map((n) => [n, n])], () => { rule.show = 'page:0'; commit(); }),
+    field(rule, ['show', 'Show', 'select', shows], commit),
+    field(rule, ['back', 'Go back to where it was when the app leaves the front', 'check'], commit),
+    field(rule, ['everywhere', 'Also on screens set to show other panels', 'check'], commit),
+    h('div.field.wide', null, h('div.chips', null, h('button', { onclick: () => { S.config.rules = S.config.rules.filter((r) => r !== rule); commit(); drawer(); } }, icon('trash'), 'Remove rule'))));
+}
+
+// Alert sounds: a sound on the PC for each kind of pop-up, the same on every panel. One block per app, in the Add
+// screen's order, each alert with on/off, a sound and Test. focus: an app to show first (from a tile's settings).
+let soundsAll = false;
+function openSounds(focus) {
+  soundsAll = !focus;
+  openDrawer('Alert sounds', (body) => {
     const s = S.config.sounds = S.config.sounds || {};
     if (s.volume == null) s.volume = 70;
-    body.append(h('p', null, 'Play a sound on this PC when a pop-up shows on the panel. Sports tiles with "Play a sound with alerts" ticked use a chime until you choose one here. Sticky-note reminders keep their own chime (set in a notes tile), but follow the switch and speaker here.'));
+    body.append(h('p', null, 'Pop-ups on the panel can play a sound on this PC (the panel has no speaker of its own). Each app has its own alerts below.'));
+    body.append(section('For every alert'));
     const on = { value: !s.off };
     body.append(field(on, ['value', 'Alert sounds on', 'check'], () => { if (on.value) delete s.off; else s.off = true; commit(); drawer(); }));
     // The speaker: Windows' default, or one playback device (if it is unplugged, the default plays instead)
@@ -557,22 +668,60 @@ function openSounds() {
       if (sel) sel.replaceChildren(...speakers.map(([v, l]) => h('option', { value: v, selected: v === (s.device || '') }, l)));
     });
     body.append(field(s, ['volume', 'Volume', 'range', [5, 100]], commit));
-    for (const [kind, label] of SOUND_KINDS) {
-      body.append(h('div.soundRow', null,
-        field(s, [kind, label, 'select', () => SOUND_CHOICES], commit),
-        h('button', { onclick: () => playSound(s[kind] && s[kind] !== 'off' ? s[kind] : 'chime', 'test:' + Date.now(), true) }, 'Test')));
-      if (kind !== 'sports') continue;
-      // Each sports moment can have its own sound, or follow the Sports alerts one
-      const group = h('div.soundGroup', null, h('b', null, 'Sports moments'), h('small', null, 'Your side means a team or player you follow in a sports tile. Goals include touchdowns, runs and birdies.'));
-      body.append(group);
-      for (const [moment, label2] of SPORT_MOMENTS) {
-        const id = 'sport_' + moment;
-        group.append(h('div.soundRow', null,
-          field(s, [id, label2, 'select', () => [['', 'Same as Sports alerts'], ...SOUND_CHOICES]], () => { if (!s[id]) delete s[id]; commit(); }),
-          h('button', { onclick: () => { const pick = s[id] || s.sports; playSound(pick && pick !== 'off' ? pick : 'chime', 'test:' + Date.now(), true); } }, 'Test')));
+
+    // Apps in the Add screen's order; anything unknown last.
+    const order = CATALOG_SECTIONS.map((g) => g[0]);
+    const rank = (app) => (order.includes(app) ? order.indexOf(app) : app === 'Other alerts' ? 1e4 : 9e3);
+    const apps = [...new Set(SOUND_KINDS.map(soundApp))].sort((a, b) => rank(a) - rank(b));
+    const shown = soundsAll || !apps.includes(focus) ? apps : [focus];
+    if (shown.length < apps.length) body.append(h('div.field.wide', null, h('div.chips', null,
+      h('button', { onclick: () => { soundsAll = true; drawer(); } }, icon('apps'), 'Show all ' + apps.length + ' apps'))));
+    const grid = h('div.field.wide.soundApps');
+    body.append(grid);
+    for (const app of shown) {
+      const block = h('div.soundApp', null, h('div.soundAppHead', null, h('b', null, app)));
+      for (const entry of SOUND_KINDS.filter((k) => soundApp(k) === app)) {
+        const [kind, label] = entry;
+        const parts = kind === 'sports' ? SPORT_MOMENTS : SOUND_PARTS[kind];
+        // A kind split into parts shows only its parts (each falls back to the kind's own sound), except Sports,
+        // whose moments are a few of its many alerts.
+        if (!parts || kind === 'sports') block.append(soundRow(s, label, kind, SOUND_DEFAULTS[kind] || ''));
+        if (kind === 'sports') block.append(h('small.soundHint', null, 'Sports tiles with "Play a sound with alerts" ticked use a chime until you choose a sound here. Your side means a team or player you follow; goals include touchdowns, runs and birdies.'));
+        for (const [part, partLabel] of parts || [])
+          block.append(kind === 'sports' ? soundRow(s, partLabel, 'sport_' + part, s.sports || '', 'Same as above')
+            : soundRow(s, partLabel, kind + '_' + part, s[kind] || SOUND_DEFAULTS[kind + '_' + part] || SOUND_DEFAULTS[kind] || ''));
       }
+      if (app === 'Everyday') block.append(h('small.soundHint', null, 'Sticky-note reminders keep their own chime (set in a notes tile), but follow the switch, speaker and volume above.'));
+      grid.append(block);
     }
   });
+}
+
+// One alert: on/off, its sound and Test. key is where it is saved in S.config.sounds; inherit is what it plays
+// while nothing is saved there; same names that choice when it is offered in the list (Sports moments); first is the
+// sound offered before any is chosen (chime if not given).
+// Off saves 'off' and remembers the sound in sounds.last, so turning it on again brings it back.
+function soundRow(s, label, key, inherit, same, first) {
+  const own = s[key], live = (x) => x && x !== 'off';
+  const isOn = own ? own !== 'off' : live(inherit);
+  const last = (s.last || {})[key];
+  const pick = live(own) ? own : same ? '' : last || (live(inherit) ? inherit : first || 'chime');
+  const remember = (v) => { s.last = { ...(s.last || {}), [key]: v }; };
+  const forget = () => { if (s.last) { delete s.last[key]; if (!Object.keys(s.last).length) delete s.last; } };
+  const toggle = h('input', { type: 'checkbox', checked: isOn, 'aria-label': label + ' on', onchange: (e) => {
+    if (!e.target.checked) { if (live(own)) remember(own); s[key] = 'off'; }
+    else if (last) { s[key] = last; forget(); }
+    else if (live(inherit)) delete s[key];
+    else s[key] = live(pick) ? pick : first || 'chime';
+    commit(); drawer();
+  } });
+  const choose = h('select', { 'aria-label': label + ' sound', onchange: (e) => {
+    if (e.target.value) s[key] = e.target.value; else delete s[key];
+    forget();
+    commit(); drawer();
+  } }, [...(same ? [['', same]] : []), ...SOUND_CHOICES.filter(([id]) => id !== 'off')].map(([id, name]) => h('option', { value: id, selected: id === pick }, name)));
+  const test = h('button', { onclick: () => playSound(live(pick) ? pick : live(inherit) ? inherit : first || 'chime', 'test:' + Date.now(), true) }, icon('play'), 'Test');
+  return h('div.alertRow' + (isOn ? '' : '.off'), null, h('label.soundOn', null, toggle, h('span', null, label)), choose, test);
 }
 
 function openPanels() {
@@ -606,7 +755,7 @@ function openPanels() {
 function openPages() {
   openDrawer('Pages', (body) => {
     const count = pageCount(), here = S.page;
-    const onPage = (i) => panel().tiles.filter((t) => !t.parent && (t.page || 0) === i);
+    const onPage = (i) => panel().tiles.filter((t) => !t.parent && !t.bar && (t.page || 0) === i);
     const setPage = (t, i) => { if (i) t.page = i; else delete t.page; };
     // Swaps two pages by swapping the page number on their tiles.
     const swap = (a, b) => {
@@ -638,8 +787,11 @@ function openPages() {
         here > 0 && h('button', { onclick: () => swap(here, here - 1) }, icon('back'), 'Move earlier'),
         here < count - 1 && h('button', { onclick: () => swap(here, here + 1) }, 'Move later'),
         remove)));
+    const loop = { value: panel().loop !== false };
+    body.append(field(loop, ['value', 'Loop: swiping on from the last page comes back to the first, and the other way', 'check'], () => { if (loop.value) delete panel().loop; else panel().loop = false; commit(); }));
   });
 }
+
 
 /* ---------- Backups ---------- */
 
@@ -681,15 +833,18 @@ function openBackups() {
     } });
     body.append(
       h('p', null, 'A backup holds every panel, page, tile, theme and rule. Sign-ins and passwords are not in it. One is also made by itself each day you make changes, and the newest 30 of those are kept.'),
-      h('div.field.wide', null, h('span', null, 'Save the layout as it is now'), h('div.chips', null, name,
+      section('Save the layout as it is now'), h('div.field.wide', null, h('div.chips.backupSave', null, name,
         h('button', { onclick: async () => { const r = await backupCall({ save: name.value.trim() }); if (r) toast('Saved ' + r.made.replace(/\.json$/, '')); } }, icon('download'), 'Save backup'),
         h('button', { onclick: () => backupCall({ open: true }) }, icon('folder'), 'Open backups folder on PC'))),
-      !inWidget && h('div.field.wide', null, h('span', null, 'Files'), h('div.chips', null,
+      section('Layout packs', 'Share your layout with nothing private in it'), h('div.field.wide', null, h('div.chips', null,
+        h('button', { onclick: packExportSheet }, icon('download'), 'Export pack'),
+        h('button', { onclick: packImportSheet }, icon('upload'), 'Import pack'))),
+      !inWidget && section('Files'), !inWidget && h('div.field.wide', null, h('div.chips', null,
         h('button', { onclick: downloadLayout }, icon('download'), 'Download a copy'),
         h('button', { onclick: () => file.click() }, icon('upload'), 'Restore from a file'), file)));
     if (!backups) return body.append(h('p', null, 'Loading backups...'));
     if (!backups.list.length) return body.append(h('p', null, 'No backups yet.'));
-    body.append(h('div.field.wide', null, h('span', null, 'Saved backups (in ' + backups.folder + ')'),
+    body.append(section('Saved backups', 'In ' + backups.folder), h('div.field.wide', null,
       h('div.backups', null, backups.list.map((b) => {
         let armed = false;
         const go = h('button', { onclick: async () => {
@@ -735,9 +890,10 @@ function openConnections() {
         id, secret, discord, h('p', null, 'These stay on this PC, encrypted for your Windows account.')),
       h('div.card', null, h('b', null, 'YouTube Music' + (y.status === 'connected' ? ': connected' : '')),
         h('ol', null, h('li', null, 'In YouTube Music Desktop App, open Settings, then Integrations, and turn on "Enable companion authorization".'), h('li', null, 'Press Connect, then choose Allow in that app.')), music),
+      // In the Add screen's order.
+      h('div.card', null, h('b', null, 'SteelSeries Sonar' + (S.data.sonar && !S.data.sonar.error ? ': connected' : '')), h('p', null, (S.data.sonar && S.data.sonar.error) || 'Works by itself while SteelSeries GG is running.')),
       lightCard(),
       bambuCard(),
-      clipCard(),
-      h('div.card', null, h('b', null, 'SteelSeries Sonar' + (S.data.sonar && !S.data.sonar.error ? ': connected' : '')), h('p', null, (S.data.sonar && S.data.sonar.error) || 'Works by itself while SteelSeries GG is running.')));
+      clipCard());
   });
 }

@@ -1067,12 +1067,19 @@ static class ArtCache
     static readonly string dir = Path.Combine(Store.Dir, "art");
     static readonly string[] hosts = { "steamstatic.com", "steampowered.com", "store-images.s-microsoft.com", "akamaihd.net", "epicgames.com", "xboxlive.com", "espncdn.com", "thesportsdb.com" };
     static readonly SemaphoreSlim fetching = new SemaphoreSlim(6);
+    // Any page on this PC can ask for pictures, so the downloaded ones are capped: 10 MB each, and the oldest go once
+    // the folder passes 500 MB or 5000 files (pictures chosen on the PC and Battle.net copies are never removed).
+    const int MaxPicture = 10 * 1024 * 1024;
+    const long MaxBytes = 500L * 1024 * 1024;
+    const int MaxFiles = 5000;
+    static readonly object sizeGate = new object();
+    static long cachedBytes = -1;
+    static int cachedFiles;
 
     public static void Serve(System.Net.HttpListenerContext c)
     {
         var res = c.Response;
-        res.Headers["Access-Control-Allow-Origin"] = "*";
-        res.Headers["Access-Control-Allow-Private-Network"] = "true";
+        if (!SafeWeb.Cors(c)) return;
         var asked = c.Request.QueryString["u"] ?? "";
         var bnet = System.Text.RegularExpressions.Regex.Match(asked, "^bnetcache:([0-9a-f]{32})$");
         if (bnet.Success) { ServeBytes(res, Local(bnet.Groups[1].Value)); return; }
@@ -1084,7 +1091,7 @@ static class ArtCache
             return;
         }
         Uri u;
-        if (!Uri.TryCreate(c.Request.QueryString["u"] ?? "", UriKind.Absolute, out u) || u.Scheme != "https" || !hosts.Any(h => u.Host == h || u.Host.EndsWith("." + h)))
+        if (!Uri.TryCreate(c.Request.QueryString["u"] ?? "", UriKind.Absolute, out u) || !SafeWeb.Listed(u, hosts))
         { res.StatusCode = 400; return; }
         byte[] data;
         try { data = Get(u.AbsoluteUri); }
@@ -1144,37 +1151,70 @@ static class ArtCache
         using (var sha = System.Security.Cryptography.SHA1.Create()) name = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(url))).Replace("-", "").ToLowerInvariant();
         var file = Path.Combine(dir, name + ".img");
         var missing = file + ".none"; // the store has no such picture: do not ask again for a day
-        if (File.Exists(file)) return File.ReadAllBytes(file);
+        if (File.Exists(file)) try { return Used(file); } catch (IOException) { } // removed from the cache just now: fetch again
         if (File.Exists(missing) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(missing)).TotalHours < 24) throw new FileNotFoundException();
         fetching.Wait();
         try
         {
-            if (File.Exists(file)) return File.ReadAllBytes(file);
+            if (File.Exists(file)) try { return Used(file); } catch (IOException) { }
             Directory.CreateDirectory(dir);
-            var r = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
-            r.Timeout = r.ReadWriteTimeout = 15000;
-            r.UserAgent = "XeneonControlCenter/1.0";
-            try
+            byte[] data;
+            var status = SafeWeb.Get(url, hosts, MaxPicture, null, out data);
+            if (status >= 400) // a 404, not a dropped connection
             {
-                using (var res = r.GetResponse())
-                using (var s = res.GetResponseStream())
-                using (var ms = new MemoryStream())
-                {
-                    s.CopyTo(ms);
-                    var data = ms.ToArray();
-                    File.WriteAllBytes(file + ".new", data);
-                    if (File.Exists(file)) File.Delete(file);
-                    File.Move(file + ".new", file);
-                    return data;
-                }
+                var existed = File.Exists(missing);
+                File.WriteAllText(missing, url);
+                if (!existed) Added(url.Length);
+                throw new FileNotFoundException();
             }
-            catch (System.Net.WebException e)
-            {
-                if (e.Response is System.Net.HttpWebResponse) File.WriteAllText(missing, url); // a 404, not a dropped connection
-                throw;
-            }
+            if (status < 200 || status >= 300) throw new FileNotFoundException();
+            File.WriteAllBytes(file + ".new", data);
+            if (File.Exists(file)) File.Delete(file);
+            File.Move(file + ".new", file);
+            Added(data.Length);
+            return data;
         }
         finally { fetching.Release(); }
+    }
+
+    // A picture from the cache, marked as recently used (at most once a day, so reading stays cheap).
+    static byte[] Used(string file)
+    {
+        try { if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(file)).TotalDays > 1) File.SetLastWriteTimeUtc(file, DateTime.UtcNow); } catch (Exception) { }
+        return File.ReadAllBytes(file);
+    }
+
+    static bool Removable(FileInfo f) { return !f.Name.StartsWith("custom-") && !f.Name.StartsWith("bnet-"); }
+
+    // Counts a newly written file; past the limits, removes the least recently used until the folder is at 80%.
+    static void Added(long bytes)
+    {
+        lock (sizeGate)
+        {
+            try
+            {
+                if (cachedBytes < 0)
+                {
+                    var all = new DirectoryInfo(dir).GetFiles().Where(Removable).ToList();
+                    cachedBytes = all.Sum(f => f.Length);
+                    cachedFiles = all.Count;
+                }
+                else { cachedBytes += bytes; cachedFiles++; }
+                if (cachedBytes <= MaxBytes && cachedFiles <= MaxFiles) return;
+                var files = new DirectoryInfo(dir).GetFiles().Where(Removable).OrderBy(f => f.LastWriteTimeUtc).ToList();
+                long size = files.Sum(f => f.Length);
+                int count = files.Count, removed = 0;
+                foreach (var f in files)
+                {
+                    if (size <= MaxBytes * 8 / 10 && count <= MaxFiles * 8 / 10) break;
+                    try { f.Delete(); size -= f.Length; count--; removed++; } catch (Exception) { }
+                }
+                cachedBytes = size;
+                cachedFiles = count;
+                Log.Write("art: cache over its limit, removed the " + removed + " least recently used pictures");
+            }
+            catch (Exception e) { Log.Write("art: could not check the cache size: " + e.Message); }
+        }
     }
 }
 

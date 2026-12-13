@@ -98,3 +98,17 @@ CATALOG.push(
   ['Galaxy Buds', 'Buds menu', 'headphones', { type: 'menu', what: 'buds', w: 2, h: 2 }],
   ['Galaxy Buds', 'Buds noise cancelling', 'headphones', { type: 'toggle', what: 'budsAnc', w: 2, h: 2 }],
   ['Galaxy Buds', 'Buds ambient sound', 'people', { type: 'toggle', what: 'budsAmbient', w: 2, h: 2 }]);
+
+/* ---------- Top bar part (bar.js): earbud batteries ---------- */
+barPart('buds', { label: 'Galaxy Buds batteries', group: 'Galaxy Buds', icon: 'headphones', cells: 3,
+  render(node) {
+    const text = h('span.bpText');
+    node.append(icon('headphones'), text);
+    return (d) => {
+      const b = budsNow(d);
+      node.hidden = !b;
+      if (!b) return;
+      setText(text, [['L', b.left], ['R', b.right]].filter(([, s]) => s).map(([k, s]) => k + ' ' + s.battery + '%').join('  '));
+    };
+  },
+  tap: () => budsSheet() });

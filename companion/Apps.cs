@@ -196,3 +196,119 @@ class YtmService : Service
         return base.Do(action, a);
     }
 }
+
+// ---------- Opening the apps the tiles depend on ----------
+
+// Each tile that needs another program shows "Open <app>" while that program is closed. Only the programs listed here can
+// be opened, each from its Start-menu shortcut, its usual install folder or its Store package: never a path sent by a screen.
+class AppsService : Service
+{
+    class Known
+    {
+        public string Id, Name, Shortcut, Exe, Args, Package;
+        public string[] Processes;
+    }
+
+    static readonly Known[] known = {
+        new Known { Id = "ytm", Name = "YouTube Music Desktop App", Shortcut = "YouTube Music Desktop App", Processes = new[] { "youtube-music-desktop-app", "YouTube Music Desktop App" },
+            Exe = @"%LOCALAPPDATA%\youtube_music_desktop_app\youtube-music-desktop-app.exe" },
+        new Known { Id = "discord", Name = "Discord", Shortcut = "Discord", Processes = new[] { "Discord" },
+            Exe = @"%LOCALAPPDATA%\Discord\Update.exe", Args = "--processStart Discord.exe" },
+        new Known { Id = "spotify", Name = "Spotify", Shortcut = "Spotify", Processes = new[] { "Spotify" },
+            Exe = @"%APPDATA%\Spotify\Spotify.exe", Package = "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify" },
+        new Known { Id = "gg", Name = "SteelSeries GG", Shortcut = "SteelSeries GG", Processes = new[] { "SteelSeriesGG" },
+            Exe = @"%ProgramFiles%\SteelSeries\GG\SteelSeriesGG.exe" },
+        new Known { Id = "proton", Name = "Proton VPN", Shortcut = "Proton VPN", Processes = new[] { "ProtonVPN.Client", "ProtonVPN" },
+            Exe = @"%ProgramFiles%\Proton\VPN\ProtonVPN.Launcher.exe" },
+        new Known { Id = "nord", Name = "NordVPN", Shortcut = "NordVPN", Processes = new[] { "NordVPN" },
+            Exe = @"%ProgramFiles%\NordVPN\NordVPN.exe" },
+        new Known { Id = "nanoleaf", Name = "Nanoleaf Desktop", Shortcut = "Nanoleaf Desktop", Processes = new[] { "Nanoleaf Desktop" },
+            Exe = @"%ProgramFiles%\Nanoleaf Desktop\Nanoleaf Desktop.exe" },
+        new Known { Id = "nvidia", Name = "NVIDIA App", Shortcut = "NVIDIA App", Processes = new[] { "NVIDIA App" },
+            Exe = @"%ProgramFiles%\NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe" },
+        new Known { Id = "phonelink", Name = "Phone Link", Processes = new[] { "PhoneExperienceHost" }, Package = "Microsoft.YourPhone_8wekyb3d8bbwe!App" },
+    };
+
+    readonly Dictionary<string, string> found = new Dictionary<string, string>(); // id: shortcut or program to open, "" if not installed
+    DateTime foundAt = DateTime.MinValue;
+
+    public AppsService() : base("apps", 3000) { }
+
+    static string[] StartMenus()
+    {
+        return new[] { Environment.GetFolderPath(Environment.SpecialFolder.Programs), Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms) }
+            .Where(d => d != "" && Directory.Exists(d)).ToArray();
+    }
+
+    static string Shortcut(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return "";
+        foreach (var root in StartMenus())
+        {
+            try
+            {
+                var top = Path.Combine(root, name + ".lnk");
+                if (File.Exists(top)) return top;
+                var deeper = Directory.EnumerateFiles(root, name + ".lnk", SearchOption.AllDirectories).FirstOrDefault();
+                if (deeper != null) return deeper;
+            }
+            catch (Exception) { } // a folder that cannot be read
+        }
+        return "";
+    }
+
+    // What opens each app: its Start-menu shortcut, else its usual program file, else its Store package. Looked up again every few minutes.
+    string Target(Known k)
+    {
+        lock (found)
+        {
+            if ((DateTime.Now - foundAt).TotalMinutes > 5) { found.Clear(); foundAt = DateTime.Now; }
+            string target;
+            if (found.TryGetValue(k.Id, out target)) return target;
+            target = Shortcut(k.Shortcut);
+            if (target == "" && k.Exe != null)
+            {
+                var exe = Environment.ExpandEnvironmentVariables(k.Exe);
+                if (File.Exists(exe)) target = exe;
+            }
+            if (target == "" && k.Package != null)
+            {
+                var family = k.Package.Split('!')[0];
+                if (Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages", family))) target = "package:" + k.Package;
+            }
+            return found[k.Id] = target;
+        }
+    }
+
+    protected override object Read()
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in System.Diagnostics.Process.GetProcesses()) using (p) names.Add(p.ProcessName);
+        var running = new Dictionary<string, object>();
+        var installed = new Dictionary<string, object>();
+        foreach (var k in known)
+        {
+            running[k.Id] = k.Processes.Any(names.Contains);
+            installed[k.Id] = Target(k) != "";
+        }
+        return J.O("running", running, "installed", installed);
+    }
+
+    public override object Do(string action, object a)
+    {
+        if (action != "launch") return base.Do(action, a);
+        var id = J.S(a, "app");
+        var k = known.FirstOrDefault(x => x.Id == id);
+        if (k == null) throw new ArgumentException("That app cannot be opened from here.");
+        var target = Target(k);
+        if (target == "") throw new InvalidOperationException(k.Name + " is not installed on this PC.");
+        if (target.StartsWith("package:"))
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "shell:AppsFolder\\" + target.Substring(8)) { UseShellExecute = false });
+        else
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target, target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ? "" : k.Args ?? "")
+                { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(target) });
+        Log.Write("apps: opened " + k.Name);
+        Refresh();
+        return null;
+    }
+}

@@ -28,6 +28,11 @@ function updateSheet() {
     if (u.state === 'failed') rows.push({ title: 'The update did not install', sub: u.problem || '', icon: 'warning', stay: true });
     rows.push({ title: 'Check now', sub: 'Updates are looked for every few hours', icon: 'restart', stay: true, tap: async () => { const fresh = await act('update', 'check'); if (fresh && S.data) S.data.update = fresh; toast(upd().available ? 'Version ' + upd().latest + ' is available.' : upd().problem || 'You have the latest version.'); again(0); } },
       { title: 'Release notes on GitHub', sub: 'Opens in your browser on the PC', icon: 'open', tap: () => act('update', 'page') });
+    // Help: what the food and parcel readers use (scrapers.json, fixed without a release), and a redacted report for support.
+    const sc = (S.data && S.data.scrapers) || {};
+    rows.push({ heading: 'Help', note: sc.version ? 'Food and parcel site readers: version ' + sc.version + (sc.source === 'downloaded' ? ' (fixed since this release)' : '') : '' },
+      { title: 'Copy diagnostic report', sub: 'Versions, screens, helpers and recent log lines, with names, addresses, accounts and keys removed. Paste it into a support request', icon: 'copy', stay: true,
+        tap: async () => { const r = await act('diagnostics', 'copy'); if (r) toast('Copied ' + r.lines + ' lines to the clipboard on the PC, with private details removed.'); } });
     return rows;
   });
 }

@@ -23,7 +23,8 @@ class FoodWeb
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + @"\Microsoft\Edge\Application\msedge.exe" }.FirstOrDefault(File.Exists);
     const string Flags = "--no-first-run --no-default-browser-check --hide-crash-restore-bubble --disable-session-crashed-bubble --disable-sync --disable-features=msImplicitSignin,msEdgeAutoSignIn,CalculateNativeWinOcclusion --mute-audio --disable-extensions";
 
-    class Site { public string Id, Name, Home, State = "off", Note; public DateTime Checked; public bool Enabled = true; }
+    // Where each site's tab rests, and the rest of what is read there, come from scrapers.json (Scrapers.cs).
+    class Site { public string Id, Name, State = "off", Note; public DateTime Checked; public bool Enabled = true; public string Home { get { return Scrapers.S(Id + ".home"); } } }
     class Order
     {
         public string Key, App, Stage = "placed", Title = "", Text = "", Place, Courier, Url;
@@ -32,8 +33,8 @@ class FoodWeb
         public List<object> Updates = new List<object>();
     }
 
-    readonly Site uber = new Site { Id = "uber", Name = "Uber Eats", Home = "https://www.ubereats.com/robots.txt" };
-    readonly Site roo = new Site { Id = "deliveroo", Name = "Deliveroo", Home = "https://deliveroo.co.uk/robots.txt" };
+    readonly Site uber = new Site { Id = "uber", Name = "Uber Eats" };
+    readonly Site roo = new Site { Id = "deliveroo", Name = "Deliveroo" };
     readonly object gate = new object();
     readonly Dictionary<string, Order> orders = new Dictionary<string, Order>();
     readonly AutoResetEvent wake = new AutoResetEvent(false);
@@ -84,7 +85,7 @@ class FoodWeb
             s.Enabled = true;
             Save();
         }
-        SignInAt(s == roo ? "https://deliveroo.co.uk/login" : "https://www.ubereats.com/gb/orders");
+        SignInAt(Scrapers.S(s.Id + ".signIn"));
         lock (gate) { s.State = "signing"; s.Note = null; }
     }
 
@@ -455,36 +456,9 @@ class FoodWeb
 
     // ---------- Uber Eats: the active-orders feed its orders page uses ----------
 
-    const string UberJs = @"(async()=>{
- const r = await fetch('/_p/api/getActiveOrdersV1',{method:'POST',credentials:'include',headers:{'content-type':'application/json','x-csrf-token':'x'},body:JSON.stringify({orderUuid:null,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,showAppUpsellIllustration:true})});
- if (r.status===401||r.status===403) return JSON.stringify({signedIn:false});
- let j; try { j = await r.json(); } catch(e) { return JSON.stringify({error:'Uber Eats answered '+r.status}); }
- if (j.status!=='success') return JSON.stringify({signedIn:!/auth|login|unauth|session/i.test(JSON.stringify(j).slice(0,400)), error:(j.data&&j.data.message)||'Uber Eats said '+j.status});
- const out=[];
- for (const o of (j.data&&j.data.orders)||[]) {
-  const texts=[], seen=new Set(); let cur=null,total=null,place=null,courier=null,eta=null,id=o.uuid||o.orderUuid||null;
-  const walk=(v,k,path,d)=>{ if(d>14||v==null) return;
-   if(typeof v==='string'){
-    if(/^(text|title|subtitle|titleText|subtitleText|statusText|summary|description|message|headline)$/i.test(k)&&v.length>1&&v.length<160&&!seen.has(v)&&!/^(https?:|#|rgb)/.test(v)){seen.add(v);texts.push(v);}
-    if(!place&&/store/i.test(path)&&/^(title|name|storeName|displayName)$/i.test(k)) place=v;
-    if(!courier&&/courier|driver/i.test(path)&&/^(name|firstName|displayName)$/i.test(k)&&v.length<30) courier=v;
-    if(!id&&/^(orderUuid|workflowUuid|uuid)$/.test(k)) id=v;
-    if(!eta&&/eta|arriv|estimat|dropoff/i.test(k)&&/^\d{4}-\d\d-\d\dT/.test(v)) eta=Date.parse(v);
-    return; }
-   if(typeof v==='number'){ if(/^currentProgress$/i.test(k)) cur=v; if(/^totalProgress$/i.test(k)) total=v;
-    if(!eta&&/eta|arriv|estimat|dropoff/i.test(k)&&v>1.5e9){ const ms=v>1e12?v:v*1000; if(ms>Date.now()-36e5&&ms<Date.now()+3*36e5) eta=ms; } return; }
-   if(Array.isArray(v)){ v.forEach(x=>walk(x,k,path,d+1)); return; }
-   if(typeof v==='object'){ for(const kk of Object.keys(v)) walk(v[kk],kk,path+'.'+kk,d+1); }
-  };
-  walk(o,'','',0);
-  out.push({id:String(id||out.length),texts:texts.slice(0,25),cur,total,place,courier,eta});
- }
- return JSON.stringify({signedIn:true,orders:out});
-})()";
-
     void PollUber()
     {
-        var r = J.Parse(Eval(uberTab, UberJs));
+        var r = J.Parse(Eval(uberTab, Scrapers.Js("uber.script")));
         if (J.Get(r, "signedIn") is bool && !(bool)J.Get(r, "signedIn")) { Mark(uber, "signedOut", "Sign in again to follow orders"); return; }
         if (J.S(r, "error") != "") { Mark(uber, "error", J.S(r, "error")); return; }
         Mark(uber, "on", null);
@@ -498,40 +472,22 @@ class FoodWeb
             var title = texts.FirstOrDefault(x => FoodService.StageIn(x) != null) ?? texts.FirstOrDefault() ?? "Order in progress";
             var stage = FoodService.StageIn(title) ?? texts.Select(FoodService.StageIn).FirstOrDefault(x => x != null);
             double cur = J.N(o, "cur"), total = J.N(o, "total");
-            if (stage == null && total > 0) stage = new[] { "placed", "preparing", "onway", "arriving", "delivered" }[Math.Max(0, Math.Min(4, (int)Math.Round(cur / total * 4)))];
+            var steps = Scrapers.Strings("uber.progress"); // how far along its progress bar is, as a step
+            if (stage == null && total > 0 && steps.Length > 0) stage = steps[Math.Max(0, Math.Min(steps.Length - 1, (int)Math.Round(cur / total * (steps.Length - 1))))];
             var detail = texts.FirstOrDefault(x => x != title && x.Length > 8 && x != J.S(o, "place")) ?? "";
             object eta = J.N(o, "eta") > 0 ? J.O("at", (long)J.N(o, "eta")) : FoodService.EtaIn(string.Join(" · ", texts.Take(8)), DateTime.Now);
             Update(key, "Uber Eats", stage ?? "placed", title, detail, J.S(o, "place"), J.S(o, "courier") != "" ? J.S(o, "courier") : FoodService.Courier(string.Join(". ", texts)),
-                eta, FoodService.trouble.IsMatch(title), "https://www.ubereats.com/gb/orders/" + J.S(o, "id"));
+                eta, FoodService.trouble.IsMatch(title), Scrapers.S("uber.order").Replace("{id}", J.S(o, "id")));
         }
         Vanished("uber:", live);
     }
 
     // ---------- Deliveroo: its orders list, and the tracking page of an order on its way ----------
 
-    const string RooJs = @"(async()=>{
- const r = await fetch('/orders',{credentials:'include'});
- const html = await r.text();
- const m = html.match(/<script id=""__NEXT_DATA__""[^>]*>([\s\S]*?)<\/script>/);
- if(!m) return JSON.stringify({error: r.status===403||/px-captcha|Access to this page has been denied/i.test(html) ? 'blocked' : 'Deliveroo answered '+r.status});
- const st = JSON.parse(m[1]).props.initialState || {};
- const user = st.config && st.config.user;
- const list = (st.order && st.order.history && st.order.history.orders) || [];
- const fin = /DELIVERED|COMPLETE|CANCEL|REJECT|FAIL|REFUND|COLLECTED/i;
- const orders = list.slice(0,6).map(o=>({id:String(o.id),status:String(o.status||''),code:String(o.consumerStatusCode||''),text:o.statusText||'',place:o.restaurantName||'',url:o.orderUrl||'',ts:Date.parse(o.statusTimestamp)||0,failed:!!o.shouldHighlightStatusFailed}))
-   .map(o=>Object.assign(o,{fin:fin.test(o.status+' '+o.code)})).filter(o=>!o.fin || Date.now()-o.ts < 45*60000);
- let page = null;
- if (/\/orders\/\d+\/status/.test(location.pathname)) {
-  const lines = document.body.innerText.split('\n').map(s=>s.trim()).filter(s=>s && s.length<160);
-  const end = lines.findIndex(s=>/^(Order help|Products and services|Download Deliveroo)/i.test(s));
-  page = { id: location.pathname.split('/')[2], lines: lines.slice(0, end>0?end:30).filter(s=>!/^(Deliveroo|Account)$/i.test(s)).slice(0,30) };
- }
- return JSON.stringify({signedIn: !!(user && user.id), orders, page});
-})()";
-
     void PollRoo()
     {
-        var r = J.Parse(Eval(rooTab, RooJs));
+        var r = J.Parse(Eval(rooTab, Scrapers.Js("deliveroo.script")));
+        var site = Scrapers.S("deliveroo.site");
         var error = J.S(r, "error");
         if (error == "blocked") { Mark(roo, "error", "Deliveroo asked for a robot check: tap Sign in and open any page once"); return; }
         if (error != "") { Mark(roo, "error", error); return; }
@@ -559,23 +515,21 @@ class FoodWeb
                 eta = FoodService.EtaIn(string.Join(" · ", lines.Take(12)), DateTime.Now);
             }
             if (!fin && follow == null) follow = J.S(o, "url");
-            var problem = (J.Get(o, "failed") is bool && (bool)J.Get(o, "failed")) || Regex(J.S(o, "status") + " " + J.S(o, "code"), "CANCEL|REJECT|FAIL");
+            var problem = (J.Get(o, "failed") is bool && (bool)J.Get(o, "failed")) || Scrapers.Rx("deliveroo.problem").IsMatch(J.S(o, "status") + " " + J.S(o, "code"));
             Update(key, "Deliveroo", stage ?? "preparing", title == "" ? "Order in progress" : title, detail, J.S(o, "place"),
-                FoodService.Courier(title + ". " + detail), eta, problem, "https://deliveroo.co.uk" + J.S(o, "url"));
+                FoodService.Courier(title + ". " + detail), eta, problem, site + J.S(o, "url"));
         }
         Vanished("deliveroo:", live);
         // Keep the hidden tab on the tracking page of the order on its way, or back on the list when there is none.
-        var want = follow != null ? "https://deliveroo.co.uk" + follow.TrimEnd('/') + "/status" : null;
+        var want = follow != null ? site + follow.TrimEnd('/') + Scrapers.S("deliveroo.status") : null;
         if (want != rooOn)
         {
             rooTab.Call("Page.navigate", J.O("url", want ?? roo.Home));
-            WaitLoaded(rooTab, "deliveroo.co.uk");
+            WaitLoaded(rooTab, new Uri(site).Host);
             rooOn = want;
             if (want != null) PollRoo(); // read the tracking page straight away
         }
     }
-
-    static bool Regex(string s, string pattern) { return System.Text.RegularExpressions.Regex.IsMatch(s, pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase); }
 
     void Mark(Site s, string state, string note) { lock (gate) { s.State = state; s.Note = note; } }
 

@@ -138,3 +138,6 @@ TYPES.food = {
 };
 CATALOG.push(['Food delivery', 'Uber Eats and Deliveroo orders', 'shop', { type: 'food', w: 6, h: 4 }],
   ['Food delivery', 'Order tracking settings', 'settings', { type: 'menu', what: 'food', w: 2, h: 2 }]);
+
+/* ---------- Top bar part (bar.js): the order's step and minutes left ---------- */
+barSummaryPart('food', 'food', { label: 'Food order and arrival', group: 'Food delivery', quiet: ['No orders'] });

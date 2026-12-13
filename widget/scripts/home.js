@@ -207,7 +207,7 @@ menus.cameras = ['Cameras', 'video', () => {
   $('sheet').hidden = false;
 }];
 
-CATALOG.push(['RTSP cameras (CCTV)', 'Camera wall', 'video', { type: 'cameras', w: 8, h: 4 }], ['RTSP cameras (CCTV)', 'Cameras button', 'video', { type: 'menu', what: 'cameras', w: 2, h: 2 }]);
+CATALOG.push(['Cameras and doorbell', 'Camera wall', 'video', { type: 'cameras', w: 8, h: 4 }], ['Cameras and doorbell', 'Cameras button', 'video', { type: 'menu', what: 'cameras', w: 2, h: 2 }]);
 
 /* ---------- Doorbell: live view, talking back and the ring pop-up ---------- */
 
@@ -264,7 +264,7 @@ menus.doorbell = ['Doorbell', 'bell', () => {
   if (!doorbellReady()) return toast('Set up the doorbell\'s video in the editor first, under Cameras.');
   showDoor(null, null, 90);
 }];
-CATALOG.push(['Tapo doorbell', 'Doorbell button', 'bell', { type: 'menu', what: 'doorbell', w: 2, h: 2 }]);
+CATALOG.push(['Cameras and doorbell', 'Doorbell button', 'bell', { type: 'menu', what: 'doorbell', w: 2, h: 2 }]);
 
 function checkDoorbell() {
   const bell = S.data.doorbell;
@@ -297,6 +297,7 @@ function openCameras() {
       h('input', { type: i === 2 ? 'password' : 'text', placeholder: hint, 'aria-label': hint, autocomplete: 'off', spellcheck: false }));
 
     body.append(
+      section('Doorbell', 'A Tapo doorbell: a pop-up when it rings, with its video and talk'),
       h('div.card', null, h('b', null, 'Doorbell video and talk' + (doorbellReady() ? ': ready' : '')),
         h('p', null, 'In the Tapo app, turn on Me, then Third-Party Compatibility. Then type the password you sign in to the Tapo app with. Battery doorbells need no Camera Account. Only a scrambled form is kept, encrypted on this PC.'), tapoPassword,
         h('button', { onclick: async (e) => {
@@ -312,6 +313,22 @@ function openCameras() {
           refresh();
         } }, 'Connect'),
         doorbellReady() ? h('button', { onclick: () => menus.doorbell[2]() }, 'View the doorbell now') : null),
+      h('div.card', null, h('b', null, 'Tapo doorbell'),
+        h('p', null, S.data.doorbell && S.data.doorbell.problem ? 'Not listening: ' + S.data.doorbell.problem
+          : S.data.doorbell && S.data.doorbell.at ? 'Last ring: ' + new Date(S.data.doorbell.at).toLocaleString() : 'Listening. No ring heard yet.'),
+        h('p', null, 'If Windows asks about network access for Xeneon Control Center, allow it on private networks or rings cannot arrive.'),
+        S.data.doorbell && S.data.doorbell.found ? h('p', null, 'Found: ' + (S.data.doorbell.found.model || 'doorbell') + ' at ' + S.data.doorbell.found.ip + ', open connections ' + S.data.doorbell.found.ports) : null,
+        h('button', { onclick: () => act('doorbell', 'ring') }, 'Test the pop-up')),
+      ...(cameraList().length ? [h('div.field.wide', null, h('span', null, 'Show these cameras when the doorbell rings'), h('div.chips', null, cameraList().map((c) => {
+        const on = (o.cams || []).includes(c.id);
+        return h('button' + (on ? '.on' : ''), { onclick: () => { o.cams = on ? o.cams.filter((id) => id !== c.id) : [...(o.cams || []), c.id]; commit(); drawer(); } }, c.name);
+      })))] : []),
+      field(o, ['seconds', 'Seconds on screen (45 if empty)', 'number'], commit),
+      // Its sound, the same setting as under Sounds.
+      h('div.field.wide', null, soundRow(S.config.sounds = S.config.sounds || {}, 'Sound when it rings (plays on the PC)', 'door', '', '', 'doorbell')),
+      soundSettings().off ? h('p.hint', null, 'All alert sounds are switched off under Alert sounds.') : null,
+      field(o, ['steps', 'Also do this when it rings', 'steps'], commit),
+      section('Cameras', 'RTSP cameras need VLC on this PC'),
       h('div.card', null, h('b', null, 'Your cameras'),
         ...(cameraList().length ? cameraList().map((c) => h('div.step', null,
           h('input', { type: 'text', value: c.name, 'aria-label': 'Camera name', onchange: (e) => act('cameras', 'rename', { id: c.id, name: e.target.value }) }),
@@ -325,23 +342,6 @@ function openCameras() {
           const [ip, user, password] = tapo.map((i) => i.value.trim());
           if (!ip || !user || !password) return toast('Fill in all three boxes.');
           if (await add(['rtsp://' + encodeURIComponent(user) + ':' + encodeURIComponent(password) + '@' + ip + ':554/stream2'])) tapo.forEach((i) => { i.value = ''; });
-        } }, 'Add Tapo camera')),
-      h('div.card', null, h('b', null, 'Tapo doorbell'),
-        h('p', null, S.data.doorbell && S.data.doorbell.problem ? 'Not listening: ' + S.data.doorbell.problem
-          : S.data.doorbell && S.data.doorbell.at ? 'Last ring: ' + new Date(S.data.doorbell.at).toLocaleString() : 'Listening. No ring heard yet.'),
-        h('p', null, 'If Windows asks about network access for Xeneon Control Center, allow it on private networks or rings cannot arrive.'),
-        S.data.doorbell && S.data.doorbell.found ? h('p', null, 'Found: ' + (S.data.doorbell.found.model || 'doorbell') + ' at ' + S.data.doorbell.found.ip + ', open connections ' + S.data.doorbell.found.ports) : null,
-        h('button', { onclick: () => act('doorbell', 'ring') }, 'Test the pop-up')),
-      ...(cameraList().length ? [h('div.field.wide', null, h('span', null, 'Show these cameras when the doorbell rings'), h('div.chips', null, cameraList().map((c) => {
-        const on = (o.cams || []).includes(c.id);
-        return h('button' + (on ? '.on' : ''), { onclick: () => { o.cams = on ? o.cams.filter((id) => id !== c.id) : [...(o.cams || []), c.id]; commit(); drawer(); } }, c.name);
-      })))] : []),
-      // The same setting as Doorbell under Sounds, here too so it is easy to find
-      (() => { const s = S.config.sounds = S.config.sounds || {}; return h('div.soundRow', null,
-        field(s, ['door', 'Sound when it rings (plays on the PC)', 'select', () => SOUND_CHOICES], commit),
-        h('button', { onclick: () => playSound(s.door && s.door !== 'off' ? s.door : 'doorbell', 'test:' + Date.now(), true) }, 'Test')); })(),
-      soundSettings().off ? h('p.hint', null, 'All alert sounds are switched off under Sounds.') : null,
-      field(o, ['seconds', 'Seconds on screen (45 if empty)', 'number'], commit),
-      field(o, ['steps', 'Also do this when it rings', 'steps'], commit));
+        } }, 'Add Tapo camera')));
   });
 }

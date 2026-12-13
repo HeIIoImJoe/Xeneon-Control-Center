@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+# 0.0.0, {InstallerUrl} and {InstallerSha256} are filled in by .github\workflows\release.yml.
+PackageIdentifier: HeIIoImJoe.XeneonControlCenter
+PackageVersion: 0.0.0
+MinimumOSVersion: 10.0.18362.0
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: Xeneon Control Center.exe
+# The app finds its files beside the program, so its folder goes on PATH instead of a link being made to the exe.
+ArchiveBinariesDependOnPath: true
+Installers:
+- Architecture: x64
+  InstallerUrl: "{InstallerUrl}"
+  InstallerSha256: "{InstallerSha256}"
+ManifestType: installer
+ManifestVersion: 1.10.0

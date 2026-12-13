@@ -1,0 +1,166 @@
+# Builds and publishes a release when a version tag (v2.43.0) is pushed, which publish.ps1 does.
+# A release made here has no signed list of files (FILES.sha256): the signing key stays on the owner's PC, so installed
+# copies will not install it by themselves. "publish.ps1 -Local" is the signed path for now.
+# Optional repository secrets; each step that needs one is skipped without it:
+#   SIGNPATH_API_TOKEN, SIGNPATH_ORGANIZATION_ID   signs the program with SignPath
+#   WINGET_TOKEN                                   sends the new version to WinGet
+# Optional repository variables: SIGNPATH_PROJECT (default Xeneon-Control-Center), SIGNPATH_POLICY (release-signing).
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      HAS_SIGNPATH: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' }}
+      HAS_WINGET: ${{ secrets.WINGET_TOKEN != '' }}
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      # The files must be byte for byte as committed: the widget's fingerprint is worked out from them.
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+
+      # "publish.ps1 -Local" makes the release itself, and creating it also pushes the tag. There is nothing to do then.
+      - name: Check the version and whether it is already released
+        id: check
+        run: |
+          # gh says "release not found" on stderr, and the step would otherwise end with its exit code.
+          $ErrorActionPreference = 'Continue'
+          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY *> $null
+          $exists = $LASTEXITCODE -eq 0
+          $global:LASTEXITCODE = 0
+          $ErrorActionPreference = 'Stop'
+          if ($exists) {
+            Write-Output "$env:TAG is already released."
+            "release=false" | Out-File $env:GITHUB_OUTPUT -Append -Encoding ascii
+            exit 0
+          }
+          $manifest = Get-Content widget\manifest.json -Raw | ConvertFrom-Json
+          if ("v$($manifest.version)" -ne $env:TAG) { throw "The tag is $env:TAG but widget\manifest.json says $($manifest.version)." }
+          if ($manifest.author -ne 'Xeneon Control Center') { throw 'widget\manifest.json is not the public one (wrong author).' }
+          "release=true" | Out-File $env:GITHUB_OUTPUT -Append -Encoding ascii
+          "VERSION=$($manifest.version)" | Out-File $env:GITHUB_ENV -Append -Encoding ascii
+
+      - name: Build
+        if: steps.check.outputs.release == 'true'
+        run: .\build.ps1 -Release
+
+      # SignPath signs a file it can fetch from this run. upload-artifact zips it, so the SignPath artifact configuration
+      # is a <zip-file> holding one <pe-file path="Xeneon Control Center.exe"> with <authenticode-sign/>.
+      - name: Upload the unsigned program
+        id: unsigned
+        if: steps.check.outputs.release == 'true' && env.HAS_SIGNPATH == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned
+          path: dist/Xeneon Control Center ${{ env.VERSION }}/Xeneon Control Center.exe
+          if-no-files-found: error
+
+      - name: Sign with SignPath
+        if: steps.check.outputs.release == 'true' && env.HAS_SIGNPATH == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT || 'Xeneon-Control-Center' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY || 'release-signing' }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          # Release signing is approved by hand on SignPath, so allow an hour for it.
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+
+      - name: Put the signed program in the zip
+        if: steps.check.outputs.release == 'true' && env.HAS_SIGNPATH == 'true'
+        run: |
+          $stage = "$PWD\dist\Xeneon Control Center $env:VERSION"
+          $signed = "$PWD\signed\Xeneon Control Center.exe"
+          $status = (Get-AuthenticodeSignature $signed).Status
+          if ($status -ne 'Valid') { throw "The signed program's signature is $status." }
+          Copy-Item $signed "$stage\Xeneon Control Center.exe" -Force
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = "$PWD\dist\Xeneon-Control-Center-$env:VERSION.zip"
+          Remove-Item $zip
+          [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, 'Optimal', $true)
+
+      # The same names publish.ps1 -Local uploads (the app looks for them), the checksums, and a zip for WinGet with no
+      # versioned folder inside, so the program's path stays the same from one version to the next.
+      - name: Release files and checksums
+        if: steps.check.outputs.release == 'true'
+        run: |
+          New-Item -ItemType Directory upload | Out-Null
+          Copy-Item "dist\Xeneon-Control-Center-$env:VERSION.zip" upload
+          Copy-Item "dist\Control Center.icuewidget" upload\Control-Center.icuewidget
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory("$PWD\dist\Xeneon Control Center $env:VERSION", "$PWD\upload\Xeneon-Control-Center-$env:VERSION-winget.zip", 'Optimal', $false)
+          $sums = Get-ChildItem upload -File | Sort-Object Name | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.Name }
+          [IO.File]::WriteAllText("$PWD\upload\SHA256SUMS.txt", ($sums -join "`n") + "`n")
+          $sums
+
+      # The notes are the tag's message (publish.ps1 -Notes). The rest of the text matches publish.ps1 -Local.
+      - name: Create the release
+        if: steps.check.outputs.release == 'true'
+        run: |
+          # The checkout leaves a plain tag; fetch the annotated one to read its message.
+          git fetch --force origin "+refs/tags/$($env:TAG):refs/tags/$($env:TAG)"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the tag.' }
+          $notes = ''
+          if ((git cat-file -t "refs/tags/$env:TAG") -eq 'tag') {
+            [Console]::OutputEncoding = [Text.Encoding]::UTF8
+            $notes = ((git tag -l $env:TAG '--format=%(contents)') -join "`n").Trim()
+            if ($notes -eq "Version $env:VERSION") { $notes = '' }
+          }
+          $v = $env:VERSION
+          $body = "Download **Xeneon-Control-Center-$v.zip**, unzip it into a folder you will keep and run **Xeneon Control Center.exe**, then choose how to use it: with iCUE (add **Control Center.icuewidget** to your Xeneon Edge in iCUE), on the Edge without iCUE, on another screen, or as a floating window. Already installed? The app offers this update by itself (tray icon, editor or panel), and the panel says if the widget needs importing again.`n`n" + $(if ($notes) { "## What's new`n`n$notes`n`n" } else { '' }) + 'The zip contains no key, settings or personal data; each PC pairs its own screen.'
+          [IO.File]::WriteAllText("$PWD\notes.md", $body, (New-Object Text.UTF8Encoding $false))
+          $files = @(Get-ChildItem upload -File | ForEach-Object { $_.FullName })
+          gh release create $env:TAG $files --repo $env:GITHUB_REPOSITORY --title "Xeneon Control Center $v" --notes-file notes.md --verify-tag
+          if ($LASTEXITCODE -ne 0) { throw 'Creating the GitHub release failed.' }
+
+      # The winget\ templates with this release's version, address and hash. Needed once, for the first submission
+      # (see winget\README.md); after that the next step updates the package by itself.
+      - name: Fill in the WinGet manifests
+        if: steps.check.outputs.release == 'true'
+        run: |
+          $zip = "Xeneon-Control-Center-$env:VERSION-winget.zip"
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/$zip"
+          $hash = (Get-FileHash "upload\$zip" -Algorithm SHA256).Hash
+          New-Item -ItemType Directory manifests | Out-Null
+          foreach ($f in Get-ChildItem winget -Filter *.yaml) {
+            $text = [IO.File]::ReadAllText($f.FullName).Replace('0.0.0', $env:VERSION).Replace('{InstallerUrl}', $url).Replace('{InstallerSha256}', $hash)
+            [IO.File]::WriteAllText("$PWD\manifests\$($f.Name)", $text)
+          }
+
+      - name: Keep the filled-in manifests
+        if: steps.check.outputs.release == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: winget-manifests
+          path: manifests
+
+      # Opens a pull request on microsoft/winget-pkgs. A failure here does not undo the release.
+      - name: Send the version to WinGet
+        if: steps.check.outputs.release == 'true' && env.HAS_WINGET == 'true'
+        continue-on-error: true
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe -UseBasicParsing
+          $signer = (Get-AuthenticodeSignature .\wingetcreate.exe).SignerCertificate.Subject
+          if ((Get-AuthenticodeSignature .\wingetcreate.exe).Status -ne 'Valid' -or $signer -notmatch 'O=Microsoft Corporation') { throw 'wingetcreate.exe is not signed by Microsoft.' }
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/Xeneon-Control-Center-$env:VERSION-winget.zip"
+          .\wingetcreate.exe update HeIIoImJoe.XeneonControlCenter --urls $url --version $env:VERSION --submit --no-open
+          if ($LASTEXITCODE -ne 0) { throw 'wingetcreate failed. Has the package been accepted into WinGet yet?' }

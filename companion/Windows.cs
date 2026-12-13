@@ -611,3 +611,205 @@ class ActionService : Service
 
     static int Extended(byte c) { return (c >= 0x21 && c <= 0x2E) || c == 0x5B || c >= 0xAD && c <= 0xB7 ? 1 : 0; }
 }
+
+// ---------- The app in front, and whether the PC is locked or idle (page rules and the idle screen) ----------
+
+// One event hook tells this the moment another window comes to the front: no polling. Only the program's name is kept,
+// never a window title (a title is read only to recognise this app's own panel and editor, then dropped).
+class ForegroundService : Service
+{
+    delegate void WinEventProc(IntPtr hook, uint ev, IntPtr window, int obj, int child, uint thread, uint time);
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventProc proc, uint pid, uint thread, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out int pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder text, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr w, StringBuilder text, int max);
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
+    [DllImport("user32.dll")] static extern int GetMessage(out Msg m, IntPtr w, uint min, uint max);
+    [DllImport("user32.dll")] static extern bool TranslateMessage(ref Msg m);
+    [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref Msg m);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder name, ref int size);
+    [StructLayout(LayoutKind.Sequential)] struct LastInput { public int Size; public uint Time; }
+    [StructLayout(LayoutKind.Sequential)] struct Msg { public IntPtr Window; public uint Message; public IntPtr W, L; public uint Time; public int X, Y; public uint Private; }
+
+    // Windows that pass through on the way to another (taskbar, Start, Alt+Tab) and iCUE, which hosts the panel.
+    static readonly HashSet<string> passing = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "StartMenuExperienceHost", "SearchHost", "SearchApp", "ShellExperienceHost", "ShellHost", "TextInputHost", "iCUE" };
+    static readonly HashSet<string> passingClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "ForegroundStaging", "XamlExplorerHostIslandWindow", "MultitaskingViewFrame", "TaskSwitcherWnd" };
+
+    readonly int self = Process.GetCurrentProcess().Id;
+    readonly object gate = new object();
+    readonly Dictionary<string, string> friendly = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    WinEventProc callback; // held here so the hook's callback is never collected
+    string app = "", name = "";
+    volatile bool locked;
+    readonly object dimming = new object(); // apart from gate: DDC calls are slow and must not hold up the hook
+    string dimmed; double dimmedFrom; // the panel screen's DDC brightness before the idle screen lowered it
+
+    public ForegroundService() : base("foreground", 1000)
+    {
+        var t = new Thread(Hook) { IsBackground = true, Name = "foreground-hook" };
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+    }
+
+    public override bool AlwaysOn { get { return true; } } // an event and one cheap call a second
+
+    void Hook()
+    {
+        try
+        {
+            callback = (h, ev, w, obj, child, thread, time) => { if (obj == 0) Seen(w); };
+            // EVENT_SYSTEM_FOREGROUND, out of context (0) and skipping this app's own windows (2)
+            if (SetWinEventHook(3, 3, IntPtr.Zero, callback, 0, 0, 2) == IntPtr.Zero) Log.Write("foreground: the event hook could not be set");
+            try { SystemEvents.SessionSwitch += (s, e) => SetLocked(e.Reason == SessionSwitchReason.SessionLock ? true : e.Reason == SessionSwitchReason.SessionUnlock ? false : locked); }
+            catch (Exception e) { Log.Write("foreground: lock events unavailable: " + e.Message); }
+            Seen(GetForegroundWindow());
+            Msg m;
+            while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { TranslateMessage(ref m); DispatchMessage(ref m); }
+        }
+        catch (Exception e) { Log.Write("foreground: " + e); }
+    }
+
+    void SetLocked(bool on)
+    {
+        if (locked == on) return;
+        locked = on;
+        Refresh();
+    }
+
+    static string ImagePath(int pid)
+    {
+        var h = OpenProcess(0x1000, false, pid); // query limited information: works for most elevated programs too
+        if (h == IntPtr.Zero) return "";
+        try
+        {
+            var text = new StringBuilder(1024);
+            int size = text.Capacity;
+            return QueryFullProcessImageName(h, 0, text, ref size) ? text.ToString() : "";
+        }
+        finally { CloseHandle(h); }
+    }
+
+    void Seen(IntPtr w)
+    {
+        try
+        {
+            if (w == IntPtr.Zero) return;
+            int pid;
+            GetWindowThreadProcessId(w, out pid);
+            if (pid == 0 || pid == self) return;
+            var exe = ImagePath(pid);
+            string proc;
+            if (exe != "") proc = Path.GetFileNameWithoutExtension(exe);
+            else try { using (var p = Process.GetProcessById(pid)) proc = p.ProcessName; } catch (Exception) { return; }
+            // The lock screen comes to the front when the PC locks (a second sign besides the session event).
+            if (proc.Equals("LockApp", StringComparison.OrdinalIgnoreCase)) { SetLocked(true); return; }
+            if (passing.Contains(proc)) return;
+            var cls = new StringBuilder(256);
+            GetClassName(w, cls, cls.Capacity);
+            if (passingClasses.Contains(cls.ToString())) return;
+            if (OwnPage(w)) return;
+            // Any other window in front means the PC is unlocked (the app from before the lock may simply come back).
+            if (locked && !proc.Equals("LogonUI", StringComparison.OrdinalIgnoreCase)) SetLocked(false);
+            string label;
+            lock (gate)
+            {
+                if (!friendly.TryGetValue(proc, out label))
+                {
+                    try { label = exe == "" ? "" : FileVersionInfo.GetVersionInfo(exe).FileDescription; } catch (Exception) { label = ""; }
+                    friendly[proc] = label = string.IsNullOrWhiteSpace(label) ? proc : label.Trim();
+                }
+                if (app == proc) return;
+                app = proc; name = label;
+            }
+            Refresh();
+        }
+        catch (Exception e) { Log.Write("foreground: " + e.Message); }
+    }
+
+    // This app's panel window and the editor in a browser: touching or editing them must not count as another app.
+    static bool OwnPage(IntPtr w)
+    {
+        var text = new StringBuilder(256);
+        GetWindowText(w, text, text.Capacity);
+        var title = text.ToString();
+        return title.StartsWith("Control Center panel", StringComparison.Ordinal) || title.StartsWith("Control Center editor", StringComparison.Ordinal);
+    }
+
+    protected override object Read()
+    {
+        var input = new LastInput { Size = Marshal.SizeOf(typeof(LastInput)) };
+        double idle = GetLastInputInfo(ref input) ? Math.Floor(unchecked((uint)Environment.TickCount - input.Time) / 60000.0) : 0;
+        string a, n;
+        lock (gate) { a = app; n = name; }
+        // Whole minutes only, so the panel hears about it once a minute rather than every second.
+        return J.O("app", a, "name", n, "locked", locked, "idleMin", idle);
+    }
+
+    public override object Do(string action, object a)
+    {
+        switch (action)
+        {
+            case "apps":
+                // Programs with a window now, to pick from in the rules editor: names only, no titles.
+                var seen = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+                foreach (var p in Process.GetProcesses())
+                    using (p)
+                    {
+                        try
+                        {
+                            if (p.Id == self || p.MainWindowHandle == IntPtr.Zero || string.IsNullOrEmpty(p.MainWindowTitle) || passing.Contains(p.ProcessName) || seen.ContainsKey(p.ProcessName)) continue;
+                            string label;
+                            lock (gate)
+                                if (!friendly.TryGetValue(p.ProcessName, out label))
+                                {
+                                    var exe = ImagePath(p.Id);
+                                    try { label = exe == "" ? "" : FileVersionInfo.GetVersionInfo(exe).FileDescription; } catch (Exception) { label = ""; }
+                                    friendly[p.ProcessName] = label = string.IsNullOrWhiteSpace(label) ? p.ProcessName : label.Trim();
+                                }
+                            seen[p.ProcessName] = J.O("app", p.ProcessName, "name", label);
+                        }
+                        catch (Exception) { } // gone, or not ours to look at
+                    }
+                return seen.Values.OrderBy(x => J.S(x, "name"), StringComparer.OrdinalIgnoreCase).ToArray();
+            case "dim":
+                return Dim(J.B(a, "value"), J.N(a, "level"));
+        }
+        return base.Do(action, a);
+    }
+
+    // The idle screen on a panel without iCUE can also turn its monitor's own brightness down (DDC/CI), and back up on wake.
+    // Only the screen the panel fills, never a floating window's; nothing in Windows' settings changes.
+    object Dim(bool down, double level)
+    {
+        Service s;
+        if (!Program.Services.TryGetValue("display", out s)) return false;
+        lock (dimming)
+        {
+            if (!down)
+            {
+                if (dimmed == null) return false;
+                var id = dimmed;
+                dimmed = null;
+                s.Do("brightness", J.O("id", id, "value", dimmedFrom));
+                return true;
+            }
+            if (dimmed != null) return true;
+            var screen = Standalone.On ? Standalone.ChosenScreen() : null;
+            if (screen == null) return false;
+            var mine = (s.Do("screens", null) as object[] ?? new object[0]).FirstOrDefault(m => J.S(m, "id") == screen.DeviceName);
+            var now = J.Get(mine, "brightness");
+            if (now == null) return false; // this monitor does not take DDC/CI
+            dimmedFrom = Convert.ToDouble(now);
+            var target = Math.Max(0, Math.Min(dimmedFrom, level));
+            if (target >= dimmedFrom) return false;
+            dimmed = screen.DeviceName;
+            s.Do("brightness", J.O("id", dimmed, "value", target));
+            return true;
+        }
+    }
+}

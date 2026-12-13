@@ -14,9 +14,12 @@ if ($running) { $running | Stop-Process -Force; $running | Wait-Process -Timeout
 $net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $meta = "$env:WINDIR\System32\WinMetadata"
 $runtime = Get-ChildItem "$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\System.Runtime" -Recurse -Filter System.Runtime.dll | Select-Object -First 1
-$refs = @("$net\System.Runtime.WindowsRuntime.dll", $runtime.FullName, 'System.Web.Extensions.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll', 'System.Management.dll', 'System.Security.dll', 'System.IO.Compression.dll', 'System.IO.Compression.FileSystem.dll',"$net\WPF\PresentationCore.dll", "$net\WPF\WindowsBase.dll", "$net\WPF\UIAutomationClient.dll", "$net\WPF\UIAutomationTypes.dll", 'System.Xaml.dll') +
-  ('Foundation', 'Media', 'Devices', 'Networking', 'Storage', 'System', 'Security', 'UI', 'ApplicationModel' | ForEach-Object { "$meta\Windows.$_.winmd" })
-$options = @('/nologo', '/target:winexe', '/platform:x64', '/optimize+', "/out:$exe") + ($refs | ForEach-Object { "/r:$_" }) + "$root\companion\*.cs"
+$interop = Get-ChildItem "$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\System.Runtime.InteropServices.WindowsRuntime" -Recurse -Filter System.Runtime.InteropServices.WindowsRuntime.dll | Select-Object -First 1
+if (-not $interop) { throw "System.Runtime.InteropServices.WindowsRuntime.dll was not found in the GAC." }
+$refs = @("$net\System.Runtime.WindowsRuntime.dll", $runtime.FullName, $interop.FullName, 'System.Web.Extensions.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll', 'System.Management.dll', 'System.Security.dll', 'System.IO.Compression.dll', 'System.IO.Compression.FileSystem.dll',"$net\WPF\PresentationCore.dll", "$net\WPF\WindowsBase.dll", "$net\WPF\UIAutomationClient.dll", "$net\WPF\UIAutomationTypes.dll", 'System.Xaml.dll') +
+  ('Foundation', 'Media', 'Devices', 'Networking', 'Storage', 'System', 'Security', 'UI', 'ApplicationModel', 'Gaming' | ForEach-Object { "$meta\Windows.$_.winmd" })
+# scrapers.json (what the food and parcel readers look for) is built in as the fallback; see companion\Scrapers.cs.
+$options = @('/nologo', '/target:winexe', '/platform:x64', '/optimize+', "/out:$exe", "/resource:$root\companion\scrapers.json,scrapers.json") + ($refs | ForEach-Object { "/r:$_" }) + "$root\companion\*.cs"
 & "$net\csc.exe" $options
 if ($LASTEXITCODE -ne 0) { throw 'The companion did not compile.' }
 Write-Output "Built $exe"
@@ -84,6 +87,7 @@ Copy-Item "$root\speed\engine.js" "$stage\speed"
 New-Item -ItemType Directory "$stage\go2rtc" | Out-Null
 Copy-Item "$root\go2rtc\go2rtc_windows_amd64.exe" "$stage\go2rtc"
 Copy-Item "$root\studio" "$stage\studio" -Recurse
+if (Test-Path "$root\docs\plugin-template") { New-Item -ItemType Directory -Force "$stage\docs" | Out-Null; Copy-Item "$root\docs\plugin-template" "$stage\docs\plugin-template" -Recurse }
 foreach ($doc in 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md') { if (Test-Path "$root\$doc") { Copy-Item "$root\$doc" $stage } }
 New-WidgetPackage "$stage\Control Center.icuewidget" "window.CC_KEY='';"
 

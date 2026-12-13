@@ -1,6 +1,6 @@
 # Xeneon Control Center
 
-A touch control panel that works on any screen, and is made for small touchscreens like the Corsair Xeneon Edge. Control Windows audio, media, Spotify, YouTube Music, SteelSeries Sonar, Discord, Galaxy Buds, Bambu Lab 3D printers, SteelSeries Moments and NVIDIA game capture, Nanoleaf lights, the Finalmouse Centerpiece keyboard and Finalmouse mice, cameras, your game library, live sports scores, a VPN, food deliveries, parcels and more. Use it as a widget in iCUE, on the Xeneon Edge without iCUE, full screen on a touchscreen or spare monitor, or as a floating window. You lay the panel out yourself, in an editor in your browser.
+A touch control panel that works on any screen, and is made for small touchscreens: the Corsair Xeneon Edge, the HYTE Y70 Touch and Y70 Touch Infinite, and USB-C touch bars (1920x480, 1280x400 and similar). Control Windows audio, media, Spotify, YouTube Music, SteelSeries Sonar, Discord, Galaxy Buds, Bambu Lab 3D printers, SteelSeries Moments and NVIDIA game capture, Nanoleaf lights, the Finalmouse Centerpiece keyboard and Finalmouse mice, cameras, your game library, live sports scores, a VPN, food deliveries, parcels and more. Use it as a widget in iCUE, on the Xeneon Edge without iCUE, full screen on a Y70 Touch, a touch bar or any other monitor, or as a floating window. You lay the panel out yourself, in an editor in your browser.
 
 Free to use, change and share under the MIT licence (see `LICENSE`). Download the ready-to-run zip from the **[Releases page](https://github.com/HeIIoImJoe/Xeneon-Control-Center/releases/latest)**, or build it yourself from this source (see *Building from source*).
 
@@ -25,10 +25,14 @@ The first time it runs, the app asks how you want to use it. You can change your
 
 - **With iCUE, on the Xeneon Edge.** The panel is a widget in iCUE, as it always was.
 - **On the Xeneon Edge, without iCUE.** The app shows the panel on the Edge itself, so iCUE can be closed to save resources. Taps never take the focus from the game or app you are using.
-- **Full screen on any other screen.** A touchscreen, a spare monitor or a vertical one: the panel takes the shape of the screen and re-flows its tiles.
+- **Full screen on any other screen.** A HYTE Y70 Touch, a USB-C touch bar, a spare monitor or a vertical one: the panel takes the shape of the screen and re-flows its tiles.
 - **A floating window.** Move and resize it; the panel fits itself to it. It can stay on top.
 
 In the tray menu (right-click the icon): **Run the panel without iCUE** turns this on or off, **Show it on** picks the screen or the floating window, **Desktop mode** hides the panel for a while so the screen works as a normal one, **Panel to show** picks which of your layouts it shows, and **Choose how to use it...** opens the setup window again.
+
+### Touch on the right screen
+
+With a second touchscreen, Windows can send your taps to the main monitor instead. To fix it, open Start, type **Calibrate the screen for pen or touch input** and open it (the window is called **Tablet PC Settings**). Choose **Setup**, then **Touch input**. Press **Enter** until the message is on your touch screen, then tap it where it asks.
 
 One layout has one shape. If you use the Edge in iCUE and another screen as well, give the other screen its own panel (**New panel** in the editor) and pick it under **Panel to show**.
 
@@ -53,7 +57,7 @@ It comes in two parts:
 ## What you need
 
 - Windows 10 or 11 (64-bit)
-- A screen to put it on: the Xeneon Edge, any touchscreen or monitor, or a window on your desktop
+- A screen to put it on: the Xeneon Edge, a HYTE Y70 Touch, a USB-C touch bar, any other touchscreen or monitor, or a window on your desktop
 - Corsair iCUE with widget support, only if you want to use it as an iCUE widget
 - .NET Framework 4.8, which comes with Windows 10 (1903 and later) and Windows 11, and Microsoft Edge, which comes with Windows
 
@@ -62,7 +66,7 @@ It comes in two parts:
 1. Unzip the download into a folder you will keep, for example `Documents\Xeneon Control Center`. The app stores your layout and settings in a `data` folder next to itself.
 2. Run **Xeneon Control Center.exe**. It lives in the tray. Right-click its icon and tick **Start with Windows** if you want it to start by itself.
 3. The first time, a window asks how you want to use it: **with iCUE** on the Xeneon Edge, **on the Edge without iCUE**, **full screen** on one of your other screens, or as a **floating window**. Without iCUE, the panel appears straight away and you are done with this step.
-4. With iCUE: the setup window opens the folder with **Control Center.icuewidget**. Add it to your Xeneon Edge in iCUE. The widget shows a 6-digit code. On your PC, click the notification that appears (or double-click the tray icon to open the editor). Check that the code matches, then choose **Allow**. You only need to do this once per screen.
+4. With iCUE: the setup window opens the folder with **Control Center.icuewidget**. Add it to your Xeneon Edge in iCUE. If the widget asks to connect, a small window on your PC shows an 8-digit code: type it on the Xeneon Edge with the number pad. The code works once and ends after 2 minutes. If that window appears when you did not ask, choose **Cancel**. Usually the widget connects by itself, as the app keys your copy of the widget file for this PC.
 5. Double-click the tray icon to open the editor in your browser. There you can add, move and resize tiles, change the look, and set up connections. On the panel itself, hold a finger on any tile to edit there.
 
 Windows SmartScreen may warn about the app because it is not code-signed. Choose **More info**, then **Run anyway**.
@@ -116,7 +120,7 @@ Tiles for apps you don't use simply say what they need. Nothing else is affected
 
 ## Updates
 
-The app looks for a new version on GitHub every few hours. When one is out, a bar at the top of the panel offers **Install** (also in the tray menu as **Check for updates**, the editor's **Updates** button, and **Updates** on the panel when you hold a tile, where **Check now** shows the Install button straight away when there is one). It downloads the zip, checks it against GitHub's fingerprint, installs it and restarts by itself. Your `data` folder (layout, settings and sign-ins) is kept.
+The app looks for a new version on GitHub every few hours. When one is out, a bar at the top of the panel offers **Install** (also in the tray menu as **Check for updates**, the editor's **Updates** button, and **Updates** on the panel when you hold a tile, where **Check now** shows the Install button straight away when there is one). It downloads the zip, checks it against GitHub's fingerprint (and the release's `SHA256SUMS.txt`, when it has one), checks every file in it against a list signed with the project's own key, installs it and restarts by itself. A copy installed with WinGet updates with `winget upgrade` instead: **Install** runs it for you. Your `data` folder (layout, settings and sign-ins) is kept.
 
 If the new version also changes the widget, the panel says **New panel widget**. Tap **How**: it opens the app folder with **Control Center.icuewidget** selected. In iCUE, remove the old widget and add the new one. Your layout is kept on the PC.
 
@@ -135,4 +139,4 @@ Includes [go2rtc](https://github.com/AlexxIT/go2rtc) (MIT licence) for the doorb
 
 The optional extra sensors use [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (MPL 2.0), [PresentMon](https://github.com/GameTechDev/PresentMon) (MIT licence) and the [PawnIO](https://github.com/namazso/PawnIO.Setup) driver. They are not included in the download: the app fetches them from their official releases only when you choose to set them up, and checks each file against a known fingerprint.
 
-Not affiliated with Corsair, Finalmouse, SteelSeries, Samsung, Spotify, Google, Discord, Nanoleaf, Bambu Lab, NVIDIA, Microsoft, Valve, Epic Games, Proton, Nord Security, Uber, Deliveroo, Shopify, Amazon or any carrier. All product names are trademarks of their owners.
+Not affiliated with Corsair, HYTE, Finalmouse, SteelSeries, Samsung, Spotify, Google, Discord, Nanoleaf, Bambu Lab, NVIDIA, Microsoft, Valve, Epic Games, Proton, Nord Security, Uber, Deliveroo, Shopify, Amazon or any carrier. All product names are trademarks of their owners.

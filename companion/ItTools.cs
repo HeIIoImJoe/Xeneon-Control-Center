@@ -1,0 +1,1139 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Xml;
+
+// ---------- IT and security tiles: service status, monitors, threat feeds and network tools ----------
+// What to watch is read from the layout's own tiles (itstatus, itmon, itthreats, ittools), so there is nothing to
+// register and removing a tile stops its checks. Every request runs on its own background thread on a timer and the
+// last answer is kept, so the panel never waits. Monitored hosts and URLs are the user's own data: nothing here is
+// ever written to the log.
+class ItService : Service
+{
+    public ItService() : base("it", 1000) { }
+
+    // Anything that can raise a pop-up (monitors, pinned services, new exploited vulnerabilities) is checked whatever
+    // page is up.
+    volatile bool watching;
+    // Also while a changed layout has not been read, so a monitor added to a page that is not showing starts too.
+    public override bool AlwaysOn { get { return watching || seenRevision != Store.Revision; } }
+
+    readonly object gate = new object();
+    int seenRevision = -1;
+
+    // ---------- What the tiles ask for ----------
+    class StatusSource { public string Id, Name, Kind, Url, Link, Regions; }
+    class Monitor_ { public string Key, Name, Kind, Target, Keyword, Expect, Type; public int Every; public bool Quiet; }
+    class ThreatTile { public string[] Sources, Vendors, Keywords; public bool Alerts; }
+
+    Dictionary<string, List<string>> statusTiles = new Dictionary<string, List<string>>();
+    Dictionary<string, StatusSource> sources = new Dictionary<string, StatusSource>();
+    Dictionary<string, List<string>> monitorTiles = new Dictionary<string, List<string>>();
+    Dictionary<string, List<string>> monitorProblems = new Dictionary<string, List<string>>();
+    Dictionary<string, Monitor_> monitors = new Dictionary<string, Monitor_>();
+    Dictionary<string, ThreatTile> threatTiles = new Dictionary<string, ThreatTile>();
+    bool wantTools, wantMetrics;
+    HashSet<string> loudStatus = new HashSet<string>(); // services on at least one tile with pop-ups on
+    readonly Dictionary<string, bool> statusBad = new Dictionary<string, bool>(); // each one's last known state
+
+    const int MaxMonitors = 40, MaxCustom = 20, MaxKeywords = 6;
+
+    static StatusSource Page(string id, string name, string url)
+    {
+        return new StatusSource { Id = id, Name = name, Kind = "statuspage", Url = url + "/api/v2/summary.json", Link = url };
+    }
+
+    static readonly StatusSource[] builtIn = {
+        Page("github", "GitHub", "https://www.githubstatus.com"),
+        Page("cloudflare", "Cloudflare", "https://www.cloudflarestatus.com"),
+        Page("discord", "Discord", "https://discordstatus.com"),
+        Page("atlassian", "Atlassian", "https://status.atlassian.com"),
+        Page("openai", "OpenAI", "https://status.openai.com"),
+        Page("claude", "Claude", "https://status.claude.com"),
+        Page("dropbox", "Dropbox", "https://status.dropbox.com"),
+        Page("zoom", "Zoom", "https://www.zoomstatus.com"),
+        Page("figma", "Figma", "https://status.figma.com"),
+        Page("reddit", "Reddit", "https://www.redditstatus.com"),
+        Page("1password", "1Password", "https://status.1password.com"),
+        Page("digitalocean", "DigitalOcean", "https://status.digitalocean.com"),
+        Page("vercel", "Vercel", "https://www.vercel-status.com"),
+        Page("npm", "npm", "https://status.npmjs.org"),
+        Page("linear", "Linear", "https://linearstatus.com"),
+        new StatusSource { Id = "slack", Name = "Slack", Kind = "slack", Url = "https://slack-status.com/api/v2.0.0/current", Link = "https://slack-status.com" },
+        new StatusSource { Id = "m365", Name = "Microsoft 365", Kind = "m365", Url = "https://status.cloud.microsoft/api/posts/", Link = "https://status.cloud.microsoft" },
+        new StatusSource { Id = "azure", Name = "Azure", Kind = "azure", Url = "https://azure.status.microsoft/en-us/status/feed/", Link = "https://azure.status.microsoft/en-us/status" },
+        new StatusSource { Id = "aws", Name = "AWS", Kind = "aws", Url = "https://health.aws.amazon.com/public/currentevents", Link = "https://health.aws.amazon.com/health/status" },
+        new StatusSource { Id = "gcloud", Name = "Google Cloud", Kind = "google", Url = "https://status.cloud.google.com/incidents.json", Link = "https://status.cloud.google.com" },
+        new StatusSource { Id = "gworkspace", Name = "Google Workspace", Kind = "google", Url = "https://www.google.com/appsstatus/dashboard/incidents.json", Link = "https://www.google.com/appsstatus/dashboard" }
+    };
+
+    static string Hash(string s)
+    {
+        using (var sha = SHA1.Create()) return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(s)), 0, 8).Replace("-", "").ToLowerInvariant();
+    }
+
+    static string[] Words(string text, int most)
+    {
+        return (text ?? "").Split(new[] { ',', '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x.Length > 0 && x.Length <= 60).Distinct().Take(most).ToArray();
+    }
+
+    static IEnumerable<string> Lines(string text)
+    {
+        return (text ?? "").Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0 && !x.StartsWith("#"));
+    }
+
+    // Reads the tiles out of the layout when it changes.
+    void Sync()
+    {
+        if (seenRevision == Store.Revision) return;
+        seenRevision = Store.Revision;
+        var newStatus = new Dictionary<string, List<string>>();
+        var newSources = new Dictionary<string, StatusSource>();
+        var newMonitorTiles = new Dictionary<string, List<string>>();
+        var newProblems = new Dictionary<string, List<string>>();
+        var newMonitors = new Dictionary<string, Monitor_>();
+        var newThreats = new Dictionary<string, ThreatTile>();
+        var loud = new HashSet<string>();
+        bool tools = false, figures = false;
+        var panels = J.Get(Store.Config, "panels") as IDictionary<string, object>;
+        var tiles = panels == null ? new List<object>() : panels.Values.SelectMany(p => J.A(p, "tiles")).ToList();
+        foreach (var t in tiles)
+        {
+            var id = J.S(t, "id");
+            switch (J.S(t, "type"))
+            {
+                case "itstatus":
+                {
+                    var ids = new List<string>();
+                    var chosen = J.A(t, "services").OfType<string>().ToArray();
+                    // The editor shows an empty list as everything ticked, so it means that here too.
+                    if (chosen.Length == 0) chosen = builtIn.Select(b => b.Id).ToArray();
+                    var regions = J.S(t, "awsRegions").Trim();
+                    foreach (var b in builtIn.Where(b => chosen.Contains(b.Id)))
+                    {
+                        var s = b;
+                        if (b.Id == "aws" && regions.Length > 0)
+                            s = new StatusSource { Id = "aws-" + Hash(regions.ToLowerInvariant()), Name = b.Name, Kind = b.Kind, Url = b.Url, Link = b.Link, Regions = regions };
+                        newSources[s.Id] = s;
+                        ids.Add(s.Id);
+                    }
+                    foreach (var line in Lines(J.S(t, "custom")).Take(MaxCustom))
+                    {
+                        var comma = line.IndexOf(',');
+                        var name = comma > 0 && !line.Substring(0, comma).Contains("://") ? line.Substring(0, comma).Trim() : "";
+                        var address = (name.Length > 0 ? line.Substring(comma + 1) : line).Trim();
+                        if (address.IndexOf("://") < 0) address = "https://" + address;
+                        Uri u;
+                        if (!Uri.TryCreate(address, UriKind.Absolute, out u) || u.Scheme != "https") continue;
+                        var origin = u.GetLeftPart(UriPartial.Authority);
+                        var s = Page("c-" + Hash(name + "|" + origin), name.Length > 0 ? name : u.Host, origin);
+                        newSources[s.Id] = s;
+                        ids.Add(s.Id);
+                    }
+                    newStatus[id] = ids;
+                    if (!J.B(t, "quiet")) loud.UnionWith(ids);
+                    break;
+                }
+                case "itmon":
+                {
+                    var keys = new List<string>();
+                    var bad = new List<string>();
+                    int n = 0;
+                    foreach (var line in Lines(J.S(t, "monitors")))
+                    {
+                        n++;
+                        var m = Parse(line);
+                        if (m == null) { bad.Add("Line " + n + " was not understood"); continue; }
+                        Monitor_ had;
+                        if (newMonitors.TryGetValue(m.Key, out had)) had.Quiet &= J.B(t, "quiet");
+                        else
+                        {
+                            if (newMonitors.Count >= MaxMonitors) { bad.Add("Only " + MaxMonitors + " monitors are checked"); break; }
+                            m.Quiet = J.B(t, "quiet");
+                            newMonitors[m.Key] = m;
+                        }
+                        keys.Add(m.Key);
+                    }
+                    newMonitorTiles[id] = keys;
+                    newProblems[id] = bad;
+                    break;
+                }
+                case "itthreats":
+                {
+                    var chosen = J.A(t, "sources").OfType<string>().ToArray();
+                    newThreats[id] = new ThreatTile
+                    {
+                        Sources = chosen.Length > 0 ? chosen : new[] { "kev", "nvd", "sonicwall", "radar" },
+                        Vendors = Words(J.S(t, "vendors"), 20),
+                        Keywords = Words(J.S(t, "keywords"), MaxKeywords)
+                    };
+                    // Pop-ups for new exploited vulnerabilities: on by default only once vendors are chosen.
+                    var tile = newThreats[id];
+                    var alerts = J.S(t, "alerts");
+                    tile.Alerts = tile.Sources.Contains("kev") && (alerts == "on" || (alerts == "" && tile.Vendors.Length > 0));
+                    break;
+                }
+                case "ittools": tools = true; break;
+                case "itmetrics": figures = true; break;
+            }
+        }
+        lock (gate)
+        {
+            statusTiles = newStatus; sources = newSources; monitorTiles = newMonitorTiles; monitorProblems = newProblems;
+            monitors = newMonitors; threatTiles = newThreats; wantTools = tools; wantMetrics = figures; loudStatus = loud;
+            foreach (var gone in statusBad.Keys.Where(k => !loud.Contains(k)).ToList()) statusBad.Remove(gone); // turned on again, it starts afresh
+            foreach (var gone in history.Keys.Where(k => !newMonitors.ContainsKey(k)).ToList())
+            {
+                history.Remove(gone);
+                lock (jobs) jobs.Remove("m:" + gone); // put back later, it is checked at once
+            }
+        }
+        watching = newMonitors.Count > 0 || loud.Count > 0 || newThreats.Values.Any(t => t.Alerts);
+    }
+
+    // "Name, ping host every=30s" | "tcp host:443" | "https://site keyword=Welcome" | "dns example.com MX [expected]" | "tls host"
+    static Monitor_ Parse(string line)
+    {
+        var name = "";
+        var comma = line.IndexOf(',');
+        if (comma > 0)
+        {
+            var left = line.Substring(0, comma).Trim();
+            if (!left.Contains("://") && !Regex.IsMatch(left, @"^(ping|tcp|http|https|dns|tls)\s", RegexOptions.IgnoreCase)) { name = left; line = line.Substring(comma + 1).Trim(); }
+        }
+        var keyword = "";
+        var k = Regex.Match(line, @"(^|\s)keyword=(.+)$", RegexOptions.IgnoreCase);
+        if (k.Success) { keyword = k.Groups[2].Value.Trim().Trim('"'); line = line.Substring(0, k.Index).Trim(); }
+        int every = 0;
+        var e = Regex.Match(line, @"(^|\s)every=(\d{1,5})(s|m|h)?(?=\s|$)", RegexOptions.IgnoreCase);
+        if (e.Success)
+        {
+            var unit = e.Groups[3].Value.ToLowerInvariant();
+            every = int.Parse(e.Groups[2].Value) * (unit == "m" ? 60 : unit == "h" ? 3600 : 1);
+            line = line.Remove(e.Index, e.Length).Trim();
+        }
+        var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+        if (parts.Count == 0) return null;
+        var kind = parts[0].ToLowerInvariant();
+        if (kind.StartsWith("http://") || kind.StartsWith("https://")) kind = "http";
+        else if (kind == "ping" || kind == "tcp" || kind == "http" || kind == "https" || kind == "dns" || kind == "tls") { parts.RemoveAt(0); if (kind == "https") kind = "http"; }
+        else return null;
+        if (parts.Count == 0) return null;
+        var target = parts[0];
+        var m = new Monitor_ { Kind = kind, Keyword = "", Expect = "", Type = "", Target = target };
+        if (kind == "http")
+        {
+            if (target.IndexOf("://") < 0) target = "https://" + target;
+            Uri u;
+            if (!Uri.TryCreate(target, UriKind.Absolute, out u) || (u.Scheme != "http" && u.Scheme != "https")) return null;
+            m.Target = u.AbsoluteUri;
+            m.Keyword = keyword;
+        }
+        else if (kind == "tcp" || kind == "tls")
+        {
+            string host; int port;
+            if (!HostPort(target, kind == "tls" ? 443 : 0, out host, out port)) return null;
+            m.Target = (host.Contains(":") ? "[" + host + "]" : host) + ":" + port;
+        }
+        else if (!ValidHost(target)) return null;
+        if (kind == "dns")
+        {
+            m.Type = parts.Count > 1 ? parts[1].ToUpperInvariant() : "A";
+            if (!Dns_.Types.ContainsKey(m.Type)) return null;
+            m.Expect = string.Join(" ", parts.Skip(2));
+        }
+        m.Every = Math.Max(10, Math.Min(86400, every > 0 ? every : kind == "tls" ? 3600 : 60));
+        var shown = kind == "http" ? new Uri(m.Target).Host : m.Target;
+        m.Name = name.Length > 0 ? (name.Length > 60 ? name.Substring(0, 60) : name) : shown;
+        m.Key = Hash(string.Join("|", new[] { m.Kind, m.Target, m.Type, m.Expect, m.Keyword, m.Every.ToString(), m.Name }));
+        return m;
+    }
+
+    static bool ValidHost(string host) { return host.Length > 0 && host.Length <= 253 && Regex.IsMatch(host, @"^[A-Za-z0-9._:\-%]+$") && !host.StartsWith("-"); }
+
+    static bool HostPort(string text, int fallback, out string host, out int port)
+    {
+        port = fallback; host = text;
+        var m = Regex.Match(text, @"^\[([^\]]+)\](?::(\d+))?$");
+        if (m.Success) { host = m.Groups[1].Value; if (m.Groups[2].Success) int.TryParse(m.Groups[2].Value, out port); }
+        else if (text.Count(c => c == ':') == 1)
+        {
+            var at = text.IndexOf(':');
+            host = text.Substring(0, at);
+            if (!int.TryParse(text.Substring(at + 1), out port)) return false;
+        }
+        return ValidHost(host) && port > 0 && port < 65536;
+    }
+
+    // ---------- Timers ----------
+    class Job { public DateTime Next; public bool Busy; }
+    readonly Dictionary<string, Job> jobs = new Dictionary<string, Job>();
+    int running;
+
+    // Starts work on its own thread when it is due. The work returns how many seconds until the next turn.
+    void Due(string key, Func<int> work)
+    {
+        Job job;
+        lock (jobs)
+        {
+            if (!jobs.TryGetValue(key, out job)) jobs[key] = job = new Job();
+            if (job.Busy || DateTime.UtcNow < job.Next || running >= 8) return;
+            job.Busy = true;
+            running++;
+        }
+        new Thread(() =>
+        {
+            int wait = 60;
+            try { wait = work(); }
+            catch (Exception) { } // each job keeps its own error for the tile; messages can name hosts, so none are logged
+            finally
+            {
+                lock (jobs) { job.Busy = false; job.Next = DateTime.UtcNow.AddSeconds(wait); running--; }
+                Refresh();
+            }
+        }) { IsBackground = true, Name = "it check" }.Start();
+    }
+
+    void Again(string key) { lock (jobs) { Job j; if (jobs.TryGetValue(key, out j)) j.Next = DateTime.MinValue; } }
+
+    // ---------- The snapshot ----------
+    protected override object Read()
+    {
+        Sync();
+        List<Monitor_> mons; List<StatusSource> pages; List<ThreatTile> threats; bool tools, figures;
+        lock (gate) { mons = monitors.Values.ToList(); pages = sources.Values.ToList(); threats = threatTiles.Values.ToList(); tools = wantTools; figures = wantMetrics; }
+        foreach (var m in mons) { var one = m; Due("m:" + m.Key, () => Check(one)); }
+        foreach (var s in pages) { var one = s; Due("s:" + s.Id, () => FetchStatus(one)); }
+        var use = new HashSet<string>(threats.SelectMany(t => t.Sources));
+        if (use.Contains("kev")) Due("kev", FetchKev);
+        if (use.Contains("sonicwall")) Due("sonicwall", FetchSonicWall);
+        var token = Store.Secret("radarToken");
+        if (use.Contains("radar") && token.Length > 0) Due("radar", FetchRadar);
+        // NVD allows five requests in half a minute without a key: one keyword at a time.
+        foreach (var word in threats.Where(t => t.Sources.Contains("nvd")).SelectMany(t => t.Keywords).Distinct(StringComparer.OrdinalIgnoreCase))
+        { var one = word; Due("nvd:" + word.ToLowerInvariant(), () => FetchNvd(one)); }
+        if (tools) Due("ip", FetchIp);
+        if (figures) Due("metrics", FetchMetrics);
+
+        lock (gate)
+        {
+            var status = sources.Keys.ToDictionary(id => id, id => (object)(statuses.ContainsKey(id) ? statuses[id].View : J.O("id", id, "name", sources[id].Name, "level", "wait", "text", "Checking...", "items", new object[0], "link", sources[id].Link)));
+            var mon = new Dictionary<string, object>();
+            foreach (var m in monitors.Values)
+            {
+                History h;
+                history.TryGetValue(m.Key, out h);
+                mon[m.Key] = J.O("name", m.Name, "kind", m.Kind, "target", m.Target, "every", m.Every,
+                    "state", h == null ? "wait" : h.State, "ms", h == null ? -1 : h.Ms, "detail", h == null ? "Checking..." : h.Detail,
+                    "since", h == null ? null : (object)h.Since, "at", h == null ? null : (object)h.At,
+                    "history", h == null ? new int[0] : h.Recent.ToArray());
+            }
+            return J.O("status", status, "statusTiles", statusTiles, "monitors", mon, "monitorTiles", monitorTiles, "problems", monitorProblems,
+                "events", events.ToArray(), "threats", threatTiles.ToDictionary(kv => kv.Key, kv => Threats(kv.Value)),
+                "radarConnected", token.Length > 0, "tools", tools ? ToolsView() : null,
+                "metrics", figures ? MetricsView() : null);
+        }
+    }
+
+    // ---------- Fetching ----------
+    static string Get(string url, string bearer = null)
+    {
+        var r = (HttpWebRequest)WebRequest.Create(url);
+        r.Timeout = r.ReadWriteTimeout = 15000;
+        r.UserAgent = "XeneonControlCenter/1.0";
+        r.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+        if (bearer != null) r.Headers["Authorization"] = "Bearer " + bearer;
+        using (var res = r.GetResponse())
+        using (var s = res.GetResponseStream())
+        using (var ms = new MemoryStream())
+        {
+            var buffer = new byte[65536];
+            int n;
+            while ((n = s.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                ms.Write(buffer, 0, n);
+                if (ms.Length > 12 << 20) throw new InvalidDataException("The answer was too big.");
+            }
+            ms.Position = 0;
+            using (var reader = new StreamReader(ms, Encoding.UTF8, true)) return reader.ReadToEnd(); // AWS answers in UTF-16
+        }
+    }
+
+    static string Short(string s, int most)
+    {
+        s = WebUtility.HtmlDecode(Regex.Replace(s ?? "", "<[^>]+>", " "));
+        s = Regex.Replace(s, @"\s+", " ").Trim();
+        return s.Length > most ? s.Substring(0, most - 1) + "…" : s;
+    }
+
+    static DateTime When(string text)
+    {
+        DateTime d;
+        return DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out d) ? d : DateTime.MinValue;
+    }
+
+    static string Day(DateTime d) { return d == DateTime.MinValue ? "" : d.ToLocalTime().ToString("d MMM", CultureInfo.InvariantCulture); }
+    static long UnixMs(DateTime d) { return (long)(d.ToUniversalTime() - new DateTime(1970, 1, 1)).TotalMilliseconds; }
+
+    // ---------- Service status ----------
+    class Status_ { public object View; public DateTime Good; }
+    readonly Dictionary<string, Status_> statuses = new Dictionary<string, Status_>();
+    static readonly string[] levels = { "ok", "maint", "minor", "major" };
+    static string Worse(string a, string b) { return Array.IndexOf(levels, b) > Array.IndexOf(levels, a) ? b : a; }
+
+    static object Item(string title, string sub, string link) { return J.O("title", Short(title, 140), "sub", Short(sub, 200), "link", link != null && link.StartsWith("https://") ? link : null); }
+
+    int FetchStatus(StatusSource s)
+    {
+        var items = new List<object>();
+        string level = "ok", text = "All systems operational";
+        try
+        {
+            switch (s.Kind)
+            {
+                case "statuspage":
+                {
+                    var j = J.Parse(Get(s.Url));
+                    var indicator = J.S(j, "status.indicator");
+                    if (indicator == "") throw new InvalidDataException("Not a status page.");
+                    level = indicator == "none" ? "ok" : indicator == "maintenance" ? "maint" : indicator == "minor" ? "minor" : "major";
+                    text = J.S(j, "status.description");
+                    foreach (var i in J.A(j, "incidents").Take(8))
+                        items.Add(Item(J.S(i, "name"), J.S(i, "status").Replace('_', ' ') + " · " + Day(When(J.S(i, "created_at"))), J.S(i, "shortlink")));
+                    foreach (var c in J.A(j, "components").Where(c => J.S(c, "status") != "operational" && !J.B(c, "group")).Take(8))
+                        items.Add(Item(J.S(c, "name"), J.S(c, "status").Replace('_', ' '), null));
+                    break;
+                }
+                case "slack":
+                {
+                    var j = J.Parse(Get(s.Url));
+                    if (J.S(j, "status") == "") throw new InvalidDataException("Not Slack's status.");
+                    foreach (var i in J.A(j, "active_incidents").Take(8))
+                    {
+                        var type = J.S(i, "type");
+                        level = Worse(level, type == "outage" ? "major" : type == "incident" ? "minor" : "ok");
+                        items.Add(Item(J.S(i, "title"), type + " · " + Day(When(J.S(i, "date_created"))), J.S(i, "url")));
+                    }
+                    if (level != "ok") text = level == "major" ? "Outage" : "Incident";
+                    else if (items.Count > 0) text = "Running, with a notice";
+                    break;
+                }
+                case "m365":
+                {
+                    // The public page covers the consumer services and whether the admin center is up, not a company's own tenant.
+                    var home = J.Parse(Get(s.Url + "m365Consumer")) as object[];
+                    var admin = J.Parse(Get(s.Url + "mac"));
+                    if (home == null) throw new InvalidDataException("Not Microsoft's status.");
+                    foreach (var x in home.Where(x => J.S(x, "Status") != "Operational"))
+                    { level = "minor"; items.Add(Item(J.S(x, "ServiceDisplayName"), J.S(x, "Status") + " " + J.S(x, "Title"), null)); }
+                    if (J.S(admin, "Status") != "Available") { level = "major"; items.Add(Item("Microsoft 365 admin center", J.S(admin, "Status") + " · " + J.S(admin, "Message"), null)); }
+                    text = level == "ok" ? "No public incidents" : items.Count + " service" + (items.Count == 1 ? "" : "s") + " with problems";
+                    break;
+                }
+                case "azure":
+                {
+                    foreach (XmlNode i in Rss(Get(s.Url)).Take(8))
+                    { level = "minor"; items.Add(Item(Child(i, "title"), Child(i, "description"), Child(i, "link"))); }
+                    text = items.Count == 0 ? "No active events" : items.Count + " active event" + (items.Count == 1 ? "" : "s");
+                    break;
+                }
+                case "aws":
+                {
+                    var list = J.Parse(Get(s.Url)) as object[];
+                    if (list == null) throw new InvalidDataException("Not AWS's events.");
+                    var regions = Words(s.Regions, 20);
+                    foreach (var e in list.Where(e => J.S(e, "status") != "0"
+                        && (regions.Length == 0 || regions.Any(r => J.S(e, "region_name").IndexOf(r, StringComparison.OrdinalIgnoreCase) >= 0 || J.S(e, "region_name") == ""))))
+                    {
+                        var code = J.S(e, "status");
+                        level = Worse(level, code == "3" ? "major" : code == "2" ? "minor" : "ok");
+                        long at;
+                        items.Add(Item(J.S(e, "summary"), J.S(e, "region_name") + " · " + J.S(e, "service_name") + (long.TryParse(J.S(e, "date"), out at) ? " · since " + Day(new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(at)) : ""), null));
+                    }
+                    text = items.Count == 0 ? "No open events" : items.Count + " open event" + (items.Count == 1 ? "" : "s");
+                    items = items.Take(10).ToList();
+                    break;
+                }
+                case "google":
+                {
+                    var list = J.Parse(Get(s.Url)) as object[];
+                    if (list == null) throw new InvalidDataException("Not Google's incidents.");
+                    var root = s.Id == "gcloud" ? "https://status.cloud.google.com/" : "https://www.google.com/appsstatus/dashboard/";
+                    foreach (var i in list.Where(i => J.S(i, "end") == "").Take(8))
+                    {
+                        var impact = J.S(i, "status_impact");
+                        level = Worse(level, impact == "SERVICE_OUTAGE" ? "major" : impact == "SERVICE_INFORMATION" ? "ok" : "minor");
+                        var affected = string.Join(", ", J.A(i, "affected_products").Take(4).Select(p => J.S(p, "title")));
+                        items.Add(Item(Regex.Replace(J.S(i, "external_desc"), @"[*#_`]|^\s*Title\s*", " "), (affected == "" ? J.S(i, "service_name") : affected) + " · since " + Day(When(J.S(i, "begin"))), root + J.S(i, "uri")));
+                    }
+                    text = items.Count == 0 ? "No open incidents" : items.Count + " open incident" + (items.Count == 1 ? "" : "s");
+                    break;
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            lock (gate)
+            {
+                Status_ old;
+                // One missed answer is not news; after a quarter of an hour the old state is no longer trusted.
+                if (statuses.TryGetValue(s.Id, out old) && (DateTime.UtcNow - old.Good).TotalMinutes < 15) return 60;
+                statuses[s.Id] = new Status_ { View = J.O("id", s.Id, "name", s.Name, "level", "unknown", "text", e is InvalidDataException || e is ArgumentException ? "That is not a status page this can read" : "Could not reach the status page", "items", new object[0], "link", s.Link) };
+            }
+            return 90;
+        }
+        lock (gate) Notice(s.Id, s.Name, level, text);
+        lock (gate) statuses[s.Id] = new Status_ { Good = DateTime.UtcNow, View = J.O("id", s.Id, "name", s.Name, "level", level, "text", Short(text, 80), "items", items.ToArray(), "link", s.Link) };
+        return 150;
+    }
+
+    static List<XmlNode> Rss(string text)
+    {
+        var doc = new XmlDocument { XmlResolver = null };
+        using (var reader = XmlReader.Create(new StringReader(text.TrimStart('\uFEFF')), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null }))
+            doc.Load(reader);
+        if (doc.DocumentElement == null || doc.DocumentElement.Name != "rss") throw new InvalidDataException("Not a feed.");
+        return doc.SelectNodes("/rss/channel/item").Cast<XmlNode>().ToList();
+    }
+
+    static string Child(XmlNode n, string name) { var c = n[name]; return c == null ? "" : c.InnerText; }
+
+    // ---------- Monitors ----------
+    class History { public string State = "wait", Detail = ""; public int Ms = -1, Fails; public long Since, At; public readonly Queue<int> Recent = new Queue<int>(); }
+    readonly Dictionary<string, History> history = new Dictionary<string, History>();
+    readonly List<object> events = new List<object>();
+    long eventNumber = UnixMs(DateTime.UtcNow);
+
+    // Pop-ups for the panel, numbered so each screen shows each one once. Called inside gate.
+    void Alert(string kind, string key, bool bad, string word, string line, string sub, object[] items)
+    {
+        events.Add(J.O("seq", ++eventNumber, "kind", kind, "key", key, "bad", bad, "word", word, "line", line, "sub", sub, "items", items));
+        if (events.Count > 20) events.RemoveAt(0);
+    }
+
+    // A pinned service going from running to an incident, or back. The first answer after a start only records where it
+    // stands, and an answer that could not be read changes nothing. Called inside gate.
+    void Notice(string id, string name, string level, string text)
+    {
+        if (!sources.ContainsKey(id) || !loudStatus.Contains(id)) return;
+        bool bad = level == "minor" || level == "major", was;
+        if (statusBad.TryGetValue(id, out was) && was != bad)
+            Alert("status", id, bad, !bad ? "RECOVERED" : level == "major" ? "OUTAGE" : "INCIDENT", name, Short(text, 80), null);
+        statusBad[id] = bad;
+    }
+
+    // Entries CISA has added since this run first read the list. Each is remembered, so it pops up once; what was
+    // already listed at start-up never does. Called inside gate.
+    HashSet<string> kevSeen;
+    void NoticeKev(List<Threat> list)
+    {
+        if (kevSeen == null) { kevSeen = new HashSet<string>(list.Select(x => x.Id)); return; }
+        var fresh = list.Where(x => kevSeen.Add(x.Id)).ToList();
+        var wanted = fresh.Where(x => threatTiles.Values.Any(t => t.Alerts && Matches(x, t.Vendors))).ToList();
+        if (wanted.Count == 0) return;
+        Alert("threat", wanted[0].Id, true, "NEW EXPLOITED", wanted.Count == 1 ? wanted[0].Title : wanted.Count + " new vulnerabilities",
+            wanted.Count == 1 ? wanted[0].Id : string.Join(", ", wanted.Take(3).Select(x => x.Id)), wanted.Take(10).Select(x => Row(x, "kev")).ToArray());
+    }
+
+    static bool Matches(Threat x, string[] vendors)
+    {
+        return vendors.Length == 0 || vendors.Any(v => Regex.IsMatch(x.Vendor, @"(?i)(^|\W)" + Regex.Escape(v) + @"($|\W)"));
+    }
+
+    class Result { public bool Up, Warn; public int Ms; public string Detail; }
+
+    static Result Fail(string why) { return new Result { Up = false, Ms = -1, Detail = why }; }
+
+    int Check(Monitor_ m)
+    {
+        Result r;
+        try
+        {
+            switch (m.Kind)
+            {
+                case "ping": r = PingCheck(m); break;
+                case "tcp": r = TcpCheck(m); break;
+                case "http": r = HttpCheck(m); break;
+                case "dns": r = DnsCheck(m); break;
+                default: r = TlsCheck(m); break;
+            }
+        }
+        catch (Exception e)
+        {
+            while (e.InnerException != null) e = e.InnerException;
+            var socket = e as SocketException;
+            r = Fail(socket != null ? SocketWords(socket.SocketErrorCode) : e is TimeoutException ? "No answer in time" : "Check failed");
+        }
+        int fails = 0;
+        lock (gate)
+        {
+            if (!monitors.ContainsKey(m.Key)) return m.Every;
+            History h;
+            if (!history.TryGetValue(m.Key, out h)) history[m.Key] = h = new History();
+            var now = UnixMs(DateTime.UtcNow);
+            h.At = now;
+            h.Recent.Enqueue(r.Up ? Math.Max(0, r.Ms) : -1);
+            while (h.Recent.Count > 60) h.Recent.Dequeue();
+            h.Fails = r.Up ? 0 : h.Fails + 1;
+            fails = h.Fails;
+            h.Ms = r.Up ? r.Ms : -1;
+            // A single lost reply is not an outage: down only after two in a row.
+            var state = r.Up ? (r.Warn ? "warn" : "up") : h.Fails >= 2 ? "down" : h.State == "wait" ? "wait" : h.State;
+            h.Detail = r.Up || state == "down" ? r.Detail : r.Detail + ", checking again";
+            if (state != h.State)
+            {
+                bool down = state == "down", back = h.State == "down";
+                if ((down || back) && !monitors[m.Key].Quiet)
+                {
+                    Alert("monitor", m.Key, down, down ? "DOWN" : "BACK UP", m.Name, down ? r.Detail : "after " + Span(now - h.Since), null);
+                }
+                h.State = state;
+                h.Since = now;
+            }
+        }
+        // Look again soon after a first failure, so a real outage is confirmed quickly.
+        return fails == 1 ? Math.Min(10, m.Every) : m.Every;
+    }
+
+    static string Span(long ms)
+    {
+        var t = TimeSpan.FromMilliseconds(Math.Max(0, ms));
+        return t.TotalMinutes < 1 ? (int)t.TotalSeconds + " s" : t.TotalHours < 1 ? (int)t.TotalMinutes + " min" : (int)t.TotalHours + " h " + t.Minutes + " min";
+    }
+
+    static string SocketWords(SocketError e)
+    {
+        return e == SocketError.HostNotFound || e == SocketError.NoData ? "Name not found" : e == SocketError.ConnectionRefused ? "Connection refused"
+            : e == SocketError.TimedOut ? "No answer in time" : e == SocketError.NetworkUnreachable || e == SocketError.HostUnreachable ? "No route to it" : "Could not connect";
+    }
+
+    static Result PingCheck(Monitor_ m)
+    {
+        using (var ping = new Ping())
+        {
+            var reply = ping.Send(m.Target, 3000);
+            if (reply.Status != IPStatus.Success) return Fail(reply.Status == IPStatus.TimedOut ? "No reply" : "No route to it");
+            return new Result { Up = true, Ms = (int)reply.RoundtripTime, Detail = "Reply in " + reply.RoundtripTime + " ms" };
+        }
+    }
+
+    static TcpClient Connect(string target, out string host, out int port, Stopwatch watch)
+    {
+        HostPort(target, 0, out host, out port);
+        IPAddress ip;
+        var address = IPAddress.TryParse(host, out ip) ? ip : null;
+        var addresses = address != null ? new[] { address } : Dns.GetHostAddresses(host);
+        Exception last = new TimeoutException();
+        watch.Start();
+        foreach (var a in addresses.Take(4))
+        {
+            var client = new TcpClient(a.AddressFamily);
+            try
+            {
+                var go = client.BeginConnect(a, port, null, null);
+                if (!go.AsyncWaitHandle.WaitOne(5000)) throw new TimeoutException();
+                client.EndConnect(go);
+                client.ReceiveTimeout = client.SendTimeout = 8000;
+                return client;
+            }
+            catch (Exception e) { client.Close(); last = e; }
+        }
+        throw last;
+    }
+
+    static Result TcpCheck(Monitor_ m)
+    {
+        string host; int port;
+        var watch = new Stopwatch();
+        using (Connect(m.Target, out host, out port, watch))
+            return new Result { Up = true, Ms = (int)watch.ElapsedMilliseconds, Detail = "Port " + port + " open" };
+    }
+
+    static Result HttpCheck(Monitor_ m)
+    {
+        var watch = Stopwatch.StartNew();
+        var r = (HttpWebRequest)WebRequest.Create(m.Target);
+        r.Timeout = r.ReadWriteTimeout = 10000;
+        r.UserAgent = "XeneonControlCenter/1.0";
+        r.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+        r.KeepAlive = false; // each check is a fresh connection, so the time means something
+        try
+        {
+            using (var res = (HttpWebResponse)r.GetResponse())
+            {
+                var code = (int)res.StatusCode;
+                var ms = (int)watch.ElapsedMilliseconds;
+                if (m.Keyword.Length > 0 && !Contains(res, m.Keyword, watch)) return Fail("HTTP " + code + ", but the keyword is missing");
+                return new Result { Up = true, Ms = ms, Detail = "HTTP " + code + " in " + ms + " ms" };
+            }
+        }
+        catch (WebException e)
+        {
+            var res = e.Response as HttpWebResponse;
+            if (res != null) using (res) return Fail("HTTP " + (int)res.StatusCode);
+            return Fail(e.Status == WebExceptionStatus.Timeout ? "No answer in time" : e.Status == WebExceptionStatus.NameResolutionFailure ? "Name not found"
+                : e.Status == WebExceptionStatus.TrustFailure || e.Status == WebExceptionStatus.SecureChannelFailure ? "Certificate or TLS problem" : "Could not connect");
+        }
+    }
+
+    static bool Contains(HttpWebResponse res, string keyword, Stopwatch watch)
+    {
+        using (var s = res.GetResponseStream())
+        using (var reader = new StreamReader(s, Encoding.UTF8))
+        {
+            var text = new StringBuilder();
+            var buffer = new char[16384];
+            int n;
+            // A page that never ends (a stream) is given up on.
+            while (text.Length < 1 << 20 && watch.ElapsedMilliseconds < 15000 && (n = reader.Read(buffer, 0, buffer.Length)) > 0) text.Append(buffer, 0, n);
+            return text.ToString().IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+    }
+
+    static Result DnsCheck(Monitor_ m)
+    {
+        var watch = Stopwatch.StartNew();
+        string error;
+        var records = Dns_.Query(m.Target, m.Type, true, out error);
+        if (records.Count == 0) return Fail(error ?? "No " + m.Type + " record");
+        if (m.Expect.Length > 0 && !records.Any(x => x.IndexOf(m.Expect, StringComparison.OrdinalIgnoreCase) >= 0)) return Fail("Answer changed: " + Short(records[0], 60));
+        return new Result { Up = true, Ms = (int)watch.ElapsedMilliseconds, Detail = m.Type + " " + Short(records[0], 60) + (records.Count > 1 ? " +" + (records.Count - 1) : "") };
+    }
+
+    static Result TlsCheck(Monitor_ m)
+    {
+        string host; int port;
+        var watch = new Stopwatch();
+        using (var client = Connect(m.Target, out host, out port, watch))
+        {
+            var errors = SslPolicyErrors.None;
+            DateTime expires = DateTime.MinValue;
+            // Accepts any certificate here so its date can be read; nothing is sent over the connection.
+            using (var ssl = new SslStream(client.GetStream(), false, (o, cert, chain, e) => { errors = e; if (cert != null) expires = new X509Certificate2(cert).NotAfter; return true; }))
+            {
+                ssl.AuthenticateAsClient(host, null, SslProtocols.None, false);
+            }
+            var ms = (int)watch.ElapsedMilliseconds;
+            var days = (int)Math.Floor((expires - DateTime.Now).TotalDays);
+            if (expires <= DateTime.Now) return Fail("Certificate expired " + expires.ToString("d MMM yyyy", CultureInfo.InvariantCulture));
+            if ((errors & SslPolicyErrors.RemoteCertificateNameMismatch) != 0) return Fail("Certificate is for another name");
+            if (errors != SslPolicyErrors.None) return Fail("Certificate is not trusted");
+            return new Result { Up = true, Warn = days < 14, Ms = ms, Detail = "Expires in " + days + " day" + (days == 1 ? "" : "s") + " (" + expires.ToString("d MMM yyyy", CultureInfo.InvariantCulture) + ")" };
+        }
+    }
+
+    // ---------- Threat feeds ----------
+    class Threat { public string Id, Title, Sub, Link, Vendor; public DateTime Date; }
+    List<Threat> kev, sonicwall;
+    readonly Dictionary<string, List<Threat>> nvd = new Dictionary<string, List<Threat>>(StringComparer.OrdinalIgnoreCase);
+    object radar;
+    readonly Dictionary<string, string> feedProblems = new Dictionary<string, string>();
+
+    void Problem(string feed, string text) { lock (gate) { if (text == null) feedProblems.Remove(feed); else feedProblems[feed] = text; } }
+
+    int FetchKev()
+    {
+        try
+        {
+            var j = J.Parse(Get("https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"));
+            var list = J.A(j, "vulnerabilities").Select(v => new Threat
+            {
+                Id = J.S(v, "cveID"),
+                Title = J.S(v, "vulnerabilityName"),
+                Vendor = J.S(v, "vendorProject") + " " + J.S(v, "product"),
+                Sub = J.S(v, "vendorProject") + (J.S(v, "knownRansomwareCampaignUse") == "Known" ? " · used by ransomware" : "") + " · fix by " + Day(When(J.S(v, "dueDate"))),
+                Date = When(J.S(v, "dateAdded")),
+                Link = "https://nvd.nist.gov/vuln/detail/" + Uri.EscapeDataString(J.S(v, "cveID"))
+            }).OrderByDescending(t => t.Date).ToList();
+            if (list.Count == 0) throw new InvalidDataException("empty");
+            lock (gate) { kev = list; NoticeKev(list); }
+            Problem("kev", null);
+            return 6 * 3600;
+        }
+        catch (Exception) { Problem("kev", "Could not reach CISA"); return 600; }
+    }
+
+    DateTime nvdNext = DateTime.MinValue;
+    readonly object nvdGate = new object();
+
+    object NvdAsk(string word, int start, DateTime from, DateTime to)
+    {
+            var wait = nvdNext - DateTime.UtcNow;
+            if (wait > TimeSpan.Zero) Thread.Sleep(wait);
+            try
+            {
+                return J.Parse(Get("https://services.nvd.nist.gov/rest/json/cves/2.0?keywordSearch=" + Uri.EscapeDataString(word)
+                    + "&pubStartDate=" + NvdDate(from) + "&pubEndDate=" + NvdDate(to)
+                    + "&resultsPerPage=200&startIndex=" + start));
+            }
+            finally { nvdNext = DateTime.UtcNow.AddSeconds(7); }
+    }
+
+    static string NvdDate(DateTime d) { return d.ToString("yyyy-MM-dd'T'HH:mm:ss.000", CultureInfo.InvariantCulture); }
+
+    // One keyword at a time, and none waits in a worker slot the monitors need: it comes back for its turn instead.
+    int FetchNvd(string word)
+    {
+        if (!Monitor.TryEnter(nvdGate)) return 5;
+        try
+        {
+            var soon = (int)Math.Ceiling((nvdNext - DateTime.UtcNow).TotalSeconds);
+            return soon > 0 ? soon : AskNvd(word);
+        }
+        finally { Monitor.Exit(nvdGate); }
+    }
+
+    int AskNvd(string word)
+    {
+        try
+        {
+            // NVD lists oldest first, so for a busy keyword the last page is asked for.
+            var to = DateTime.UtcNow;
+            var from = to.AddDays(-90);
+            var j = NvdAsk(word, 0, from, to);
+            var total = (int)J.N(j, "totalResults");
+            if (total > 200) j = NvdAsk(word, total - 200, from, to);
+            var list = J.A(j, "vulnerabilities").Select(v => J.Get(v, "cve")).Where(c => J.S(c, "vulnStatus") != "Rejected").Select(c =>
+            {
+                var metric = J.Get(c, "metrics.cvssMetricV40.0") ?? J.Get(c, "metrics.cvssMetricV31.0") ?? J.Get(c, "metrics.cvssMetricV30.0") ?? J.Get(c, "metrics.cvssMetricV2.0");
+                var severity = J.S(metric, "cvssData.baseSeverity");
+                if (severity == "") severity = J.S(metric, "baseSeverity");
+                var description = J.A(c, "descriptions").Where(d => J.S(d, "lang") == "en").Select(d => J.S(d, "value")).FirstOrDefault() ?? "";
+                return new Threat
+                {
+                    Id = J.S(c, "id"),
+                    Title = Short(description, 150),
+                    Sub = word + (severity == "" ? " · not scored yet" : " · " + severity.ToLowerInvariant() + " " + J.S(metric, "cvssData.baseScore")),
+                    Date = When(J.S(c, "published")),
+                    Link = "https://nvd.nist.gov/vuln/detail/" + Uri.EscapeDataString(J.S(c, "id"))
+                };
+            }).OrderByDescending(t => t.Date).Take(30).ToList();
+            lock (gate) nvd[word] = list;
+            Problem("nvd", null);
+            return 3600;
+        }
+        catch (Exception) { Problem("nvd", "NVD did not answer (it limits how often it can be asked)"); return 300; }
+    }
+
+    int FetchSonicWall()
+    {
+        try
+        {
+            var list = Rss(Get("https://psirtapi.global.sonicwall.com/api/v1/feed/rss.xml")).Select(i => new Threat
+            {
+                Id = Child(i, "advisory_id"),
+                Title = Short(Child(i, "title"), 150),
+                Sub = Child(i, "cve"),
+                Date = When(Child(i, "pubDate")),
+                Link = Child(i, "link").StartsWith("https://psirt.global.sonicwall.com/") ? Child(i, "link") : "https://psirt.global.sonicwall.com/"
+            }).OrderByDescending(t => t.Date).Take(30).ToList();
+            lock (gate) sonicwall = list;
+            Problem("sonicwall", null);
+            return 3 * 3600;
+        }
+        catch (Exception) { Problem("sonicwall", "Could not reach SonicWall"); return 900; }
+    }
+
+    int FetchRadar()
+    {
+        var token = Store.Secret("radarToken");
+        if (token.Length == 0) return 60;
+        try
+        {
+            const string root = "https://api.cloudflare.com/client/v4/radar/";
+            var outages = J.A(J.Parse(Get(root + "annotations/outages?dateRange=7d&limit=10&format=json", token)), "result.annotations").Select(o => (object)Item(
+                string.Join(", ", J.A(o, "locationsDetails").Select(l => J.S(l, "name")).Where(x => x != "").Take(4)) + " " + J.S(o, "scope"),
+                J.S(o, "outage.outageCause").Replace('_', ' ').ToLowerInvariant() + " · from " + Day(When(J.S(o, "startDate"))) + (J.S(o, "endDate") == "" ? ", ongoing" : " to " + Day(When(J.S(o, "endDate")))),
+                "https://radar.cloudflare.com/outage-center")).ToArray();
+            var attacks = new List<object>();
+            foreach (var what in new[] { Tuple.Create("Network attacks by protocol", "attacks/layer3/summary/protocol"), Tuple.Create("Web attacks stopped by", "attacks/layer7/summary/mitigation_product") })
+            {
+                try
+                {
+                    var summary = J.Get(J.Parse(Get(root + what.Item2 + "?dateRange=1d&format=json", token)), "result.summary_0") as IDictionary<string, object>;
+                    if (summary == null) continue;
+                    var parts = summary.Select(kv => new { kv.Key, Value = J.N(summary, kv.Key) }).OrderByDescending(x => x.Value).Take(4).Select(x => x.Key.Replace('_', ' ') + " " + Math.Round(x.Value) + "%");
+                    attacks.Add(Item(what.Item1, string.Join(" · ", parts), "https://radar.cloudflare.com/security-and-attacks"));
+                }
+                catch (WebException) { }
+            }
+            lock (gate) radar = J.O("outages", outages, "attacks", attacks.ToArray());
+            Problem("radar", null);
+            return 900;
+        }
+        catch (WebException e)
+        {
+            var res = e.Response as HttpWebResponse;
+            var refused = res != null && ((int)res.StatusCode == 400 || (int)res.StatusCode == 401 || (int)res.StatusCode == 403);
+            Problem("radar", refused ? "Cloudflare did not accept the token" : "Could not reach Cloudflare");
+            return refused ? 3600 : 600;
+        }
+        catch (Exception) { Problem("radar", "Could not read Cloudflare's answer"); return 900; }
+    }
+
+    static object Row(Threat t, string source) { return J.O("id", t.Id, "title", t.Title, "sub", t.Sub, "link", t.Link, "date", Day(t.Date), "fresh", (DateTime.UtcNow - t.Date).TotalDays < 7, "source", source); }
+
+    // One tile's view, filtered by its vendors and keywords. Called inside gate.
+    object Threats(ThreatTile t)
+    {
+        var o = new Dictionary<string, object>();
+        if (t.Sources.Contains("kev") && kev != null)
+            o["kev"] = kev.Where(x => Matches(x, t.Vendors)).Take(25).Select(x => Row(x, "kev")).ToArray();
+        if (t.Sources.Contains("nvd"))
+        {
+            var found = t.Keywords.Where(nvd.ContainsKey).SelectMany(w => nvd[w]).GroupBy(x => x.Id).Select(g => g.First()).OrderByDescending(x => x.Date).Take(25).Select(x => Row(x, "nvd")).ToArray();
+            if (t.Keywords.Length > 0 && t.Keywords.Any(nvd.ContainsKey)) o["nvd"] = found;
+        }
+        if (t.Sources.Contains("sonicwall") && sonicwall != null) o["sonicwall"] = sonicwall.Take(20).Select(x => Row(x, "sonicwall")).ToArray();
+        if (t.Sources.Contains("radar") && radar != null) o["radar"] = radar;
+        o["problems"] = feedProblems.Where(kv => t.Sources.Contains(kv.Key)).Select(kv => (object)kv.Value).ToArray();
+        o["keywords"] = t.Keywords.Length;
+        return o;
+    }
+
+    // ---------- Threat metrics ----------
+    // SonicWall Capture Labs' own monthly figures: the public JSON its Threat Metrics page reads. No account or key.
+    // Category, then the name of its address under /api/.
+    static readonly string[][] metricKinds = {
+        new[] { "Malware", "Malware" }, new[] { "Intrusions", "Intrusions" }, new[] { "Ransomware", "Ransomware" },
+        new[] { "Encrypted traffic", "https" }, new[] { "Malware using HTTPS", "MalwareusingHTTPS" }, new[] { "New threats", "NewThreatsCapture" },
+        new[] { "Cryptojacking", "Cryptojacking" }, new[] { "Malware on non-standard ports", "Malwareonnonstdports" }, new[] { "IoT malware", "IoTMalware" }
+    };
+    // Region, its monthly series, its top countries and their shares.
+    static readonly string[][] metricRegions = {
+        new[] { "ww", "WW", "wworicountry", "wworipercent" }, new[] { "nam", "NorthAmerica", "namcountry", "nampercent" },
+        new[] { "eur", "Europe", "eurcountry", "eurpercent" }, new[] { "apj", "Asia", "apjcountry", "apjpercent" }
+    };
+    readonly Dictionary<string, object> metrics = new Dictionary<string, object>(); // by category; kept when a fetch fails
+
+    static double Figure(object value)
+    {
+        double d;
+        return double.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d >= 0 ? d : -1;
+    }
+
+    static object Metric(string name, string api, string json)
+    {
+        var data = J.Get(J.Parse(json), api + ".data.data");
+        var months = J.A(data, "mth").Select(m => Convert.ToString(m, CultureInfo.InvariantCulture)).ToArray();
+        if (months.Length == 0 || !months.All(m => Regex.IsMatch(m, @"^\d{4}$"))) throw new InvalidDataException("No months.");
+        var skip = Math.Max(0, months.Length - 24);
+        var series = new Dictionary<string, object>();
+        var origins = new Dictionary<string, object>();
+        foreach (var r in metricRegions)
+        {
+            var values = J.A(data, r[1]).Select(Figure).ToArray();
+            if (values.Length == months.Length) series[r[0]] = values.Skip(skip).ToArray();
+            var names = J.A(data, r[2]);
+            var shares = J.A(data, r[3]);
+            origins[r[0]] = names.Zip(shares, (n, p) => (object)new object[] { Short(Convert.ToString(n), 40), Figure(p) })
+                .Where(x => (string)((object[])x)[0] != "" && (double)((object[])x)[1] >= 0).Take(5).ToArray();
+        }
+        if (!series.ContainsKey("ww")) throw new InvalidDataException("No worldwide figures.");
+        return J.O("name", name, "months", months.Skip(skip).ToArray(), "series", series, "origins", origins);
+    }
+
+    int FetchMetrics()
+    {
+        int failed = 0;
+        foreach (var kind in metricKinds)
+        {
+            try
+            {
+                var one = Metric(kind[0], kind[1], Get("https://securitycenter.sonicwall.com/api/" + kind[1]));
+                lock (gate) metrics[kind[0]] = one;
+            }
+            catch (Exception) { failed++; }
+        }
+        Problem("metrics", failed == 0 ? null : failed == metricKinds.Length ? "Could not reach SonicWall" : "Some figures could not be read");
+        return failed == 0 ? 12 * 3600 : 1800; // monthly figures
+    }
+
+    // Called inside gate.
+    object MetricsView()
+    {
+        string problem;
+        feedProblems.TryGetValue("metrics", out problem);
+        return J.O("kinds", metricKinds.Where(k => metrics.ContainsKey(k[0])).Select(k => metrics[k[0]]).ToArray(), "problem", problem);
+    }
+
+    // ---------- Tools ----------
+    object publicAddress;
+
+    int FetchIp()
+    {
+        try
+        {
+            var j = J.Parse(Get("https://ipinfo.io/json"));
+            var org = Regex.Replace(J.S(j, "org"), @"^AS\d+\s+", "");
+            var asn = Regex.Match(J.S(j, "org"), @"^AS\d+").Value;
+            lock (gate) publicAddress = J.O("ip", J.S(j, "ip"), "isp", org, "asn", asn, "place", string.Join(", ", new[] { J.S(j, "city"), J.S(j, "country") }.Where(x => x != "")));
+            return 900;
+        }
+        catch (Exception)
+        {
+            try { var ip = J.S(J.Parse(Get("https://api.ipify.org?format=json")), "ip"); lock (gate) publicAddress = J.O("ip", ip, "isp", "", "asn", "", "place", ""); }
+            catch (Exception) { lock (gate) publicAddress = J.O("error", "Could not find the public address"); }
+            return 300;
+        }
+    }
+
+    DateTime localRead; object local;
+
+    object ToolsView()
+    {
+        if (local == null || (DateTime.UtcNow - localRead).TotalSeconds > 20)
+        {
+            localRead = DateTime.UtcNow;
+            local = new object[0];
+            try
+            {
+                local = NetworkInterface.GetAllNetworkInterfaces()
+                    .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+                    .Select(n => new { n, p = n.GetIPProperties() })
+                    .Where(x => x.p.GatewayAddresses.Any(g => !g.Address.Equals(IPAddress.Any)))
+                    .Take(3)
+                    .Select(x =>
+                    {
+                        var v4 = x.p.UnicastAddresses.FirstOrDefault(a => a.Address.AddressFamily == AddressFamily.InterNetwork);
+                        return (object)J.O("name", x.n.Name,
+                            "ip", v4 == null ? "" : v4.Address.ToString(),
+                            "prefix", v4 == null ? 0 : v4.IPv4Mask.GetAddressBytes().Sum(b => Convert.ToString(b, 2).Count(c => c == '1')),
+                            "gateway", string.Join(", ", x.p.GatewayAddresses.Where(g => g.Address.AddressFamily == AddressFamily.InterNetwork).Select(g => g.Address.ToString())),
+                            "dns", string.Join(", ", x.p.DnsAddresses.Where(a => a.AddressFamily == AddressFamily.InterNetwork).Select(a => a.ToString()).Take(3)));
+                    }).ToArray();
+            }
+            catch (NetworkInformationException) { }
+        }
+        return J.O("public", publicAddress, "local", local);
+    }
+
+    // ---------- Actions ----------
+    public override object Do(string action, object a)
+    {
+        switch (action)
+        {
+            case "open":
+            {
+                var url = J.S(a, "url");
+                Uri u;
+                // Only web addresses, handed to the default browser.
+                if (!Uri.TryCreate(url, UriKind.Absolute, out u) || (u.Scheme != "https" && u.Scheme != "http")) throw new ArgumentException("That is not a web address.");
+                Process.Start(u.AbsoluteUri);
+                return null;
+            }
+            case "openMonitor":
+            {
+                Monitor_ m;
+                lock (gate) monitors.TryGetValue(J.S(a, "key"), out m);
+                if (m != null && m.Kind == "http") Process.Start(m.Target);
+                return null;
+            }
+            case "check":
+            {
+                var key = J.S(a, "key");
+                if (key.Length > 0) Again("m:" + key);
+                else lock (jobs) foreach (var kv in jobs) if (!kv.Key.StartsWith("nvd:")) kv.Value.Next = DateTime.MinValue;
+                return null;
+            }
+            case "dns":
+            {
+                var name = J.S(a, "name").Trim().TrimEnd('.');
+                var type = J.S(a, "type").ToUpperInvariant();
+                if (type == "") type = "A";
+                IPAddress ip;
+                if (IPAddress.TryParse(name, out ip)) { type = "PTR"; name = Reverse(ip); }
+                if (!ValidHost(name) || !Dns_.Types.ContainsKey(type)) return J.O("error", "Type a host name or an IP address.");
+                string error;
+                var watch = Stopwatch.StartNew();
+                var records = Dns_.Query(name, type, false, out error);
+                return J.O("type", type, "records", records.Take(30).ToArray(), "ms", watch.ElapsedMilliseconds, "error", records.Count > 0 ? null : error ?? "No " + type + " record.");
+            }
+            case "radarToken":
+            {
+                var token = J.S(a, "token").Trim();
+                if (token.Length > 0 && !Regex.IsMatch(token, @"^[A-Za-z0-9_\-\.]{20,200}$")) throw new ArgumentException("That does not look like a Cloudflare API token.");
+                Store.SetSecret("radarToken", token);
+                lock (gate) { radar = null; feedProblems.Remove("radar"); }
+                Again("radar");
+                return null;
+            }
+        }
+        return base.Do(action, a);
+    }
+
+    static string Reverse(IPAddress ip)
+    {
+        var b = ip.GetAddressBytes();
+        if (b.Length == 4) return b[3] + "." + b[2] + "." + b[1] + "." + b[0] + ".in-addr.arpa";
+        return string.Join("", b.Reverse().Select(x => (x & 15).ToString("x") + "." + (x >> 4).ToString("x") + ".")) + "ip6.arpa";
+    }
+}
+
+// ---------- DNS records, through Windows' own resolver (.NET 4.8 only looks up addresses) ----------
+static class Dns_
+{
+    public static readonly Dictionary<string, ushort> Types = new Dictionary<string, ushort> {
+        { "A", 1 }, { "NS", 2 }, { "CNAME", 5 }, { "PTR", 12 }, { "MX", 15 }, { "TXT", 16 }, { "AAAA", 28 } };
+
+    [DllImport("dnsapi.dll", CharSet = CharSet.Unicode)]
+    static extern int DnsQuery_W(string name, ushort type, uint options, IntPtr extra, out IntPtr results, IntPtr reserved);
+    [DllImport("dnsapi.dll")]
+    static extern void DnsRecordListFree(IntPtr list, int freeType);
+
+    // fresh: skip Windows' cache, so a monitor really asks.
+    public static List<string> Query(string name, string type, bool fresh, out string error)
+    {
+        error = null;
+        var found = new List<string>();
+        var wanted = Types[type];
+        IntPtr list;
+        var code = DnsQuery_W(name, wanted, fresh ? 8u : 0u, IntPtr.Zero, out list, IntPtr.Zero);
+        if (code != 0)
+        {
+            error = code == 9003 ? "That name does not exist." : code == 9501 ? "No " + type + " record." : code == 1460 || code == 9002 ? "The DNS server did not answer." : "The lookup failed.";
+            return found;
+        }
+        try
+        {
+            // DNS_RECORD: next, name, type, length, flags, ttl, reserved, then the data (64-bit layout).
+            int p = IntPtr.Size, head = p * 2 + 16;
+            for (var r = list; r != IntPtr.Zero; r = Marshal.ReadIntPtr(r))
+            {
+                if ((ushort)Marshal.ReadInt16(r, p * 2) != wanted || (Marshal.ReadInt32(r, p * 2 + 4) & 3) != 1) continue; // answers only
+                var data = IntPtr.Add(r, head);
+                if (type == "A" || type == "AAAA")
+                {
+                    var bytes = new byte[type == "A" ? 4 : 16];
+                    Marshal.Copy(data, bytes, 0, bytes.Length);
+                    found.Add(new IPAddress(bytes).ToString());
+                }
+                else if (type == "MX") found.Add((ushort)Marshal.ReadInt16(data, p) + " " + Marshal.PtrToStringUni(Marshal.ReadIntPtr(data)));
+                else if (type == "TXT")
+                {
+                    var count = Marshal.ReadInt32(data);
+                    var text = new StringBuilder();
+                    for (int i = 0; i < count && i < 64; i++) text.Append(Marshal.PtrToStringUni(Marshal.ReadIntPtr(data, p + i * p)));
+                    found.Add(text.ToString());
+                }
+                else found.Add(Marshal.PtrToStringUni(Marshal.ReadIntPtr(data)));
+            }
+        }
+        finally { if (list != IntPtr.Zero) DnsRecordListFree(list, 1); }
+        return found;
+    }
+}

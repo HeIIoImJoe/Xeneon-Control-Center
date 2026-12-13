@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Now playing + CPU</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main>
+    <section class="song">
+      <span class="label" id="label">Now playing</span>
+      <b id="title">Nothing playing</b>
+      <span class="sub" id="artist"></span>
+      <div class="controls">
+        <button id="previous" aria-label="Previous">&#9198;</button>
+        <button id="toggle" aria-label="Play or pause" class="main">&#9199;</button>
+        <button id="next" aria-label="Next">&#9197;</button>
+      </div>
+    </section>
+    <section class="reading">
+      <span class="sub" id="readingName">CPU</span>
+      <b id="readingValue">-</b>
+      <div class="bar" id="bar"><i id="level"></i></div>
+    </section>
+  </main>
+  <script src="xcc.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>

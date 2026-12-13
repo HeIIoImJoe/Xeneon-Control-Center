@@ -847,12 +847,12 @@ TYPES.fmmouse = {
   }
 };
 
-CATALOG_GROUPS.push(['Finalmouse', 'The Centerpiece keyboard and Finalmouse mice plugged into this PC: skins, key actuation and mouse settings. The mouse tiles work without the keyboard.']);
+// Its Add section, 'Centerpiece and Finalmouse', is listed in tiles.js (CATALOG_GROUPS).
 CATALOG.push(
-  ['Finalmouse', 'Finalmouse keyboard and mouse', 'keyboard', { type: 'centerpiece', w: 8, h: 5 }],
-  ['Finalmouse', 'Finalmouse (wide)', 'keyboard', { type: 'centerpiece', w: 14, h: 4 }],
-  ['Finalmouse', 'Centerpiece keyboard', 'keyboard', { type: 'centerpiece', style: 'keyboard', w: 6, h: 4 }],
-  ['Finalmouse', 'Centerpiece skin row', 'layers', { type: 'centerpiece', style: 'strip', w: 10, h: 2 }],
-  ['Finalmouse', 'Finalmouse mouse', 'mouse', { type: 'fmmouse', w: 6, h: 3 }],
-  ['Finalmouse', 'Finalmouse mouse (line)', 'mouse', { type: 'fmmouse', style: 'line', w: 8, h: 1 }],
-  ['Finalmouse', 'Finalmouse mouse button', 'mouse', { type: 'fmmouse', style: 'button', w: 2, h: 2 }]);
+  ['Centerpiece and Finalmouse', 'Finalmouse keyboard and mouse', 'keyboard', { type: 'centerpiece', w: 8, h: 5 }],
+  ['Centerpiece and Finalmouse', 'Finalmouse (wide)', 'keyboard', { type: 'centerpiece', w: 14, h: 4 }],
+  ['Centerpiece and Finalmouse', 'Centerpiece keyboard', 'keyboard', { type: 'centerpiece', style: 'keyboard', w: 6, h: 4 }],
+  ['Centerpiece and Finalmouse', 'Centerpiece skin row', 'layers', { type: 'centerpiece', style: 'strip', w: 10, h: 2 }],
+  ['Centerpiece and Finalmouse', 'Finalmouse mouse', 'mouse', { type: 'fmmouse', w: 6, h: 3 }],
+  ['Centerpiece and Finalmouse', 'Finalmouse mouse (line)', 'mouse', { type: 'fmmouse', style: 'line', w: 8, h: 1 }],
+  ['Centerpiece and Finalmouse', 'Finalmouse mouse button', 'mouse', { type: 'fmmouse', style: 'button', w: 2, h: 2 }]);

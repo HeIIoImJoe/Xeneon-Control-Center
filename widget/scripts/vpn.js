@@ -74,10 +74,13 @@ TYPES.vpn = {
       b.dataset.code = code;
       return b;
     }), h('button.vpnChip.more', { onclick: () => vpnSheet(), 'aria-label': 'More countries' }, icon('more')));
+    // Proton VPN is pressed through its own window, so it must be running; NordVPN's command line needs its app too.
+    const opens = { proton: appButton('proton'), nord: appButton('nord') };
     node.classList.add('vpnTile', spot.w >= 5 && spot.h <= 2 ? 'row' : spot.w >= 4 ? 'wide' : 'tall');
-    node.append(ring, h('div.vpnText', null, title, state, sub), ...(chips ? [chips] : []));
+    node.append(ring, h('div.vpnText', null, title, state, sub, opens.proton, opens.nord), ...(chips ? [chips] : []));
     return (d) => {
       const v = vpnPick(d, t.vpn), st = vpnStatus(d, v);
+      for (const [id, b] of Object.entries(opens)) b.show(v && v.id === id && v.running === false && v.status !== 'connected' ? d : {});
       node.dataset.state = st.state;
       if (v) node.style.setProperty('--vpn', VPN_LOOK[v.id] ? VPN_LOOK[v.id].color : 'var(--accent)');
       setText(title, t.label || (v ? v.name : 'VPN'));
@@ -92,3 +95,17 @@ CATALOG.push(
   ['VPN', 'VPN', 'shield', { type: 'vpn', w: 6, h: 3 }],
   ['VPN', 'VPN switch', 'shield', { type: 'toggle', what: 'vpn', w: 2, h: 2 }],
   ['VPN', 'VPN countries', 'globe', { type: 'menu', what: 'vpn', w: 2, h: 2 }]);
+
+/* ---------- Top bar part (bar.js): protected or not ---------- */
+barPart('vpn', { label: 'VPN status', group: 'VPN', icon: 'shield', cells: 3,
+  render(node) {
+    const dot = h('span.bpDot'), text = h('span.bpText');
+    node.append(dot, text);
+    return (d) => {
+      const v = vpnPick(d), st = vpnStatus(d, v);
+      node.hidden = st.state === 'none';
+      dot.className = 'bpDot' + (st.state === 'on' ? '.on' : st.state === 'busy' ? '.warn' : '.bad').replace('.', ' ');
+      setText(text, st.text);
+    };
+  },
+  tap: () => vpnSheet() });

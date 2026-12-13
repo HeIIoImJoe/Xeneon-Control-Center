@@ -1565,3 +1565,19 @@ CATALOG.push(
   ['Sports', 'Golf leaderboard', 'flag', { type: 'sports', sports: ['golf'], w: 6, h: 4 }],
   ['Sports', 'Darts', 'flag', { type: 'sports', sports: ['darts'], w: 6, h: 4 }],
   ['Sports', 'Scores ticker', 'flag', { type: 'sports', w: 6, h: 2 }]);
+
+/* ---------- Top bar part (bar.js): a live score from the sports tiles on this panel ---------- */
+barPart('sports', { label: 'Live score', group: 'Sports', icon: 'flag', cells: 4,
+  render(node) {
+    const text = h('span.bpText');
+    node.append(text);
+    return () => {
+      sportsRev; // redrawn as scores change
+      const live = Object.values(FEEDS).flatMap((f) => [...f.events.values()]).find((e) => e.state === 'in' && e.kind === 'team' && e.home && e.away);
+      node.hidden = !live;
+      if (!live) return;
+      const first = SPORTS[live.sport] && SPORTS[live.sport].homeFirst ? [live.home, live.away] : [live.away, live.home];
+      const name = (s) => s.abbr || s.name || '';
+      setText(text, name(first[0]) + ' ' + (first[0].score == null ? '' : first[0].score) + ' - ' + (first[1].score == null ? '' : first[1].score) + ' ' + name(first[1]));
+    };
+  } });
