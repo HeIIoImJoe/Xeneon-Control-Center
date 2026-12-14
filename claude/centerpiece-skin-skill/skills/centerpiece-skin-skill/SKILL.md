@@ -106,6 +106,9 @@ What these taught:
 - Even empty effect slots cost something if every pixel checks them. Keep a count of live effects once per frame and
   skip the whole loop when it is zero.
 - Text and many overlapping glows are among the costliest things.
+- Not about speed, but learned the same way: a live state value tops out at 65,000. Any score or counter that can
+  pass that must be stored scaled (a score in thousands: write score/1000, read it back times 1000) or split over two
+  cells. A game score that sticks at 65,000 is this.
 - The person can check the real number with "Check fps on keyboard" in the editor. Suggest it for any medium or heavy design.
 
 ## Polish rules (what makes it look premium, not cheap)
