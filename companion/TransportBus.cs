@@ -344,6 +344,10 @@ partial class TransportService
 
     internal class Bus { public string Line, Dir, Dest, Vehicle; public double Lat, Lon; public DateTime Origin; public DateTime At; }
 
+    string lastBusWhy; // the last reason live bus positions failed, logged once per kind
+    // The live feed answers XML only: asked for JSON (TransportWeb.Send's default) it says 406 to every request, whatever the key.
+    static readonly Dictionary<string, string> BodsXml = new Dictionary<string, string> { { "Accept", "text/xml, application/xml" } };
+
     void ReadBus(BusAsk ask)
     {
         Timetable tt;
@@ -363,14 +367,17 @@ partial class TransportService
             {
                 // About 12 km around the stop.
                 var box = string.Join(",", new[] { at[1] - 0.18, at[0] - 0.11, at[1] + 0.18, at[0] + 0.11 }.Select(v => v.ToString("0.####", CultureInfo.InvariantCulture)));
-                var xml = TransportWeb.Send("GET", TransportWeb.Base("bods", "https://data.bus-data.dft.gov.uk") + "/api/v1/datafeed/?boundingBox=" + box + "&api_key=" + Uri.EscapeDataString(key), null, null, 20000);
+                var xml = TransportWeb.Send("GET", TransportWeb.Base("bods", "https://data.bus-data.dft.gov.uk") + "/api/v1/datafeed/?boundingBox=" + box + "&api_key=" + Uri.EscapeDataString(key), null, BodsXml, 40000);
+                lastBusWhy = null;
                 live = ParseSiri(xml);
             }
             catch (Exception e)
             {
                 var f = e as HttpFail;
-                problem = f != null && (f.Status == 401 || f.Status == 403) ? "The Bus Open Data Service did not accept the key." : f != null ? "Live bus positions answered with an error (" + f.Status + ")." : e is WebException ? "Could not reach live bus positions." : "Live bus positions were not understood.";
-                if (f == null && !(e is WebException)) Log.Write("transport: bus positions " + e.Message);
+                problem = f != null && (f.Status == 401 || f.Status == 403) ? "The Bus Open Data Service did not accept the key. Check it is the API key from its Account settings page (a new one can take a few minutes to work)." : f != null && f.Status == 429 ? "The Bus Open Data Service is busy (too many requests); trying again shortly." : f != null ? "Live bus positions answered with an error (" + f.Status + ")." : e is WebException && ((WebException)e).Status == WebExceptionStatus.Timeout ? "Live bus positions took too long to answer." : e is WebException ? "Could not reach live bus positions." : "Live bus positions were not understood.";
+                // Why, once per kind (never the key): so "Can't reach" can be told apart from a refused key or a slow answer.
+                var why = f != null ? "HTTP " + f.Status : e is WebException ? ((WebException)e).Status.ToString() : e.GetType().Name;
+                lock (gate) { if (lastBusWhy != why) { lastBusWhy = why; Log.Write("transport: live bus positions failed (" + why + "): " + problem); } }
             }
         }
         var rows = tt == null ? new List<object>() : Departures(tt, ask.Atco, live, DateTime.Now);

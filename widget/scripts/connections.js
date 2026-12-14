@@ -11,8 +11,10 @@ const connWarn = (word) => ({ kind: 'warn', word });
 // A problem's own text, in one short word: red when the person has to act, amber when it may come back by itself.
 function connProblem(text) {
   const s = String(text || '');
+  if (/did not accept|not accepted|rejected/i.test(s)) return { kind: 'bad', word: 'Key not accepted' };
   if (/expir|revoked|invalid (token|key)|unauthori|\b40[13]\b/i.test(s)) return { kind: 'bad', word: 'Expired' };
   if (/sign in|log in|signed out/i.test(s)) return { kind: 'bad', word: 'Sign in again' };
+  if (/took too long|is busy/i.test(s)) return connWarn('Slow to answer');
   return connWarn('Can\'t reach');
 }
 

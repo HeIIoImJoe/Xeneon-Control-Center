@@ -376,7 +376,8 @@ static class TransportWeb
         r.UserAgent = "XeneonControlCenter/1.0";
         r.Accept = "application/json";
         if (r.RequestUri.IsLoopback) r.Proxy = null;
-        if (headers != null) foreach (var p in headers) r.Headers[p.Key] = p.Value;
+        // Accept is a property, not a free header (setting it through Headers throws): a caller's own Accept goes there.
+        if (headers != null) foreach (var p in headers) { if (p.Key.Equals("Accept", StringComparison.OrdinalIgnoreCase)) r.Accept = p.Value; else r.Headers[p.Key] = p.Value; }
         if (body != null)
         {
             var data = Encoding.UTF8.GetBytes(body);
