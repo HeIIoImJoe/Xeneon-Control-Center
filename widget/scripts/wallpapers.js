@@ -195,6 +195,7 @@ function wpYours(body) {
   wpFill(body, 
     !d.found ? h('p.problem', null, 'Wallpaper Engine was not found in your Steam libraries. Install it from Steam to use its wallpapers here. ',
       typeof connGo === 'function' ? h('button.pill', { onclick: () => connGo('wallpaperengine') }, 'Show me how') : null) : null,
+    d.found && d.ffmpeg === false ? h('div.problem', null, ffmpegOffer()) : null,
     h('div.wpBar', null, search, off, t.wall ? wpMeasureButton() : null, h('span.sub', null, 'Wallpaper Engine does not need to be running. Scene and web wallpapers show their preview, not the full live wallpaper.')),
     d.waiting ? h('p.sub', null, d.waiting + ' more you subscribed to are not downloaded yet: Steam downloads them while it is open.') : null,
     grid);

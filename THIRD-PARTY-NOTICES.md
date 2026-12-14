@@ -80,9 +80,22 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## Sprites for the key effects editor
+
+The sprites in `studio\sprites\` are cut out of the photos below and animated for Xeneon Control Center (wing beats, tail sway, breathing). The changes are ours; the photos stay their authors' and keep their licences. The firefly was drawn in code for Xeneon Control Center and are covered by its own licence. The Koi sprite is the Living Koi Sanctuary art below, with its tail animated. Sprites people import, and 3D models they draw into sprites, stay on their own PC (`data\keyboard\sprites\`) and are never shipped.
+
+| Sprite | Photo | Author | Licence |
+|---|---|---|---|
+| Peacock butterfly (`butterfly.png`) | [Aglais io - 3149.png](https://commons.wikimedia.org/wiki/File:Aglais_io_-_3149.png) | Amada44 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Kestrel (`bird.png`) | [Hovering Kestrel (46910785355).jpg](https://commons.wikimedia.org/wiki/File:Hovering_Kestrel_(46910785355).jpg) | caroline legg | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
+| Barn owl (`owl.png`) | [Front view of a barn owl - Tyto alba - in flight.jpg](https://commons.wikimedia.org/wiki/File:Front_view_of_a_barn_owl_-_Tyto_alba_-_in_flight.jpg) | Dannymoore1973 | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| Blue tang (`fish.png`) | [Acanthurus coeruleus - pone.0010676.g184.png](https://commons.wikimedia.org/wiki/File:Acanthurus_coeruleus_-_pone.0010676.g184.png), from Williams J. T. et al. (2010), PLoS ONE 5(5): e10676 | Williams, J. T.; Carpenter, K. E.; Van Tassell, J. L.; Hoetjes, P.; Toller, W.; Etnoyer, P.; Smith, M. | [CC BY 2.5](https://creativecommons.org/licenses/by/2.5/) |
+| Autumn leaf (`leaf.png`) | [Autumn Studio Colour (4035688996).jpg](https://commons.wikimedia.org/wiki/File:Autumn_Studio_Colour_(4035688996).jpg) (one leaf cut out) | THOR | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
+| Tabby cat (`cat.png`) | [Cat named Pipi (2).png](https://commons.wikimedia.org/wiki/File:Cat_named_Pipi_(2).png) | Painjet | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
 ## Living Koi Sanctuary koi art
 
-The koi pictures in `studio\aquarium\` and inside the included skin `skins\ai-koi.pak` (AI Koi) come from the koi sprite in the "Living Koi Sanctuary" Skin Studio skin (`studio\skins\hd-koi-pond.cpskin`), part of Centerpiece Companion's Skin Studio, https://github.com/lilwoii/centerpiece-companion. They are used for the koi in the Aquarium interactive-skin template and in AI Koi. `koi-kohaku.png` is the sprite itself; the other varieties were made from it by recolouring (`studio\aquarium\KoiVariants.cs.txt`). `studio\aquarium\NOTICE.txt` ships with them and says the same.
+The koi pictures in `studio\aquarium\`, the Koi sprite (`studio\sprites\koi.png`, made from the Kohaku picture) and inside the included skin `skins\ai-koi.pak` (AI Koi) come from the koi sprite in the "Living Koi Sanctuary" Skin Studio skin (`studio\skins\hd-koi-pond.cpskin`), part of Centerpiece Companion's Skin Studio, https://github.com/lilwoii/centerpiece-companion. They are used for the koi in the Aquarium interactive-skin template and in AI Koi. `koi-kohaku.png` is the sprite itself; the other varieties were made from it by recolouring (`studio\aquarium\KoiVariants.cs.txt`). `studio\aquarium\NOTICE.txt` ships with them and says the same.
 
 MIT License
 

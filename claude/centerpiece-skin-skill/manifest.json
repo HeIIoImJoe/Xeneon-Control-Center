@@ -1,0 +1,37 @@
+{
+  "manifest_version": "0.3",
+  "name": "centerpiece-skin-skill",
+  "display_name": "Centerpiece Skin Skill",
+  "version": "1.0.0",
+  "description": "Design interactive skins for the Finalmouse Centerpiece keyboard with your own Claude. Needs the Xeneon Control Center app on this PC; your skins stay on your PC.",
+  "long_description": "Lets Claude design, preview and build interactive skins for the Centerpiece keyboard's 1920x550 screen in Xeneon Control Center on your PC, with the design guide built in (get_design_guide). No API key: your own Claude plan does the work. Everything stays on your PC: the connector only talks to Xeneon Control Center on localhost and never uploads skins or pictures, and putting a skin on the keyboard always waits for you to tap Install in a window on your PC. Needs the Xeneon Control Center app running on the same Windows PC, where you tap Add to Claude first.",
+  "author": { "name": "Xeneon Control Center", "url": "https://github.com/HeIIoImJoe/Xeneon-Control-Center" },
+  "repository": { "type": "git", "url": "https://github.com/HeIIoImJoe/Xeneon-Control-Center" },
+  "homepage": "https://github.com/HeIIoImJoe/Xeneon-Control-Center",
+  "documentation": "https://github.com/HeIIoImJoe/Xeneon-Control-Center/blob/main/claude/centerpiece-skin-skill/README.md",
+  "support": "https://github.com/HeIIoImJoe/Xeneon-Control-Center/issues",
+  "privacy_policies": ["https://github.com/HeIIoImJoe/Xeneon-Control-Center/blob/main/claude/centerpiece-skin-skill/README.md#privacy-policy"],
+  "icon": "icon.png",
+  "icons": [{ "src": "icon.png", "size": "512x512" }],
+  "license": "MIT",
+  "keywords": ["keyboard", "skins", "centerpiece", "xeneon"],
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": { "command": "node", "args": ["${__dirname}/server/index.js", "--skins"], "env": {} }
+  },
+  "tools": [
+    { "name": "get_design_guide", "description": "The guide to designing Centerpiece keyboard skins" },
+    { "name": "list_skin_options", "description": "Layer types, effects, sprites, scenes and limits on this PC" },
+    { "name": "list_designs", "description": "Designs saved on this PC" },
+    { "name": "get_design", "description": "One saved design" },
+    { "name": "save_design", "description": "Create or update a design on this PC" },
+    { "name": "preview_skin", "description": "Draw a design on this PC and return the picture" },
+    { "name": "build_skin", "description": "Build the .pak with Unreal Engine 4.27 on this PC" },
+    { "name": "build_status", "description": "How the build is going" },
+    { "name": "cancel_build", "description": "Stop the build" },
+    { "name": "list_keyboard_slots", "description": "The keyboard's skin slots" },
+    { "name": "install_to_slot", "description": "Ask to put a built skin on a slot; you confirm on your PC" }
+  ],
+  "compatibility": { "platforms": ["win32"] }
+}

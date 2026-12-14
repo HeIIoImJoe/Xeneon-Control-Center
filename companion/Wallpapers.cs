@@ -79,7 +79,7 @@ partial class WallpaperService : Service
                 "papers", papers.Values.OrderByDescending(p => p.At).Select(View).ToArray(),
                 "waiting", waiting.Length, "watching", watching.Keys.ToArray(), "arrived", arrived.ToArray(),
                 "key", Store.Secret("steamKey") != "", "mock", Store.Secret("steamKey") == "" && File.Exists(mockFile),
-                "ffmpeg", converter, "x264", h264,
+                "ffmpeg", converter, "x264", h264, "ffmpegSetup", FfmpegSetup.View(),
                 "jobs", jobs.ToDictionary(j => j.Key, j => (object)JobView(j.Value)),
                 "crops", Crops());
         }
@@ -231,6 +231,8 @@ partial class WallpaperService : Service
         switch (action)
         {
             case "scan": Scan(); return null;
+            case "ffmpegInstall": FfmpegSetup.Start(); return FfmpegSetup.View();
+            case "ffmpegState": return J.O("ready", ClipConvert.Tool() != null, "setup", FfmpegSetup.View());
             case "query": return Query(args);
             case "waiting": return Waiting((int)J.N(args, "page"));
             case "get": return GetFromSteam(J.S(args, "id"));
@@ -586,6 +588,7 @@ partial class WallpaperService : Service
     // ---------- Copies made with ffmpeg ----------
 
     static bool? x264;
+    public static void ForgetConverter() { x264 = null; }
     static bool X264()
     {
         if (x264.HasValue) return x264.Value;

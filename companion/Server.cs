@@ -63,6 +63,8 @@ static class Server
             else if (path == "/auth/kick") StreamsService.KickCallback(c); // Kick sends the browser back here after its sign-in
             // Plugin files need no key: they run sandboxed and could not use one (companion\Plugins.cs).
             else if (path.StartsWith("/plugins/")) PluginService.Serve(c, path.Substring(9));
+            // The skin maker connector in the person's Claude app, with its own key (companion\SkinMaker.cs).
+            else if (path.StartsWith("/api/skinmaker/")) CenterpieceService.ServeMaker(c, path.Substring(15));
             else if (path.StartsWith("/api/")) Api(c, path.Substring(5));
             else Page(c, path);
         }

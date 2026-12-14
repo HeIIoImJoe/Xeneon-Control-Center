@@ -391,6 +391,10 @@ partial class CenterpieceService
             project = AquariumProject(source as Dictionary<string, object>); // CenterpieceAquarium.cs
             name = J.S(project, "name");
         }
+        else if (kind == "skinmaker")
+        {
+            project = MakerBase(J.S(source, "id"), out effects, out name); // a design made with Claude (SkinMaker.cs)
+        }
         else if (kind == "interactive")
         {
             var saved = Saved(J.S(source, "id")) as Dictionary<string, object>;
@@ -422,7 +426,8 @@ partial class CenterpieceService
 
     // Skin Studio's reactions, and this app's own (studio\sdk\Device\Tools\device_xcc_effects.py).
     static readonly string[] keyEffects = { "ripple", "burst", "flash", "pulse", "heat", "shockwave", "sparkle", "lightning",
-        "keyglow", "echo", "crosshair", "sweep", "pillar", "bloom", "vortex", "hexwave", "ember", "nova", "glitch", "soundwave" };
+        "keyglow", "echo", "crosshair", "sweep", "pillar", "bloom", "vortex", "hexwave", "ember", "nova", "glitch", "soundwave",
+        "heart", "star", "shatter", "ink", "rune", "comet", "frost", "firework" };
     static readonly string[] ambientTypes = { "snow", "rain", "fireflies", "stars", "particles", "aurora", "nebula", "meteors", "wave", "rings", "plasma", "grid", "lightning", "tornado" };
     // The keyboard's 68 keys, by the names Skin Studio uses (keyboard-layout.json).
     static readonly HashSet<string> keyNames = new HashSet<string>(new[] { "Escape", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "Digit0",
@@ -481,6 +486,8 @@ partial class CenterpieceService
         foreach (var a in J.A(effects, "layers").Take(6))
         {
             var type = J.S(a, "type");
+            // A sprite (CenterpieceSprites.cs): its copies as picture layers, and their key rules.
+            if (type == "sprite") { layers.AddRange(SpriteLayers(a, id, rules).Cast<object>()); continue; }
             if (!ambientTypes.Contains(type)) throw new ArgumentException("That added effect is not one the keyboard can draw.");
             var l = WeScene.Layer(id(), Clean(J.S(a, "name"), type), type, 0, 0, 1920, 550);
             l["color"] = Colour(a, "color", "#ffffff"); l["color2"] = Colour(a, "color2", "#a787ff");
@@ -538,8 +545,11 @@ partial class CenterpieceService
         if (wide) layers.Add(carrierLayer("fx-wide", "Screen-wide key effects", false));
         if (any) layers.Add(carrierLayer("fx-keys", "Key effects", true));
         // A test skin that shows the key depth the keyboard reports (device_xcc_effects.py pressure_probe), for measuring it.
+        // A test build's frame rate meter (keyfx.js "Check fps on keyboard"; device_xcc_effects.py fps_meter), at the bottom
+        // centre, drawn over everything. Its Blueprint times each frame, so the keyboard shows its own rate.
+        if (J.B(effects, "fpsMeter")) { var meter = WeScene.Layer("fx-fps", "Frame rate meter", "solid", 740, 392, 440, 150); meter["color"] = "#000000"; meter["color2"] = "#000000"; meter["fpsMeter"] = true; layers.Add(meter); }
         if (J.B(effects, "pressureProbe")) { var probe = WeScene.Layer("fx-probe", "Press depth probe", "solid", 0, 0, 1920, 550); probe["color"] = "#000000"; probe["color2"] = "#000000"; probe["blend"] = "lighter"; probe["pressureProbe"] = true; layers.Add(probe); }
-        if (layers.Count > 48) throw new ArgumentException("This skin has too many layers for the keyboard. Remove some added effects.");
+        if (layers.Count > 48) throw new ArgumentException(J.B(effects, "fpsMeter") ? "The fps meter needs one layer of its own, and this skin already has the most the keyboard takes. Remove one sprite copy or effect to check it." : "This skin has too many layers for the keyboard. Remove some added effects.");
         if (rules.Count > 32) throw new ArgumentException("A skin can react in up to 32 ways. Remove some key effects.");
         if (layers.Count == 0) throw new ArgumentException("The skin is empty.");
         project["layers"] = layers.ToArray();

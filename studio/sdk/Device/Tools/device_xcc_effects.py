@@ -52,6 +52,41 @@ SHAPES = {
     # A sound wave ripples out along the key's row.
     'soundwave': '[branch] if(abs(delta.y)<90.0){float xcEnv=exp(-abs(delta.x)/(120.0+p*700.0));float xcY=sin(delta.x*0.045-p*26.0)*60.0*xcEnv;'
                  'float xcD=delta.y-xcY;light=exp(-xcD*xcD/8.0)*fade*saturate(xcEnv*3.0);}\n',
+    # A heart that swells and floats up as it fades.
+    'heart': '{float xcS=40.0+p*90.0;float2 xcQ=float2(delta.x,-(delta.y+p*120.0))/xcS*1.15;xcQ.y+=0.15;float xcB=dot(xcQ,xcQ)-1.0;'
+             'float xcF=xcB*xcB*xcB-xcQ.x*xcQ.x*xcQ.y*xcQ.y*xcQ.y;'
+             # Distance to the outline in pixels, from the curve's own slope, so the edge is an even line at every size.
+             'float2 xcG=float2(6.0*xcB*xcB*xcQ.x-2.0*xcQ.x*xcQ.y*xcQ.y*xcQ.y,6.0*xcB*xcB*xcQ.y-3.0*xcQ.x*xcQ.x*xcQ.y*xcQ.y);float xcD=xcF/max(length(xcG),.05)*xcS/1.15;'
+             'light=(step(xcF,0.0)*0.35+exp(-xcD*xcD/10.0)*1.1+exp(-max(xcD,0.0)/14.0)*0.25*step(0.0,xcF))*step(dot(xcQ,xcQ),3.0)*fade;}\n',
+    # A five-pointed star that grows and turns.
+    'star': '[branch] if(all(abs(delta)<p*270.0+60.0)){float xcR=length(delta);float xcA=atan2(delta.y,delta.x)+p*2.0;'
+            'float xcEdge=(30.0+p*240.0)*(0.42+0.58*pow(abs(cos(xcA*2.5)),3.0));float xcD=xcR-xcEdge;light=(exp(-xcD*xcD/20.0)+step(xcD,0.0)*0.12)*fade;}\n',
+    # Jagged cracks shoot out of the key, like breaking glass.
+    'shatter': '[branch] if(all(abs(delta)<saturate(p*4.0)*330.0+30.0)){float xcR=length(delta);float xcL=0.0;[unroll] for(int xcK=0;xcK<9;xcK++){'
+               'float xcH=frac(sin(xcK*91.7+3.1)*43758.5453);float xcAng=xcK*0.6981+(xcH-0.5)*0.5;float2 xcDir=float2(cos(xcAng),sin(xcAng));float xcAlong=dot(delta,xcDir);'
+               'float xcJag=sin(xcAlong*0.09+xcH*6.0)*6.0;float xcPerp=abs(dot(delta,float2(-xcDir.y,xcDir.x))-xcJag);float xcLen=saturate(p*4.0)*(160.0+xcH*160.0);'
+               'xcL+=exp(-xcPerp*xcPerp/3.0)*step(0.0,xcAlong)*step(xcAlong,xcLen)*(1.0-xcAlong/(xcLen+1.0)*0.5);}light=(min(xcL,1.2)+exp(-xcR*xcR/300.0)*0.8)*fade;}\n',
+    # A splash of ink spreads from the key with a wobbly edge.
+    'ink': '[branch] if(all(abs(delta)<190.0)){float xcR=length(delta);float xcA=atan2(delta.y,delta.x);float xcG=1.0-pow(1.0-saturate(p*2.5),3.0);'
+           'float xcEdge=xcG*(110.0+sin(xcA*7.0+2.0)*18.0+sin(xcA*13.0)*10.0+sin(xcA*3.0+1.0)*14.0);float xcD=xcR-xcEdge;'
+           'light=(smoothstep(2.0,-2.0,xcD)*0.55+exp(-xcD*xcD/18.0)*0.6)*fade;}\n',
+    # A magic circle: two rings, turning marks and a six-pointed star.
+    'rune': '[branch] if(all(abs(delta)<190.0)){float xcR=length(delta);float xcA=atan2(delta.y,delta.x);float xcIn=saturate(p*5.0);float xcR1=150.0*(0.6+0.4*xcIn);float xcR2=xcR1*0.8;'
+            'float xcD1=xcR-xcR1;float xcD2=xcR-xcR2;float xcRing=exp(-xcD1*xcD1/6.0)+exp(-xcD2*xcD2/4.0)*0.8;float xcTicks=step(xcR2+3.0,xcR)*step(xcR,xcR1-3.0)*step(0.8,cos(xcA*18.0+p*8.0));'
+            'float2 xcP=float2(cos(xcA-p*3.0),sin(xcA-p*3.0))*xcR;float xcHx=abs(xcP.x);float xcT1=abs(max(xcHx*0.866+xcP.y*0.5,-xcP.y)-xcR2*0.5);float xcT2=abs(max(xcHx*0.866-xcP.y*0.5,xcP.y)-xcR2*0.5);'
+            'float xcStar=(exp(-xcT1*xcT1/3.0)+exp(-xcT2*xcT2/3.0))*step(xcR,xcR2);light=(xcRing+xcTicks*0.6+xcStar*0.8)*fade*xcIn;}\n',
+    # A comet shoots up and away from the key with a long tail.
+    'comet': '{float2 xcDir=float2(0.94,-0.34);float2 xcO=delta-xcDir*(p*850.0);float xcAlong=dot(xcO,-xcDir);float xcPerp=abs(dot(xcO,float2(0.34,0.94)));'
+             'float xcTail=step(0.0,xcAlong)*exp(-xcAlong/(60.0+p*160.0))*exp(-xcPerp*xcPerp/(6.0+xcAlong*0.25));light=(exp(-dot(xcO,xcO)/60.0)*1.5+xcTail*0.9)*saturate(1.3-p);}\n',
+    # Frost crystals grow out of the key in six branches.
+    'frost': '[branch] if(all(abs(delta)<250.0)){float xcR=length(delta);float xcA=atan2(delta.y,delta.x);float xcM=xcA-1.0472*floor(xcA/1.0472+0.5);float2 xcL=float2(cos(xcM),sin(xcM))*xcR;'
+             'float xcGrow=sqrt(p)*230.0;float xcArm=exp(-xcL.y*xcL.y/3.0)*step(xcL.x,xcGrow);float xcTw=xcL.x-floor(xcL.x/34.0)*34.0;'
+             'float xcTwig=exp(-pow(abs(xcL.y)-xcTw*0.7,2.0)/3.0)*step(abs(xcL.y),14.0*(1.0-xcL.x/(xcGrow+1.0)))*step(xcL.x,xcGrow)*step(20.0,xcL.x);'
+             'light=(xcArm+xcTwig*0.7+exp(-xcR*xcR/200.0))*fade;}\n',
+    # A firework shell: sparks fly out, then fall and twinkle.
+    'firework': '[branch] if(all(abs(delta-float2(0.0,60.0))<300.0)){float xcL=0.0;float xcE=1.0-pow(1.0-p,2.5);[unroll] for(int xcK=0;xcK<12;xcK++){'
+                'float xcH=frac(sin(xcK*37.13+1.7)*43758.5453);float xcAng=xcK*0.5236+xcH*0.3;float2 xcPos=float2(cos(xcAng),sin(xcAng))*xcE*(170.0+xcH*60.0)+float2(0.0,p*p*110.0);'
+                'float2 xcO=delta-xcPos;xcL+=exp(-dot(xcO,xcO)/(14.0+p*10.0));}light=(xcL*1.3+exp(-dot(delta,delta)/400.0)*pow(1.0-p,4.0))*fade*(0.75+0.25*sin(p*40.0));}\n',
 }
 
 
@@ -85,6 +120,14 @@ BOXES = {
     'nova': ('-(p*540.0+100.0)', '-(p*540.0+100.0)', 'p*540.0+100.0', 'p*540.0+100.0'),
     'glitch': ('-380.0', '-80.0', '380.0', '80.0'),
     'soundwave': ('-min(4.0*(120.0+p*700.0),1920.0)', '-90.0', 'min(4.0*(120.0+p*700.0),1920.0)', '90.0'),
+    'heart': ('-(p*126.0+80.0)', '-(p*246.0+80.0)', 'p*126.0+80.0', '80.0'),
+    'star': ('-(p*270.0+60.0)', '-(p*270.0+60.0)', 'p*270.0+60.0', 'p*270.0+60.0'),
+    'shatter': ('-(saturate(p*4.0)*330.0+30.0)', '-(saturate(p*4.0)*330.0+30.0)', 'saturate(p*4.0)*330.0+30.0', 'saturate(p*4.0)*330.0+30.0'),
+    'ink': ('-190.0', '-190.0', '190.0', '190.0'),
+    'rune': ('-190.0', '-190.0', '190.0', '190.0'),
+    'comet': ('-60.0', '-(p*289.0+60.0)', 'p*800.0+60.0', '60.0'),
+    'frost': ('-250.0', '-250.0', '250.0', '250.0'),
+    'firework': ('-300.0', '-240.0', '300.0', '360.0'),
 }
 SPRITE_EFFECTS = set(BOXES)
 FIELDS = ['Time', 'X', 'Y', 'Strength']
@@ -386,4 +429,99 @@ def key_pixel(rules, shape, rgb):
             # A bright colour from the wheel (linear light, like the swatches).
             colour = 'pow(saturate(abs(frac(hue+float3(1.0,.6667,.3333))*6.0-3.0)-1.0),2.2)'
         code += ('[branch] if' if n == 0 else 'else if') + '(r==%d){float light=0.0;\n%sc=(%s)*light*intensity;a=saturate(light*intensity);}\n' % (n, shape(rule['effect']), colour)
+    return code
+
+
+# ---------- Sprites (the key effects editor's "Sprite" background effect) ----------
+#
+# A sprite is a picture layer (its own actor, moved by the layer Blueprint's motion and key rules like any picture) whose
+# picture is a sheet of animation frames. The quad can be larger than one frame (spriteScaleX/Y >= 1) so the frame can
+# turn (spriteSpin, degrees a second) and swell (spritePulse, 0 to 1, at spritePulseRate a second) without being cut off.
+# spriteFrames frames in spriteCols x spriteRows play at spriteFps from a phase set by the seed, so copies differ.
+# spriteTint (a colour) recolours it by spriteTintAmount (0 to 1), keeping its light and dark. A sprite with an "appear"
+# cue (a pulse rule marked spriteCue, see sprite_cues) is hidden until a key is pressed, then shows for spriteShow s.
+
+def sprite_cues(rules):
+    """The rule index whose press time shows an "appear" sprite, or None."""
+    for n, rule in enumerate(rules):
+        if rule.get('effect') == 'pulse' and rule.get('spriteCue') == 'appear': return n
+    return None
+
+
+def sprite_image(layer, seed, literal, rgb, cue):
+    def num(key, fallback, lo, hi):
+        try: v = float(layer.get(key, fallback))
+        except (TypeError, ValueError): v = fallback
+        return max(lo, min(hi, v))
+    cols = int(num('spriteCols', 1, 1, 16)); rows = int(num('spriteRows', 1, 1, 16))
+    frames = int(num('spriteFrames', cols * rows, 1, cols * rows))
+    fps = num('spriteFps', 8, 0, 30); spin = num('spriteSpin', 0, -720, 720)
+    pulse = num('spritePulse', 0, 0, 1); rate = num('spritePulseRate', 1, 0.05, 6)
+    sx = num('spriteScaleX', 1, 1, 4); sy = num('spriteScaleY', 1, 1, 4)
+    tint = num('spriteTintAmount', 0, 0, 1)
+    # Turned in the quad's own square (a spinning sprite's quad is square), then fitted to the frame's shape.
+    code = 'float sprPh=frac(%s*.61803);float2 sprQ=uv-.5;\n' % seed
+    if spin:
+        code += 'float sprA=Time*%s+sprPh*6.2832;float sprC=cos(sprA),sprS=sin(sprA);sprQ=float2(sprC*sprQ.x+sprS*sprQ.y,-sprS*sprQ.x+sprC*sprQ.y);\n' % literal(spin * 3.14159265 / 180)
+    if pulse:
+        code += 'sprQ/=1.0+%s*(.5+.5*sin((Time*%s+sprPh)*6.2832));\n' % (literal(pulse * 0.45), literal(rate))
+    code += 'float2 sprF=sprQ*float2(%s,%s)+.5;' % (literal(sx), literal(sy))
+    code += 'float sprIn=step(0.0,sprF.x)*step(sprF.x,1.0)*step(0.0,sprF.y)*step(sprF.y,1.0);\n'
+    if frames > 1 and fps > 0:
+        code += 'float sprN=floor(frac(Time*%s+sprPh)*%s);\n' % (literal(fps / frames), literal(frames))
+    else:
+        code += 'float sprN=0.0;\n'
+    # Frames keep half a pixel's worth inside their own cell so the next frame never bleeds in.
+    code += ('float2 sprCell=float2(fmod(sprN,%s),floor(sprN/%s));float2 sprUV=(sprCell+clamp(sprF,.004,.996))/float2(%s,%s);\n'
+             'float4 photo=Texture2DSample(PhotoSurface,PhotoSurfaceSampler,sprUV);c=photo.rgb;a=photo.a*sprIn;\n') % (
+        literal(cols), literal(cols), literal(cols), literal(rows))
+    if tint:
+        code += 'c=lerp(c,saturate(dot(c,float3(.30,.59,.11))*2.2*%s),%s);\n' % (rgb(layer.get('spriteTint', '#ffffff')), literal(tint))
+    if cue is not None:
+        show = num('spriteShow', 2.5, 0.3, 20)
+        code += 'float sprAge=Time-R%d_Time;a*=step(0.0,sprAge)*smoothstep(0.0,.15,sprAge)*(1.0-smoothstep(%s,%s,sprAge));\n' % (cue, literal(show), literal(show + 0.6))
+    return code
+
+
+# ---------- Frame rate meter (a test build from the editor's "Check fps on keyboard") ----------
+# The layer's Blueprint writes the frame rate from Tick (LayerBlueprintBuilder.cpp): XcFps smoothed over about half a
+# second, XcFpsLow the slowest recent frame as a rate, climbing back 3 fps a second. Levels match keyfx.js KF_FPS_LEVELS.
+FPS_GOOD, FPS_OK = 27, 20
+
+
+def _fps_colour(value, literal):
+    return ('(%(v)s>=%(g)s?float3(.25,.95,.35):%(v)s>=%(o)s?float3(1.0,.6,.1):float3(1.0,.22,.16))'
+            % {'v': value, 'g': literal(FPS_GOOD - 0.5), 'o': literal(FPS_OK - 0.5)})
+
+
+def _fps_digit(value, x, y, w, h, t, blank_zero, literal):
+    """Seven-segment digit of the float expression `value` (0-9) with its box's top left at x, y (layer pixels),
+    w x h, strokes t thick, added into float fInk. A tens digit of 0 is left blank."""
+    masks = [0 if blank_zero else 63, 6, 91, 79, 102, 109, 125, 7, 127]
+    pick = ''.join('%s<%s?%s:' % ('fv', literal(i + 0.5), literal(m)) for i, m in enumerate(masks)) + '111.0'
+    segs = [(w / 2, t / 2, w / 2 - t * .6, t / 2), (w - t / 2, h / 4, t / 2, h / 4 - t * .6), (w - t / 2, h * 3 / 4, t / 2, h / 4 - t * .6),
+            (w / 2, h - t / 2, w / 2 - t * .6, t / 2), (t / 2, h * 3 / 4, t / 2, h / 4 - t * .6), (t / 2, h / 4, t / 2, h / 4 - t * .6), (w / 2, h / 2, w / 2 - t * .6, t / 2)]
+    code = '{float fv=%s;float fm=%s;float2 fq=fp-float2(%s,%s);\n' % (value, pick, literal(x), literal(y))
+    for k, (cx, cy, hx, hy) in enumerate(segs):
+        code += ('fInk=max(fInk,step(.5,frac(floor(fm/%s)*.5))*saturate(1.0-max(abs(fq.x-%s)-%s,abs(fq.y-%s)-%s)));\n'
+                 % (literal(2 ** k), literal(cx), literal(hx), literal(cy), literal(hy)))
+    return code + '}\n'
+
+
+def fps_meter(layer, literal):
+    """Pixel code for the frame rate meter: a dark panel with the frame rate in big digits coloured by level (green
+    27-30, orange 20-26, red under 20), the slowest recent frame in small digits to the right, and under that a
+    red-orange-green scale from 10 to 31 fps with a white mark at the frame rate."""
+    w, h = float(layer.get('width', 440)), float(layer.get('height', 150))
+    code = ('float2 fp=uv*float2(%s,%s);float fN=clamp(floor(XcFps+.5),0.0,99.0);float fL=clamp(floor(XcFpsLow+.5),0.0,99.0);\n'
+            'float2 fe=abs(fp-float2(%s,%s))-float2(%s,%s);float fPanel=saturate(1.0-(length(max(fe,0.0))-18.0));\n'
+            % (literal(w), literal(h), literal(w / 2), literal(h / 2), literal(w / 2 - 18), literal(h / 2 - 18)))
+    code += 'float fInk=0.0;\n' + _fps_digit('floor(fN/10.0)', 24, 20, 62, 110, 13, True, literal) + _fps_digit('fN-floor(fN/10.0)*10.0', 100, 20, 62, 110, 13, False, literal)
+    code += 'float fBig=fInk;fInk=0.0;\n' + _fps_digit('floor(fL/10.0)', 262, 20, 28, 48, 7, True, literal) + _fps_digit('fL-floor(fL/10.0)*10.0', 298, 20, 28, 48, 7, False, literal)
+    code += ('float fSmall=fInk;\n'
+             'float fS=saturate((fp.x-200.0)/%s);float fZone=step(200.0,fp.x)*step(fp.x,%s)*step(92.0,fp.y)*step(fp.y,118.0);\n'
+             'float fAt=10.0+fS*21.0;float fMark=step(abs(fp.x-(200.0+saturate((XcFps-10.0)/21.0)*%s)),3.0)*step(84.0,fp.y)*step(fp.y,126.0);\n'
+             % (literal(w - 224), literal(w - 24), literal(w - 224)))
+    code += ('c=float3(.02,.02,.03);c=lerp(c,%s,fBig);c=lerp(c,%s,fSmall);c=lerp(c,%s*.8,fZone);c=lerp(c,float3(1.0,1.0,1.0),fMark);\n'
+             'a=max(fPanel*.9,max(fBig,max(fSmall,max(fZone,fMark))));\n') % (_fps_colour('fN', literal), _fps_colour('fL', literal), _fps_colour('fAt', literal))
     return code

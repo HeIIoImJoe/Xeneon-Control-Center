@@ -87,6 +87,8 @@ def layer_rules(project, layer, calibration):
             continue
         if source.get('koiCue') and layer.get('imageMotion')!='koi':
             continue  # Xeneon Control Center: the Aquarium's animation cues are only for its koi
+        if source.get('spriteCue') and layer.get('imageMotion')!='sprite':
+            continue  # Xeneon Control Center: a sprite's "appear" cue is only for sprites
         rule=dict(source)
         selected=source.get('keys') or ([] if source.get('key','any')=='any' else [source['key']])
         if source['trigger']=='caps':
@@ -213,6 +215,7 @@ def base_code(layer):
     if kind=='rocket':return code+rocket_code(layer)
     if kind=='image':
         if layer.get('imageMotion')=='koi':return code+xcc_effects.koi_image(layer,seed,literal)  # Xeneon Control Center: the Aquarium's swimming koi pictures
+        if layer.get('imageMotion')=='sprite':return code+xcc_effects.sprite_image(layer,seed,literal,rgb,layer.get('nativeSpriteCue'))  # Xeneon Control Center: sprites
         if layer.get('imageMotion') in ['water','heat','swim']:
             if layer['imageMotion']=='swim':warp='float2 photoUV=uv;photoUV.y-=sin(t*5.0-uv.x*5.0)*pow(1.0-uv.x,2.0)*.12;'
             else:warp='float2 photoUV=uv;photoUV.x-=(sin(uv.y*70.0+t*1.5)+.4*sin(uv.y*133.0-t))*.0018*saturate((uv.y-'+literal(layer.get('imageMotionStart',0))+')*12.0);'
@@ -225,7 +228,7 @@ def base_code(layer):
         for yi in range(5):
             for xi in range(5):
                 code+='textBlur+=Texture2DSample(TextSurface,TextSurfaceSampler,uv+float2('+literal(xi-2)+','+literal(yi-2)+')*textStep).a*'+literal(weights[xi]*weights[yi]/256)+';\n'
-        return code+'float textHalo=textBlur*.65*(1.0-TextureColor.a);a=TextureColor.a+textHalo;c=(TextureColor.rgb*TextureColor.a+c2*textHalo)/max(.0001,a);\n'
+        return code+'float textRim=textBlur*.65*(1.0-TextureColor.a);a=TextureColor.a+textRim;c=(TextureColor.rgb*TextureColor.a+c2*textRim)/max(.0001,a);\n'
     if kind=='text':return code+'a=smoothstep(.45,.55,TextureColor.a);\n'
     if kind=='lightning':
         code+='a=0.0;\n'
@@ -347,12 +350,16 @@ def make_material(name,layer,rules,collection,texture=None):
         sample=expression(material,unreal.MaterialExpressionFontSampleParameter,font=font,parameter_name='Font')
         rgba=expression(material,unreal.MaterialExpressionAppendVector)
         connect(sample,rgba,'A');connect(sample,rgba,'B','A');inputs['TextureColor']=rgba
-    if layer.get('imageMotion') in ['water','heat','swim','koi']:
+    if layer.get('imageMotion') in ['water','heat','swim','koi','sprite']:
         inputs['PhotoSurface']=expression(material,unreal.MaterialExpressionTextureObject,texture=texture)
     if layer.get('nativeTextRaster'):
         if not texture:raise RuntimeError('Prepared text texture is missing.')
         inputs['TextSurface']=expression(material,unreal.MaterialExpressionTextureObject,texture=texture)
-    layer=dict(layer);layer['nativeLaunchRules']=[(i,rule.get('duration',1.4)) for i,rule in enumerate(rules) if rule['effect']=='launch']
+    layer=dict(layer)
+    if layer.get('imageMotion')=='sprite':  # Xeneon Control Center: an "appear" sprite reads its cue rule's press time
+        layer['nativeSpriteCue']=xcc_effects.sprite_cues(rules)
+        if layer['nativeSpriteCue'] is not None:inputs['R%d_Time'%layer['nativeSpriteCue']]=parameter(material,collection,'R%d_Time'%layer['nativeSpriteCue'])
+    layer['nativeLaunchRules']=[(i,rule.get('duration',1.4)) for i,rule in enumerate(rules) if rule['effect']=='launch']
     code=base_code(layer)
     if layer.get('nativeComposite'):
         for name in ['X','Y','W','H','R','V']:inputs['CP_'+name]=parameter(material,collection,'CP_'+name)
@@ -373,6 +380,9 @@ def make_material(name,layer,rules,collection,texture=None):
             for field in ['Time','X','Y']:inputs['R%d_%s'%(index,field)]=parameter(material,collection,'R%d_%s'%(index,field))
         if layer.get('koiFeeder'):inputs['KoiSurface']=parameter(material,collection,'KoiSurface')
         code=cues+code
+    if layer.get('fpsMeter'):  # Xeneon Control Center: a test build's frame rate meter, timed by the layer's Blueprint
+        for field in ['XcFps','XcFpsLow']:inputs[field]=parameter(material,collection,field)
+        code+=xcc_effects.fps_meter(layer,literal)
     if layer.get('pressureProbe') or layer.get('keyPressure'):  # Xeneon Control Center: the press depth the keyboard reports (a probe, or the hard press layer)
         keyboard=unreal.load_asset(TARGET+'/MPC_Keyboard')  # the input Blueprint's parameters, not the layer's
         if not keyboard:raise RuntimeError('The press depth probe needs the keyboard parameters.')

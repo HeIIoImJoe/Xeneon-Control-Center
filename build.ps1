@@ -27,6 +27,8 @@ $versionFile = Join-Path $env:TEMP "xcc-version-$appVersion.cs"
 & "$net\csc.exe" ($options + $versionFile)
 if ($LASTEXITCODE -ne 0) { throw 'The companion did not compile.' }
 Write-Output "Built $exe"
+# The two Claude add-ons (claude\pack.ps1): Centerpiece Skin Skill and Xeneon Control Center Plugin Skill, as Claude Desktop extensions and skill zips.
+if (Test-Path "$root\claude\pack.ps1") { & "$root\claude\pack.ps1" }
 if ($CompanionOnly) { return }
 
 # ---------- Widget ----------
@@ -91,6 +93,8 @@ Copy-Item "$root\speed\engine.js" "$stage\speed"
 New-Item -ItemType Directory "$stage\go2rtc" | Out-Null
 Copy-Item "$root\go2rtc\go2rtc_windows_amd64.exe" "$stage\go2rtc"
 Copy-Item "$root\studio" "$stage\studio" -Recurse
+# The skin maker for Claude: its source (the Claude Code plugin, with the marketplace entry beside it) and the packed extension and skill.
+if (Test-Path "$root\claude") { Copy-Item "$root\claude" "$stage\claude" -Recurse; Copy-Item "$root\.claude-plugin" "$stage\.claude-plugin" -Recurse }
 # The keyboard skins and games that come with the app (skins\included.json lists them), checked for anything from this PC.
 if (Test-Path "$root\skins") { Copy-Item "$root\skins" "$stage\skins" -Recurse; if (Test-Path "$root\scan-paks.ps1") { & "$root\scan-paks.ps1" "$stage\skins" } }
 if (Test-Path "$root\docs\plugin-template") { New-Item -ItemType Directory -Force "$stage\docs" | Out-Null; Copy-Item "$root\docs\plugin-template" "$stage\docs\plugin-template" -Recurse }

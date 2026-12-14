@@ -5,7 +5,7 @@
 param([string]$To = (Join-Path (Split-Path $PSScriptRoot -Parent) 'Xeneon Control Center GitHub'))
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$keep = 'companion', 'widget', 'speed', 'go2rtc', 'studio', 'skins', 'docs', '.github', 'build.ps1', 'export-github.ps1', 'publish.ps1', 'compare-exe.ps1','README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', '.gitignore'
+$keep = 'companion', 'widget', 'speed', 'go2rtc', 'studio', 'skins', 'docs', '.github', 'claude', '.claude-plugin', 'build.ps1', 'export-github.ps1', 'publish.ps1', 'compare-exe.ps1','README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', '.gitignore'
 
 New-Item -ItemType Directory -Force $To | Out-Null
 Get-ChildItem $To -Force | Where-Object { $_.Name -ne '.git' } | Remove-Item -Recurse -Force

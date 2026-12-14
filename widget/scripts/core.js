@@ -221,7 +221,37 @@ async function act(service, action, args) {
     return result === undefined ? null : result;
   } catch (e) {
     toast(e instanceof TypeError ? 'The companion app is not running.' : e.message);
+    if (ffmpegNeeded(e.message)) ffmpegPopup(e.message);
   }
+}
+
+/* ---------- Install FFmpeg extension: one tap fetches the converter (companion\FfmpegSetup.cs) ---------- */
+// Moving keyboard skins from wallpapers, video stills and clips the panel can play need FFmpeg. It is not shipped with the app;
+// one pinned build is downloaded on request and checked before it is used.
+const ffmpegNeeded = (text) => /\(ffmpeg|ffmpeg\)|converter/i.test(String(text || '')) && /not set up|needs/i.test(String(text || ''));
+function ffmpegOffer(after) {
+  const what = 'Moving skins from wallpapers, video stills and clip playback on this screen need FFmpeg. One tap downloads it to this app (about 114 MB: the FFmpeg 9.1 essentials build from gyan.dev, downloaded from its GitHub page and checked before it is used).';
+  const note = h('span.sub', { style: { whiteSpace: 'normal' } }, what);
+  const btn = h('button.pill', null, 'Install FFmpeg extension');
+  btn.onclick = async () => {
+    btn.disabled = true;
+    await act('wallpapers', 'ffmpegInstall');
+    while (box.isConnected) {
+      const r = await act('wallpapers', 'ffmpegState');
+      const s = (r && r.setup) || {};
+      if (s.state === 'downloading') note.textContent = 'Downloading FFmpeg: ' + Math.round((s.progress || 0) * 100) + '%';
+      else if (s.state === 'installing') note.textContent = s.note || 'Unpacking FFmpeg...';
+      else if (s.state === 'done' || (r && r.ready)) { note.textContent = s.note || 'FFmpeg is installed.'; btn.hidden = true; if (after) after(); return; }
+      else if (s.state === 'failed') { note.textContent = s.note || 'Installing FFmpeg did not finish.'; btn.textContent = 'Try again'; btn.disabled = false; return; }
+      await new Promise((ok) => setTimeout(ok, 1000));
+    }
+  };
+  const box = h('div.ffOffer', { style: { display: 'flex', gap: '0.8em', alignItems: 'center', flexWrap: 'wrap' } }, btn, note);
+  return box;
+}
+function ffmpegPopup(why) {
+  const pop = popup('Install FFmpeg extension');
+  pop.body.append(h('p.sub', { style: { whiteSpace: 'normal' } }, why), ffmpegOffer());
 }
 
 let pollTimer = 0, polling = false, recordedAt = 0;

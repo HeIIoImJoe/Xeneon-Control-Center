@@ -73,6 +73,12 @@ class PluginService : Service
         return J.O("list", list.ToArray(), "problems", problems.ToArray(), "template", TemplateDir() != null);
     }
 
+    // The same check, for a draft folder elsewhere (companion\PluginMaker.cs: plugins written with the person's Claude).
+    public static Plugin Check(string folder) { return Load(folder); }
+    public static bool ServedType(string file) { return fileTypes.ContainsKey(Path.GetExtension(file).ToLowerInvariant()); }
+    public static bool SafeFileName(string relative) { return !string.IsNullOrEmpty(relative) && relative.Length <= 200 && FileRx.IsMatch(relative); }
+    public static bool SafeId(string id) { return IdRx.IsMatch(id ?? ""); }
+
     // Reads and checks one manifest. Anything unexpected refuses the whole plugin, with a message saying why.
     static Plugin Load(string folder)
     {

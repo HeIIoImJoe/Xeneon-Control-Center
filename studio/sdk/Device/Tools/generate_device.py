@@ -167,6 +167,7 @@ def build_native_layers(project, images, assets, calibration, plan):
         if composite:
             layer['nativeComposite']=True
             for field,default in [('X',layer.get('x',0)+layer.get('width',1920)/2),('Y',layer.get('y',0)+layer.get('height',550)/2),('W',layer.get('width',1920)),('H',layer.get('height',550)),('R',layer.get('rotation',0)),('V',1 if layer.get('visible',True) else 0)]:values.append(native.structure(unreal.CollectionScalarParameter,parameter_name='CP_'+field,default_value=default))
+        if layer.get('fpsMeter'):values+=[native.structure(unreal.CollectionScalarParameter,parameter_name=n,default_value=30) for n in ['XcFps','XcFpsLow']]  # Xeneon Control Center: a test build's frame rate meter (LayerBlueprintBuilder.cpp)
         if layer.get('koiFeeder'):values.append(native.structure(unreal.CollectionScalarParameter,parameter_name='KoiSurface',default_value=0))  # Xeneon Control Center: how far a feeding koi has surfaced
         for ri,rule in enumerate(rules):
             for field,default in [('Time',-1000),('X',960),('Y',275),('Strength',0)]:values.append(native.structure(unreal.CollectionScalarParameter,parameter_name='R%d_%s'%(ri,field),default_value=default))

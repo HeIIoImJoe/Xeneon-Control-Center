@@ -169,6 +169,17 @@ UBlueprint* USkinStudioDeviceBuilder::CreateLayerBlueprint(UMaterialParameterCol
  {auto* Real=B.Branch(B.Math(TEXT("BooleanAND"),Actuated,B.Unary(TEXT("Not_PreBool"),B.Get(TEXT("Bouncing")))),RuleSequence->GetThenPinGivenIndex(RecordPin));B.Set(TEXT("LastDownTime"),B.Time(),B.Set(TEXT("LastDownKey"),KeyNumber,B.Pin(Real,TEXT("then"))));}
  if(Str(Layer,TEXT("type"))==TEXT("heatmap"))HeatmapInput(B,Layer,Collection,Actuated,WorldKey,RuleSequence->GetThenPinGivenIndex(Rules.Num()));
  if(NativeGame(Layer)){GameInput(B,Layer,Actuated,KeyX,KeyY,RuleSequence->GetThenPinGivenIndex(Rules.Num()));GameTick(B,Layer,Collection,B.Pin(Tick,TEXT("DeltaSeconds")),TickSequence->GetThenPinGivenIndex(2));}
+ // Xeneon Control Center: a test build's frame rate meter (device_xcc_effects.py fps_meter). Each Tick's frame time as a rate,
+ // smoothed over about half a second (XcFps), and the slowest recent frame as a rate, climbing back 3 fps a second (XcFpsLow).
+ if(Flag(Layer,TEXT("fpsMeter"),false))
+ {
+  B.Variable(TEXT("FpsSmooth"),Float,TEXT("30"));B.Variable(TEXT("FpsLow"),Float,TEXT("30"));
+  TickSequence->AddInputPin();UEdGraphPin* At=TickSequence->GetThenPinGivenIndex(TickSequence->Pins.Num()-2);
+  V Delta=B.Math(TEXT("FMax"),B.Pin(Tick,TEXT("DeltaSeconds")),.001f),Rate=Div(B,1.f,Delta);
+  At=B.Set(TEXT("FpsSmooth"),Add(B,B.Get(TEXT("FpsSmooth")),Mul(B,Sub(B,Rate,B.Get(TEXT("FpsSmooth"))),B.Clamp(Mul(B,Delta,2.f)))),At);
+  At=B.Set(TEXT("FpsLow"),B.Math(TEXT("FMin"),Rate,Add(B,B.Get(TEXT("FpsLow")),Mul(B,Delta,3.f))),At);
+  At=B.Parameter(Collection,TEXT("XcFps"),B.Get(TEXT("FpsSmooth")),At);B.Parameter(Collection,TEXT("XcFpsLow"),B.Get(TEXT("FpsLow")),At);
+ }
  for(int32 I=0;I<Rules.Num();I++)
  {
   auto R=Rules[I]->AsObject();if(!R.IsValid())return nullptr;FString Effect=Str(R,TEXT("effect")),Trigger=Str(R,TEXT("trigger"));V Match=Trigger==TEXT("keyUp")?B.Unary(TEXT("Not_PreBool"),Actuated):Actuated;

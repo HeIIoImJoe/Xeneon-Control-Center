@@ -148,7 +148,7 @@ partial class CenterpieceService : Service
     {
         switch (action)
         {
-            case "refresh": Run("Reading the keyboard", false, link => ReadSkins(link, true)); return null;
+            case "refresh": Scan(true); Run("Reading the keyboard", false, link => ReadSkins(link, true)); return null; // Refresh also looks through the skin folders again
             case "select":
                 {
                     int slot = (int)J.N(args, "slot");
@@ -162,6 +162,17 @@ partial class CenterpieceService : Service
                     return null;
                 }
             case "install": Install(J.S(args, "id"), (int)J.N(args, "slot"), J.B(args, "show"), J.S(args, "replacing")); return null;
+            // For a test install (keyfx.js "Check fps on keyboard"): whether the skin in a slot can be put back from this PC, and putting it back.
+            case "slotSource": return J.O("canRestore", SlotSource(J.Get(args, "old")) != null);
+            case "restoreSlot":
+                {
+                    var old = J.Get(args, "old") as Dictionary<string, object>;
+                    var path = SlotSource(old);
+                    if (path == null) throw new ArgumentException("That skin's file is no longer on this PC, so it can't be put back.");
+                    Install(null, (int)J.N(args, "slot"), J.B(args, "show"), J.S(args, "replacing"), path, J.S(old, "name"));
+                    return null;
+                }
+
             case "add": Pick(); return null;
             case "fromBackground": return FromBackground(J.S(args, "slot"));
             case "rename": Rename(J.S(args, "id"), J.S(args, "name")); return null;
@@ -180,8 +191,10 @@ partial class CenterpieceService : Service
             case "setMouse": return MouseSet(J.S(args, "which"), J.S(args, "what"), J.N(args, "value"), J.S(args, "side"));
         }
         if (action.StartsWith("included")) return IncludedDo(action, args); // the skins and games that come with the app (CenterpieceIncluded.cs)
+        if (action.StartsWith("sprite")) return SpriteDo(action, args); // sprites for the key effects editor (CenterpieceSprites.cs)
         if (action.StartsWith("native")) return NativeDo(action, args); // interactive .pak skins (CenterpieceNative.cs)
         if (action.StartsWith("export")) return ExportDo(action, args); // sharing the skins made here (CenterpieceExport.cs)
+        if (action.StartsWith("skinmaker")) return SkinMakerDo(action, args); // skins designed by the person's own Claude (SkinMaker.cs)
         if (action.StartsWith("overlay")) return OverlayDo(action, args);
         return base.Do(action, args);
     }
@@ -498,12 +511,30 @@ partial class CenterpieceService : Service
         }
     }
 
-    void Install(string id, int slot, bool show, string replacing)
+    // The PC file of a skin that was in a slot (a slot entry the panel kept: id, ext and size), or null.
+    string SlotSource(object old)
+    {
+        var o = old as Dictionary<string, object>;
+        if (o == null || J.S(o, "id") == "" || J.B(o, "empty")) return null;
+        return Source(J.O("id", J.S(o, "id"), "ext", J.S(o, "ext"), "size", (long)J.N(o, "size")));
+    }
+
+    void Install(string id, int slot, bool show, string replacing, string fromPath = null, string fromName = null)
     {
         if (slot < 1 || slot > 5) throw new ArgumentException("Choose a skin slot from 1 to 5.");
         Dictionary<string, object> item; Func<byte[]> load;
         string source = null, included = null;
-        if ((id ?? "").StartsWith("inc-"))
+        if (fromPath != null)
+        {
+            // A skin put back from its PC file (restoreSlot): a library copy as it is, any other file checked as from a folder
+            var ext = Path.GetExtension(fromPath).Trim('.').ToLowerInvariant();
+            if (ext == "jpeg") ext = "jpg";
+            item = J.O("name", string.IsNullOrEmpty(fromName) ? Path.GetFileNameWithoutExtension(fromPath) : fromName, "ext", ext);
+            bool inLibrary = Path.GetFullPath(fromPath).StartsWith(Path.GetFullPath(libraryDir) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            load = () => inLibrary ? File.ReadAllBytes(fromPath) : Prepare(File.ReadAllBytes(fromPath), ext);
+            source = fromPath;
+        }
+        else if ((id ?? "").StartsWith("inc-"))
         {
             // One that comes with the app (CenterpieceIncluded.cs): read and checked against its list when it is sent
             var inc = IncludedItem(id.Substring(4));

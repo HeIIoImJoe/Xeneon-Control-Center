@@ -57,7 +57,7 @@ function cpSkins() {
   const at = sheetLayer(true);
   const body = h('div.cpSheet');
   at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, 'Keyboard skins'),
-    h('button.pill.quiet', { onclick: () => act('centerpiece', 'refresh') }, 'Refresh'),
+    h('button.pill.quiet', { onclick: () => { act('centerpiece', 'refresh'); setTimeout(loadFolders, 1200); } }, 'Refresh'), // also looks through the skin folders again
     typeof wpSetFrom === 'function' ? h('button.pill.quiet', { onclick: () => wpSetFrom({ to: 'cp' }) }, 'Wallpaper Engine') : null, // wallpapers.js
     typeof kfFromStudio === 'function' ? h('button.pill.quiet', { onclick: kfFromStudio }, 'Interactive (beta)') : null, // keyfx.js
     h('button.pill', { onclick: () => { act('centerpiece', 'add'); toast('Choose skins in the window on your PC.'); } }, 'Add from PC')), body);

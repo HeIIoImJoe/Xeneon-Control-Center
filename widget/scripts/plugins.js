@@ -90,7 +90,9 @@ function pluginAddExtras(body) {
   body.append(h('div.field.wide', null, h('span.catalogHead', null, h('b', null, 'Your plugins'), h('small', null, 'Put a plugin\'s folder in data\\plugins. See docs\\PLUGIN-SDK.md to write one')),
     h('div.chips', null,
       h('button', { onclick: () => act('plugins', 'open') }, icon('folder'), 'Open plugins folder on PC'),
-      info.template && !pluginInfo('xcc.starter') && h('button', { onclick: async () => { if (await act('plugins', 'template') !== undefined) toast('The starter plugin is in data\\plugins. It shows in Plugins above in a moment.'); } }, icon('add'), 'Add the starter plugin')),
+      info.template && !pluginInfo('xcc.starter') && h('button', { onclick: async () => { if (await act('plugins', 'template') !== undefined) toast('The starter plugin is in data\\plugins. It shows in Plugins above in a moment.'); } }, icon('add'), 'Add the starter plugin'),
+      // Written by the person's own Claude inside the sandbox's rules, installed only with a tap on the PC (skinmaker.js, companion\PluginMaker.cs).
+      typeof smOpen === 'function' && h('button', { onclick: () => smOpen('plugin') }, icon('star'), 'Create plugin with AI')),
     ...(info.problems || []).map((x) => h('p.sub', null, x.folder + ': not loaded. ' + x.error))));
 }
 

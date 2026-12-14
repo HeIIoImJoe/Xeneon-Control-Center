@@ -87,7 +87,7 @@ const capOpen = (service, clip) => async () => {
   while (pop.node.isConnected && !$('sheet').hidden) {
     let r;
     try { r = (await api('do', { service, action: 'panel', args: { path: clip.path, av1: playsAv1 } })).result || {}; }
-    catch (e) { pop.say(e.message || 'The clip could not be made ready for this screen.'); return; }
+    catch (e) { pop.say(e.message || 'The clip could not be made ready for this screen.'); if (ffmpegNeeded(e.message)) ffmpegPopup(e.message); return; }
     if (r.src) { pop.load(r.src); return; }
     pop.say('Getting the clip ready for this screen: ' + Math.round((r.progress || 0) * 100) + '%. Only the first time; it plays straight away after that.');
     await new Promise((done) => setTimeout(done, 1000));

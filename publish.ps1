@@ -175,6 +175,8 @@ New-Item -ItemType Directory $upload | Out-Null
 $zipName = "Xeneon-Control-Center-$version.zip"
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, "$upload\$zipName", 'Optimal', $true)
 Copy-Item "$dist\Control Center.icuewidget" "$upload\Control-Center.icuewidget"
+# The two Claude add-ons on their own too: each .mcpb (Claude Desktop, Extensions) and .zip (its guide, for Plugins > Upload a plugin).
+Get-ChildItem "$stage\claude\*.mcpb", "$stage\claude\*.zip" -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName (Join-Path $upload $_.Name) }
 $sums = Get-ChildItem $upload -File | Sort-Object Name | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.Name }
 [IO.File]::WriteAllText("$upload\SHA256SUMS.txt", ($sums -join "`n") + "`n")
 & "$root\sign-release.ps1" -Zip "$upload\$zipName" -Out $upload -KeyFile $KeyFile

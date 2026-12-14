@@ -1,0 +1,33 @@
+{
+  "manifest_version": "0.3",
+  "name": "xeneon-plugin-skill",
+  "display_name": "Xeneon Control Center Plugin Skill",
+  "version": "1.0.0",
+  "description": "Write sandboxed plugin tiles for Xeneon Control Center with your own Claude. Needs the Xeneon Control Center app on this PC; your plugins stay on your PC.",
+  "long_description": "Lets Claude write plugin tiles for Xeneon Control Center with its plugin SDK, with the guide and the app's security rules built in (get_plugin_guide). The app checks every draft (sandbox, permissions, no network of its own, no keys in files), and a plugin is installed only when you tap Install in a window on your PC; adding its tile then asks you to allow its permissions. No API key: your own Claude plan does the work. Everything stays on your PC: the connector only talks to Xeneon Control Center on localhost and never uploads plugins. Needs the Xeneon Control Center app running on the same Windows PC, where you tap Add to Claude first.",
+  "author": { "name": "Xeneon Control Center", "url": "https://github.com/HeIIoImJoe/Xeneon-Control-Center" },
+  "repository": { "type": "git", "url": "https://github.com/HeIIoImJoe/Xeneon-Control-Center" },
+  "homepage": "https://github.com/HeIIoImJoe/Xeneon-Control-Center",
+  "documentation": "https://github.com/HeIIoImJoe/Xeneon-Control-Center/blob/main/claude/xeneon-plugin-skill/README.md",
+  "support": "https://github.com/HeIIoImJoe/Xeneon-Control-Center/issues",
+  "privacy_policies": ["https://github.com/HeIIoImJoe/Xeneon-Control-Center/blob/main/claude/xeneon-plugin-skill/README.md#privacy-policy"],
+  "icon": "icon.png",
+  "icons": [{ "src": "icon.png", "size": "512x512" }],
+  "license": "MIT",
+  "keywords": ["xeneon", "plugins", "widgets", "tiles"],
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": { "command": "node", "args": ["${__dirname}/server/index.js", "--plugins"], "env": {} }
+  },
+  "tools": [
+    { "name": "get_plugin_guide", "description": "The guide to writing app plugins, with the security rules" },
+    { "name": "get_plugin_sdk", "description": "The starter plugin files and xcc.js from this PC" },
+    { "name": "list_plugin_drafts", "description": "Plugin drafts on this PC" },
+    { "name": "get_plugin_draft", "description": "One draft's files" },
+    { "name": "save_plugin_draft", "description": "Write and check a plugin draft on this PC" },
+    { "name": "check_plugin", "description": "Manifest and permission check" },
+    { "name": "install_plugin", "description": "Ask to install a checked plugin; you confirm on your PC" }
+  ],
+  "compatibility": { "platforms": ["win32"] }
+}

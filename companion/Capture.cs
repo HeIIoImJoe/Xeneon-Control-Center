@@ -307,6 +307,9 @@ static class ClipConvert
     static HashSet<string> abilities;
     static DateTime lookedAt;
 
+    // Look again at once (after "Install FFmpeg extension").
+    public static void Forget() { lock (gate) { tool = null; abilities = null; lookedAt = DateTime.MinValue; } }
+
     // A full ffmpeg and what it can make; looked for again a minute after not finding one.
     public static string Tool()
     {

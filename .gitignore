@@ -2,6 +2,8 @@
 /Xeneon Control Center.exe
 /dist/
 *.icuewidget
+/claude/*.mcpb
+/claude/*.zip
 
 # Your own settings, key, sign-ins and logs: never upload these
 /data/
