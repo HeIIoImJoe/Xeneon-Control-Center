@@ -67,7 +67,7 @@ const ICONS = {
   wifi: 0xE701, bluetooth: 0xE702, hotspot: 0xE88A, ethernet: 0xE839, globe: 0xE774, brightness: 0xE706, moon: 0xE708, coffee: 0xEC32,
   power: 0xE7E8, lock: 0xE72E, restart: 0xE72C, signOut: 0xF3B1, sleep: 0xE708, screen: 0xE7F4, chip: 0xE950, memory: 0xEEA0, gauge: 0xEC4A, disk: 0xEDA2, battery: 0xE83F,
   game: 0xE7FC, chat: 0xE8BD, people: 0xE716, person: 0xE77B, call: 0xE717, hangUp: 0xE778, mixer: 0xE9E9, apps: 0xE71D, folder: 0xE8B7, file: 0xE8A5,
-  link: 0xE71B, keyboard: 0xE765, script: 0xE756, bolt: 0xE945, star: 0xE734, home: 0xE80F, clock: 0xE917, timer: 0xE916, weather: 0xE753,
+  link: 0xE71B, keyboard: 0xE765, legends: 0xE8D2, script: 0xE756, bolt: 0xE945, star: 0xE734, home: 0xE80F, clock: 0xE917, timer: 0xE916, weather: 0xE753,
   camera: 0xE722, video: 0xE714, picture: 0xE91B, mail: 0xE715, calendar: 0xE787, calculator: 0xE8EF, light: 0xEA80, pin: 0xE718, flag: 0xE7C1, shop: 0xE719,
   bell: 0xEA8F, full: 0xE740, shrink: 0xE73F, add: 0xE710, remove: 0xE738, trash: 0xE74D, edit: 0xE70F, copy: 0xE8C8, settings: 0xE713, palette: 0xE790, back: 0xE72B, close: 0xE711, check: 0xE73E, more: 0xE712, undo: 0xE7A7, plug: 0xE703, rule: 0xE945, download: 0xE896, upload: 0xE898,
   printer: 0xE749, mouse: 0xE962, shield: 0xEA18, parcel: 0xE7B8, stop: 0xE71A, layers: 0xE81E, warning: 0xE7BA, contrast: 0xE7A1, open: 0xE8A7
@@ -297,6 +297,7 @@ async function loadConfig() {
   S.config = config || { theme: {}, panels: {}, rules: [] };
   migrateBar(S.config); // bar.js: the top bar pill tile and tiles in the bar become the bar's setting
   ensurePanel();
+  applyFit();
   applyTheme();
   layout();
 }
@@ -313,10 +314,44 @@ const panel = () => S.config.panels[S.panel];
 
 function ensurePanel() {
   if (panel()) return;
-  const [w, h] = inWidget && slotIsReal() ? nativeSize() : [2536, 696];
-  S.config.panels[S.panel] = { w, h, tiles: [] };
-  panel().tiles = defaultTiles(gridSize());
+  // A new panel on a screen of its own (not an iCUE widget) gets cells sized to that screen, as "Fit to this screen".
+  S.config.panels[S.panel] = { w: 2536, h: 696, tiles: [], ...(standalone && !fitScreen ? { fit: true, fitted: true } : {}) };
+  if (inWidget && slotIsReal()) [panel().w, panel().h] = nativeSize();
+  // Bigger cells hold fewer tiles: the suggested ones that do not fit go on further pages rather than being left out.
+  panel().tiles = defaultTiles(gridSize(), !!panel().fit);
+  if (panel().fit) reflowPages(panel());
   save();
+}
+
+// "Fit to this screen", or back to the usual size (editor, Panels): the screen showing the panel takes it up once.
+// Its cells change, so tiles that no longer fit their page move on to pages after it, and none is lost.
+function applyFit() {
+  const p = panel();
+  if (!p || !inWidget || !slotIsReal() || !!p.fit === !!p.fitted || (S.home && S.panel !== S.home)) return false;
+  if (p.fit) p.fitted = true; else delete p.fitted;
+  matchSlot();
+  reflowPages(p);
+  save();
+  return true;
+}
+function reflowPages(p) {
+  const size = { cols: Math.round(p.w / CELL), rows: Math.round(p.h / CELL) };
+  const top = p.tiles.filter((t) => !t.parent && !t.bar);
+  const pages = Math.max(1, p.pages || 1);
+  let carry = [], n = 0;
+  for (; n < 99 && (n < pages || carry.length); n++) {
+    // This page's own tiles keep their places where they can; ones carried over take whatever room is left.
+    const here = top.filter((t) => (t.page || 0) === n).concat(carry.map((t) => ({ ...t, x: null })));
+    const spots = place(here, size, []), byId = new Map(top.map((t) => [t.id, t]));
+    carry = [];
+    for (const { id } of here) {
+      const t = byId.get(id);
+      if (!spots[id]) { carry.push(t); continue; }
+      t.x = spots[id].x; t.y = spots[id].y;
+      if (n) t.page = n; else delete t.page;
+    }
+  }
+  if (n > pages) p.pages = n;
 }
 
 let saveTimer = 0, saving = Promise.resolve();
@@ -688,7 +723,7 @@ const slotIsReal = () => fitScreen || view()[0] >= 600; // iCUE also draws small
 
 function nativeSize() {
   const [w, h] = view();
-  if (fitScreen) return [Math.max(4, Math.round(w / CELL)) * CELL, Math.max(2, Math.round(h / CELL)) * CELL];
+  if (fitScreen || (S.config && panel() && panel().fit)) return [Math.max(4, Math.round(w / CELL)) * CELL, Math.max(2, Math.round(h / CELL)) * CELL];
   const score = ([a, b]) => Math.abs(Math.log((a / b) / (w / h))) * 10 + Math.abs(Math.log(a / w));
   return SLOTS.slice().sort((a, b) => score(a) - score(b))[0];
 }
@@ -1317,7 +1352,7 @@ function fader(o) {
     if (S.editing || !current) return;
     node.setPointerCapture(e.pointerId);
     const box = node.getBoundingClientRect();
-    const from = { x: e.clientX, y: e.clientY, value: current.value };
+    const from = { x: e.clientX, y: e.clientY, value: current.value, at: Date.now() };
     let moved = false;
     const touch = e.pointerType !== 'mouse';
     // A second touch soon after a tap, near the same spot, is the second half of a double tap.
@@ -1345,6 +1380,8 @@ function fader(o) {
       if (S.faderDrag === e.pointerId) S.faderDrag = null;
       if (gone || S.pageSwipe === e.pointerId) return;
       if (moved) { lastTap = null; heldUntil = Date.now() + (o.slow ? 2500 : 1200); return; }
+      // A long press that showed the column's whole name (tiles.js mixerName) is not a tap.
+      if (node.namedAt && node.namedAt >= from.at) return;
       if (!o.double) { if (o.tap) o.tap(!current.muted); return; }
       if (second) {
         clearTimeout(tapTimer); tapTimer = 0; lastTap = null;
@@ -1563,12 +1600,12 @@ const SOUND_DEFAULTS = { puffco_ready: 'glow', monitors_down: 'pulse', monitors_
 // The sound a kind (or kind_part) gets when it is first switched on under Sounds; Chime where none is given. New apps:
 // give each event a sound that fits it here, adding an original one to SOUND_CHOICES (and SoundSynth.cs) if none does.
 const SOUND_SUGGEST = { timer: 'kitchen', discord_call: 'ring', discord_note: 'blip', door: 'doorbell', food: 'counter', parcels: 'knock',
-  controllers: 'lowbatt', whatsapp: 'blip', puffco_ending: 'tick', puffco_low: 'lowbatt', puffco_full: 'charged',
+  controllers: 'lowbatt', whatsapp: 'blip', puffco_ending: 'tick', puffco_low: 'lowbatt', puffco_full: 'charged', puffco_clean: 'sparkle',
   status_down: 'pulse', status_up: 'allclear', threats: 'headsup' };
 // Kinds whose alerts can each have their own sound, told apart by the start of the key ("ready:..."): saved as kind_part,
 // and an empty one plays the kind's own sound. Sports moments are saved as sport_<moment> and played by sports.js itself.
 const SOUND_PARTS = {
-  puffco: [['ready', 'Ready to use'], ['ending', 'Session ending'], ['low', 'Battery low'], ['full', 'Fully charged']],
+  puffco: [['ready', 'Ready to use'], ['ending', 'Session ending'], ['low', 'Battery low'], ['full', 'Fully charged'], ['clean', 'Time to clean']],
   discord: [['call', 'Calls'], ['note', 'Messages and mentions']],
   monitors: [['down', 'A monitor goes down'], ['up', 'A monitor is back up']],
   status: [['down', 'A service has an incident'], ['up', 'A service recovers']]
@@ -1588,7 +1625,7 @@ function soundApp(entry) {
 const SOUND_GROUPS = ['Gentle', 'Clear', 'Urgent', 'Sports and fun'];
 const SOUND_CHOICES = [['off', 'Off'],
   ['chime', 'Chime', 'Gentle'], ['glow', 'Ready glow', 'Gentle'], ['blip', 'Message blip', 'Gentle'], ['tick', 'Soft tick', 'Gentle'],
-  ['marimba', 'Marimba', 'Gentle'], ['harp', 'Harp sweep', 'Gentle'], ['allclear', 'All clear', 'Gentle'], ['headsup', 'Heads-up', 'Gentle'], ['charged', 'Charged', 'Gentle'],
+  ['marimba', 'Marimba', 'Gentle'], ['harp', 'Harp sweep', 'Gentle'], ['allclear', 'All clear', 'Gentle'], ['headsup', 'Heads-up', 'Gentle'], ['charged', 'Charged', 'Gentle'], ['sparkle', 'Sparkle clean', 'Gentle'],
   ['homechime', 'Home chime', 'Gentle'], ['meeting', 'Meeting tone', 'Gentle'], ['platform', 'Platform chime', 'Gentle'],
   ['ping', 'Ping', 'Clear'], ['pop', 'Pop', 'Clear'], ['bell', 'Bell', 'Clear'], ['doorbell', 'Ding-dong', 'Clear'], ['counter', 'Order-up bell', 'Clear'],
   ['knock', 'Knock knock', 'Clear'], ['ring', 'Call ring', 'Clear'], ['lowbatt', 'Low battery', 'Clear'], ['arcade', 'Arcade coin', 'Clear'], ['onair', 'On air', 'Clear'], ['golive', 'Go live', 'Clear'], ['windows', 'Windows notification', 'Clear'],
@@ -1642,7 +1679,12 @@ function start() {
   if (!inWidget) document.title = 'Control Center editor';
   if (standalone) {
     document.title = 'Control Center panel';
-    setTimeout(() => toast('Running without iCUE. Turn off iCUE\'s own dashboard on the Edge, or close iCUE, so it is not running underneath this.'), 1500);
+    // Said on this screen's first start only (the companion cannot tell whether iCUE's own dashboard is on); the
+    // Panels page in the editor keeps the reminder.
+    if (!localStorage.getItem('icueNoticeShown')) {
+      localStorage.setItem('icueNoticeShown', '1');
+      setTimeout(() => toast('Running without iCUE. Turn off iCUE\'s own dashboard on the Edge, or close iCUE, so it is not running underneath this.'), 1500);
+    }
   }
   applyTheme();
   layout();

@@ -350,7 +350,7 @@ function wallpaperButton() {
 
 // A Wallpaper Engine scene can become an interactive keyboard skin (keyfx.js): its layers, its own effects where the
 // keyboard has one, and key effects added on top.
-// Off for this release (KF_FROM_WALLPAPER in keyfx.js): interactive skins come from pictures and Skin Studio skins only.
+// Interactive skins from a layered Wallpaper Engine scene (KF_FROM_WALLPAPER in keyfx.js): its layers and effects, mapped as close as the keyboard can draw them.
 const wpInteractiveButton = (p, go) => (p.layered && typeof kfOpen === 'function' && typeof KF_FROM_WALLPAPER !== 'undefined' && KF_FROM_WALLPAPER
   ? h('div.wpInteractive', null, h('button.pill.quiet', { onclick: go }, icon('bolt'), ' Make an interactive skin (beta)'),
     h('p.sub', null, 'Built from the scene\'s layers, with effects that answer your key presses, run by the keyboard itself.')) : null);
@@ -585,7 +585,7 @@ function wpCrop(p) {
       onShow ? null : p.kind === 'image' ? null : twice('Make a moving skin', again, go(false)),
       onShow ? null : twice(p.kind === 'image' ? 'Make a skin' : 'Make a still skin', again, go(true)),
       onShow ? null : wpInteractiveButton(p, () => interactive()),
-      target.slot && !onShow ? h('label.wpCheck', null, h('input', { type: 'checkbox', checked: cpShow, onchange: (e) => { cpShow = e.target.checked; } }), ' Show it straight away') : null,
+      target.slot && !onShow ? h('label.wpCheck', null, h('input', { type: 'checkbox', checked: cpShow, onchange: (e) => { cpShow = e.target.checked; } }), ' Show it straight away', h('span.sub', null, ' (if not, the keyboard shows it for a moment and the app switches back)')) : null,
       h('p.sub', null, (p.kind === 'image' ? '' : 'A moving skin is a loop of up to 30 seconds that the keyboard plays by itself: nothing runs on the PC, and it sleeps with the keyboard. ')
         + (target.slot ? (s && !s.empty && !onShow ? 'It replaces "' + s.name + '" in slot ' + target.slot + '. ' : '') : 'You choose the slot once it is made. ') + (cpState() || '')),
       kbNote));

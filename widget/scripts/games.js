@@ -191,7 +191,7 @@ TYPES.games = {
     const chips = GM_SOURCES.map(([id, label]) => h('button.gmChip', { onclick: () => { GM.source[t.id] = id; key = ''; draw(); } }, label));
     const layoutBtn = h('button.gmRound', { 'aria-label': 'Change layout', onclick: () => { GM.layout[t.id] = layout() === 'showcase' ? 'shelves' : 'showcase'; key = ''; draw(); } }, icon('apps'));
     const dlNote = h('button.gmDl', { onclick: () => { const dl = (gmData().downloads || [])[0]; const g = dl && GM.games.find((x) => x.key === dl.key); if (g) gmOpen(t, g); } });
-    const top = h('div.gmTop', null, avatar, who, h('div.gmChips.noSwipe', null, chips), h('span.gmSpacer'), dlNote, layoutBtn,
+    const top = h('div.gmTop', null, avatar, who, h('div.gmChips.noSwipe.hStrip', null, chips), h('span.gmSpacer'), dlNote, layoutBtn,
       h('button.gmRound', { 'aria-label': 'Games settings', onclick: () => gmSettings(t) }, icon('settings')));
     if (!t.noHeader && spot.h >= 4) node.append(top);
     node.append(body);

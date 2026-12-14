@@ -99,11 +99,13 @@ FIELD_KINDS.trip = (target, key, label, value, apply) => {
     trips.map((t) => h('option', { value: t.id, selected: t.id === value }, t.name))));
 };
 
-// What a missing setup says on a tile, with the way to it.
+// What a missing setup says on a tile, with the way to it. conn: a connection id (its guided page), or the tile
+// itself (its own settings).
 function trSetup(node, title, text, conn) {
   return h('div.trEmpty', null, h('b', null, title), text ? h('span.sub', null, text) : null,
     // The guided set-up (connections.js): the editor's page, or a sheet on the panel.
-    conn && typeof connSetupButton === 'function' ? connSetupButton(conn) : null);
+    conn && conn.type ? (typeof tileSetupButton === 'function' ? tileSetupButton(conn) : null)
+      : conn && typeof connSetupButton === 'function' ? connSetupButton(conn) : null);
 }
 
 // Draws only when what is shown changed (once a minute for countdowns).
@@ -187,7 +189,7 @@ TYPES.tflArrivals = {
       const x = trData(d), s = x && t.stop ? (x.stops || {})[t.stop] : null, list = trArrivals(d, t);
       setText(sub, s && s.at ? 'Live · ' + trClock(s.at) : '');
       trDraw(body, [t.stop, list.map((a) => [a.line, a.dest, a.platform, Math.round((a.at - Date.now()) / 60000)]), s && s.problem], () => {
-        if (!t.stop) return [trSetup(node, 'Pick a station or stop', 'In this tile\'s settings.')];
+        if (!t.stop) return [trSetup(node, 'Pick a station or stop', '', t)];
         if (!s) return [h('div.trEmpty', null, h('span.sub', null, 'Asking TfL...'))];
         if (!list.length) return [h('div.trEmpty', null, h('b', null, s.problem ? 'TfL did not answer' : 'Nothing due'), h('span.sub', null, s.problem || 'No arrivals in the next half hour.'))];
         return [...list.slice(0, 12).map((a) => h('button.trRow', { onclick: () => trArrivalSheet(a) },
@@ -245,7 +247,7 @@ TYPES.railBoard = {
       const x = trData(d), b = trBoard(d, t);
       setText(sub, b && b.at ? 'National Rail · ' + trClock(b.at) : '');
       trDraw(body, [t.crs, t.myTrains, b && [b.trains, b.problem, b.needsKey, b.messages]], () => {
-        if (!t.crs) return [trSetup(node, 'Pick a station', 'In this tile\'s settings.')];
+        if (!t.crs) return [trSetup(node, 'Pick a station', '', t)];
         if (!x || !b) return [h('div.trEmpty', null, h('span.sub', null, 'Asking National Rail...'))];
         if (b.needsKey) return [trSetup(node, 'Needs a National Rail key', 'Free from the Rail Data Marketplace. Add it in Connections, under Travel.', 'rail')];
         const trains = b.trains || [];
@@ -290,9 +292,9 @@ TYPES.busStop = {
       setText(sub, s && s.at ? (s.live >= 0 ? 'Live · ' : 'Timetable · ') + trClock(s.at) : '');
       setText(note, !s ? '' : s.problem ? s.problem : s.liveOn ? (s.live > 0 ? 'Live times are estimates from where each bus is.' : 'No buses seen nearby yet: timetable times.') : 'Timetable times. Add a free BODS key in Connections for live times.');
       trDraw(body, [t.atco, rows.map((r) => [r.line, r.dest, trBusWhen(r), r.live]), s && s.timetable], () => {
-        if (!t.atco) return [trSetup(node, 'Pick a bus stop', 'In this tile\'s settings.')];
+        if (!t.atco) return [trSetup(node, 'Pick a bus stop', '', t)];
         if (!s || (!rows.length && (s.timetable === 'building' || s.timetable === ''))) return [h('div.trEmpty', null, h('b', null, 'Getting the timetable'), h('span.sub', null, 'The first time takes a few minutes: the region\'s timetables are read once a week.'))];
-        if (s.timetable === 'missing') return [trSetup(node, 'Not in this region\'s timetable', 'Pick the right timetable region in this tile\'s settings.')];
+        if (s.timetable === 'missing') return [trSetup(node, 'Not in this region\'s timetable', 'Pick the right timetable region.', t)];
         if (s.timetable && s.timetable !== 'ready') return [trSetup(node, 'No timetable yet', s.timetable)];
         if (!rows.length) return [h('div.trEmpty', null, h('b', null, 'No buses due'), h('span.sub', null, 'Nothing in the next three hours.'))];
         return rows.slice(0, 12).map((r) => h('div.trRow' + (r.live ? '.live' : ''), null, h('span.trMark.trBusNo', null, r.line), h('div.trWhat', null, h('b', null, r.dest),
@@ -366,7 +368,7 @@ TYPES.tripTime = {
       setText(sub, x && x.provider ? trProvider[x.provider] : '');
       trDraw(body, [x && x.provider, list, spot.h], () => {
         if (!x) return [h('div.trEmpty', null, h('span.sub', null, 'Starting...'))];
-        if (!list.length) return [trSetup(node, 'No trips yet', 'Add one in this tile\'s settings, like home to work.')];
+        if (!list.length) return [trSetup(node, 'No trips yet', 'Add one, like home to work.', t)];
         if (!x.provider) return [trSetup(node, 'Needs a route service', 'Add a Google, TomTom or OpenRouteService key in Connections, under Travel.', 'traffic')];
         const one = list.length === 1;
         return list.map((r) => h('button.trTrip' + (r.slow ? '.slow' : '') + (one ? '.one' : ''), { onclick: () => trTripSheet(r) },

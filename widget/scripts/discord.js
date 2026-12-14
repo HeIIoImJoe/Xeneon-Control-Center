@@ -820,7 +820,10 @@ TYPES.discord = {
     const split = (t.layout === 'call' || t.layout === 'chat') && room >= 9 && spot.h >= 4;
     const body = h('div.dcBody' + (split ? '.split.' + t.layout + 'Big' : ''), null, people, chat);
     const openDc = appButton('discord'); // while the Discord app is closed (core.js)
-    main.append(h('div.top', null, h('div.dcTitle', null, title, sub), browse, join, leave), controls, tabs, chips, body, note, openDc);
+    // While Discord is closed, the empty call area says so in its middle, with the button to open it.
+    const closedBox = h('div.dcClosedBox', { hidden: true }, h('span.connMark', null, icon('chat')), h('b', null, 'Discord is closed'),
+      h('span.sub', null, 'Open it on this PC to see your call and chats here.'), openDc);
+    main.append(h('div.top', null, h('div.dcTitle', null, title, sub), browse, join, leave), controls, tabs, chips, body, note, closedBox);
     if (wide) { node.classList.add('dcWide'); node.append(side.node, main); }
 
     const rows = {};
@@ -1011,7 +1014,10 @@ TYPES.discord = {
       setText(note, live ? (x.channel || users.length ? '' : t.defVoice ? '' : 'Tap the list button to browse servers and join a voice channel.')
         : x.status === 'setup' ? 'Set up Discord once on your PC: open the editor from the tray icon, then Connections.' : x.error || x.problem || 'Discord is closed.');
       if (preview && !users.length) setText(note, '');
-      openDc.show(live || x.status === 'setup' ? {} : d);
+      const closed = openDc.show(live || x.status === 'setup' ? {} : d);
+      closedBox.hidden = !closed;
+      body.hidden = closed;
+      note.hidden = closed;
     };
   }
 };

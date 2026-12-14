@@ -260,6 +260,8 @@ function puffcoSheet() {
     const rows = [];
     const other = puffOther(p);
     if (other) rows.push({ title: 'Switch to ' + (other.name || other.product), sub: other.product, icon: 'bluetooth', tap: () => puffSwitch(other) });
+    const k = puffDabs();
+    if (k) rows.push({ title: 'Dabs and cleaning', sub: k.today + ' today · ' + puffCleanLine(k), icon: 'calendar', stay: true, tap: () => puffDabsSheet() });
     if (!x || x.reconnecting) {
       const d = (p.devices || []).find((v) => v.paired && (v.address === p.chosen || !p.chosen));
       if (d) rows.push({ title: x ? 'Reconnecting to ' + (d.name || d.product) + '…' : 'Reconnect to ' + (d.name || d.product), sub: x ? 'The link dropped; it comes back by itself' : puffWhy(p.error) || 'Not connected',
@@ -368,7 +370,8 @@ setInterval(() => { try { if (S.config) checkPuffco(); } catch (e) { console.err
 TYPES.puffco = {
   fields: [['label', 'Title', 'text'], ['fahrenheit', 'Show °F', 'check'], ['noExtras', 'Hide pinned extra profiles', 'check'],
     ['noReady', 'Pop-up when it is ready', 'checkOff'], ['noEnding', 'Pop-up when a session is ending', 'checkOff'],
-    ['noLowBattery', 'Pop-up when the battery is low', 'checkOff'], ['noCharged', 'Pop-up when it is fully charged', 'checkOff']],
+    ['noLowBattery', 'Pop-up when the battery is low', 'checkOff'], ['noCharged', 'Pop-up when it is fully charged', 'checkOff'],
+    ['noClean', 'Pop-up when it is time to clean', 'checkOff']],
   compact: { label: 'Puffco', icon: 'bolt', when: (s) => s.w <= 3 && s.h <= 2,
     summary: (d) => { const x = puffDevice(d); return !x ? 'Not connected' : x.reconnecting ? 'Reconnecting…' : (x.heating && x.state ? x.state + ' · ' : '') + (puffHas(x.battery) ? Math.round(x.battery) + '%' : '–'); } },
   build(t, node, spot) {
@@ -592,3 +595,128 @@ CATALOG.push(
 
 /* ---------- Top bar part (bar.js): state and battery ---------- */
 barSummaryPart('puffco', 'puffco', { label: 'Puffco: state and battery', group: 'Puffco', quiet: ['Not connected', 'Reconnecting…', '–'] });
+
+/* ---------- Dab tracker and cleaning reminder (companion\PuffcoDabs.cs) ---------- */
+// Counts come from the device's own odometer; the companion keeps a day-by-day history per device on this PC. The
+// cleaning reminder works as in puffco.app: every 100 dabs unless set otherwise (or every so many days), and "Cleaned"
+// only saves the current count here. Nothing is written to the device.
+
+// The tracker for the connected Puffco (or the last one seen); null until a device has been counted once.
+const puffDabs = (d) => { const p = puffNow(d), k = p && p.tracker; return k && puffHas(k.total) ? k : null; };
+const puffDays = (n) => (n === 1 ? '1 day' : n + ' days');
+// "34 of 100 since cleaning", "Time to clean", or the days when the reminder goes by days only.
+function puffCleanLine(k) {
+  if (k.due) return 'Time to clean';
+  if (k.every > 0) return k.since + ' of ' + k.every + ' since cleaning';
+  return k.since + ' since cleaning' + (k.cleanDays > 0 ? ' · ' + puffDays(k.daysSince) + ' ago' : '');
+}
+// As in puffco.app: green with over a quarter left, yellow over a tenth, then red.
+function puffCleanTone(k) {
+  if (k.due) return '#ff5a50';
+  if (!(k.every > 0)) return '#30a46c';
+  const left = (k.every - k.since) / k.every;
+  return left >= 0.26 ? '#30a46c' : left >= 0.1 ? '#f5a524' : '#ff5a50';
+}
+const puffCleaned = async () => { if (await puffAct('dabsCleaned', {}) !== undefined) toast('Marked as cleaned. Counting from zero.'); };
+const puffSnooze = async () => { if (await puffAct('dabsSnooze', {}) !== undefined) toast('Reminding you again in 10 dabs.'); };
+
+function puffDabsSheet() {
+  return openSheet('Dabs and cleaning', async () => {
+    const k = puffDabs();
+    if (!k) return [{ title: 'Nothing counted yet', sub: 'Connect your Puffco once and its dabs are counted from then on', icon: 'bluetooth' }];
+    const rows = [
+      { heading: k.connected ? 'Counted on this PC' : 'Last seen', note: 'From the device\'s own count; the history is kept on this PC.' },
+      { title: k.today + ' today · ' + k.week + ' this week', sub: 'Average ' + k.average + ' a day' + (k.averageFrom === 'device' ? ' (the device\'s lifetime average)' : ' over ' + puffDays(k.trackedDays)), icon: 'calendar' },
+      { title: k.total.toLocaleString() + ' in all', sub: 'Since the device was new', icon: 'bolt' },
+      { heading: 'Cleaning', note: puffCleanLine(k) + ' · last cleaned ' + (k.daysSince < 1 ? 'today' : puffDays(k.daysSince) + ' ago') },
+      { title: 'Mark as cleaned', sub: 'Starts the count again from zero', icon: 'check', confirm: true, tap: puffCleaned }
+    ];
+    if (k.due) rows.push({ title: 'Remind me later', sub: 'In 10 more dabs' + (k.cleanDays > 0 ? ', or tomorrow' : ''), icon: 'clock', tap: puffSnooze });
+    rows.push({ heading: 'Remind me every', note: 'Puffco suggests every 100 dabs.' });
+    for (const n of [25, 50, 75, 100, 150, 200, 0]) rows.push({ title: n ? n + ' dabs' : 'Not by dabs', icon: 'rule', choice: 'every', active: (k.every || 0) === n, stay: true,
+      tap: () => puffAct('dabsSettings', { every: n }) });
+    rows.push({ heading: 'And every', note: 'Whichever comes first.' });
+    for (const n of [0, 3, 7, 14, 30]) rows.push({ title: n ? puffDays(n) : 'Not by days', icon: 'calendar', choice: 'days', active: (k.cleanDays || 0) === n, stay: true,
+      tap: () => puffAct('dabsSettings', { days: n }) });
+    return rows;
+  });
+}
+
+// Pop-up (with its own sound under Sounds, Puffco: Time to clean) once per reminder, while a Puffco or dab tile is on
+// this panel and its "Pop-up when it is time to clean" is on. Snoozing or marking as cleaned starts a new reminder.
+function checkPuffClean() {
+  const tiles = tilesOfType('puffco').concat(tilesOfType('puffcoDabs'));
+  if (!tiles.length) return;
+  const k = puffDabs();
+  if (!k || !k.due) return;
+  let shown = '';
+  try { shown = localStorage.getItem('puffCleanShown') || ''; } catch (e) { }
+  if (shown === k.dueId) return;
+  try { localStorage.setItem('puffCleanShown', k.dueId); } catch (e) { }
+  if (!tiles.some((t) => !t.noClean)) return;
+  devAlert({ mark: '🧽', word: 'TIME TO CLEAN', line: (puffDevice() && (puffDevice().name || puffDevice().product)) || 'Puffco',
+    sub: k.dueWhy === 'days' ? puffDays(k.daysSince) + ' since the last clean' : k.since + ' dabs since the last clean', color: '#2de2ff',
+    tap: () => puffDabsSheet(), more: ['Cleaned', puffCleaned] });
+  alertSound('puffco', 'clean:' + k.dueId);
+}
+setInterval(() => { try { if (S.config) checkPuffClean(); } catch (e) { console.error(e); } }, 3000);
+
+TYPES.puffcoDabs = {
+  fields: [['label', 'Title', 'text'], ['days', 'Chart', 'select', () => [['', 'Last 7 days'], ['30', 'Last 30 days']]], ['noClean', 'Pop-up when it is time to clean', 'checkOff']],
+  compact: { label: 'Dabs', icon: 'calendar', when: (s) => s.w <= 3 && s.h <= 2,
+    summary: (d) => { const k = puffDabs(d); return !k ? 'Not counted yet' : k.due ? 'Time to clean' : k.today + ' today'; } },
+  build(t, node, spot) {
+    node.classList.add('puffDabs');
+    const title = h('b'), status = h('span.sub');
+    const stat = (label) => { const v = h('b'); return [h('div.pdStat', null, v, h('span.sub', null, label)), v]; };
+    const [todayBox, today] = stat('today'), [weekBox, week] = stat('this week'), [avgBox, avg] = stat('a day'), [totalBox, total] = stat('in all');
+    const chart = h('div.pdChart', { 'aria-hidden': 'true' });
+    const meter = h('i.pdMeter', null, h('i'));
+    const cleanText = h('span.pdCleanText');
+    const cleaned = h('button.pdCleaned', null, icon('check'), h('span', null, 'Cleaned'));
+    puffConfirm(cleaned, () => 'Cleaned', 'Tap again', puffCleaned);
+    const snooze = h('button', { onclick: puffSnooze }, icon('clock'), h('span', null, 'Later'));
+    const clean = h('div.pdClean', null, h('div.pdCleanTop', null, cleanText, snooze, cleaned), meter);
+    const empty = h('div.pdEmpty', null, h('b', null, 'Not counted yet'), h('span.sub', null, 'Connect your Puffco once and its dabs are counted from then on.'));
+    const body = h('div.pdBody', null, h('div.pdStats', null, todayBox, weekBox, avgBox, totalBox), chart, clean);
+    node.append(h('div.top', null, icon('calendar'), title, status, press('more', 'Dabs and cleaning', () => puffDabsSheet())), body, empty);
+    node.classList.toggle('short', spot.h < 4);
+    let key = '';
+    return (d) => {
+      const k = puffDabs(d);
+      setText(title, t.label || 'Dabs');
+      body.hidden = !k; empty.hidden = !!k;
+      if (!k) { setText(status, ''); return; }
+      const n = t.days === '30' ? 30 : 7;
+      const next = JSON.stringify([k, n, spot.w]);
+      if (next === key) return;
+      key = next;
+      setText(status, k.connected ? '' : 'last seen');
+      setText(today, String(k.today)); setText(week, String(k.week)); setText(avg, String(k.average)); setText(total, k.total.toLocaleString());
+      const days = (k.days || []).slice(-n), top = Math.max(1, ...days);
+      chart.replaceChildren(...days.map((v, i) => h('i' + (i === days.length - 1 ? '.today' : ''), { style: { height: Math.max(3, Math.round(v / top * 100)) + '%' }, title: v + ' dabs' })));
+      setText(cleanText, puffCleanLine(k));
+      node.style.setProperty('--pd-tone', puffCleanTone(k));
+      node.classList.toggle('due', !!k.due);
+      meter.firstChild.style.width = (k.every > 0 ? Math.min(100, Math.round(k.since / k.every * 100)) : 0) + '%';
+      meter.hidden = !(k.every > 0);
+      snooze.hidden = !k.due;
+    };
+  }
+};
+CATALOG.push(['Puffco', 'Dab tracker and cleaning', 'calendar', { type: 'puffcoDabs', w: 5, h: 4 }]);
+
+// Top bar part: dabs today, with a badge when it is time to clean (a tap opens the sheet).
+barPart('puffcoDabs', { label: 'Puffco: dabs today and cleaning', group: 'Puffco', icon: 'calendar', cells: 3,
+  render(node) {
+    const text = h('span.bpText'), badge = h('span.pdBadge', null, 'Clean');
+    node.append(icon('calendar'), text, badge);
+    return (d) => {
+      const k = puffDabs(d);
+      node.hidden = !k;
+      if (!k) return;
+      setText(text, k.today + (k.today === 1 ? ' dab today' : ' dabs today'));
+      badge.hidden = !k.due;
+    };
+  },
+  tap: () => puffDabsSheet() });

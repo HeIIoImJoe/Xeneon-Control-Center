@@ -167,6 +167,7 @@ def build_native_layers(project, images, assets, calibration, plan):
         if composite:
             layer['nativeComposite']=True
             for field,default in [('X',layer.get('x',0)+layer.get('width',1920)/2),('Y',layer.get('y',0)+layer.get('height',550)/2),('W',layer.get('width',1920)),('H',layer.get('height',550)),('R',layer.get('rotation',0)),('V',1 if layer.get('visible',True) else 0)]:values.append(native.structure(unreal.CollectionScalarParameter,parameter_name='CP_'+field,default_value=default))
+        if layer.get('koiFeeder'):values.append(native.structure(unreal.CollectionScalarParameter,parameter_name='KoiSurface',default_value=0))  # Xeneon Control Center: how far a feeding koi has surfaced
         for ri,rule in enumerate(rules):
             for field,default in [('Time',-1000),('X',960),('Y',275),('Strength',0)]:values.append(native.structure(unreal.CollectionScalarParameter,parameter_name='R%d_%s'%(ri,field),default_value=default))
             if rule['effect'] not in ['flee','pulse','toggle','launch']:
@@ -186,6 +187,13 @@ def build_native_layers(project, images, assets, calibration, plan):
             mesh=unreal.SkinStudioDeviceBuilder.create_particle_mesh(native.particles.device_orbit.count(layer) if layer['type']=='orbit' else int(layer.get('density',40)),int(layer.get('seed',1729)),'Particles_%02d'%index)
             require(mesh,'Particle geometry could not be built.');unreal.EditorAssetLibrary.save_loaded_asset(mesh);assets.append(mesh)
             layer['nativeParticleSprites']=True;layer['nativeParticleMesh']=mesh.get_path_name()
+        if layer.get('keySprites'):
+            # Xeneon Control Center: key effects as quads, 4 per reaction (device_xcc_effects.py); full screen when composited.
+            drawn=native.xcc_effects.sprite_rules(rules)
+            if not composite and layer['type']=='solid' and drawn and native.xcc_effects.sprite_ready(rules) and native.xcc_effects.quad_count(rules)<=native.xcc_effects.MAX_QUADS:
+                mesh=unreal.SkinStudioDeviceBuilder.create_particle_mesh(native.xcc_effects.quad_count(rules),int(layer.get('seed',1729)),'Particles_Keys_%02d'%index)
+                require(mesh,'Key effect geometry could not be built.');unreal.EditorAssetLibrary.save_loaded_asset(mesh);assets.append(mesh)
+                layer['nativeKeySprites']=True;layer['nativeParticleMesh']=mesh.get_path_name()
         if layer['type']=='heatmap' and not composite:
             mesh=unreal.SkinStudioDeviceBuilder.create_particle_mesh(80,1729,'Particles_Heat_%02d'%index)
             require(mesh,'Heatmap geometry could not be built.');unreal.EditorAssetLibrary.save_loaded_asset(mesh);assets.append(mesh)
@@ -276,7 +284,8 @@ def generate():
         native.structure(unreal.CollectionScalarParameter,parameter_name='PressY',default_value=275)])
     unreal.EditorAssetLibrary.save_loaded_asset(parameters)
     controller=None
-    if not native_mode:
+    # Xeneon Control Center: the press depth probe needs the input Blueprint, which writes the depth (MPC Pressure).
+    if not native_mode or any(layer.get('pressureProbe') or layer.get('keyPressure') for layer in project['layers']):
         if diagnostics:
             content_assets.append(native.make_material('M_DiagnosticText',{'type':'text','color':'#ffffff','color2':'#ffffff','opacity':1},[],parameters))
         controller=unreal.SkinStudioDeviceBuilder.create_input_blueprint(parameters,diagnostics)

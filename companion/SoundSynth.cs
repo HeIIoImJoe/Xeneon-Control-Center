@@ -13,7 +13,7 @@ static class SoundSynth
     // Every sound made here; "windows" (Windows' own notification file) is played by SoundService. Labels and groups
     // live in the widget (SOUND_CHOICES in core.js). Never rename one: saved settings name them.
     public static readonly string[] Names = {
-        "chime", "glow", "blip", "tick", "marimba", "harp", "allclear", "headsup", "charged", "homechime", "meeting", "platform",
+        "chime", "glow", "blip", "tick", "marimba", "harp", "allclear", "headsup", "charged", "sparkle", "homechime", "meeting", "platform",
         "ping", "pop", "bell", "doorbell", "counter", "knock", "ring", "lowbatt", "arcade", "onair", "golive",
         "alarm", "kitchen", "pulse", "buzzer",
         "fanfare", "horn", "whistle", "crowd", "charge", "sad" };
@@ -71,6 +71,13 @@ static class SoundSynth
                 m.Add(EPiano(M(69), 1.2, 0.45), 0, -0.1, 0.9);
                 m.Add(EPiano(M(72), 1.2, 0.45), 0.14, 0.1, 0.8);
                 wet = 0.25; size = 0.78; trim = -3; break;
+            case "sparkle": // Sparkle clean: a quick wipe of high glass bars down and back up, then one clear ping, like a polished glint
+                {
+                    var notes = new double[] { 96, 93, 88, 91, 95, 100 };
+                    for (int i = 0; i < notes.Length; i++) m.Add(Bar(M(notes[i]), 0.5, 0.35), i * 0.045, -0.5 + i * 0.2, 0.45);
+                    m.Add(Bell(M(103), 1.4), 0.3, 0.25, 0.4);
+                    wet = 0.38; size = 0.8; trim = -3; break;
+                }
             case "charged": // Charged: a quick climb on glass bars ending bright and full
                 {
                     var notes = new double[] { 72, 76, 79, 84 };

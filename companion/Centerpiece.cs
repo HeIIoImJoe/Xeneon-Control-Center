@@ -179,7 +179,9 @@ partial class CenterpieceService : Service
             case "readMouse": return MouseRead(J.S(args, "which"));
             case "setMouse": return MouseSet(J.S(args, "which"), J.S(args, "what"), J.N(args, "value"), J.S(args, "side"));
         }
+        if (action.StartsWith("included")) return IncludedDo(action, args); // the skins and games that come with the app (CenterpieceIncluded.cs)
         if (action.StartsWith("native")) return NativeDo(action, args); // interactive .pak skins (CenterpieceNative.cs)
+        if (action.StartsWith("export")) return ExportDo(action, args); // sharing the skins made here (CenterpieceExport.cs)
         if (action.StartsWith("overlay")) return OverlayDo(action, args);
         return base.Do(action, args);
     }
@@ -431,8 +433,8 @@ partial class CenterpieceService : Service
         }
     }
 
-    // The switch (48 [slot]) is sent at most once: a second 48 [slot] is never sent to make sure, and nothing is sent
-    // when the keyboard already shows that slot. Only readings are repeated.
+    // The switch (48 [slot]) is sent once, and nothing is sent when the keyboard already shows that slot. It is sent a
+    // second time only when the keyboard never answered and steadily still shows the old slot. Readings are repeated.
     static int Select(Link link, int slot)
     {
         // Two readings that agree before anything is sent, so a late answer cannot make it look switched (or not) when it isn't
@@ -453,6 +455,15 @@ partial class CenterpieceService : Service
         }
         // It loads the skin for a moment and can still report the old one; wait until it gives the new one for 1.5 s.
         if (Steady(link, slot, 20, 1500) == slot) return slot;
+        // A heavy live-state game shown moments ago can swallow the first switch away from it: no answer, and the old
+        // skin still steadily on show. Only then is the switch sent once more (tested: one resend lands at once).
+        if (r == null && Steady(link, 0, 8, 1000) == now)
+        {
+            Log.Write("centerpiece: no answer to the switch to skin " + slot + " and skin " + now + " still on show; sending it once more");
+            link.Drain();
+            link.Screen(48, new[] { (byte)slot });
+            if (Steady(link, slot, 20, 1500) == slot) return slot;
+        }
         if (r == null) throw new TimeoutException("The keyboard did not answer. Unplug it and plug it back in if this keeps happening.");
         throw new IOException("The keyboard did not finish loading skin " + slot + ".");
     }
@@ -491,8 +502,18 @@ partial class CenterpieceService : Service
     {
         if (slot < 1 || slot > 5) throw new ArgumentException("Choose a skin slot from 1 to 5.");
         Dictionary<string, object> item; Func<byte[]> load;
-        string source = null;
-        if ((id ?? "").StartsWith("dir-"))
+        string source = null, included = null;
+        if ((id ?? "").StartsWith("inc-"))
+        {
+            // One that comes with the app (CenterpieceIncluded.cs): read and checked against its list when it is sent
+            var inc = IncludedItem(id.Substring(4));
+            if (inc == null) throw new ArgumentException("That included skin is not in this version of the app.");
+            item = J.O("name", J.S(inc, "name"), "ext", "pak");
+            load = () => IncludedBytes(inc);
+            source = Path.Combine(includedDir, J.S(inc, "file"));
+            included = J.S(inc, "id");
+        }
+        else if ((id ?? "").StartsWith("dir-"))
         {
             // Straight from a skin folder: checked (and pictures fitted) the same way as the library, without keeping a copy
             var path = FolderPath(id);
@@ -532,12 +553,31 @@ partial class CenterpieceService : Service
             var after = SlotInfo(link, slot);
             if (J.S(after, "id") != fileId) throw new IOException("The keyboard did not keep the new skin in slot " + slot + ".");
             if (source != null) RememberSource(fileId, source);
+            if (included != null) MarkIncludedSeen(included);
             // A copy of the keyboard's own small picture comes from the library file for pictures.
             if (imageTypes.Contains(J.S(item, "ext"))) try { Directory.CreateDirectory(thumbDir); File.WriteAllBytes(Path.Combine(thumbDir, fileId + ".img"), bytes); } catch (Exception) { }
             int shown = 0;
+            string back = "";
             if (show) { lock (jobGate) { doing = "Switching skin"; switchingTo = slot; } Interlocked.Exchange(ref size, 0); shown = ShowSkin(link, slot); }
+            else
+            {
+                // The keyboard shows a skin it has just been given by itself, even when it was not meant to be shown. So the
+                // one on show before goes back: once the readings are steady, one switch (48, sent only if it changed).
+                // It can take a moment to load the new one, so that is waited for first; only then is the old one taken as staying.
+                lock (jobGate) { doing = "Checking which skin is on show"; switchingTo = 0; }
+                Interlocked.Exchange(ref size, 0);
+                // A switch sent while it is still loading is ignored, so the new one must have stayed on show for 1.5 s first.
+                int settled = Steady(link, slot, 6, 500) == slot ? Math.Max(Steady(link, slot, 20, 1500), slot) : Steady(link, 0, 8, 1500);
+                if (settled == now) shown = now;
+                else
+                {
+                    lock (jobGate) { doing = "Switching back"; switchingTo = now; }
+                    try { shown = ShowSkin(link, now); back = " Skin " + now + " is on show again."; }
+                    catch (Exception e) { Log.Write("centerpiece: switching back after an install: " + e.Message); back = " The keyboard will show it now: switching back to skin " + now + " did not work."; }
+                }
+            }
             ReadSkins(link, true, shown);
-            lock (gate) note = "\"" + name + "\" is in skin slot " + slot + (show ? " and on the keyboard now." : ".");
+            lock (gate) note = "\"" + name + "\" is in skin slot " + slot + (show ? " and on the keyboard now." : "." + back);
         });
     }
 
@@ -578,7 +618,7 @@ partial class CenterpieceService : Service
                     if (d.ShowDialog(owner) != System.Windows.Forms.DialogResult.OK) return;
                     foreach (var f in d.FileNames)
                     {
-                        try { Import(File.ReadAllBytes(f), Path.GetFileNameWithoutExtension(f), Path.GetExtension(f)); }
+                        try { var added = Import(File.ReadAllBytes(f), Path.GetFileNameWithoutExtension(f), Path.GetExtension(f)); if (Path.GetExtension(f).ToLowerInvariant() == ".pak") ImportDesign(f, added); }
                         catch (Exception e) { lock (gate) error = Path.GetFileName(f) + ": " + e.Message; }
                     }
                 }
@@ -592,11 +632,17 @@ partial class CenterpieceService : Service
     }
 
     // Checks and keeps a copy. Pictures are fitted to the keyboard's 1920 x 550 screen, filling it.
+    readonly object libraryGate = new object(); // the index is read, changed and written whole (Import, MarkFrom)
     string Import(byte[] bytes, string name, string ext)
     {
         ext = ext.Trim('.').ToLowerInvariant();
         if (ext == "jpeg") ext = "jpg";
         bytes = Prepare(bytes, ext);
+        lock (libraryGate) return Keep(bytes, name, ext);
+    }
+
+    string Keep(byte[] bytes, string name, string ext)
+    {
         string id;
         using (var sha = SHA256.Create()) id = string.Concat(sha.ComputeHash(bytes).Take(8).Select(b => b.ToString("x2")));
         var items = Library().ToList();
@@ -683,6 +729,7 @@ partial class CenterpieceService : Service
         h["Access-Control-Allow-Private-Network"] = "true";
         if (c.Request.HttpMethod == "OPTIONS") { c.Response.StatusCode = 204; return; }
         if ((c.Request.Headers["X-Key"] ?? c.Request.QueryString["key"]) != Store.Token) { c.Response.StatusCode = 401; return; }
+        if (!string.IsNullOrEmpty(c.Request.QueryString["included"])) { ServeIncluded(c, c.Request.QueryString["included"]); return; }
         string file = null, thumb = c.Request.QueryString["thumb"] ?? "", item = c.Request.QueryString["item"] ?? "", folder = c.Request.QueryString["folder"] ?? "";
         if (thumb != "" && SafeId(thumb))
         {

@@ -200,10 +200,21 @@ class UpdateService : Service
             }
             // Widget files the new version no longer has would make the panel's widget look out of date, so they go.
             var widgetNew = new HashSet<string>(Directory.GetFiles(Path.Combine(top, "widget"), "*", SearchOption.AllDirectories).Select(f => f.Substring(top.Length + 1)), StringComparer.OrdinalIgnoreCase);
-            foreach (var f in Directory.GetFiles(Path.Combine(appDir, "widget"), "*", SearchOption.AllDirectories))
+            foreach (var f in OwnFiles(Path.Combine(appDir, "widget")))
             {
                 var rel = f.Substring(appDir.Length + 1);
                 if (!widgetNew.Contains(rel) && !rel.EndsWith(@"\key.js", StringComparison.OrdinalIgnoreCase) && !rel.EndsWith(".old")) try { File.Delete(f); } catch (Exception) { }
+            }
+            // Included skins (skins\included.json) the new version no longer ships go too, so the list and its files match.
+            var skinsDir = Path.Combine(appDir, "skins");
+            if (Directory.Exists(skinsDir))
+            {
+                var skinsNew = Directory.Exists(Path.Combine(top, "skins")) ? new HashSet<string>(Directory.GetFiles(Path.Combine(top, "skins"), "*", SearchOption.AllDirectories).Select(f => f.Substring(top.Length + 1)), StringComparer.OrdinalIgnoreCase) : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var f in OwnFiles(skinsDir))
+                {
+                    var rel = f.Substring(appDir.Length + 1);
+                    if (!skinsNew.Contains(rel) && !rel.EndsWith(".old")) try { File.Delete(f); } catch (Exception) { }
+                }
             }
             Log.Write("updated to " + version);
 
@@ -221,6 +232,31 @@ class UpdateService : Service
             Refresh();
         }
         finally { try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch (Exception) { } }
+    }
+
+    // The files under a folder of the app, for clean-up: a folder link (junction or symbolic link) is never followed, so
+    // nothing outside the app's folder can be deleted, wherever a link inside it points.
+    static List<string> OwnFiles(string folder)
+    {
+        var files = new List<string>();
+        var root = Path.GetFullPath(folder).TrimEnd('\\') + "\\";
+        var todo = new Stack<string>();
+        todo.Push(folder);
+        while (todo.Count > 0)
+        {
+            var d = todo.Pop();
+            // Anything that cannot be read (gone, or locked) is skipped: the update's files are already in place.
+            try
+            {
+                if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) continue;
+                foreach (var f in Directory.GetFiles(d))
+                    try { if ((File.GetAttributes(f) & FileAttributes.ReparsePoint) == 0 && Path.GetFullPath(f).StartsWith(root, StringComparison.OrdinalIgnoreCase)) files.Add(f); }
+                    catch (Exception) { }
+                foreach (var sub in Directory.GetDirectories(d)) todo.Push(sub);
+            }
+            catch (Exception) { }
+        }
+        return files;
     }
 
     static bool FromReleases(string url)

@@ -1867,10 +1867,22 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .cpCard .cpFace { aspect-ratio: 1920 / 550; border-radius: 10px; margin-bottom: 4px; }
 .cpCard.on { box-shadow: 0 0 0 3px var(--accent); }
 .cpCard.empty { opacity: 0.5; }
+.cpBadge { position: absolute; top: 12px; left: 12px; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: var(--on-accent, #fff); font-size: 0.75em; font-weight: 600; }
+.cpControlsLine { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpIncView { aspect-ratio: 1920 / 550; border-radius: 14px; overflow: hidden; background: #000 center / cover no-repeat; }
+.cpIncView video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cpControls { display: grid; gap: 6px; }
+.cpControls div { display: flex; gap: 10px; align-items: baseline; }
+.cpControls kbd { min-width: 4.5em; padding: 2px 8px; border-radius: 6px; background: var(--tile); font: inherit; font-weight: 600; text-align: center; }
 .cpCard.cpAdd .cpFace .icon { opacity: 1; color: var(--accent); }
 .cpName { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cpBin { position: absolute; top: 12px; right: 12px; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 75%, transparent); }
 .cpBin.armed { color: var(--ink); background: var(--accent); }
+.cpBin.cpExport { right: 64px; }
+.cpBin.cpFx + .cpBin.cpExport, .cpBin.cpExport.withFx { right: 116px; }
+.cpExportSheet { display: flex; flex-direction: column; gap: 12px; padding: 4px 2px; }
+.cpExportSheet .cpMsg { margin: 0; }
+.cpExportFiles { margin: 0; padding-left: 22px; }
 .cpNote { opacity: 0.75; padding: 8px 0; }
 .cpBusy { position: relative; padding: 12px 16px; border-radius: 14px; overflow: hidden; font-weight: 600; background: var(--line); }
 .cpBusy::before { content: ""; position: absolute; inset: 0 auto 0 0; width: calc(var(--level) * 100%); background: color-mix(in srgb, var(--accent) 35%, transparent); transition: width 0.4s; }
@@ -3110,3 +3122,72 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .pluginPin { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: 10px; background: var(--bg); }
 .pluginPin > div { display: flex; flex-direction: column; min-width: 0; }
 .pluginPin small { font-family: Consolas, monospace; color: var(--muted); }
+/* GUI polish pass (2.48): small fixes found rendering every tile, theme and shape offline. */
+/* A mixer app with no icon (or one that fails to load) shows nothing rather than a broken-image box. */
+.face img:not([src]) { visibility: hidden; }
+/* Centerpiece and Finalmouse headers: the name stays whole; the status beside it is cut short first ("Cent..." before). */
+.centerpiece .top b, .fmStyle-card .top b { flex: none; max-width: 60%; }
+.centerpiece .top .sub, .fmStyle-card .top .sub { flex: 1 1 0; min-width: 0; max-width: none; text-align: right; }
+.centerpiece.tiny .top b, .fmTileMouse.narrow .fmStyle-card .top b { flex: 1; max-width: none; }
+/* Game library chips: the shared scroll arrows show there is more (the last chip was cut with no hint), and a finger can still drag them. */
+.gmTop .gmChips.hStrip { touch-action: pan-x; }
+.gmTop .gmChips .stripArrow { --chipBg: color-mix(in srgb, var(--text) 7%, var(--tile)); width: 48px; border-radius: 30px; background: linear-gradient(to right, var(--chipBg) 70%, transparent); }
+.gmTop .gmChips .stripArrow.right { right: -5px; background: linear-gradient(to left, var(--chipBg) 70%, transparent); }
+.gmTop .gmChips .stripArrow.left { left: -5px; } /* over the strip's own 5px end padding, so no text shows past the arrow */
+
+/* ---------- Puffco dab tracker (puffco.js) ---------- */
+.puffDabs { --pd-tone: #30a46c; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; }
+.puffDabs .pdBody { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.pdStats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.pdStat { display: flex; flex-direction: column; min-width: 0; }
+.pdStat b { font-size: 1.6em; line-height: 1.1; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pdChart { flex: 1; min-height: 28px; display: flex; align-items: flex-end; gap: 3px; }
+.pdChart i { flex: 1; min-width: 2px; border-radius: 3px 3px 1px 1px; background: color-mix(in srgb, var(--accent) 45%, transparent); }
+.pdChart i.today { background: var(--accent); }
+.pdClean { display: flex; flex-direction: column; gap: 6px; }
+.pdCleanTop { display: flex; align-items: center; gap: 8px; }
+.pdCleanText { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.puffDabs.due .pdCleanText { color: var(--pd-tone); font-weight: 600; }
+.pdClean button { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 999px; background: color-mix(in srgb, var(--text) 10%, transparent); }
+.pdClean button.armed, .puffDabs.due .pdCleaned { color: var(--ink); background: var(--accent); }
+.pdMeter { display: block; height: 8px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--text) 12%, transparent); }
+.pdMeter > i { display: block; height: 100%; border-radius: 4px; background: var(--pd-tone); transition: width 0.4s; }
+.pdEmpty { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+.pdEmpty .sub { white-space: normal; }
+.puffDabs.short .pdChart { display: none; }
+/* A 2-row tile: tighter, and the meter gives way, since the line above it already says "34 of 100" (seen cut on the Edge at 5x2). */
+.puffDabs.short, .puffDabs.short .pdBody { gap: 6px; }
+.puffDabs.short { padding-block: 10px; }
+@container (max-height: 190px) { .puffDabs .pdMeter { display: none; } .puffDabs .pdStat b { font-size: 1.35em; } .puffDabs .pdClean button { padding-block: 6px; } }
+.pdBadge { margin-left: 6px; padding: 1px 8px; border-radius: 999px; font-size: 0.8em; font-weight: 600; color: #04141a; background: #2de2ff; }
+
+/* GUI proposals (2.48), chosen by the owner. */
+/* A tile missing its own setting (connections.js tileWait) uses the connection cover; its button opens the settings. */
+.tileWait > .connSetup .icon { font-size: 0.95em; }
+/* Over tiles that lift their own parts (weather's sky) or mute their text (a note). */
+.tile > .tileWait { position: absolute; z-index: 3; color: var(--text); }
+.spEmpty > .connSetup { margin-top: 4px; }
+/* Discord closed: the words and the Open button in the middle of the empty call area. */
+.dcClosedBox { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5em; padding: 10px; text-align: center; }
+.dcClosedBox .sub { max-width: 26em; white-space: normal; }
+.dcClosedBox .openApp { align-self: center; margin-top: 0.4em; min-height: 44px; }
+/* 2x2 switches: one line for the name; the state is the icon's ring (lit: on, plain: off, dashed: not available). */
+.switch.ringOnly .words > .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.switch.ringOnly .words > .label.long { font-size: 0.8em; }
+.switch.ringOnly .words > .sub:not(.offer) { display: none; }
+.switch.ringOnly .words > .sub.offer { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.switch.ringOnly.missing .press .icon { background: transparent; outline: 2px dashed color-mix(in srgb, var(--text) 45%, transparent); outline-offset: -2px; }
+/* Sports tabs on one row: the tile's sky is a gradient no fade can match, so the arrows are round buttons of their own. */
+.spTabs .stripArrow { align-self: center; width: 48px; height: 48px; min-height: 0; border-radius: 50%; background: color-mix(in srgb, var(--tile) 88%, #000);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent), 0 4px 14px rgb(0 0 0 / 35%); }
+.spTabs .stripArrow.left, .spTabs .stripArrow.right { background: color-mix(in srgb, var(--tile) 88%, #000); }
+/* The strip's ends are as round as the chips and arrows, so no chip shows at the corners beside an arrow. */
+.spBar > .spTabs { border-radius: 24px; }
+/* The weather tile lifts its parts above the sky (.weather > :not(.skyFx)); its edit cover stays over the whole tile. */
+.weather > .cover { position: absolute; z-index: 3; }
+/* Every waiting cover says what the tile is: where the sentence has no room (a 2x2 tile), its icon and short name
+   stand above the Set up button instead. The icon goes only on tiles too short for three lines (a 4x1 bar). */
+.connWait > .waitName { display: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85em; font-weight: 600; line-height: 1.2; }
+@container (max-height: 190px) { .connWait > .connMark { display: grid; width: 1.9em; height: 1.9em; } }
+@container (max-width: 190px) { .connWait > .waitName:not(:empty) { display: block; } .connWait { gap: 0.4em; } }
+@container (max-height: 120px) { .connWait > .connMark { display: none; } .connWait { flex-direction: row; gap: 0.8em; } }

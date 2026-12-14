@@ -320,10 +320,10 @@ function connGo(x, back) {
 }
 
 // The button a waiting tile shows in place of "set this up under Connections". x: a connection id, or connNeeds' answer.
-function connSetupButton(x, label) {
+function connSetupButton(x, label, glyph) {
   const c = x && x.name ? x : CONNECTIONS.find((y) => y.id === x);
   return h('button.pill.connSetup.noSwipe', { onclick: (e) => { e.stopPropagation(); e.preventDefault(); connGo(c); } },
-    icon('link'), label || 'Set up ' + (c ? c.name : ''));
+    icon(glyph || 'link'), label || 'Set up ' + (c ? c.name : ''));
 }
 
 // After a tile is added (editor.js): once its service has had a moment to answer, ask if it still needs connecting.
@@ -365,22 +365,43 @@ function connAsk(need, go) {
 // On the panel, a tile whose service is not connected shows what it waits for and a Set up button, over its own
 // content (core.js calls this for every tile). Mod chat still reads chat without a sign-in, so it asks inside instead.
 const CONN_WAIT = {
-  pins: ['Nothing pinned yet', 'Pin streamers'], cameras: ['No cameras yet', 'Add cameras'], bambu: ['No printer added yet', 'Add a printer'],
-  nanoleaf: ['No lights yet', 'Add lights'], clip: ['No page chosen yet', 'Set up Web clip']
+  pins: ['Nothing pinned yet', 'Pin streamers', 'pin'], cameras: ['No cameras yet', 'Add cameras', 'add'], bambu: ['No printer added yet', 'Add a printer', 'add'],
+  nanoleaf: ['No lights yet', 'Add lights', 'add'], clip: ['No page chosen yet', 'Set up Web clip']
 };
 function connTileWatch(t, node) {
   if (t.type !== 'plugin' && (!connFor(t) || connFor(t) === 'twitch')) return null;
   return () => {
     const need = connNeeds(t);
-    let box = node.querySelector(':scope > .connWait');
+    let box = node.querySelector(':scope > .connWait:not(.tileWait)');
     node.classList.toggle('connWaiting', !!need);
     if (!need) { if (box) box.remove(); return; }
     const st = need.go ? { kind: 'setup' } : connState(need), key = need.id + ':' + st.kind + ':' + (st.word || '');
     if (box && box.dataset.key === key) return;
     // An expired sign-in says so; the CONN_WAIT words are for a service never set up.
-    const [text, button] = st.kind !== 'setup' ? [need.name + ': ' + (st.word || 'needs connecting'), 'Fix it'] : CONN_WAIT[need.id] || [need.name + ' needs connecting', 'Set up'];
+    const [text, button, glyph] = st.kind !== 'setup' ? [need.name + ': ' + (st.word || 'needs connecting'), 'Fix it'] : CONN_WAIT[need.id] || [need.name + ' needs connecting', 'Set up'];
     const fresh = h('div.connWait.noSwipe', { 'data-key': key, onclick: (e) => { e.stopPropagation(); connGo(need); } },
-      h('span.connMark', null, icon(need.mark || 'link')), h('b', null, text), connSetupButton(need, button));
+      h('span.connMark', null, icon(need.mark || 'link')), waitName(t, need.name), h('b', null, text), connSetupButton(need, button, glyph));
     if (box) box.replaceWith(fresh); else node.append(fresh);
   };
+}
+
+// A tile still missing one of its own settings (a note's words, a countdown's date, a weather town) waits the same
+// way, with a button that opens the tile's settings. An empty text takes the cover away.
+function tileWait(t, node, text, glyph) {
+  const box = node.querySelector(':scope > .tileWait');
+  if (!text) { if (box) box.remove(); return; }
+  if (box && box.dataset.key === text) return;
+  const fresh = h('div.connWait.tileWait.noSwipe', { 'data-key': text, onclick: (e) => { e.stopPropagation(); connTileSettings(t); } },
+    h('span.connMark', null, icon(t.icon || waitEntry(t)[2] || glyph || 'edit')), waitName(t), h('b', null, text), tileSetupButton(t));
+  if (box) box.replaceWith(fresh); else node.append(fresh);
+}
+
+// What a waiting tile is, for a cover too small for its sentence (main.css shows this in place of it): the tile's
+// own title, else its name in the Add list, else the service's name.
+const waitEntry = (t) => (typeof tileEntry === 'function' && tileEntry(t)) || [];
+const waitName = (t, fallback) => h('span.waitName', null, t.label || waitEntry(t)[1] || fallback || '');
+
+// "Set up" for a tile's own settings: the tile's page in the editor (on the Edge, the editor opens there).
+function tileSetupButton(t, label) {
+  return h('button.pill.connSetup.noSwipe', { onclick: (e) => { e.stopPropagation(); e.preventDefault(); connTileSettings(t); } }, icon('settings'), label || 'Set up');
 }

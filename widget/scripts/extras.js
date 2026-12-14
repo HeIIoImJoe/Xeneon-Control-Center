@@ -43,12 +43,16 @@ TYPES.stopwatch = {
 
 /* ---------- A note, written in the editor ---------- */
 
+// A tile still missing its own setting shows the shared waiting cover with a Set up button (connections.js).
+const waitForSetting = (t, node, text, glyph) => { if (typeof tileWait === 'function') tileWait(t, node, text, glyph); };
+
 TYPES.note = {
   fields: [['label', 'Title', 'text'], ['text', 'Note', 'textarea'], ['size', 'Text size', 'select', () => [['', 'Fit the tile'], ['small', 'Small'], ['large', 'Large']]]],
   build(t, node) {
     node.classList.add('note', t.size || 'fit');
     node.append(...(t.label ? [h('span.label', null, t.label)] : []),
-      h('div.noteText', null, ...(lines(t.text).length ? lines(t.text).map((l) => h('p', null, l)) : [h('p.sub', null, 'Write this note in the editor.')])));
+      h('div.noteText', null, ...lines(t.text).map((l) => h('p', null, l))));
+    if (!lines(t.text).length) waitForSetting(t, node, 'Nothing written yet', 'edit');
   }
 };
 
@@ -73,11 +77,13 @@ TYPES.checklist = {
         }
       }, icon(v.done.includes(item) ? 'check' : 'remove'), h('span', null, item))));
       const left = items.filter((i) => !v.done.includes(i)).length;
-      setText(count, !items.length ? 'Add items in the editor' : left ? left + ' to go' : 'All done');
+      setText(count, !items.length ? '' : left ? left + ' to go' : 'All done');
     };
     node.classList.add('checklist');
-    node.append(h('div.top', null, h('b', null, t.label || 'Checklist'), count,
-      press('undo', 'Clear the ticks', () => { localStorage.removeItem(key); draw(); })), list);
+    const clear = press('undo', 'Clear the ticks', () => { localStorage.removeItem(key); draw(); });
+    clear.hidden = !items.length; // nothing to clear
+    node.append(h('div.top', null, h('b', null, t.label || 'Checklist'), count, clear), list);
+    if (!items.length) waitForSetting(t, node, 'No items yet', 'list');
     draw();
     return () => { if (t.daily && stored(key, {}).day !== today()) draw(); };
   }
@@ -92,8 +98,9 @@ TYPES.countdown = {
     node.classList.add('clock', 'countdown');
     node.append(name, big, small);
     const target = t.when ? new Date(t.when.trim().replace(' ', 'T')) : null;
+    if (!target || isNaN(target)) waitForSetting(t, node, !target ? 'No date set yet' : 'The date could not be read', 'calendar');
     return () => {
-      if (!target || isNaN(target)) { setText(big, '--'); setText(small, 'Set the date in the editor'); return; }
+      if (!target || isNaN(target)) { setText(big, '--'); setText(small, ''); return; }
       const left = target - Date.now(), s = Math.abs(left) / 1000;
       const days = Math.floor(s / 86400), hours = Math.floor(s / 3600) % 24, mins = Math.floor(s / 60) % 60;
       setText(big, days >= 2 ? days + ' days' : days === 1 ? '1 day ' + hours + 'h' : hours + 'h ' + String(mins).padStart(2, '0') + 'm');

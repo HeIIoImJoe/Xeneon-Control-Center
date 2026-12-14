@@ -10,7 +10,7 @@ partial class CenterpieceService
 {
     static void RegisterAppAddins()
     {
-        RegisterObs(); RegisterHass(); RegisterCalendar(); RegisterStreams(); RegisterPuffco(); RegisterWhatsApp(); RegisterIt();
+        RegisterObs(); RegisterHass(); RegisterCalendar(); RegisterStreams(); RegisterPuffco(); RegisterPuffcoDabs(); RegisterWhatsApp(); RegisterIt();
         RegisterCooler(); // CenterpieceAddinCooler.cs (from the pump-lcd work)
         RegisterTransport(); // CenterpieceAddinTransport.cs (next train, trip time)
     }
@@ -268,6 +268,33 @@ partial class CenterpieceService
                 string sub = (id == 7 ? "Preheating · " : id == 8 ? "Enjoy · " : "") + bat + "%" + (J.B(d, "charging") ? " charging" : "");
                 c.Stat(g, r, "PUFFCO", value, sub, share, tone);
                 if (share < 0 && r.Height >= 80) c.Bar(g, r.X + 10, r.Bottom - 15, r.Width - 20, bat / 100.0, bat <= 20 ? t.Hot : t.Good);
+            }
+        });
+    }
+
+    // ----- Puffco dabs: today's count and the cleaning reminder (PuffcoDabs.cs) -----
+    static void RegisterPuffcoDabs()
+    {
+        OverlayAddins.Register(new OverlayAddin
+        {
+            Id = "puffcoDabs", Name = "Puffco dabs and cleaning", W = 260, H = 104, Wants = new[] { "puffco" },
+            Model = c =>
+            {
+                var k = J.Get(c.Snap("puffco"), "tracker");
+                if (k == null || J.Get(k, "total") == null) return "none";
+                return (long)J.N(k, "today") + "|" + (long)J.N(k, "since") + "|" + (long)J.N(k, "every") + "|" + J.B(k, "due");
+            },
+            Draw = (c, g, r) =>
+            {
+                var t = c.Theme;
+                var k = J.Get(c.Snap("puffco"), "tracker");
+                if (k == null || J.Get(k, "total") == null) { c.Text(g, "Puffco dabs: connect once", 12, FontStyle.Regular, t.Dim, r, StringAlignment.Center, true, StringAlignment.Center); return; }
+                long today = (long)J.N(k, "today"), since = (long)J.N(k, "since"), every = (long)J.N(k, "every");
+                bool due = J.B(k, "due");
+                string sub = due ? "Time to clean" : every > 0 ? since + "/" + every + " since cleaning" : since + " since cleaning";
+                double share = every > 0 ? Math.Min(1.0, since / (double)every) : -1;
+                c.Stat(g, r, "DABS TODAY", today.ToString(), sub, share, due ? t.Hot : share >= 0.9 ? t.Accent : t.Good);
+                if (due) Dot(g, r.Right - 22, r.Y + 18, 10, t.Hot);
             }
         });
     }

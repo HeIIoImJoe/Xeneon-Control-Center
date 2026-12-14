@@ -1,0 +1,190 @@
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+
+// Koi varieties from the Living Koi Sanctuary kohaku sprite (MIT), following the variety standards: each pixel keeps
+// its light and shade (scales, fin rays) and is recoloured by what it is: red patch (hi), white skin (shiroji),
+// body or fin, head, cheek or flank. Seen from above, as the keyboard shows them.
+public static class KoiVariants4
+{
+    static double Hash(double x, double y) { double v = Math.Sin(x * 127.1 + y * 311.7) * 43758.5453; return v - Math.Floor(v); }
+    static double Noise(double x, double y)
+    {
+        double ix = Math.Floor(x), iy = Math.Floor(y), fx = x - ix, fy = y - iy;
+        fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+        double a = Hash(ix, iy), b = Hash(ix + 1, iy), c = Hash(ix, iy + 1), d = Hash(ix + 1, iy + 1);
+        return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+    }
+    static double S(double e0, double e1, double x) { double t = Math.Max(0, Math.Min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); }
+    static void Mix(ref double r, ref double g, ref double b, double tr, double tg, double tb, double k) { r += (tr - r) * k; g += (tg - g) * k; b += (tb - b) * k; }
+
+    // Rounded patches with ragged edges, like real sumi or white windows: count of them between u0 and u1 along the body.
+    static double Blobs(double u, double v, int seed, int count, double u0, double u1, double rx, double ry, double spread)
+    {
+        double best = 0;
+        for (int k = 0; k < count; k++)
+        {
+            double cu = u0 + (u1 - u0) * Hash(seed * 7.3 + k, 1.1), cv = .5 + (Hash(seed * 3.9 + k, 2.7) - .5) * 2 * spread;
+            double sx = rx * (.6 + .8 * Hash(k, seed + 4.0)), sy = ry * (.6 + .8 * Hash(k + 9.0, seed));
+            double d = Math.Sqrt(Math.Pow((u - cu) / sx, 2) + Math.Pow((v - cv) / sy, 2)) + (Noise(u * 40 + k * 3, v * 40 + seed) - .5) * .35;
+            best = Math.Max(best, 1 - S(.85, 1.0, d));
+        }
+        return best;
+    }
+
+    public static void Make(string source, string target, string kind, int seed)
+    {
+        using (var src = new Bitmap(source))
+        using (var dst = new Bitmap(src.Width, src.Height, PixelFormat.Format32bppArgb))
+        {
+            int w = src.Width, h = src.Height;
+            var rect = new Rectangle(0, 0, w, h);
+            var sd = src.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            var px = new byte[w * h * 4]; Marshal.Copy(sd.Scan0, px, 0, px.Length); src.UnlockBits(sd);
+            var outPx = new byte[px.Length];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int sy = kind == "kohaku-b" ? h - 1 - y : y; // the same fish with its hi pattern mirrored across the spine
+                    int i = (sy * w + x) * 4, o = (y * w + x) * 4;
+                    double B = px[i] / 255.0, G = px[i + 1] / 255.0, R = px[i + 2] / 255.0, A = px[i + 3];
+                    double max = Math.Max(R, Math.Max(G, B)), min = Math.Min(R, Math.Min(G, B)), sat = max <= 0 ? 0 : (max - min) / max;
+                    double hi = S(.25, .55, sat) * S(.0, .25, R - G);                 // red (hi)
+                    double light = 0.299 * R + 0.587 * G + 0.114 * B;                 // the white skin's shade
+                    double shade = Math.Min(1, max * 1.02);                           // the brightness of any part
+                    double u = x / (double)w, v = y / (double)h, dv = Math.Abs(v - .5);
+                    double hw = u < .6 ? .05 + .15 * S(.2, .6, u) : .2 * Math.Sqrt(Math.Max(0, 1 - Math.Pow((u - .6) / .37, 2)));
+                    double body = (u > .22 ? 1 : 0) * (1 - S(hw - .012, hw + .004, dv));   // inside the body outline (not fins, not tail)
+                    double side = hw > 0 ? Math.Min(1, dv / hw) : 1;                        // 0 on the spine, 1 at the body's edge
+                    double head = S(.78, .84, u);
+                    double pec = (u > .62 && u < .84 && dv > hw) ? 1 : 0;                   // the pectoral fins
+                    double pecRoot = pec * (1 - S(hw + .01, hw + .09, dv));                // where they meet the body
+                    double flat = light * (1 - hi) + shade * .96 * hi;                      // the shade with the red patches evened out
+                    double scaleNet = S(.55, .95, flat);                                    // the scales' light centres
+                    double r = R, g = G, b = B;
+                    double n1 = Noise(u * 10 + seed * 3.1, v * 8 + seed * 1.7), n2 = Noise(u * 16 + seed * 5.3, v * 14 + 11);
+                    switch (kind)
+                    {
+                        case "kohaku": case "kohaku-b": break;
+                        case "sanke":
+                        {
+                            // Taisho Sanke: kohaku with small sumi on the back (never the head) and stripes (tejima) on the pectoral fins.
+                            double sumi = body * (1 - head) * Blobs(u, v, seed, 6, .34, .76, .035, .05, .12);
+                            double tejima = pec * S(.3, .5, Math.Sin((u - .66) * 80 + dv * 25) * .5 + .5) * (1 - S(.25, .38, dv)) * .85;
+                            Mix(ref r, ref g, ref b, .03 + .1 * light, .03 + .1 * light, .035 + .1 * light, Math.Max(sumi, tejima));
+                            break;
+                        }
+                        case "showa":
+                        {
+                            // Showa: black ground with red and white; black reaches onto the head and the fin roots (motoguro).
+                            double white = body * (1 - hi) * Blobs(u, v, seed, 5, .3, .74, .06, .08, .1) * (1 - head * .7);
+                            double black = Math.Min(1, body * (1 - hi) * (1 - white) + body * hi * Blobs(u, v, seed + 20, 3, .5, .86, .05, .09, .06));
+                            Mix(ref r, ref g, ref b, .03 + .1 * light, .03 + .1 * light, .035 + .1 * light, black);
+                            Mix(ref r, ref g, ref b, .05 * shade, .05 * shade, .055 * shade, pecRoot * .9);
+                            break;
+                        }
+                        case "utsuri":
+                        {
+                            // Shiro Utsuri: black and white only, bold black wrapping the body and head, motoguro.
+                            Mix(ref r, ref g, ref b, shade, shade * .99, shade * .97, hi);
+                            double black = body * Math.Max(Blobs(u, v, seed, 6, .3, .88, .09, .12, .1), head * .55 * S(.0, .3, side));
+                            Mix(ref r, ref g, ref b, .03 + .1 * light, .03 + .1 * light, .035 + .1 * light, black);
+                            Mix(ref r, ref g, ref b, .05 * shade, .05 * shade, .055 * shade, pecRoot * .9);
+                            break;
+                        }
+                        case "bekko":
+                        {
+                            // Shiro Bekko: white with small black stepping-stone marks on the back, a clean head.
+                            Mix(ref r, ref g, ref b, shade, shade * .99, shade * .97, hi);
+                            double sumi = body * (1 - head) * Blobs(u, v, seed, 7, .34, .76, .028, .04, .09);
+                            Mix(ref r, ref g, ref b, .03 + .1 * light, .03 + .1 * light, .035 + .1 * light, sumi);
+                            break;
+                        }
+                        case "tancho":
+                        {
+                            // Tancho: white, with one round red spot on the head and no other red.
+                            double cap = 1 - S(.0, .03, Math.Sqrt(Math.Pow((u - .875) * 2.0, 2) + Math.Pow(v - .5, 2)) - .07);
+                            double keep = hi * (1 - cap);
+                            Mix(ref r, ref g, ref b, shade, shade * .99, shade * .97, keep);
+                            break;
+                        }
+                        case "asagi":
+                        {
+                            // Asagi: light blue above with a net of darker scale edges; red on the cheeks and lower flanks, a pale head.
+                            double baseL = .68 + .32 * scaleNet;
+                            r = .52 * baseL; g = .66 * baseL; b = .80 * baseL;
+                            double red = Math.Min(1, body * Math.Max(S(.66, .95, side), head * S(.4, .8, side)) + pecRoot * .8);
+                            Mix(ref r, ref g, ref b, .86 * shade, .36 * shade, .16 * shade, red);
+                            Mix(ref r, ref g, ref b, .80 * shade, .84 * shade, .86 * shade, head * (1 - red) * .8);
+                            if (body < .5) { r = .62 * shade; g = .70 * shade; b = .78 * shade; Mix(ref r, ref g, ref b, .85 * shade, .40 * shade, .2 * shade, pecRoot); }
+                            break;
+                        }
+                        case "shusui":
+                        {
+                            // Shusui: scaleless sky-blue back with one line of large dark-blue scales each side of the spine,
+                            // red on the flanks and cheeks.
+                            double smooth = .82 + .18 * light;
+                            r = .52 * smooth; g = .66 * smooth; b = .80 * smooth;
+                            double row = 0;
+                            for (int k = 0; k < 10; k++)
+                            {
+                                foreach (int s2 in new[] { -1, 1 })
+                                {
+                                    double cu = .33 + k * .052 + (s2 > 0 ? .026 : 0), size = .75 + .4 * Hash(k, s2 + seed);
+                                    double d = Math.Sqrt(Math.Pow((u - cu) / (.019 * size), 2) + Math.Pow((v - .5 - s2 * .048) / (.032 * size), 2));
+                                    row = Math.Max(row, (1 - S(.75, 1.0, d)) * (1 - .35 * S(.5, .85, d))); // a lighter rim on each mirror scale
+                                }
+                            }
+                            row *= body;
+                            Mix(ref r, ref g, ref b, .10 * smooth, .17 * smooth, .32 * smooth, row);
+                            double red = body * Math.Max(S(.74, .95, side), head * S(.4, .8, side));
+                            Mix(ref r, ref g, ref b, .88 * shade, .36 * shade, .15 * shade, red);
+                            if (body < .5) { r = .62 * shade; g = .70 * shade; b = .80 * shade; }
+                            break;
+                        }
+                        case "ochiba":
+                        {
+                            // Ochiba: blue-grey with a copper-brown kohaku-style pattern, like autumn leaves on water.
+                            double baseL = .5 + .5 * scaleNet;
+                            double rr = .55 * baseL, gg = .62 * baseL, bb = .68 * baseL;
+                            Mix(ref rr, ref gg, ref bb, .66 * shade, .42 * shade, .24 * shade, hi);
+                            r = rr; g = gg; b = bb;
+                            break;
+                        }
+                        case "chagoi":
+                        {
+                            // Chagoi: tea-coloured bronze all over, each scale edged lighter (fukurin).
+                            double baseL = .55 + .45 * flat;
+                            r = .62 * baseL; g = .43 * baseL; b = .24 * baseL;
+                            Mix(ref r, ref g, ref b, .80 * baseL, .62 * baseL, .40 * baseL, body * (1 - scaleNet) * .5);
+                            break;
+                        }
+                        case "yamabuki":
+                        {
+                            // Yamabuki Ogon: one metallic gold, bright from end to end, with shining fins.
+                            double m = Math.Pow(shade, .8);
+                            r = 1.0 * m; g = .80 * m; b = .36 * m;
+                            Mix(ref r, ref g, ref b, 1, .95, .75, S(.85, 1.0, light) * .55);
+                            break;
+                        }
+                        case "platinum":
+                        {
+                            // Platinum Ogon: one metallic white.
+                            double m = Math.Pow(shade, .85);
+                            r = .94 * m; g = .95 * m; b = .94 * m;
+                            Mix(ref r, ref g, ref b, 1, 1, 1, S(.85, 1.0, light) * .5);
+                            break;
+                        }
+                    }
+                    outPx[o] = (byte)Math.Round(Math.Max(0, Math.Min(1, b)) * 255);
+                    outPx[o + 1] = (byte)Math.Round(Math.Max(0, Math.Min(1, g)) * 255);
+                    outPx[o + 2] = (byte)Math.Round(Math.Max(0, Math.Min(1, r)) * 255);
+                    outPx[o + 3] = (byte)A;
+                }
+            var dd = dst.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            Marshal.Copy(outPx, 0, dd.Scan0, outPx.Length); dst.UnlockBits(dd);
+            dst.Save(target, ImageFormat.Png);
+        }
+    }
+}

@@ -78,6 +78,11 @@ if (Test-Path $wordsFile) {
   }
 }
 
+# Unreal skins (.pak) store their contents compressed, so the checks above cannot see into them: scan-paks.ps1 unpacks them
+# and looks for this PC's user and machine names, local paths and the private words. It must be here, and must pass.
+if (-not (Test-Path "$root\scan-paks.ps1")) { throw 'scan-paks.ps1 is missing, so the skins in the release cannot be checked. Nothing was published.' }
+try { & "$root\scan-paks.ps1" $stage $clone } catch { throw "$($_.Exception.Message) Nothing was published." }
+
 # Every key, sign-in and account value from the owner's own copy (if it is on this PC): none may appear. Values are never printed.
 if (Test-Path $OwnerData) {
   $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer; $ser.MaxJsonLength = [int]::MaxValue

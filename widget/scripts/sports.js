@@ -485,7 +485,9 @@ function fitSportTabs(tabs, spot) {
   if (!tabs.isConnected || !tabs.clientWidth) return false;
   const over = () => tabs.scrollWidth > tabs.clientWidth + 2;
   tabs.classList.remove('tight', 'wrap', 'marks');
-  for (const step of ['tight', spot.h >= 6 ? 'wrap' : null, 'marks']) {
+  // A tall tile keeps every name on one row, which scrolls sideways with the strip arrows (core.js armStrips), so the
+  // scores never move down; a shorter one shows only the sports' marks when the names do not fit.
+  for (const step of ['tight', spot.h >= 6 ? null : 'marks']) {
     if (!over()) break;
     if (step) tabs.classList.add(step);
   }
@@ -540,8 +542,9 @@ TYPES.sports = {
         const waiting = feeds.some((f) => !f.next || f.loading);
         const problem = feeds.map((f) => f.error).find(Boolean);
         body.replaceChildren(h('div.spEmpty', null, h('span.spMark', null, SPORTS[tab].mark),
-          h('b', null, !feeds.length ? 'Pick ' + (tab === 'golf' ? 'tours' : 'competitions') + ' in the editor' : waiting ? 'Getting scores...' : problem || 'Nothing on right now'),
-          h('span.sub', null, waiting || problem ? '' : 'Live games, results and fixtures show here.')));
+          h('b', null, !feeds.length ? 'No ' + (tab === 'golf' ? 'tours' : 'competitions') + ' chosen yet' : waiting ? 'Getting scores...' : problem || 'Nothing on right now'),
+          h('span.sub', null, waiting || problem ? '' : 'Live games, results and fixtures show here.'),
+          !feeds.length && typeof tileSetupButton === 'function' ? tileSetupButton(t) : null)); // connections.js
         return;
       }
       const view = { team: teamBoard, race: raceBoard, golf: golfBoard, fights: fightBoard, boxing: boxingBoard, darts: dartsBoard }[SPORTS[tab].kind];

@@ -214,6 +214,8 @@ partial class PuffcoService : Service
                     "stealth", l.U8("/u/app/ui/stlm"),
                     "lantern", l.Num("/p/app/ltrn/remt", 200));
                 live = v;
+                try { TrackDabs(l, v["state"] is int ? (int)v["state"] : -1); } // PuffcoDabs.cs: the odometer for the dab tracker
+                catch (Exception e) { Log.Write("puffco dabs: " + e.Message); }
                 // All four at once when first connected or just changed; otherwise one profile a poll every 30 seconds.
                 if (profiles == null || profilesAt == DateTime.MinValue)
                 {
@@ -294,6 +296,7 @@ partial class PuffcoService : Service
             var snapshot = J.O("devices", devices, "device", device, "chosen", chosen == 0 ? "" : chosen.ToString("X12"),
                 "radio", radio, "error", link == null && !reconnecting ? linkError : null, "pairing", pairing, "tries", tries);
             AddLibrary(snapshot, device, linkProxy, live != null ? live["profile"] : null);
+            AddDabs(snapshot, device != null && link != null);
             return snapshot;
         }
     }
@@ -316,6 +319,12 @@ partial class PuffcoService : Service
                 Refresh();
                 return true;
             }
+            case "dabsCleaned":
+            case "dabsSnooze":
+            case "dabsSettings":
+                DabsDo(action, args); // app-side only, as in puffco.app: nothing is written to the device
+                Refresh();
+                return Current();
             case "reconnect":
                 // The tile's Reconnect button: try again now, not after the 15-second wait. Connects only.
                 lock (linkGate) { nextTry = DateTime.MinValue; }

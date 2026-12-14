@@ -56,6 +56,36 @@ function source(src, tile) {
   return { label: '', icon: 'remove', get: () => null, set() {} };
 }
 
+// Narrow mixer columns: a name that does not fit gives way to a short one ("Mic", "Chrome") rather than "Microph...".
+// The whole name shows with the mouse resting on it, or on a long press.
+const MIXER_SHORT = { Speakers: 'Out', Microphone: 'Mic' };
+const mixerShort = (name) => MIXER_SHORT[name] || name.replace(/^(Microsoft|Google|Mozilla|Adobe|NVIDIA|SteelSeries|Corsair)\s+/i, '').split(/[\s:\-\u2013]+/).filter(Boolean)[0] || name;
+function fitMixerName(label) {
+  const full = label.dataset.full;
+  setText(label, full);
+  const cut = label.scrollWidth > label.clientWidth + 1;
+  if (cut) setText(label, mixerShort(full));
+  // Too narrow even for that (many apps at once): the column's icon says which it is, so no stub of a name ("Cl...").
+  if (cut && label.scrollWidth > label.clientWidth + 1) setText(label, '');
+  if (cut) label.title = full; else label.removeAttribute('title');
+}
+// After the fader's column is on the page.
+function mixerName(f) {
+  const label = f.label, full = label.textContent;
+  if (!full || label.dataset.full) return;
+  label.dataset.full = full;
+  // The press that brought this up must not also mute (core.js fader checks namedAt).
+  f.node.addEventListener('contextmenu', (e) => { e.preventDefault(); if (label.textContent !== full) { f.node.namedAt = Date.now(); toast(full); } });
+  fitMixerName(label);
+}
+// Names are checked again whenever the mixer changes size (and the watch ends once the tile is gone).
+// A column coming or going changes every other column's width too, which the size watch does not see.
+const refitMixerNames = (list) => list.querySelectorAll('.label[data-full]').forEach(fitMixerName);
+function watchMixerNames(list) {
+  const ro = new ResizeObserver(() => { if (!list.isConnected) { ro.disconnect(); return; } list.querySelectorAll('.label[data-full]').forEach(fitMixerName); });
+  ro.observe(list);
+}
+
 function sourceOptions() {
   const d = S.data;
   return [
@@ -395,6 +425,9 @@ const TYPES = {
       const status = h('span.sub');
       let state, instead = null;
       node.classList.add('switch');
+      // A 2x2 switch keeps its name to one line and shows its state on the icon's ring (main.css), not in a line of text
+      // that would sit on the tile's edge; words that offer something to tap still show.
+      if (spot.w <= 2 && spot.h <= 2) node.classList.add('ringOnly');
       const main = h('button.press', { onclick: () => { if (typeof state === 'boolean') set(!state); else if (instead) instead[1](); } }, f.mark, h('span.words', null, f.text, status));
       node.append(main);
       if (details && spot.w > 2) node.append(press('more', 'Details', details));
@@ -403,9 +436,18 @@ const TYPES = {
         instead = typeof state !== 'boolean' && offer ? offer(d) : null;
         node.classList.toggle('on', state === true);
         node.classList.toggle('missing', typeof state !== 'boolean');
+        status.classList.toggle('offer', !!instead);
         setText(status, instead ? instead[0] : typeof state !== 'boolean' ? 'Not available' : t.what === 'wifi' && state && d.network.viaWifi ? d.network.connection : t.what === 'hotspot' && state ? d.network.hotspotClients + ' connected' : state ? 'On' : 'Off');
         setIcon(f.mark, state ? t.iconOn || t.icon || on : t.icon || off);
-        setText(f.text, state && t.labelOn ? t.labelOn : t.label || label);
+        const name = state && t.labelOn ? t.labelOn : t.label || label;
+        if (f.text.textContent !== name || !f.text.dataset.sized) {
+          setText(f.text, name);
+          f.text.dataset.sized = '1';
+          // On a 2x2 switch a long name steps down a size to stay whole on its one line (measured once drawn).
+          if (node.classList.contains('ringOnly')) requestAnimationFrame(() => { f.text.classList.remove('long'); f.text.classList.toggle('long', f.text.scrollWidth > f.text.clientWidth + 1); });
+        }
+        const said = f.text.textContent + (status.textContent ? ': ' + status.textContent : '');
+        if (main.title !== said) main.title = said; // the whole name and state, also for a screen reader
       };
     }
   },
@@ -524,18 +566,22 @@ const TYPES = {
     build(t, node) {
       const columns = {}, list = h('div.columns');
       node.append(list);
+      watchMixerNames(list);
       return (d) => {
         const apps = (d.audio && d.audio.apps) || [];
+        const had = Object.keys(columns).join();
         for (const a of apps) {
           if (columns[a.id]) continue;
-          const img = h('img', { alt: '' });
+          const img = h('img', { alt: '', onerror: () => img.removeAttribute('src') }); // a bad icon shows nothing, not a broken-image box
           const f = columns[a.id] = fader({ ...source('app:' + a.id), label: a.name, img });
           list.append(f.node);
+          mixerName(f);
           act('audio', 'icon', { app: a.id }).then((src) => { if (src) img.src = src; });
         }
         for (const [id, f] of Object.entries(columns)) {
           if (!apps.some((a) => a.id === id)) { f.node.remove(); delete columns[id]; } else f.update(d);
         }
+        if (Object.keys(columns).join() !== had) refitMixerNames(list);
         list.classList.toggle('none', !apps.length);
       };
     }
@@ -557,6 +603,7 @@ const TYPES = {
         if (!t.noMeters) f.node.append(meter);
         const c = { f, meter, node: h('div.column', null, f.node, extra) };
         columns[id] = c;
+        mixerName(f);
         return c;
       };
       const out = column('out', fader(source('out')), tall && press('headphones', 'Choose the speakers or headphones', () => menus.output[2]()));
@@ -564,6 +611,7 @@ const TYPES = {
       const apps = h('div.columns');
       list.append(out.node, ...(mic ? [mic.node] : []), h('span.mixerLine'), apps);
       node.append(list);
+      watchMixerNames(list);
 
       // Levels arrive several times a second while the tile is on screen; the bars fall back smoothly.
       let metering = 0; // when the ask in flight was sent
@@ -574,6 +622,7 @@ const TYPES = {
         let m;
         const asked = metering = Date.now();
         try { m = (await api('do', { service: 'audio', action: 'meters', args: {} })).result; } catch (e) { return; } finally { if (metering === asked) metering = 0; }
+        if (!m) return; // no answer (an older companion, or no audio device)
         const levels = { out: m.out, in: m.in, ...Object.fromEntries(Object.entries(m.apps || {}).map(([k, v]) => ['app:' + k, v])) };
         for (const [id, c] of Object.entries(columns)) {
           const now = Math.sqrt(levels[id] || 0); // closer to how loud it sounds
@@ -585,9 +634,10 @@ const TYPES = {
 
       return (d) => {
         const running = (d.audio && d.audio.apps) || [];
+        const had = Object.keys(columns).join();
         for (const a of running) {
           if (columns['app:' + a.id]) continue;
-          const img = h('img', { alt: '' });
+          const img = h('img', { alt: '', onerror: () => img.removeAttribute('src') }); // a bad icon shows nothing, not a broken-image box
           const c = column('app:' + a.id, fader({ ...source('app:' + a.id), label: a.name, img }));
           apps.append(c.node);
           act('audio', 'icon', { app: a.id }).then((src) => { if (src) img.src = src; });
@@ -596,6 +646,7 @@ const TYPES = {
           if (!id.startsWith('app:')) { c.f.update(d); continue; }
           if (!running.some((a) => 'app:' + a.id === id)) { c.node.remove(); delete columns[id]; } else c.f.update(d);
         }
+        if (Object.keys(columns).join() !== had) refitMixerNames(list);
         apps.classList.toggle('none', !running.length);
       };
     }
@@ -689,7 +740,7 @@ const TYPES = {
       node.append(h('button.press', {
         onclick: async () => {
           const steps = (isOn() ? t.stepsOff : t.steps) || [];
-          if (!steps.length && !t.toggles) return toast('Choose what this button does in the editor.');
+          if (!steps.length && !t.toggles) return toast('Choose what this button does in its settings.');
           node.classList.add('busy');
           const ok = await act('actions', 'run', { steps });
           node.classList.remove('busy');
@@ -736,6 +787,7 @@ const TYPES = {
       const fx = !t.plainSky && h('div.skyFx', { 'aria-hidden': 'true' }, h('i.skyGlow'), h('i.skyCloud.a'), h('i.skyCloud.b'), h('i.skyCloud.c'), h('i.skyFall'), h('i.skyFall.near'), h('i.skyFlash'));
       let key = '';
       node.classList.add('clock', 'weather');
+      if (!t.city && typeof tileWait === 'function') tileWait(t, node, 'No town chosen yet', 'weather'); // connections.js
       node.append(...(fx ? [fx] : []), h('div.weatherNow', null, days ? mark : null, h('div.weatherText', null, now, text, range)), ...(hours ? [hours] : []), ...(days ? [days] : []));
       return () => {
         const w = weather(t.city, t.fahrenheit);
@@ -836,7 +888,7 @@ const TILE_SHARE = {
   stopwatch: [], note: ['size'], checklist: ['daily'], countdown: ['when'], worldclock: ['zones', 'hour12'],
   food: [], games: ['layout', 'source', 'noHeader'], cameras: [], lights: [], stickies: [], parcels: ['style', 'bigOnly'],
   sports: ['sports', 'leagues', 'tours', 'alerts', 'sound'], vpn: ['vpn', 'country', 'favs'],
-  controllers: ['warnAt', 'noPopups'], whatsapp: ['hidePreview', 'noPopups', 'noCallPopups'], puffco: ['fahrenheit', 'noExtras', 'noReady', 'noEnding', 'noLowBattery', 'noCharged'],
+  controllers: ['warnAt', 'noPopups'], whatsapp: ['hidePreview', 'noPopups', 'noCallPopups'], puffco: ['fahrenheit', 'noExtras', 'noReady', 'noEnding', 'noLowBattery', 'noCharged', 'noClean'], puffcoDabs: ['days', 'noClean'],
   // IT tiles: monitored hosts, status page addresses and the products searched for never travel (it.js).
   itstatus: ['services', 'quiet'], itmon: ['quiet'], itthreats: ['sources', 'alerts'], itmetrics: [], ittools: []
 };
@@ -1172,7 +1224,7 @@ const skyMood = (code) => code <= 1 ? 'clear' : code === 2 ? 'partly' : code ===
   : code <= 67 || (code >= 80 && code <= 82) ? 'rain' : code <= 86 ? 'snow' : 'storm';
 
 function weather(city, fahrenheit) {
-  if (!city) return { now: '--', text: 'Set a town in the editor', range: '' };
+  if (!city) return { now: '--', text: 'Set a town in this tile\'s settings', range: '' };
   const key = city + (fahrenheit ? 'F' : 'C');
   const f = forecasts[key] || (forecasts[key] = { now: '--', text: 'Loading...', range: '', next: 0 });
   if (Date.now() > f.next) {
@@ -1286,9 +1338,10 @@ const START = [
   [28, 4, 2, 2, { type: 'menu', what: 'power' }], [24, 6, 2, 2, { type: 'toggle', what: 'wifi' }], [26, 6, 2, 2, { type: 'toggle', what: 'hotspot' }], [28, 6, 2, 2, { type: 'menu', what: 'monitorInput' }]
 ];
 
-function defaultTiles(size) {
+// all: keep the tiles that do not fit too (unplaced), for a caller that spreads them over pages (core.js ensurePanel).
+function defaultTiles(size, all) {
   const exact = size.cols === 30 && size.rows === 8;
   const list = START.map(([x, y, w, h, t]) => ({ id: newId(), ...t, w: t.type === 'discord' && size.cols === 8 ? 8 : w, h: Math.min(h, size.rows >= 8 ? 8 : 4), ...(exact ? { x, y } : {}) }));
   const spots = place(list, size);
-  return list.filter((t) => spots[t.id]).map((t) => ({ ...t, ...spots[t.id] }));
+  return list.filter((t) => all || spots[t.id]).map((t) => ({ ...t, ...spots[t.id] }));
 }

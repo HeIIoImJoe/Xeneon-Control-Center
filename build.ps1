@@ -91,6 +91,8 @@ Copy-Item "$root\speed\engine.js" "$stage\speed"
 New-Item -ItemType Directory "$stage\go2rtc" | Out-Null
 Copy-Item "$root\go2rtc\go2rtc_windows_amd64.exe" "$stage\go2rtc"
 Copy-Item "$root\studio" "$stage\studio" -Recurse
+# The keyboard skins and games that come with the app (skins\included.json lists them), checked for anything from this PC.
+if (Test-Path "$root\skins") { Copy-Item "$root\skins" "$stage\skins" -Recurse; if (Test-Path "$root\scan-paks.ps1") { & "$root\scan-paks.ps1" "$stage\skins" } }
 if (Test-Path "$root\docs\plugin-template") { New-Item -ItemType Directory -Force "$stage\docs" | Out-Null; Copy-Item "$root\docs\plugin-template" "$stage\docs\plugin-template" -Recurse }
 foreach ($doc in 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md') { if (Test-Path "$root\$doc") { Copy-Item "$root\$doc" $stage } }
 New-WidgetPackage "$stage\Control Center.icuewidget" "window.CC_KEY='';"

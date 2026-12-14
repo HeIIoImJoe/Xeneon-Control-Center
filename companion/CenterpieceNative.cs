@@ -37,7 +37,7 @@ partial class CenterpieceService
 
     class NativeJob
     {
-        public string Id, Name, Stage = "Starting", Error, Result, Log;
+        public string Id, Name, Stage = "Starting", Error, Result, Log, Mode; // Mode: how a hard press is read (CenterpieceAquarium.cs)
         public double Progress;
         public bool Done;
         public volatile bool Cancel;
@@ -96,7 +96,7 @@ partial class CenterpieceService
 
     static object JobView(NativeJob j)
     {
-        return J.O("id", j.Id, "name", j.Name, "stage", j.Stage, "progress", Math.Round(j.Progress, 3), "error", j.Error, "result", j.Result, "done", j.Done);
+        return J.O("id", j.Id, "name", j.Name, "stage", j.Stage, "progress", Math.Round(j.Progress, 3), "error", j.Error, "result", j.Result, "done", j.Done, "mode", j.Mode);
     }
 
     // ---------- What is installed ----------
@@ -386,6 +386,11 @@ partial class CenterpieceService
             if (problem != null) throw new ArgumentException("This Skin Studio skin cannot be built here: " + problem + ".");
             name = J.S(project, "name");
         }
+        else if (kind == "template" && J.S(source, "id") == "aquarium")
+        {
+            project = AquariumProject(source as Dictionary<string, object>); // CenterpieceAquarium.cs
+            name = J.S(project, "name");
+        }
         else if (kind == "interactive")
         {
             var saved = Saved(J.S(source, "id")) as Dictionary<string, object>;
@@ -440,7 +445,7 @@ partial class CenterpieceService
         return Regex.IsMatch(s, "^#[0-9a-f]{6}$") ? s : fallback;
     }
 
-    // The base project, plus the added effects: key reactions go on one clear top layer ("Key effects", black added as
+    // The base project, plus the added effects: key reactions go on clear top layers ("Key effects", black added as
     // light, so only the effect shows), so every picture layer is not redrawn for them; ambient layers go on top.
     static Dictionary<string, object> WithEffects(Dictionary<string, object> baseProject, object effects)
     {
@@ -478,12 +483,31 @@ partial class CenterpieceService
             layers.Add(l);
         }
         var added = J.A(effects, "rules").Take(24).ToList();
-        // Key reactions already in the base (from a wallpaper) move to the same top layer.
-        var carrier = WeScene.Layer("fx-keys", "Key effects", "solid", 0, 0, 1920, 550);
-        carrier["color"] = "#000000"; carrier["color2"] = "#000000"; carrier["blend"] = "lighter";
-        bool any = false;
+        // How fast typing plays (device_xcc_effects.py): how many presses of one effect show at once (newest first),
+        // the most effects of all kinds at once (0: no limit), and "calm": quick presses play shorter, dimmer and smaller,
+        // nearby ones merge, and screen-wide flashes wait for a pause.
+        int keep = (int)Range(effects, "limit", 1, 4, 2);
+        int cap = (int)Range(effects, "cap", 0, 64, 10);
+        bool calm = !(J.Get(effects, "calm") is bool) || J.B(effects, "calm");
+        // Key reactions go on two top layers. "fx-keys" draws each press as a small quad around the key, so the keyboard
+        // only works where an effect shows (device_xcc_effects.py); "fx-wide" takes the ones that light the whole skin.
+        // Reactions already in the base (from a wallpaper) move there too.
+        Func<string, string, bool, Dictionary<string, object>> carrierLayer = (cid, cname, sprites) =>
+        {
+            var c = WeScene.Layer(cid, cname, "solid", 0, 0, 1920, 550);
+            c["color"] = "#000000"; c["color2"] = "#000000"; c["blend"] = "lighter"; c["keySprites"] = sprites;
+            c["keyCalm"] = calm;
+            if (sprites && cap > 0) c["keyCap"] = cap;
+            return c;
+        };
+        bool any = false, wide = false;
+        Func<string, string> target = (effect) =>
+        {
+            if (effect == "flash" || effect == "lightning") { wide = true; return "fx-wide"; }
+            any = true; return "fx-keys";
+        };
         foreach (var r in rules.OfType<Dictionary<string, object>>())
-            if (J.S(r, "target") == "all" && Array.IndexOf(new[] { "ripple", "burst", "flash", "heat", "shockwave", "sparkle", "lightning" }, J.S(r, "effect")) >= 0) { r["target"] = "fx-keys"; any = true; }
+            if (J.S(r, "target") == "all" && Array.IndexOf(new[] { "ripple", "burst", "flash", "heat", "shockwave", "sparkle", "lightning" }, J.S(r, "effect")) >= 0) r["target"] = target(J.S(r, "effect"));
         foreach (var a in added)
         {
             var effect = J.S(a, "effect");
@@ -495,10 +519,19 @@ partial class CenterpieceService
             var r = WeScene.Rule(id(), effect, Colour(a, "color", "#83efff"), Range(a, "strength", 0.1, 4, 1), Range(a, "duration", 0.1, 6, 1.2));
             r["trigger"] = trigger;
             if (keys.Length > 0) r["keys"] = keys;
-            if (effect == "pulse") r["target"] = "all"; else { r["target"] = "fx-keys"; any = true; }
+            // Modifiers (device_xcc_effects.py): size, and a colour mode in place of the one colour.
+            if (J.Get(a, "size") != null) r["nativeSize"] = Range(a, "size", 0.4, 2.5, 1);
+            var hue = J.S(a, "colorMode");
+            if (hue == "rainbow" || hue == "random" || hue == "cycle") r["nativeHue"] = hue;
+            r["target"] = effect == "pulse" ? "all" : target(effect);
             rules.Add(r);
         }
-        if (any) layers.Add(carrier);
+        foreach (var r in rules.OfType<Dictionary<string, object>>())
+            if (J.S(r, "target") == "fx-keys" && keep < 4) r["nativeKeep"] = keep;
+        if (wide) layers.Add(carrierLayer("fx-wide", "Screen-wide key effects", false));
+        if (any) layers.Add(carrierLayer("fx-keys", "Key effects", true));
+        // A test skin that shows the key depth the keyboard reports (device_xcc_effects.py pressure_probe), for measuring it.
+        if (J.B(effects, "pressureProbe")) { var probe = WeScene.Layer("fx-probe", "Press depth probe", "solid", 0, 0, 1920, 550); probe["color"] = "#000000"; probe["color2"] = "#000000"; probe["blend"] = "lighter"; probe["pressureProbe"] = true; layers.Add(probe); }
         if (layers.Count > 48) throw new ArgumentException("This skin has too many layers for the keyboard. Remove some added effects.");
         if (rules.Count > 32) throw new ArgumentException("A skin can react in up to 32 ways. Remove some key effects.");
         if (layers.Count == 0) throw new ArgumentException("The skin is empty.");
@@ -531,7 +564,7 @@ partial class CenterpieceService
         if (SdkDir() == null) throw new InvalidOperationException("The skin builder's files (studio\\sdk) are missing from this app's folder.");
         if (tools.Engine == null) throw new InvalidOperationException("Unreal Engine 4.27 is needed to build interactive skins. Install it from Epic Games Launcher.");
         if (tools.Prepared == null && (tools.Vs == null || tools.Ubt == null)) throw new InvalidOperationException("Microsoft's C++ build tools are needed once to prepare the builder. Tap Install build tools.");
-        var job = new NativeJob { Id = Guid.NewGuid().ToString("N").Substring(0, 12), Name = name };
+        var job = new NativeJob { Id = Guid.NewGuid().ToString("N").Substring(0, 12), Name = name, Mode = HardPressMode(project) };
         lock (nativeGate)
         {
             // Checked again with the job set in the same step, so two taps never start two builds.
@@ -640,9 +673,10 @@ partial class CenterpieceService
             var pakBytes = File.ReadAllBytes(pak);
             if (pakBytes.Length < 221 || pakBytes.Length > MaxFile) throw new InvalidOperationException("The package came out empty or over 128 MB.");
             var libId = Import(pakBytes, job.Name, "pak");
+            if (report != null) MarkFrom(libId, "wallpaper");
             // The design is kept, so its effects can be changed later without starting again.
             Directory.CreateDirectory(nativeProjects);
-            File.WriteAllText(Path.Combine(nativeProjects, libId + ".json"), J.Text(J.O("name", job.Name, "base", baseProject, "effects", effects, "report", report, "at", DateTime.UtcNow.ToString("o"))), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(nativeProjects, libId + ".json"), J.Text(J.O("name", job.Name, "base", baseProject, "effects", effects, "report", report, "mode", job.Mode, "at", DateTime.UtcNow.ToString("o"))), new UTF8Encoding(false));
             // The picture Unreal drew of the finished scene (its first frame), for the library and the editor.
             try
             {
@@ -673,7 +707,9 @@ partial class CenterpieceService
             job.Result = libId; job.Stage = "Built in " + Math.Round(clock.Elapsed.TotalSeconds) + " s (" + Math.Max(1, pakBytes.Length / 1024) + " KB)"; job.Progress = 1;
             Log.Write("centerpiece: built an interactive skin in " + Math.Round(clock.Elapsed.TotalSeconds) + " s (" + pakBytes.Length / 1024 + " KB)");
             Refresh();
-            try { Directory.Delete(work, true); } catch (Exception) { }
+            // XCC_KEEP_BUILD=1 (developers only) keeps the generated Unreal project, to run the skin in the desktop key simulator.
+            if (Environment.GetEnvironmentVariable("XCC_KEEP_BUILD") != "1") try { Directory.Delete(work, true); } catch (Exception) { }
+            else Log.Write("centerpiece: kept the build project in %TEMP%\\XCCB\\" + Path.GetFileName(work));
         }
         catch (Exception e)
         {

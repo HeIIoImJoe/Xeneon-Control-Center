@@ -99,14 +99,29 @@ function cpSkins() {
       (fold.folders || []).length && !(fold.items || []).length ? h('p.cpNote', null, fold.scanning ? 'Looking through your folders...' : 'No skins found in these folders yet.') : null];
   };
   loadFolders();
+  // The skins and games that come with the app: read when the sheet opens and again when your skins change (for "In your skins").
+  let included = null, includedFor = null;
+  const includedShown = new Set(); // the ones whose cards were drawn: only those count as seen
+  const loadIncluded = () => api('do', { service: 'centerpiece', action: 'included', args: {} })
+    .then((r) => { included = (r && r.result) || []; draw(true); }).catch(() => { included = []; draw(true); });
   const draw = (force) => {
-    if (!body.isConnected) return clearInterval(timer);
+    if (!body.isConnected) {
+      clearInterval(timer);
+      // Leaving the sheet: what was marked new or updated has been seen.
+      const ids = (included || []).filter((x) => x.fresh && includedShown.has(x.id)).map((x) => x.id);
+      if (ids.length) act('centerpiece', 'includedSeen', { ids });
+      included = null; // a late answer after closing changes nothing
+      return;
+    }
+    const lib = JSON.stringify(cpNow() && cpNow().library);
+    if (lib !== includedFor) { includedFor = lib; loadIncluded(); }
     const c = cpNow();
-    const key = JSON.stringify([c && c.slots, c && c.active, c && c.switching, c && c.library, c && c.native && (c.native.designs || []).join(), c && c.doing, c && c.error, c && c.note, backgrounds && backgrounds.length, fold && (fold.items || []).length, fold && (fold.folders || []).join(), [...opened].join()]);
+    const key = JSON.stringify([included, cpIncludedFilter, c && c.slots, c && c.active, c && c.switching, c && c.library, c && c.native && (c.native.designs || []).join(), c && c.doing, c && c.error, c && c.note, backgrounds && backgrounds.length, fold && (fold.items || []).length, fold && (fold.folders || []).join(), [...opened].join()]);
     if (c && c.folders !== folderCount) { if (folderCount !== -1) loadFolders(); folderCount = c.folders; }
     if (!force && key === shown) return;
     shown = key;
-    if (!c || !c.plugged) { body.replaceChildren(h('p.cpNote', null, 'The Centerpiece keyboard is not plugged in.')); return; }
+    // Without the keyboard, the included skins can still be looked at and added to your skins.
+    if (!c || !c.plugged) { wpFill(body, h('p.cpNote', null, 'The Centerpiece keyboard is not plugged in.'), ...cpIncludedSection(included, () => draw(true), includedShown)); return; }
     const slots = c.slots || [];
     body.replaceChildren(
       cpStatus(c),
@@ -116,6 +131,7 @@ function cpSkins() {
       h('div.cpGrid', null, (c.library || []).map((item) => cpLibraryCard(c, item)),
         h('button.cpCard.cpAdd', { onclick: () => { act('centerpiece', 'add'); toast('Choose skins in the window on your PC.'); } },
           h('span.cpFace', null, icon('add')), h('span.cpName', null, 'Add from PC'), h('span.sub', null, '.pak, MP4, MOV, AVI, PNG or JPEG'))),
+      ...cpIncludedSection(included, () => draw(true), includedShown),
       ...folderSection(),
       ...(backgrounds && backgrounds.length ? [
         h('div.rowHead', null, h('b', null, 'From your backgrounds'), h('span.sub', null, 'Copy one of the panel\'s backgrounds into your skins')),
@@ -130,6 +146,100 @@ function cpSkins() {
   const timer = setInterval(() => draw(false), 500);
   draw(true);
   if (!cpNow() || !cpNow().slots) act('centerpiece', 'refresh');
+}
+
+// ---------- Included with the app (CenterpieceIncluded.cs): skins and games shipped in the app's skins folder ----------
+
+let cpIncludedFilter = 'all';
+const cpIncludedKind = (x) => (x.kind === 'game' ? 'Game' : 'Interactive skin');
+// A game's first controls, short enough for its card ("Space: jump · ←/→: move").
+const cpControlsLine = (x) => (x.controls || []).slice(0, 2).map(([k, v]) => k + ': ' + v).join(' · ');
+
+function cpIncludedSection(list, redraw, shownIds) {
+  if (list && !list.length) return [];
+  const head = h('div.rowHead', null, h('b', null, 'Included with the app'), h('span.sub', null, 'Made for this keyboard. New ones come with app updates.'));
+  if (!list) return [head, h('p.cpNote', null, 'Reading the included skins...')];
+  const filters = h('div.kfRow', null, ...[['all', 'All'], ['skin', 'Skins'], ['game', 'Games']].map(([id, name]) =>
+    h('button.pill' + (cpIncludedFilter === id ? '' : '.quiet'), { onclick: () => { cpIncludedFilter = id; redraw(); } }, name)));
+  const shown = list.filter((x) => cpIncludedFilter === 'all' || x.kind === cpIncludedFilter);
+  if (shownIds) shown.forEach((x) => shownIds.add(x.id));
+  return [head, filters, h('div.cpGrid', null, shown.length ? shown.map((x) => h('div.cpCard', { role: 'button', onclick: () => cpIncluded(x) },
+    cpFace('', { ext: 'pak' }, x.picture ? 'included=' + x.id : ''), h('span.cpName', null, x.name),
+    h('span.sub', null, cpIncludedKind(x) + ' · ' + cpSize(x.size) + (x.inLibrary ? ' · In your skins' : '')),
+    x.kind === 'game' && (x.controls || []).length ? h('span.sub.cpControlsLine', null, cpControlsLine(x)) : null,
+    x.fresh ? h('span.cpBadge', null, x.fresh === 'new' ? 'New' : 'Updated') : null))
+    : [h('p.cpNote', null, cpIncludedFilter === 'game' ? 'No games yet: they come with app updates.' : 'None of these yet.')])];
+}
+
+// One included skin or game: its moving preview (or picture), what it does, its controls, and where it goes.
+function cpIncluded(x) {
+  const at = sheetLayer(true);
+  const body = h('div.cpSheet.cpIncSheet');
+  const add = h('button.pill.quiet', { disabled: x.inLibrary, onclick: async () => {
+    add.disabled = true;
+    const id = await act('centerpiece', 'includedAdd', { id: x.id });
+    if (id) { x.inLibrary = true; setText(add, 'In your skins'); toast('Added to your skins.'); } else add.disabled = false;
+  } }, x.inLibrary ? 'In your skins' : 'Add to my skins');
+  at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, x.name), add,
+    h('button.pill', { onclick: () => (cpNow() && cpNow().plugged ? cpInstall({ id: 'inc-' + x.id, name: x.name }) : toast('Plug in the Centerpiece keyboard first.')) }, 'Install to slot...')), body);
+  const view = h('div.cpIncView');
+  cpPic(x.picture ? 'included=' + x.id : '', view);
+  if (x.video) {
+    fetch(CP_BASE() + '?included=' + encodeURIComponent(x.id) + '&what=video', { headers: { 'X-Key': window.CC_KEY || '' } })
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((b) => {
+        if (!b || !view.isConnected) return;
+        const url = URL.createObjectURL(b);
+        const v = h('video', { src: url, autoplay: true, muted: true, loop: true, playsInline: true, 'aria-label': x.name + ' preview' });
+        v.muted = true;
+        view.replaceChildren(v);
+        const gone = setInterval(() => { if (!view.isConnected) { clearInterval(gone); URL.revokeObjectURL(url); } }, 2000);
+      }).catch(() => {});
+  }
+  wpFill(body, view,
+    x.description ? h('p', null, x.description) : null,
+    x.interact ? [h('div.rowHead', null, h('b', null, x.kind === 'game' ? 'How to play' : 'How it reacts')), h('p.sub', null, x.interact)] : null,
+    (x.controls || []).length ? h('div.cpControls', null, x.controls.map(([k, v]) => h('div', null, h('kbd', null, k), h('span', null, v)))) : null,
+    h('p.sub', null, [cpIncludedKind(x) + ' · version ' + x.version + ' · ' + cpSize(x.size), x.credits, x.license ? 'Licence: ' + x.license : ''].filter(Boolean).join(' · ')),
+    h('p.sub', null, 'It goes into a slot you choose; the skin on show is never replaced. "Add to my skins" keeps a copy with your own skins.'));
+}
+
+// Export a library skin to share it: the skin, its design (for the interactive skins editor) and a README
+// (CenterpieceExport.cs). On the PC a folder picker opens; on the panel it saves to Documents\Xeneon Control Center\Exported skins.
+async function cpExport(item) {
+  const at = sheetLayer();
+  const body = h('div.cpExportSheet', null, h('p.cpNote', null, 'Reading the skin...'));
+  at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, 'Export "' + item.name + '"')), body);
+  const info = await act('centerpiece', 'exportInfo', { id: item.id });
+  if (!body.isConnected) return;
+  if (!info) { wpFill(body, h('p.cpNote', null, 'This skin could not be read.')); return; }
+  let design = info.design;
+  const rights = info.wallpaper ? h('div.cpMsg.bad', null, icon('warning'), h('span', null, 'This skin uses art from a Wallpaper Engine wallpaper; check its creator\'s permission before sharing, and credit them.'))
+    : info.others ? h('p.sub', null, 'If its picture or video is someone else\'s work (a wallpaper, a game, a film), check their permission before sharing it.') : null;
+  const go = h('button.pill', { onclick: async () => {
+    go.disabled = true;
+    let r = await act('centerpiece', 'export', { id: item.id, design, ask: !inWidget });
+    // The folder picker is open on the PC: ask for the result until it closes (an hour at most, or until the companion stops answering).
+    for (let tries = 0; r && r.waiting && body.isConnected && tries < 6000; tries++) {
+      await new Promise((ok) => setTimeout(ok, 600));
+      let answer;
+      try { answer = (await api('do', { service: 'centerpiece', action: 'exportResult', args: {} })).result; } catch (e) { r = null; break; }
+      r = answer || { waiting: true };
+    }
+    if (r && r.busy) toast('A window to choose a file is already open on your PC: finish with it first.');
+    go.disabled = false;
+    if (!body.isConnected || !r || r.cancelled || r.busy || r.waiting) return;
+    if (r.error) { wpFill(done, h('div.cpMsg.bad', null, icon('warning'), h('span', null, r.error))); return; }
+    wpFill(done, h('div.cpMsg', null, icon('check'), h('span', null, 'Saved in ' + r.folder + ':')),
+      h('ul.cpExportFiles', null, r.files.map((f) => h('li', null, f))),
+      h('button.pill.quiet', { onclick: () => { act('centerpiece', 'exportOpen'); if (inWidget) toast('Opened on your PC.'); } }, icon('folder'), ' Open folder'));
+  } }, icon('download'), inWidget ? ' Save to Documents' : ' Choose a folder...');
+  const done = h('div.cpExportSheet');
+  wpFill(body, h('p', null, cpKind(info.ext) + ' · a copy of the skin and a README with how to put it on a keyboard.'),
+    info.design ? h('label.wpCheck', null, h('input', { type: 'checkbox', checked: true, onchange: (e) => { design = e.target.checked; } }),
+      ' Also export its design, so others can change its layers and key effects in Interactive skins (beta). Nothing from this PC goes in it.') : null,
+    rights, h('div.kfRow', null, go), done,
+    inWidget ? h('p.sub', null, 'Saved to Documents\\Xeneon Control Center\\Exported skins on your PC.') : null);
 }
 
 function cpStatus(c) {
@@ -168,9 +278,10 @@ function cpLibraryCard(c, item) {
       else if (item.ext === 'pak') kfPak(item);
       else kfOpen({ kind: 'picture', id: item.id }, item.name);
     } }, icon(item.ext === 'pak' && !designed ? 'layers' : 'bolt')) : null;
+  const share = h('button.cpBin.cpExport' + (fx ? '.withFx' : ''), { 'aria-label': 'Export to share', onclick: (e) => { e.stopPropagation(); cpExport(item); } }, icon('download'));
   return h('div.cpCard', { role: 'button', onclick: () => cpInstall(item) },
     cpFace('', item, item.ext === 'pak' ? (designed ? 'item=' + item.id : '') : 'item=' + item.id), h('span.cpName', null, item.name),
-    h('span.sub', null, (designed ? 'Interactive skin (beta)' : cpKind(item.ext)) + ' · ' + cpSize(item.size)), fx, bin);
+    h('span.sub', null, (designed ? 'Interactive skin (beta)' : cpKind(item.ext)) + ' · ' + cpSize(item.size)), fx, share, bin);
 }
 
 // Choose the slot it goes into. The one on show is never written over; replacing a skin asks twice.
@@ -181,7 +292,7 @@ function cpInstall(item) {
   openSheet('Put "' + item.name + '" on the keyboard', async () => [
     { heading: 'Once it is copied', note: '' },
     { title: 'Show it straight away', icon: 'screen', active: true, stay: true, choice: 'show', tap: () => { show = true; } },
-    { title: 'Just keep it in the slot', icon: 'layers', stay: true, choice: 'show', tap: () => { show = false; } },
+    { title: 'Keep the skin on show now', sub: 'The keyboard shows a new skin by itself, so the app switches back', icon: 'layers', stay: true, choice: 'show', tap: () => { show = false; } },
     { heading: 'Where it goes', note: 'A skin already in a slot is replaced, and cannot be copied back off the keyboard' },
     ...c.slots.map((s) => {
       const on = c.active === s.slot;
@@ -819,7 +930,7 @@ TYPES.centerpiece = {
     cpSizeClasses(node, spot);
     hero.append(heroName);
     let cpLegendsNow;
-    const legendsBtn = press('text', 'Keyboard legends on or off', () => { if (typeof cpLegendsNow === 'boolean') cpLegendsSet(!cpLegendsNow); });
+    const legendsBtn = cpLegendsButton(() => { if (typeof cpLegendsNow === 'boolean') cpLegendsSet(!cpLegendsNow); });
     legendsBtn.hidden = true;
     node.append(...[
       h('div.top', null, ...[icon('keyboard'), title, status,
@@ -831,7 +942,7 @@ TYPES.centerpiece = {
       const c = cpNow(d);
       cpLegendsNow = cpLegendsOn(d);
       legendsBtn.hidden = typeof cpLegendsNow !== 'boolean'; // only while the overlay is on: the Keyboard overlay button turns it on
-      legendsBtn.classList.toggle('on', cpLegendsNow === true);
+      cpLegendsShow(legendsBtn, cpLegendsNow);
       setText(title, t.label || (t.style === 'keyboard' ? 'Centerpiece' : 'Finalmouse'));
       mouseRow.hidden = !c || !c.mouse;
       setText(mouseText, c && c.mouseNow ? cpMouseLine(c.mouseNow) : 'Mouse: tap to see its settings');
@@ -949,13 +1060,21 @@ const cpLegendsOn = (d) => { const c = cpNow(d), o = c && c.plugged && c.overlay
 const cpLegendsSet = (on) => act('centerpiece', 'overlaySet', { legends: on });
 // What a tap does instead while the overlay is off: turn it on (the companion says why if it can't, e.g. Companion running)
 const cpLegendsOffer = (d) => { const c = cpNow(d); return c && c.plugged && c.overlay && !c.overlay.on ? ['Overlay off · tap', () => act('centerpiece', 'overlaySet', { on: true })] : null; };
-TOGGLES.cpLegends = ['Keyboard legends', 'keyboard', 'keyboard', cpLegendsOn, cpLegendsSet, () => cpOverlay(), cpLegendsOffer];
+// The legends button on the Centerpiece tile and the top bar part: an "A" keycap glyph (legends), filled with the accent
+// while on (the icon then takes --ink, as every on button does, so it stays readable under each theme).
+const cpLegendsButton = (tap) => { const b = press('legends', 'Keyboard legends: on/off', tap); b.title = 'Keyboard legends: on/off'; return b; };
+const cpLegendsShow = (b, on) => {
+  b.classList.toggle('on', on === true);
+  if (typeof on === 'boolean') b.setAttribute('aria-pressed', String(on)); else b.removeAttribute('aria-pressed'); // overlay off: a tap offers to turn it on
+  b.title = typeof on === 'boolean' ? 'Keyboard legends: ' + (on ? 'on' : 'off') : 'Keyboard legends: on/off';
+};
+TOGGLES.cpLegends = ['Keyboard legends', 'legends', 'legends', cpLegendsOn, cpLegendsSet, () => cpOverlay(), cpLegendsOffer];
 
 barPart('cpLegends', { label: 'Keyboard legends: on or off', group: 'Centerpiece and Finalmouse', icon: 'keyboard', cells: 3,
   render(node) {
     const text = h('span.bpText');
     let on;
-    const button = press('text', 'Keyboard legends on or off', () => {
+    const button = cpLegendsButton(() => {
       if (typeof on === 'boolean') cpLegendsSet(!on);
       else { const o = cpLegendsOffer(S.data); if (o) o[1](); }
     });
@@ -965,7 +1084,7 @@ barPart('cpLegends', { label: 'Keyboard legends: on or off', group: 'Centerpiece
       const c = cpNow(d);
       node.hidden = !c || !c.plugged || !c.overlay;
       setText(text, typeof on === 'boolean' ? (on ? 'Legends on' : 'Legends off') : 'Overlay off');
-      button.classList.toggle('on', on === true);
+      cpLegendsShow(button, on);
     };
   } });
 

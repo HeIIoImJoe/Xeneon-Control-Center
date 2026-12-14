@@ -199,7 +199,7 @@ function field(target, [key, label, kind, options, when], done, live) {
   const value = target[key];
 
   switch (kind) {
-    case 'text': return wrap(h('input', { type: 'text', value: value || '', onchange: (e) => apply(e.target.value) }));
+    case 'text': return wrap(h('input', { type: 'text', value: value || '', placeholder: key === 'label' && label === 'Title' ? 'Leave empty for the usual name' : '', onchange: (e) => apply(e.target.value) }));
     case 'textarea': return h('label.field.wide', null, h('span', null, label), h('textarea', { rows: 6, value: value || '', onchange: (e) => apply(e.target.value) }));
     case 'number': return wrap(h('input', { type: 'number', value: value === undefined ? '' : value, onchange: (e) => apply(Number(e.target.value)) }));
     case 'check': return wrap(h('input', { type: 'checkbox', checked: !!value, onchange: (e) => { apply(e.target.checked); drawer(); } }));
@@ -849,6 +849,7 @@ function openPanels() {
     const size = { value: panel().w + 'x' + panel().h };
     body.append(
       h('p', null, 'Each widget on your Edge shows the panel named in its iCUE settings. Use different names for different layouts.'),
+      h('p.sub', null, 'Showing a panel without iCUE, on the Edge or another screen? Turn off iCUE\'s own dashboard on the Edge, or close iCUE, so it is not running underneath.'),
       h('div.field.wide', null, h('span', null, 'Editing'), h('div.chips', null, names.map((n) => h('button' + (n === S.panel ? '.on' : ''), { onclick: () => go(n) }, n)),
         h('button', { onclick: () => {
           const name = (prompt('Name for the new panel') || '').trim();
@@ -861,7 +862,19 @@ function openPanels() {
         } }, 'New panel'))),
       field(size, ['value', 'Size', 'select', () => SLOTS.map(([w, h2], i) => [w + 'x' + h2, ['Small', 'Medium', 'Large', 'Extra large'][i % 4] + (i < 4 ? '' : ', vertical')])
         // A panel shown on another screen, or floating, takes that window's own shape (see fitScreen).
-        .concat(SLOTS.some(([w, h2]) => w === panel().w && h2 === panel().h) ? [] : [[panel().w + 'x' + panel().h, 'Its own screen (' + Math.round(panel().w / CELL) + ' x ' + Math.round(panel().h / CELL) + ' cells)']])], () => { [panel().w, panel().h] = size.value.split('x').map(Number); S.folder = null; commit(); }),
+        .concat(SLOTS.some(([w, h2]) => w === panel().w && h2 === panel().h) ? [] : [[panel().w + 'x' + panel().h, 'Its own screen (' + Math.round(panel().w / CELL) + ' x ' + Math.round(panel().h / CELL) + ' cells)']])], () => { [panel().w, panel().h] = size.value.split('x').map(Number); delete panel().fit; delete panel().fitted; S.folder = null; commit(); }),
+      // Bigger cells on a small screen (core.js applyFit): the screen showing this panel takes it up, and tiles that no
+      // longer fit move to new pages.
+      h('div.field.wide', null, h('span', null, 'Cell size'),
+        h('p.sub', null, panel().fit ? 'Sized to the screen that shows this panel, so buttons stay finger-sized. Tiles that did not fit moved to new pages, and stay there if you go back to the usual size.'
+          : 'On a small screen, such as 1920 x 480 or 1280 x 400, fitting gives bigger cells so buttons stay finger-sized. Tiles that no longer fit move to new pages.'),
+        h('div.chips', null, h('button', { onclick: () => {
+          if (panel().fit) delete panel().fit; else panel().fit = true;
+          S.folder = null;
+          if (inWidget && applyFit()) layout(); // on the Edge, this screen is the one that shows it
+          commit();
+          drawer();
+        } }, panel().fit ? 'Use the usual size' : 'Fit to this screen'))),
       h('div.field.wide', null, h('div.chips', null,
         h('button', { onclick: () => { panel().tiles = defaultTiles(gridSize()); S.folder = null; commit(); } }, 'Start again with the suggested layout'),
         names.length > 1 && h('button', { onclick: () => { delete S.config.panels[S.panel]; S.panel = Object.keys(S.config.panels)[0]; commit(); go(S.panel); } }, 'Remove this panel'))));

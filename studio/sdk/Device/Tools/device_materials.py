@@ -85,6 +85,8 @@ def layer_rules(project, layer, calibration):
             continue
         if source['effect']=='flee' and (source.get('distance',180)<=0 or layer.get('reactivity',1)<=0):
             continue
+        if source.get('koiCue') and layer.get('imageMotion')!='koi':
+            continue  # Xeneon Control Center: the Aquarium's animation cues are only for its koi
         rule=dict(source)
         selected=source.get('keys') or ([] if source.get('key','any')=='any' else [source['key']])
         if source['trigger']=='caps':
@@ -189,6 +191,16 @@ def rocket_code(layer):
     return code
 
 
+def rule_shape(effect):
+    """One reaction's look, as HLSL that sets light from delta, p and fade (shared by the full-screen and quad paths)."""
+    if effect=='flash':return 'light=fade*.45;\n'
+    if effect=='heat':return '[branch] if(all(abs(delta)<400.0))light=exp(-dot(delta,delta)/10000.0)*fade;\n'
+    if effect in ['ripple','shockwave']:return 'float radius=p*'+('650.0' if effect=='shockwave' else '320.0')+';[branch] if(all(abs(delta)<radius+28.0)){float distance=length(delta)-radius;light=exp(-distance*distance/49.0)*fade;}\n'
+    if effect in xcc_effects.SHAPES:return xcc_effects.SHAPES[effect]
+    if effect in ['burst','sparkle']:return '[branch] if(all(abs(delta)<p*170.0+72.0)){float angle=atan2(delta.y,delta.x);float ray=pow(abs(cos(angle*12.0)),18.0);float distance=length(delta)-p*170.0;light=ray*exp(-distance*distance/324.0)*fade;}\n'
+    return ''
+
+
 def base_code(layer):
     kind=layer['type'];speed=literal(layer.get('speed',1));size=timeline_value(layer,'size',24);seed=literal(layer.get('seed',1729)%10000)
     code='float2 uv=UV; float t=Time*'+speed+'; float3 c='+rgb(layer.get('color','#45d4e8'))+'; float3 c2='+rgb(layer.get('color2','#a787ff'))+'; float a=1.0;\n'
@@ -200,6 +212,7 @@ def base_code(layer):
     if kind in patterns.TYPES:return code+patterns.shader(layer,size,literal,timeline_value)
     if kind=='rocket':return code+rocket_code(layer)
     if kind=='image':
+        if layer.get('imageMotion')=='koi':return code+xcc_effects.koi_image(layer,seed,literal)  # Xeneon Control Center: the Aquarium's swimming koi pictures
         if layer.get('imageMotion') in ['water','heat','swim']:
             if layer['imageMotion']=='swim':warp='float2 photoUV=uv;photoUV.y-=sin(t*5.0-uv.x*5.0)*pow(1.0-uv.x,2.0)*.12;'
             else:warp='float2 photoUV=uv;photoUV.x-=(sin(uv.y*70.0+t*1.5)+.4*sin(uv.y*133.0-t))*.0018*saturate((uv.y-'+literal(layer.get('imageMotionStart',0))+')*12.0);'
@@ -227,6 +240,7 @@ def base_code(layer):
         return code
     if kind=='solid':return code
     if kind=='gradient':return code+'c=lerp(c,c2,saturate(uv.x*.7+uv.y*.3+sin(t*.08)*.1));\n'
+    if kind=='fish' and layer.get('koiLook'):return code+xcc_effects.koi_code(layer,seed,literal)  # Xeneon Control Center: the Aquarium's koi
     if kind=='fish':
         code+='float phase='+seed+'*.073; float beat=sin(t*5.4+phase); uv.y-=sin(t*5.4+phase-uv.x*3.7)*.08*pow(1.0-uv.x,2.0); float p=saturate((uv.x-.2)/.7); float bodyWidth=.032+.218*pow(max(.0001,sin(p*3.14159265)),.68); float body=(1.0-smoothstep(bodyWidth-.006,bodyWidth+.006,abs(uv.y-.5)))*step(.2,uv.x)*step(uv.x,.9); float tailWidth=max(0.0,(.26-uv.x)*1.3); float tail=(1.0-smoothstep(tailWidth-.006,tailWidth+.006,abs(uv.y-.5-beat*.15)))*step(.035,uv.x)*step(uv.x,.26); float finTop=1.0-smoothstep(.85,1.0,length((uv-float2(.62,.31+beat*.02))/float2(.12,.15))); float finBottom=1.0-smoothstep(.85,1.0,length((uv-float2(.62,.69-beat*.02))/float2(.12,.15))); a=max(body,max(tail,max(finTop,finBottom)*.66)); float3 bodyColor=c;\n'
         for i in range(7):
@@ -281,7 +295,7 @@ def make_material(name,layer,rules,collection,texture=None):
             for prefix in ['Heat','HeatTime']:inputs[prefix+str(cell)]=parameter(material,collection,prefix+str(cell))
     if layer['type']=='collection' and layer.get('text') in games.GAMES:
         for field in games.vector_parameters(layer):inputs[field]=parameter(material,collection,field)
-    if layer.get('nativeParticleSprites') or layer.get('nativeGameSprites') or layer.get('nativeHeatSprites') or layer.get('nativeCollectionPart'):
+    if layer.get('nativeParticleSprites') or layer.get('nativeGameSprites') or layer.get('nativeHeatSprites') or layer.get('nativeCollectionPart') or layer.get('nativeKeySprites'):
         inputs['UV']=expression(material,unreal.MaterialExpressionTextureCoordinate,coordinate_index=6)
         vertex_inputs={'SpriteUV':expression(material,unreal.MaterialExpressionTextureCoordinate,coordinate_index=0),'AB':expression(material,unreal.MaterialExpressionTextureCoordinate,coordinate_index=1),'CD':expression(material,unreal.MaterialExpressionTextureCoordinate,coordinate_index=2),'Index':expression(material,unreal.MaterialExpressionTextureCoordinate,coordinate_index=3),'Time':inputs['Time']}
         if layer.get('nativeGameSprites'):vertex_inputs.update({field:inputs[field] for field in games.vector_parameters(layer)})
@@ -290,6 +304,12 @@ def make_material(name,layer,rules,collection,texture=None):
                 field='R'+str(index)+'_Time';vertex_inputs[field]=parameter(material,collection,field)
         inputs.update(vertex_inputs)
         material.set_editor_property('num_customized_u_vs',7)
+        if layer.get('nativeKeySprites'):
+            # Each quad's reaction and press slot: the Blueprint's press history, read only by the vertex shader.
+            for ri,_ in xcc_effects.sprite_rules(rules):
+                for slot in range(4):
+                    for field in xcc_effects.FIELDS:vertex_inputs['R%d_H%d_%s'%(ri,slot,field)]=parameter(material,collection,'R%d_H%d_%s'%(ri,slot,field))
+            inputs['KeyDelta']=expression(material,unreal.MaterialExpressionTextureCoordinate,coordinate_index=4)
         if layer.get('nativeHeatSprites'):
             heat_inputs={'Index':vertex_inputs['Index']}
             for cell in range(80):
@@ -300,13 +320,18 @@ def make_material(name,layer,rules,collection,texture=None):
             if not unreal.SkinStudioDeviceBuilder.connect_heatmap_data(material,heat_node):raise RuntimeError('Heatmap cell data could not be connected.')
             inputs['HeatData']=expression(material,unreal.MaterialExpressionTextureCoordinate,coordinate_index=4)
         for offset in [True,False]:
-            v=expression(material,unreal.MaterialExpressionCustom,output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3 if offset else unreal.CustomMaterialOutputType.CMOT_FLOAT2,inputs=[structure(unreal.CustomInput,input_name=k) for k in vertex_inputs],code=collections.vertex(layer,timeline_value(layer,'size',40),literal,offset) if layer.get('nativeCollectionPart') else heatmap_vertex(offset) if layer.get('nativeHeatSprites') else games.sprite_vertex(layer,literal,offset) if layer.get('nativeGameSprites') else particles.sprite_vertex(layer,timeline_value(layer,'size',24),literal,offset))
+            v=expression(material,unreal.MaterialExpressionCustom,output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3 if offset else unreal.CustomMaterialOutputType.CMOT_FLOAT2,inputs=[structure(unreal.CustomInput,input_name=k) for k in vertex_inputs],code=xcc_effects.key_vertex(rules,layer,literal,'offset' if offset else 'data') if layer.get('nativeKeySprites') else collections.vertex(layer,timeline_value(layer,'size',40),literal,offset) if layer.get('nativeCollectionPart') else heatmap_vertex(offset) if layer.get('nativeHeatSprites') else games.sprite_vertex(layer,literal,offset) if layer.get('nativeGameSprites') else particles.sprite_vertex(layer,timeline_value(layer,'size',24),literal,offset))
             for key,value in vertex_inputs.items():connect(value,v,key)
             if offset:
                 transform=expression(material,unreal.MaterialExpressionTransform,transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL,transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD);connect(v,transform,'Input')
                 offset_node=transform
             else:coordinate_node=v
         if not unreal.SkinStudioDeviceBuilder.connect_particle_vertex(material,offset_node,coordinate_node):raise RuntimeError('Particle vertex material could not be connected.')
+        if layer.get('nativeKeySprites'):
+            # The pixel's offset from the press, passed in the fifth texture channel (as the heatmap passes its cells).
+            d=expression(material,unreal.MaterialExpressionCustom,output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT2,inputs=[structure(unreal.CustomInput,input_name=k) for k in vertex_inputs],code=xcc_effects.key_vertex(rules,layer,literal,'delta'))
+            for key,value in vertex_inputs.items():connect(value,d,key)
+            if not unreal.SkinStudioDeviceBuilder.connect_heatmap_data(material,d):raise RuntimeError('Key effect data could not be connected.')
     if texture and layer.get('text')=='atlas-launch':
         layer['nativeAtlasTexture']=True
         inputs['AtlasSurface']=expression(material,unreal.MaterialExpressionTextureObject,texture=texture)
@@ -322,7 +347,7 @@ def make_material(name,layer,rules,collection,texture=None):
         sample=expression(material,unreal.MaterialExpressionFontSampleParameter,font=font,parameter_name='Font')
         rgba=expression(material,unreal.MaterialExpressionAppendVector)
         connect(sample,rgba,'A');connect(sample,rgba,'B','A');inputs['TextureColor']=rgba
-    if layer.get('imageMotion') in ['water','heat','swim']:
+    if layer.get('imageMotion') in ['water','heat','swim','koi']:
         inputs['PhotoSurface']=expression(material,unreal.MaterialExpressionTextureObject,texture=texture)
     if layer.get('nativeTextRaster'):
         if not texture:raise RuntimeError('Prepared text texture is missing.')
@@ -341,16 +366,30 @@ def make_material(name,layer,rules,collection,texture=None):
             extra='float4 TextureColor=Texture2DSample(LayerSurface,LayerSurfaceSampler,LayerUV);'
         code=composite.prefix()+extra+code.replace('float2 uv=UV;','float2 uv=LayerUV;')
     if layer['type']=='image' and not texture:raise RuntimeError('An imported image layer has no validated texture.')
-    for index,rule in enumerate(rules):
+    if layer.get('nativeKeySprites'):code+=xcc_effects.key_pixel(rules,rule_shape,rgb)  # Xeneon Control Center: key effects as quads
+    if layer.get('imageMotion')=='koi':  # Xeneon Control Center: the Aquarium koi's spook and feeding cues, read before it swims
+        cues,cue_rules=xcc_effects.koi_cues(rules)
+        for index in cue_rules:
+            for field in ['Time','X','Y']:inputs['R%d_%s'%(index,field)]=parameter(material,collection,'R%d_%s'%(index,field))
+        if layer.get('koiFeeder'):inputs['KoiSurface']=parameter(material,collection,'KoiSurface')
+        code=cues+code
+    if layer.get('pressureProbe') or layer.get('keyPressure'):  # Xeneon Control Center: the press depth the keyboard reports (a probe, or the hard press layer)
+        keyboard=unreal.load_asset(TARGET+'/MPC_Keyboard')  # the input Blueprint's parameters, not the layer's
+        if not keyboard:raise RuntimeError('The press depth probe needs the keyboard parameters.')
+        for field in ['Pressure','LastPress','PressX','PressY']:inputs['K'+field]=parameter(material,keyboard,field)
+        code+=xcc_effects.pressure_probe() if layer.get('pressureProbe') else xcc_effects.pressure_ripple(layer,literal,rgb)
+    for index,rule in enumerate([] if layer.get('nativeKeySprites') else rules):
         if rule['effect'] in ['flee','investigate','pulse','toggle']:continue
         for prefix in (['R'+str(index)+'_'] if rule['effect']=='launch' else ['R'+str(index)+'_H'+str(history)+'_' for history in range(4)]):
             for field in ['Time','X','Y','Strength']:inputs[prefix+field]=parameter(material,collection,prefix+field)
             if rule['effect']=='launch':continue
             age='Time-'+prefix+'Time';duration=literal(rule.get('duration',1.4))
+            calmed=layer.get('keyCalm') and rule['effect'] in ['flash','lightning']  # Xeneon Control Center: calm fast typing
             if rule['effect']=='lightning':
-                code+=lightning_code(layer,prefix+'Time*137.17+'+literal(layer.get('seed',1729)%10000),age,rule.get('duration',.42),prefix+'Strength',rule.get('color',layer.get('color','#bde8ff')), '('+prefix+'X-'+literal(layer.get('x',0))+')/'+literal(layer.get('width',1920)))
+                code+=('{'+xcc_effects.wide_calm(index,int(prefix.split('_H')[1][0])) if calmed else '')+lightning_code(layer,prefix+'Time*137.17+'+literal(layer.get('seed',1729)%10000),age,rule.get('duration',.42),'('+prefix+'Strength*calmW)' if calmed else prefix+'Strength',rule.get('color',layer.get('color','#bde8ff')), '('+prefix+'X-'+literal(layer.get('x',0))+')/'+literal(layer.get('width',1920)))+('}' if calmed else '')
                 continue
             code+='{float age='+age+';[branch] if(age>=0.0 && age<'+duration+'){float p=saturate(age/'+duration+');float fade=pow(1.0-p,1.6);float2 delta=World.xy-float2('+prefix+'X-960.0,'+prefix+'Y-275.0);float intensity='+prefix+'Strength;float light=0.0;\n'
+            if calmed:code+=xcc_effects.wide_calm(index,int(prefix.split('_H')[1][0]))+'intensity*=calmW;\n'
             effect=rule['effect']
             if layer.get('nativeCollectionPart')=='drops' and effect=='ripple':
                 code+='a*=step(p*160.0,length(delta)); }}\n'

@@ -1,0 +1,20 @@
+﻿Aquarium template koi (Xeneon Control Center)
+
+koi-kohaku.png is the koi sprite from the "Living Koi Sanctuary" Skin Studio skin (studio\skins\hd-koi-pond.cpskin),
+part of Skin Studio, MIT licensed: Copyright (c) 2026 Centerpiece Companion contributors (see studio\LICENSE).
+
+The other pictures are varieties made from it by recolouring each pixel while keeping its light and shade
+(KoiVariants.cs.txt is the program that made them), following the koi variety standards:
+  koi-kohaku-b   Kohaku, its red pattern mirrored across the spine
+  koi-sanke      Taisho Sanke: kohaku with small sumi (none on the head) and fin stripes (tejima)
+  koi-showa      Showa Sanshoku: black ground with red and white, black on the head and fin roots (motoguro)
+  koi-utsuri     Shiro Utsuri: black and white
+  koi-bekko      Shiro Bekko: white with small black marks, a clean head
+  koi-tancho     Tancho: white with one red spot on the head
+  koi-asagi      Asagi: light blue above, red on the cheeks and flanks
+  koi-shusui     Shusui: scaleless blue with a line of mirror scales each side of the spine
+  koi-ochiba     Ochiba: blue-grey with a copper pattern
+  koi-chagoi     Chagoi: tea-coloured bronze
+  koi-yamabuki   Yamabuki Ogon: metallic gold
+  koi-platinum   Platinum Ogon: metallic white
+They are shared under the same MIT licence.

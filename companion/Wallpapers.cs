@@ -962,6 +962,7 @@ partial class CenterpieceService
     public string AddWallpaperSkin(byte[] bytes, string name, string ext)
     {
         var id = Import(bytes, name, ext);
+        MarkFrom(id, "wallpaper"); // for the export's note about the wallpaper's art (CenterpieceExport.cs)
         Refresh();
         return id;
     }
