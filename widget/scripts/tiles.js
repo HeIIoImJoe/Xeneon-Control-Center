@@ -890,7 +890,7 @@ const TILE_SHARE = {
   sports: ['sports', 'leagues', 'tours', 'alerts', 'sound'], vpn: ['vpn', 'country', 'favs'],
   controllers: ['warnAt', 'noPopups'], whatsapp: ['hidePreview', 'noPopups', 'noCallPopups'], puffco: ['fahrenheit', 'noExtras', 'noReady', 'noEnding', 'noLowBattery', 'noCharged', 'noClean'], puffcoDabs: ['days', 'noClean'],
   // IT tiles: monitored hosts, status page addresses and the products searched for never travel (it.js).
-  itstatus: ['services', 'quiet'], itmon: ['quiet'], itthreats: ['sources', 'alerts'], itmetrics: [], ittools: []
+  itstatus: ['services', 'quiet'], itmon: ['quiet'], itthreats: ['sources', 'alerts'], itmetrics: [], ittools: [], itlinks: []
 };
 
 // A clock face; the second hand is left off when the tile is kept simple.

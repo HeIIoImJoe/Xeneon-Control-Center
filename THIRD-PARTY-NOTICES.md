@@ -105,3 +105,29 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Abyssal Ballet deep-sea photo and moon jelly painting
+
+The background picture and the moon jelly picture inside the included skin `skins\abyssal-ballet-hd.pak` (Abyssal Ballet HD) are the "Photographic environment" and "Moon jelly" layers of the "Abyssal Ballet" Skin Studio skin (`studio\skins\hd-deep-sea.cpskin`), part of Centerpiece Companion's Skin Studio, https://github.com/lilwoii/centerpiece-companion, used unchanged as files. Abyssal Ballet HD animates them live with new shaders made for this app: the jellies' swimming, bell pulse, trailing and swaying tentacles, the water motion and the key reactions.
+
+MIT License
+
+Copyright (c) 2026 Centerpiece Companion contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -266,7 +266,7 @@ class LightService : Service
         var nanoleaf = ExtrasState();
         return J.O("list", list.ToArray(), "rooms", Rooms(lamps, app, usb), "lamps", lamps, "app", app.Select(l => J.O("name", J.S(l, "name"), "room", J.S(l, "room"), "problem", J.S(l, "problem"))).ToArray(),
             "appRunning", appRunning, "mirror", mirror, "pairing", pairing == 1, "waiting", waiting,
-            "nanoleaf", nanoleaf, "power", PowerState(nanoleaf), "playlists", playlists);
+            "nanoleaf", nanoleaf, "power", PowerState(nanoleaf), "playlists", playlists, "screenSync", ScreenSyncState());
     }
 
     // Every light on its own, in the same rooms as Nanoleaf Desktop and in its order, for the lights menu.
@@ -558,6 +558,178 @@ class LightService : Service
         // The app can report the old state for a moment, so show what was asked for.
         if (J.S(mirror, "problem") == "") mirror = J.O("running", on, "mode", mode);
         mirrorAt = DateTime.Now.AddSeconds(5);
+    }
+
+    // ---------- Two screen syncs: the PC mirror (Nanoleaf Desktop, the Desk lights) and the TV mirror (the 4D controller with its Sync+ lights) ----------
+    // The TV mirror keeps how the room's lights looked before it started in screen-sync.json, so off puts them back.
+    static readonly string syncFile = Path.Combine(Store.Dir, "screen-sync.json");
+    static readonly string[] fourDModes = { "1D", "2D", "3D", "4D" };
+    readonly object syncGate = new object();
+
+    Dictionary<string, object> SyncSettings()
+    {
+        lock (syncGate)
+            try { return J.Parse(File.Exists(syncFile) ? File.ReadAllText(syncFile) : "") as Dictionary<string, object> ?? new Dictionary<string, object>(); }
+            catch (Exception) { return new Dictionary<string, object>(); }
+    }
+    void SaveSync(Dictionary<string, object> s) { lock (syncGate) File.WriteAllText(syncFile, J.Text(s)); }
+    static string SyncMode(Dictionary<string, object> s) { var m = J.S(s, "mode"); return fourDModes.Contains(m) ? m : "4D"; }
+
+    object[] TvControllers() { return appDevices.Where(d => J.S(d, "model") == "NL69").ToArray(); }
+    string[] TvRooms() { return TvControllers().Select(d => J.S(d, "room")).Distinct().ToArray(); }
+
+    // Why a light can't take part, or "" when it can.
+    string WhyNot(object d)
+    {
+        var x = ExtraOf(J.S(d, "serial"));
+        string why;
+        lock (extras) if (x.Lacks.TryGetValue("caps", out why) && why.Contains("firmware")) return "firmware too old for Nanoleaf Desktop";
+        if (Unanswering(J.S(d, "serial"))) return "not answering";
+        if (!Answers(d)) return "not answering yet";
+        return "";
+    }
+
+    // The room's lights that can't join the TV mirror, and why: not answering, old firmware, or not set up in Sync+.
+    object[] TvLeftOut(string room, object controller)
+    {
+        var lights = appDevices.Where(d => J.S(d, "room") == room && J.S(d, "model") != "NL69").ToArray();
+        var left = lights.Select(d => new { d, why = WhyNot(d) }).Where(p => p.why != "").Select(p => (object)J.O("name", J.S(p.d, "name"), "why", p.why)).ToList();
+        var sync = ExtraValue(controller, "sync");
+        if (sync != null)
+        {
+            // Sync+ names its lights by model only, so lights of a model it has fewer of are counted, not named.
+            var receivers = J.A(sync, "devices");
+            foreach (var g in lights.Where(d => WhyNot(d) == "").GroupBy(d => J.S(d, "model")))
+            {
+                var model = g.Key.Length >= 4 ? g.Key.Substring(0, 4) : g.Key;
+                var joined = receivers.Count(r => J.S(r, "modelNumber").StartsWith(model));
+                var missing = g.Count() - joined;
+                if (missing <= 0) continue;
+                left.Add(J.O("name", missing == g.Count() ? string.Join(", ", g.Select(d => J.S(d, "name"))) : missing + " of the " + g.Count() + " " + g.Key + " lights",
+                    "why", "not set up to follow the TV in Sync+"));
+            }
+        }
+        return left.ToArray();
+    }
+
+    object ScreenSyncState()
+    {
+        var s = SyncSettings();
+        var pcOn = mirror == null ? (object)null : J.B(mirror, "running");
+        // The PC mirror covers the room its USB lightstrip is in (the Desk).
+        var strip = appDevices.FirstOrDefault(d => J.S(d, "model").StartsWith("NL82"));
+        var pcRoom = strip == null ? "Desk" : J.S(strip, "room");
+        var desk = appDevices.Where(d => J.S(d, "room") == pcRoom).Select(d => new { d, why = WhyNot(d) }).Where(p => p.why != "")
+            .Select(p => (object)J.O("name", J.S(p.d, "name"), "why", p.why)).ToArray();
+        var pc = J.O("on", pcOn, "mode", mirror == null ? "" : J.S(mirror, "mode"), "problem", mirror == null ? (appRunning ? "" : "Nanoleaf Desktop is closed") : J.S(mirror, "problem"), "room", pcRoom, "left", desk);
+        var tv = TvControllers().Select(c =>
+        {
+            var answering = Answers(c);
+            var fourD = ExtraValue(c, "fourD");
+            object on = !answering || fourD == null ? null : (object)(J.S(fourD, "mode") != "" && J.S(fourD, "mode") != "off");
+            return (object)J.O("name", J.S(c, "name"), "room", J.S(c, "room"), "on", on, "mode", fourD == null ? "" : J.S(fourD, "mode"),
+                "problem", answering ? "" : J.S(c, "name") + " is not answering in Nanoleaf Desktop. Check it is on the same network as this PC.",
+                "left", TvLeftOut(J.S(c, "room"), c));
+        }).ToArray();
+        return J.O("pc", pc, "tv", tv, "tvMode", SyncMode(s), "tvStarted", s.ContainsKey("before"));
+    }
+
+    // Starts or stops one of the two. A light that fails is named; the rest still happen.
+    object ScreenSync(string which, bool on)
+    {
+        if (which == "pc") { Mirror(on, ""); return null; }
+        if (which != "tv") throw new ArgumentException("Pick the PC mirror or the TV mirror.");
+        var s = SyncSettings();
+        var controllers = TvControllers();
+        if (controllers.Length == 0) throw new InvalidOperationException("No Nanoleaf 4D TV controller is in Nanoleaf Desktop.");
+        var rooms = TvRooms();
+        var failed = new List<object>();
+        Action<string, Action> part = (who, run) =>
+        {
+            try { run(); }
+            catch (Exception e) { failed.Add(e.Message.StartsWith(who) ? e.Message : who + ": " + e.Message); }
+        };
+        // The TV rooms' other lights that answer: Sync+ takes them over, so how they look now is kept for off.
+        var roomLights = appDevices.Where(d => J.S(d, "model") != "NL69" && rooms.Contains(J.S(d, "room")) && Controllable(d)).ToArray();
+        if (on)
+        {
+            foreach (var c in controllers) Usable(J.S(c, "serial"));
+            if (!s.ContainsKey("before"))
+            {
+                var looks = J.O();
+                foreach (var d in roomLights)
+                    try { var f = J.A(One("get_light_state", "devices", J.O("device", J.S(d, "serial")), 15000), "fixtures").FirstOrDefault(); if (f != null) looks[J.S(d, "serial")] = f; }
+                    catch (Exception e) { Log.Write("tv mirror: reading " + J.S(d, "name") + ": " + e.Message); }
+                s["before"] = J.O("lights", looks);
+                SaveSync(s);
+            }
+            foreach (var c in controllers)
+            {
+                var serial = J.S(c, "serial");
+                part(J.S(c, "name"), () =>
+                {
+                    NanoleafApp.Check(NanoleafApp.Call("set_4d_mode", J.O("modes", new object[] { J.O("device", serial, "mode", SyncMode(s)) }), 20000));
+                    var config = One("get_sync_plus_config", "devices", J.O("device", serial), 15000);
+                    if (J.A(config, "devices").Length == 0)
+                        throw new InvalidOperationException("the TV is mirroring, but no lights are set up to follow it. Add them to the 4D's Sync+ in the Nanoleaf app.");
+                    NanoleafApp.Check(NanoleafApp.Call("set_sync_plus_device_enabled", J.O("settings", new object[] { J.O("device", serial, "enabled", true) }), 15000));
+                });
+                Soon(serial, "fourD", "sync");
+            }
+        }
+        else
+        {
+            foreach (var c in controllers)
+            {
+                var serial = J.S(c, "serial");
+                part(J.S(c, "name"), () =>
+                {
+                    Usable(serial);
+                    NanoleafApp.Check(NanoleafApp.Call("set_sync_plus_device_enabled", J.O("settings", new object[] { J.O("device", serial, "enabled", false) }), 15000));
+                    NanoleafApp.Check(NanoleafApp.Call("set_4d_mode", J.O("modes", new object[] { J.O("device", serial, "mode", "off") }), 20000));
+                });
+                Soon(serial, "fourD", "sync");
+            }
+            // The lights back as they were: their scene when it is one stored on the light, otherwise their colour, then on or off.
+            var looks = J.Get(s, "before.lights") as Dictionary<string, object>;
+            if (looks != null)
+                foreach (var kv in looks)
+                {
+                    var d = appDevices.FirstOrDefault(x => J.S(x, "serial") == kv.Key);
+                    if (d == null || !Controllable(d)) continue;
+                    part(J.S(d, "name"), () => PutBack(kv.Key, kv.Value));
+                }
+            s.Remove("before");
+            SaveSync(s);
+        }
+        Refresh();
+        return failed.Count == 0 ? null : J.O("failed", failed.ToArray());
+    }
+
+    void PutBack(string serial, object f)
+    {
+        var scene = J.S(f, "scene");
+        var mode = J.S(f, "colorMode");
+        if (J.B(f, "power"))
+        {
+            if (mode == "effect" && scene != "" && !scene.StartsWith("*"))
+                NanoleafApp.Check(NanoleafApp.Call("play_scene", J.O("scenes", new object[] { J.O("device", serial, "name", scene) }), 15000));
+            else if (mode == "ct")
+                NanoleafApp.Check(NanoleafApp.Call("set_light_state", J.O("states", new object[] { J.O("device", serial, "power", true, "colourTemperature", J.N(f, "colourTemperature")) }), 15000));
+            else if (mode == "hs")
+                NanoleafApp.Check(NanoleafApp.Call("set_light_state", J.O("states", new object[] { J.O("device", serial, "power", true, "hue", J.N(f, "hue"), "saturation", J.N(f, "saturation")) }), 15000));
+        }
+        NanoleafApp.Check(NanoleafApp.Call("set_light_state", J.O("states", new object[] { J.O("device", serial, "power", J.B(f, "power"), "brightness", J.N(f, "brightness")) }), 15000));
+    }
+
+    // The TV mirror's mode, used the next time it starts.
+    void TvMode(object a)
+    {
+        if (!fourDModes.Contains(J.S(a, "mode"))) throw new ArgumentException("That is not a 4D mode.");
+        var s = SyncSettings();
+        s["mode"] = J.S(a, "mode");
+        SaveSync(s);
+        Refresh();
     }
 
     // ---------- Everything else Nanoleaf Desktop offers: layouts, scene making, power, circadian, 4D and Sync+ ----------
@@ -1208,6 +1380,8 @@ class LightService : Service
                 }
                 return null;
             case "mirror": Mirror(J.B(a, "value"), J.S(a, "mode")); return null;
+            case "screenSync": return ScreenSync(J.S(a, "which") == "" ? "pc" : J.S(a, "which"), J.B(a, "value"));
+            case "tvMode": TvMode(a); return null;
             case "find":
                 return Unpaired().Select(f => J.O("ip", f.Key, "name", f.Value)).ToArray();
             case "pair":

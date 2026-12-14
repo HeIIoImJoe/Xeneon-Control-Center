@@ -63,7 +63,9 @@ function roomPower(r, value) {
 TOGGLES.lights = ['Nanoleaf', 'light', 'light', (d) => (d.lights && d.lights.list && d.lights.list.length ? d.lights.list.some((l) => l.on) : undefined), (on) => act('lights', 'power', { value: on }), () => menus.lights[2]()];
 
 menus.lights = ['Scenes and colours', 'palette', () => openSheet('Lights', async () => [
-  ...(S.data.lights && S.data.lights.appRunning ? [{ heading: 'Screen sync', note: 'Nanoleaf Desktop matches your lights to the screen. Tap the running mode to stop' },
+  ...(S.data.lights && S.data.lights.appRunning ? [{ heading: 'Screen sync', note: 'PC mirror: the Desk lights follow this PC. TV mirror: the living room follows the TV. Tap a running one to stop' },
+    ...(tvOf(S.data) ? [{ title: 'TV mirror', sub: tvOn(S.data) === undefined ? "Can't reach the TV controller" : tvOn(S.data) ? 'Running: tap to stop' : 'The TV and the ' + tvOf(S.data)[0].room + ' lights', icon: 'screen', active: !!tvOn(S.data), stay: true, tap: async () => { await setTvMirror(!tvOn(S.data)); } }] : []),
+    { title: 'What each covers', sub: 'Lights left out, and why', icon: 'screen', stay: true, tap: () => screenSyncPopup() },
     ...MIRROR_MODES.map(([mode, sub]) => { const m = mirrorOf(S.data), on = !!(m && m.running && m.mode === mode); return { title: mode, sub: on ? 'Running' : sub, icon: 'screen', active: on, stay: true, tap: async () => { await setMirror(!on, mode); } }; })] : []),
   ...(lightRooms() ? lightRooms().flatMap((r, i) => [{ heading: r.name, note: i ? '' : 'Rooms as in Nanoleaf Desktop. Tap a light for its scenes and colours' }, ...r.lights.map(lightRow)])
     : [{ heading: 'Each light', note: 'Tap one for its scenes and colours' }, ...lightList().map(lightRow)]),
@@ -82,17 +84,22 @@ const setMirror = (on, mode) => act('lights', 'mirror', { value: on, mode: mode 
 // A row of buttons: tap a mode to sync the lights to the screen in that mode, tap the lit one to stop.
 function mirrorBar() {
   const buttons = MIRROR_MODES.map(([mode]) => h('button.pill.quiet', { onclick: () => { const m = mirrorOf(S.data); setMirror(!(m && m.running && m.mode === mode), mode); } }, mode));
-  const node = h('div.mirrorBar', null, h('span', null, 'Screen sync'), ...buttons);
+  const tv = h('button.pill.quiet', { onclick: () => setTvMirror(!tvOn(S.data)) }, 'TV mirror');
+  const node = h('div.mirrorBar', null, h('span', null, 'PC mirror'), ...buttons, tv);
   const update = () => {
     const m = mirrorOf(S.data);
     node.hidden = !(S.data.lights && S.data.lights.appRunning);
     buttons.forEach((b, i) => b.classList.toggle('quiet', !(m && m.running && m.mode === MIRROR_MODES[i][0])));
+    tv.hidden = !tvOf(S.data);
+    tv.classList.toggle('quiet', !tvOn(S.data));
   };
   update();
   return { node, update };
 }
 
-TOGGLES.screenSync = ['Screen sync', 'screen', 'screen', (d) => { const m = mirrorOf(d); return m ? !!m.running : undefined; }, (on) => setMirror(on), () => menus.lights[2]()];
+// Two switches: the PC mirror (Nanoleaf Desktop, the Desk lights) and the TV mirror (the 4D controller and the living room). Hold either for what each covers.
+TOGGLES.screenSync = ['PC mirror', 'screen', 'screen', (d) => { const m = mirrorOf(d); return m ? !!m.running : undefined; }, (on) => setMirror(on), () => screenSyncPopup()];
+TOGGLES.tvSync = ['TV mirror', 'screen', 'screen', (d) => tvOn(d), (on) => setTvMirror(on), () => screenSyncPopup()];
 
 // Every light across the whole panel; new lights appear by themselves.
 menus.lightwall = ['Nanoleaf', 'light', () => {
@@ -172,8 +179,9 @@ TYPES.lights = {
 
 CATALOG.push(['Nanoleaf', 'Lights button', 'light', { type: 'menu', what: 'lightwall', w: 2, h: 2 }], ['Nanoleaf', 'Nanoleaf lights', 'light', { type: 'lights', w: 4, h: 4 }], ['Nanoleaf', 'All lights slider', 'light', { type: 'fader', source: 'light', w: 2, h: 4 }],
   ['Nanoleaf', 'Lights switch', 'light', { type: 'toggle', what: 'lights', w: 2, h: 2 }], ['Nanoleaf', 'Scenes and colours', 'palette', { type: 'menu', what: 'lights', w: 2, h: 2 }],
-  ['Nanoleaf', 'Screen sync switch', 'screen', { type: 'toggle', what: 'screenSync', w: 2, h: 2 }]);
-CONTROLS_EXTRA.push(['Screen sync on', 'lights.mirror', { value: true }], ['Screen sync off', 'lights.mirror', { value: false }]);
+  ['Nanoleaf', 'PC mirror switch', 'screen', { type: 'toggle', what: 'screenSync', w: 2, h: 2 }], ['Nanoleaf', 'TV mirror switch', 'screen', { type: 'toggle', what: 'tvSync', w: 2, h: 2 }]);
+CONTROLS_EXTRA.push(['PC mirror on', 'lights.mirror', { value: true }], ['PC mirror off', 'lights.mirror', { value: false }],
+  ['TV mirror on', 'lights.screenSync', { which: 'tv', value: true }], ['TV mirror off', 'lights.screenSync', { which: 'tv', value: false }]);
 CONTROLS_EXTRA.push(['All lights on', 'lights.power', { value: true }], ['All lights off', 'lights.power', { value: false }], ['All lights 30%', 'lights.brightness', { value: 30 }], ['All lights 100%', 'lights.brightness', { value: 100 }]);
 
 /* ---------- Pairing, on the Connections page ---------- */
@@ -693,3 +701,43 @@ barPart('nanoleaf', { label: 'Lights: on or off', group: 'Nanoleaf', icon: 'ligh
       power.classList.toggle('on', anyOn);
     };
   } });
+
+/* ---------- Two screen syncs: PC mirror (Nanoleaf Desktop, the Desk lights) and TV mirror (the 4D TV controller and its Sync+ lights) ---------- */
+
+const syncOf = (d) => (d && d.lights && d.lights.screenSync) || null;
+const tvOf = (d) => { const s = syncOf(d); return s && s.tv && s.tv.length ? s.tv : null; };
+const setTvMirror = async (on) => nlDone(await act('lights', 'screenSync', { which: 'tv', value: on }));
+// The TV mirror is on when the 4D controller is mirroring; unknown while it can't be reached.
+const tvOn = (d) => { const t = tvOf(d); if (!t) return undefined; const known = t.filter((c) => c.on !== null); return known.length ? known.some((c) => c.on) : undefined; };
+const leftText = (left) => left.map((l) => l.name + ': ' + l.why).join('. ');
+
+// Both mirrors, what they cover and which lights are left out and why.
+function screenSyncPopup() {
+  nlPopup('Screen sync', (body) => {
+    const pc = h('button.pill', { onclick: () => { const m = mirrorOf(S.data); setMirror(!(m && m.running)); } }, '');
+    const pcModes = MIRROR_MODES.map(([mode]) => h('button.pill.quiet', { onclick: () => setMirror(true, mode) }, mode));
+    const tv = h('button.pill', { onclick: () => setTvMirror(!tvOn(S.data)) }, '');
+    const tvModes = FOURD_MODES.filter((m) => m !== 'off').map((m) => h('button.pill.quiet', { onclick: () => act('lights', 'tvMode', { mode: m }) }, m));
+    const pcNote = h('p.nlNote'), tvNote = h('p.nlNote'), tvRow = h('div');
+    tvRow.append(h('div.nlRow', null, h('b', null, 'TV mirror'), tv), h('div.nlRow', null, h('b', null, 'Mode'), ...tvModes, h('span.nlNote', null, '4D follows the screen edges, 1D is one colour')), tvNote);
+    body.append(h('div.nlRow', null, h('b', null, 'PC mirror'), pc), h('div.nlRow', null, h('b', null, 'Mode'), ...pcModes), pcNote, tvRow);
+    return () => {
+      const s = syncOf(S.data), m = mirrorOf(S.data);
+      if (!s) return;
+      const pcOn = !!(m && m.running);
+      setText(pc, pcOn ? 'On: tap to stop' : 'Off: tap to start');
+      pc.classList.toggle('quiet', !pcOn);
+      pcModes.forEach((b) => b.classList.toggle('quiet', !(pcOn && m.mode === b.textContent)));
+      setText(pcNote, 'Nanoleaf Desktop mirrors this PC to the ' + s.pc.room + ' lights (pick which ones in its Screen Mirror settings).' +
+        (s.pc.problem ? ' ' + s.pc.problem + '.' : '') + (s.pc.left.length ? ' Left out: ' + leftText(s.pc.left) + '.' : ''));
+      tvRow.hidden = !s.tv.length;
+      if (!s.tv.length) return;
+      const on = tvOn(S.data);
+      setText(tv, on === undefined ? "Can't read it: tap to try" : on ? 'On: tap to stop and put the lights back' : 'Off: tap to start');
+      tv.classList.toggle('quiet', !on);
+      tvModes.forEach((b) => b.classList.toggle('quiet', b.textContent !== s.tvMode));
+      setText(tvNote, s.tv.map((c) => c.name + ' mirrors the TV to the ' + c.room + ' lights with Sync+.' + (c.problem ? ' ' + c.problem : '') +
+        (c.left.length ? ' Left out: ' + leftText(c.left) + '.' : '')).join(' ') + ' Off puts each light back to how it looked before.');
+    };
+  });
+}

@@ -50,8 +50,9 @@ function itStatusSheet(s) {
       ...now.items.map((x) => ({ title: x.title, sub: x.sub, icon: 'warning', stay: !x.link, tap: x.link ? () => itOpen(x.link) : null })),
       { heading: 'Open' },
       { title: 'Open the status page', sub: 'In the browser on your PC', icon: 'open', tap: () => itOpen(now.link) },
+      IT_GUIDE_FOR[now.id] ? { title: 'Quick fixes', sub: 'When it is your end, not theirs', icon: 'gauge', tap: () => itGuidePop(IT_GUIDE_FOR[now.id]) } : null,
       { title: 'Check Downdetector', sub: 'Reports from other users, in the browser on your PC', icon: 'open', tap: () => itOpen('https://downdetector.co.uk/') }
-    ];
+    ].filter(Boolean);
   });
 }
 
@@ -78,7 +79,7 @@ TYPES.itstatus = {
 
 /* ---------- Monitors ---------- */
 
-const IT_KINDS = { ping: 'Ping', tcp: 'TCP port', http: 'Web', dns: 'DNS', tls: 'Certificate' };
+const IT_KINDS = { ping: 'Ping', tcp: 'TCP port', http: 'Web', dns: 'DNS', tls: 'Certificate', snmp: 'SNMP' };
 
 const itMonList = (d, t) => {
   const it = itData(d);
@@ -123,15 +124,20 @@ function itMonSheet(key) {
       { title: now.detail, sub: IT_KINDS[now.kind] + ' · ' + now.target + ' · every ' + (now.every < 120 ? now.every + ' s' : Math.round(now.every / 60) + ' min'), icon: now.state === 'down' ? 'warning' : 'check', stay: true },
       good.length ? { title: 'Last ' + now.history.length + ' checks: ' + (now.history.length - good.length) + ' failed', sub: 'Average ' + Math.round(good.reduce((a, b) => a + b, 0) / good.length) + ' ms, slowest ' + Math.max(...good) + ' ms', icon: 'gauge', stay: true } : null,
       { title: 'Check now', sub: 'Without waiting for the next turn', icon: 'restart', tap: () => act('it', 'check', { key }) },
-      now.kind === 'http' ? { title: 'Open in the browser', sub: 'On your PC', icon: 'open', tap: () => act('it', 'openMonitor', { key }) } : null
+      now.kind === 'http' ? { title: 'Open in the browser', sub: 'On your PC', icon: 'open', tap: () => act('it', 'openMonitor', { key }) } : null,
+      { title: 'How to fix it', sub: 'Quick checks and commands', icon: 'gauge', tap: () => itGuidePop(IT_GUIDE_FOR[now.kind]) },
+      { title: 'Troubleshoot this host', sub: 'Trace, ports, certificate and more', icon: 'globe', tap: () => itToolsPop(now.target.replace(/:\d+$/, '')) },
+      ...(now.rows || []).map((r) => ({ title: r.name, sub: r.value, icon: r.level === 'warn' || r.level === 'bad' ? 'warning' : 'check', stay: true }))
     ].filter(Boolean);
   });
 }
 
-const IT_MONITOR_HELP = 'What to watch, one per line: "Router, ping 192.168.1.1", "tcp server:3389", "https://example.com keyword=Welcome", "dns example.com MX", "tls example.com". Add every=30s or every=5m before any keyword.';
+const IT_MONITOR_HELP = 'What to watch, one per line: "Router, ping 192.168.1.1", "tcp server:3389", "https://example.com keyword=Welcome", "dns example.com MX", "tls example.com", "snmp 192.168.1.2" (add profile=name or oid=1.3.6...). Add every=30s or every=5m before any keyword.';
 
 TYPES.itmon = {
   fields: [['label', 'Title', 'text'], ['monitors', IT_MONITOR_HELP, 'textarea'], ['quiet', 'No pop-ups from this tile\'s monitors', 'check']],
+  // SNMP sign-ins are kept by the companion, encrypted, not in the layout.
+  form(t, body) { itSnmpForm(body); },
   compact: { label: 'Monitors', icon: 'gauge', when: (s) => s.w <= 3 && s.h <= 2, summary: (d, t) => itMonSummary(itMonList(d, t)) },
   build(t, node, spot) {
     const summary = h('span.sub'), body = h('div.itBody.itMons');
@@ -507,7 +513,7 @@ TYPES.ittools = {
     const body = h('div.itBody.itGrid');
     node.classList.add('itTile');
     node.append(itHead('globe', t.label || 'IT tools'), body,
-      h('div.itTabs', null, h('button.itTab', { onclick: itDnsPop }, 'DNS and whois'), h('button.itTab', { onclick: () => {
+      h('div.itTabs', null, h('button.itTab.on', { onclick: () => itToolsPop() }, 'Troubleshoot'), h('button.itTab', { onclick: () => itSmtpPop() }, 'SMTP test'), h('button.itTab', { onclick: () => itGuidePop() }, 'Quick fixes'), h('button.itTab', { onclick: itDnsPop }, 'DNS and whois'), h('button.itTab', { onclick: () => {
         const nic = ((itData().tools || {}).local || [])[0];
         itSubnetPop(nic && nic.ip ? nic.ip + '/' + nic.prefix : '');
       } }, 'Subnet'), h('button.itTab', { onclick: itPasswordPop }, 'Password')));

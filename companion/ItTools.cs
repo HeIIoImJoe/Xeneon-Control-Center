@@ -213,7 +213,7 @@ class ItService : Service
         if (comma > 0)
         {
             var left = line.Substring(0, comma).Trim();
-            if (!left.Contains("://") && !Regex.IsMatch(left, @"^(ping|tcp|http|https|dns|tls)\s", RegexOptions.IgnoreCase)) { name = left; line = line.Substring(comma + 1).Trim(); }
+            if (!left.Contains("://") && !Regex.IsMatch(left, @"^(ping|tcp|http|https|dns|tls|snmp)\s", RegexOptions.IgnoreCase)) { name = left; line = line.Substring(comma + 1).Trim(); }
         }
         var keyword = "";
         var k = Regex.Match(line, @"(^|\s)keyword=(.+)$", RegexOptions.IgnoreCase);
@@ -226,11 +226,18 @@ class ItService : Service
             every = int.Parse(e.Groups[2].Value) * (unit == "m" ? 60 : unit == "h" ? 3600 : 1);
             line = line.Remove(e.Index, e.Length).Trim();
         }
+        // SNMP only: which saved sign-in to use, and a single OID to show instead of the usual summary.
+        var profile = "";
+        var oid = "";
+        var p = Regex.Match(line, @"(^|\s)profile=([\w\-]{1,40})(?=\s|$)", RegexOptions.IgnoreCase);
+        if (p.Success) { profile = p.Groups[2].Value.ToLowerInvariant(); line = line.Remove(p.Index, p.Length).Trim(); }
+        var o = Regex.Match(line, @"(^|\s)oid=\.?([0-2](\.\d{1,9}){2,60})(?=\s|$)", RegexOptions.IgnoreCase);
+        if (o.Success) { oid = o.Groups[2].Value; line = line.Remove(o.Index, o.Length).Trim(); }
         var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).ToList();
         if (parts.Count == 0) return null;
         var kind = parts[0].ToLowerInvariant();
         if (kind.StartsWith("http://") || kind.StartsWith("https://")) kind = "http";
-        else if (kind == "ping" || kind == "tcp" || kind == "http" || kind == "https" || kind == "dns" || kind == "tls") { parts.RemoveAt(0); if (kind == "https") kind = "http"; }
+        else if (kind == "ping" || kind == "tcp" || kind == "http" || kind == "https" || kind == "dns" || kind == "tls" || kind == "snmp") { parts.RemoveAt(0); if (kind == "https") kind = "http"; }
         else return null;
         if (parts.Count == 0) return null;
         var target = parts[0];
@@ -250,6 +257,7 @@ class ItService : Service
             m.Target = (host.Contains(":") ? "[" + host + "]" : host) + ":" + port;
         }
         else if (!ValidHost(target)) return null;
+        if (kind == "snmp") { m.Type = profile; m.Expect = oid; }
         if (kind == "dns")
         {
             m.Type = parts.Count > 1 ? parts[1].ToUpperInvariant() : "A";
@@ -340,10 +348,10 @@ class ItService : Service
                 mon[m.Key] = J.O("name", m.Name, "kind", m.Kind, "target", m.Target, "every", m.Every,
                     "state", h == null ? "wait" : h.State, "ms", h == null ? -1 : h.Ms, "detail", h == null ? "Checking..." : h.Detail,
                     "since", h == null ? null : (object)h.Since, "at", h == null ? null : (object)h.At,
-                    "history", h == null ? new int[0] : h.Recent.ToArray());
+                    "history", h == null ? new int[0] : h.Recent.ToArray(), "rows", h == null ? null : h.Rows);
             }
             return J.O("status", status, "statusTiles", statusTiles, "monitors", mon, "monitorTiles", monitorTiles, "problems", monitorProblems,
-                "events", events.ToArray(), "threats", threatTiles.ToDictionary(kv => kv.Key, kv => Threats(kv.Value)),
+                "events", events.ToArray(), "snmpProfiles", SnmpProfiles().Keys.ToArray(), "threats", threatTiles.ToDictionary(kv => kv.Key, kv => Threats(kv.Value)),
                 "radarConnected", token.Length > 0, "tools", tools ? ToolsView() : null,
                 "metrics", figures ? MetricsView() : null);
         }
@@ -513,7 +521,7 @@ class ItService : Service
     static string Child(XmlNode n, string name) { var c = n[name]; return c == null ? "" : c.InnerText; }
 
     // ---------- Monitors ----------
-    class History { public string State = "wait", Detail = ""; public int Ms = -1, Fails; public long Since, At; public readonly Queue<int> Recent = new Queue<int>(); }
+    class History { public string State = "wait", Detail = ""; public int Ms = -1, Fails; public long Since, At; public object[] Rows; public readonly Queue<int> Recent = new Queue<int>(); }
     readonly Dictionary<string, History> history = new Dictionary<string, History>();
     readonly List<object> events = new List<object>();
     long eventNumber = UnixMs(DateTime.UtcNow);
@@ -554,7 +562,7 @@ class ItService : Service
         return vendors.Length == 0 || vendors.Any(v => Regex.IsMatch(x.Vendor, @"(?i)(^|\W)" + Regex.Escape(v) + @"($|\W)"));
     }
 
-    class Result { public bool Up, Warn; public int Ms; public string Detail; }
+    class Result { public bool Up, Warn; public int Ms; public string Detail; public object[] Rows; }
 
     static Result Fail(string why) { return new Result { Up = false, Ms = -1, Detail = why }; }
 
@@ -569,6 +577,7 @@ class ItService : Service
                 case "tcp": r = TcpCheck(m); break;
                 case "http": r = HttpCheck(m); break;
                 case "dns": r = DnsCheck(m); break;
+                case "snmp": r = SnmpCheck(m); break;
                 default: r = TlsCheck(m); break;
             }
         }
@@ -586,6 +595,7 @@ class ItService : Service
             if (!history.TryGetValue(m.Key, out h)) history[m.Key] = h = new History();
             var now = UnixMs(DateTime.UtcNow);
             h.At = now;
+            h.Rows = r.Rows ?? (r.Up ? null : h.Rows);
             h.Recent.Enqueue(r.Up ? Math.Max(0, r.Ms) : -1);
             while (h.Recent.Count > 60) h.Recent.Dequeue();
             h.Fails = r.Up ? 0 : h.Fails + 1;
@@ -607,6 +617,70 @@ class ItService : Service
         }
         // Look again soon after a first failure, so a real outage is confirmed quickly.
         return fails == 1 ? Math.Min(10, m.Every) : m.Every;
+    }
+
+    // ---------- SNMP ----------
+    // Sign-ins are kept by name, encrypted (DPAPI), never in the layout. No profile means community "public".
+    static Dictionary<string, object> SnmpProfiles()
+    {
+        var text = Store.Secret("snmp");
+        var all = text.Length > 0 ? J.Parse(text) as IDictionary<string, object> : null;
+        return all == null ? new Dictionary<string, object>() : new Dictionary<string, object>(all);
+    }
+
+    static SnmpLogin Login(string name)
+    {
+        var login = new SnmpLogin();
+        object saved;
+        if (!SnmpProfiles().TryGetValue(name.Length > 0 ? name : "default", out saved))
+        {
+            if (name.Length > 0) throw new SnmpException("No sign-in called \"" + name + "\": add it in the tile's settings");
+            return login;
+        }
+        login.Version = J.S(saved, "version"); login.Community = J.S(saved, "community"); login.User = J.S(saved, "user");
+        login.Auth = J.S(saved, "auth"); login.AuthPass = J.S(saved, "authPass"); login.Priv = J.S(saved, "priv"); login.PrivPass = J.S(saved, "privPass");
+        return login;
+    }
+
+    static Result SnmpCheck(Monitor_ m)
+    {
+        try
+        {
+            var watch = Stopwatch.StartNew();
+            using (var snmp = new Snmp(m.Target, Login(m.Type)))
+            {
+                var first = snmp.Get("1.3.6.1.2.1.1.3.0");
+                var ms = (int)watch.ElapsedMilliseconds;
+                var seen = snmp.Look(m.Expect);
+                return new Result { Up = true, Warn = seen.Warn, Ms = ms, Detail = seen.Detail, Rows = seen.Rows.Select(x => J.O("name", x.Name, "value", x.Value, "level", x.Level)).ToArray() };
+            }
+        }
+        catch (SnmpException e) { return Fail(e.Message); }
+    }
+
+    static object SaveSnmp(object a)
+    {
+        var name = J.S(a, "name").Trim().ToLowerInvariant();
+        if (name.Length == 0) name = "default";
+        if (!Regex.IsMatch(name, @"^[\w\-]{1,40}$")) throw new ArgumentException("Use letters, numbers and dashes for the name.");
+        var all = SnmpProfiles();
+        if (J.B(a, "remove")) all.Remove(name);
+        else
+        {
+            var version = J.S(a, "version");
+            var auth = J.S(a, "auth");
+            var priv = J.S(a, "priv");
+            if (version != "1" && version != "2c" && version != "3") throw new ArgumentException("Choose a version.");
+            if (version == "3" && J.S(a, "user").Trim().Length == 0) throw new ArgumentException("Version 3 needs a user name.");
+            if (version != "3" && J.S(a, "community").Length == 0) throw new ArgumentException("Type the community name.");
+            if (version == "3" && auth.Length > 0 && J.S(a, "authPass").Length < 8) throw new ArgumentException("SNMP passwords are at least 8 characters.");
+            if (version == "3" && priv.Length > 0 && (auth.Length == 0 || J.S(a, "privPass").Length < 8)) throw new ArgumentException("Encryption needs authentication and an 8 character password.");
+            all[name] = J.O("version", version, "community", J.S(a, "community"), "user", J.S(a, "user").Trim(),
+                "auth", version == "3" ? auth : "", "authPass", J.S(a, "authPass"), "priv", version == "3" ? priv : "", "privPass", J.S(a, "privPass"));
+            if (all.Count > 20) throw new ArgumentException("That is more sign-ins than are kept.");
+        }
+        Store.SetSecret("snmp", J.Text(all));
+        return null;
     }
 
     static string Span(long ms)
@@ -1025,8 +1099,15 @@ class ItService : Service
     // ---------- Actions ----------
     public override object Do(string action, object a)
     {
+        if (ItNet.Handles(action)) return ItNet.Do(action, a);
         switch (action)
         {
+            case "snmpProfile":
+            {
+                SaveSnmp(a);
+                lock (jobs) foreach (var kv in jobs) if (kv.Key.StartsWith("m:")) kv.Value.Next = DateTime.MinValue;
+                return null;
+            }
             case "open":
             {
                 var url = J.S(a, "url");
@@ -1095,6 +1176,74 @@ static class Dns_
     [DllImport("dnsapi.dll")]
     static extern void DnsRecordListFree(IntPtr list, int freeType);
 
+    // TXT answers are often too long for one UDP packet, and some routers cut them short without saying so, so
+    // this PC's DNS server is asked over TCP. Null when that cannot be done, and Windows is asked instead.
+    static List<string> TxtOverTcp(string name)
+    {
+        try
+        {
+            var server = NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.OperationalStatus == OperationalStatus.Up && n.GetIPProperties().GatewayAddresses.Count > 0)
+                .SelectMany(n => n.GetIPProperties().DnsAddresses).FirstOrDefault(x => x.AddressFamily == AddressFamily.InterNetwork);
+            if (server == null) return null;
+            var id = (ushort)Guid.NewGuid().GetHashCode();
+            var q = new List<byte> { 0, 0, (byte)(id >> 8), (byte)id, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0 };
+            foreach (var label in name.TrimEnd('.').Split('.'))
+            {
+                if (label.Length == 0 || label.Length > 63) return null;
+                q.Add((byte)label.Length);
+                q.AddRange(Encoding.ASCII.GetBytes(label));
+            }
+            q.AddRange(new byte[] { 0, 0, 16, 0, 1 });
+            q[0] = (byte)((q.Count - 2) >> 8); q[1] = (byte)(q.Count - 2);
+            using (var c = new TcpClient())
+            {
+                var go = c.BeginConnect(server, 53, null, null);
+                if (!go.AsyncWaitHandle.WaitOne(2000)) return null;
+                c.EndConnect(go);
+                c.ReceiveTimeout = c.SendTimeout = 4000;
+                var s = c.GetStream();
+                s.Write(q.ToArray(), 0, q.Count);
+                Func<int, byte[]> take = n =>
+                {
+                    var b = new byte[n];
+                    for (int got = 0, more; got < n; got += more) if ((more = s.Read(b, got, n - got)) == 0) throw new IOException();
+                    return b;
+                };
+                var size = take(2);
+                var d = take(size[0] * 256 + size[1]);
+                if (d.Length < 12 || d[0] != (byte)(id >> 8) || d[1] != (byte)id) return null;
+                var code = d[3] & 15;
+                if (code != 0 && code != 3) return null;
+                var at = 12;
+                Action skipName = () =>
+                {
+                    while (d[at] != 0 && (d[at] & 0xC0) == 0) at += d[at] + 1;
+                    at += d[at] == 0 ? 1 : 2;
+                };
+                for (int i = d[4] * 256 + d[5]; i > 0; i--) { skipName(); at += 4; }
+                var found = new List<string>();
+                for (int i = d[6] * 256 + d[7]; i > 0; i--)
+                {
+                    skipName();
+                    var type = d[at] * 256 + d[at + 1];
+                    var length = d[at + 8] * 256 + d[at + 9];
+                    at += 10;
+                    if (type == 16)
+                    {
+                        var text = new StringBuilder();
+                        for (int p = at; p < at + length; p += d[p] + 1) text.Append(Encoding.UTF8.GetString(d, p + 1, d[p]));
+                        found.Add(text.ToString());
+                    }
+                    at += length;
+                }
+                return found;
+            }
+        }
+        // A cut-off or malformed answer is the same as no answer.
+        catch (Exception e) { if (e is SocketException || e is IOException || e is IndexOutOfRangeException || e is ArgumentException) return null; throw; }
+    }
+
     // fresh: skip Windows' cache, so a monitor really asks.
     public static List<string> Query(string name, string type, bool fresh, out string error)
     {
@@ -1102,6 +1251,7 @@ static class Dns_
         var found = new List<string>();
         var wanted = Types[type];
         IntPtr list;
+        if (type == "TXT") { var whole = TxtOverTcp(name); if (whole != null && whole.Count > 0) return whole; } // nothing there: Windows has the last word (VPN and split DNS)
         var code = DnsQuery_W(name, wanted, fresh ? 8u : 0u, IntPtr.Zero, out list, IntPtr.Zero);
         if (code != 0)
         {
