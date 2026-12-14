@@ -365,6 +365,8 @@ class LightService : Service
                     if (was != appRunning) { Log.Write(appRunning ? "nanoleaf desktop found, " + appDevices.Length + " lights" : "nanoleaf desktop closed"); Refresh(); }
                 }
                 if (appRunning && (DateTime.Now - mirrorAt).TotalSeconds > 5) ReadMirror();
+                // The TV controller's 4D mode is the TV mirror's switch state: read always, not only while a screen shows lights.
+                if (appRunning && !tvReading && (DateTime.Now - tvAt).TotalSeconds > 10) { tvReading = true; tvAt = DateTime.Now; ThreadPool.QueueUserWorkItem(_ => ReadTv()); }
                 if (appRunning)
                     foreach (var d in Mine())
                     {
@@ -575,6 +577,40 @@ class LightService : Service
     void SaveSync(Dictionary<string, object> s) { lock (syncGate) File.WriteAllText(syncFile, J.Text(s)); }
     static string SyncMode(Dictionary<string, object> s) { var m = J.S(s, "mode"); return fourDModes.Contains(m) ? m : "4D"; }
 
+    volatile bool tvReading;
+    DateTime tvAt;
+    string tvError = ""; // logged once, not every ten seconds
+
+    // Each TV controller's 4D mode, into the same place the other 4D reads go; its rhythm is kept from the last full read.
+    void ReadTv()
+    {
+        bool changed = false;
+        try
+        {
+            foreach (var c in TvControllers())
+            {
+                var serial = J.S(c, "serial");
+                if (Unanswering(serial)) continue;
+                var x = ExtraOf(serial);
+                string mode;
+                try { mode = J.S(One("get_4d_mode", "devices", J.O("device", serial), 15000), "mode"); }
+                catch (NanoleafClosed) { return; }
+                catch (Exception e) { lock (extras) { changed |= x.Got.Remove("fourD"); } if (tvError != e.Message) { tvError = e.Message; Log.Write("tv mirror: reading " + J.S(c, "name") + ": " + e.Message); } continue; }
+                tvError = "";
+                lock (extras)
+                {
+                    object was;
+                    x.Got.TryGetValue("fourD", out was);
+                    if (was != null && J.S(was, "mode") == mode) continue;
+                    x.Got["fourD"] = J.O("mode", mode, "rhythm", was != null && J.B(was, "rhythm"));
+                    changed = true;
+                }
+            }
+        }
+        catch (Exception e) { Log.Write("tv mirror: " + e.Message); }
+        finally { tvReading = false; if (changed) Refresh(); }
+    }
+
     object[] TvControllers() { return appDevices.Where(d => J.S(d, "model") == "NL69").ToArray(); }
     string[] TvRooms() { return TvControllers().Select(d => J.S(d, "room")).Distinct().ToArray(); }
 
@@ -729,7 +765,24 @@ class LightService : Service
         var s = SyncSettings();
         s["mode"] = J.S(a, "mode");
         SaveSync(s);
+        // A TV mirror already running changes mode now (the owner tapped it); one that is off uses it next time.
+        var failed = new List<string>();
+        foreach (var c in TvControllers())
+        {
+            var now = J.S(ExtraValue(c, "fourD"), "mode");
+            if (now == "" || now == "off") continue;
+            var serial = J.S(c, "serial");
+            try
+            {
+                NanoleafApp.Check(NanoleafApp.Call("set_4d_mode", J.O("modes", new object[] { J.O("device", serial, "mode", J.S(a, "mode")) }), 20000));
+                var was = ExtraValue(c, "fourD");
+                lock (extras) ExtraOf(serial).Got["fourD"] = J.O("mode", J.S(a, "mode"), "rhythm", J.B(was, "rhythm"));
+            }
+            catch (Exception e) { failed.Add(J.S(c, "name") + ": " + e.Message.Replace("Nanoleaf app: ", "")); }
+            tvAt = DateTime.MinValue; // read back on the next round
+        }
         Refresh();
+        if (failed.Count > 0) throw new InvalidOperationException(string.Join(". ", failed));
     }
 
     // ---------- Everything else Nanoleaf Desktop offers: layouts, scene making, power, circadian, 4D and Sync+ ----------

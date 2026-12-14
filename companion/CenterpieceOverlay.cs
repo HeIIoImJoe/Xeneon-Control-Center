@@ -51,6 +51,7 @@ partial class CenterpieceService
     Thread ovThread, ovKeysThread;
     uint ovKeysThreadId;
     volatile bool ovStop, ovForce;
+    volatile int ovKeyState; // Shift (1) and Caps Lock (2) as last seen, so our legends follow them
     // Settings, kept in data/keyboard/overlay.json
     bool ovOn, ovUk, ovLegends = true, ovShow = true;
     List<OvItem> ovItems = new List<OvItem> { CapsItem(), new OvItem { P = "media", X = Panel.X, Y = Panel.Y, W = Panel.Width, H = Panel.Height } };
@@ -215,6 +216,8 @@ partial class CenterpieceService
 
     static long NowMs() { return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds; }
     static bool IsCaps() { return (GetKeyState(0x14) & 1) != 0; }
+    static bool IsShift() { return (GetAsyncKeyState(0x10) & 0x8000) != 0; }
+    static int KeyState() { return (IsShift() ? 1 : 0) | (IsCaps() ? 2 : 0); }
 
     void OverlayToggle(ref bool setting)
     {
@@ -259,7 +262,8 @@ partial class CenterpieceService
                 ovWake.WaitOne(Math.Min(60000, 3000 * fails));
                 continue;
             }
-            ovWake.WaitOne(250);
+            // Shift and Caps Lock are looked at every 25 ms, so the legends change as soon as they are pressed
+            for (int w = 0; w < 10 && !ovStop; w++) { if (ovWake.WaitOne(25)) break; if (KeyState() != ovKeyState) break; }
         }
         ovAsleep = null; // off: nothing is held back any more
         try { OverlayRestore(); }
@@ -283,13 +287,17 @@ partial class CenterpieceService
         lock (ovGate) { show = ovShow; items = ovItems.Where(i => show || i.P == "caps").ToArray(); }
         foreach (var i in items) WantFor(i.P);
         Sample(true);
-        bool caps = IsCaps();
+        int keys = KeyState(), lastKeys = ovKeyState;
+        ovKeyState = keys;
+        bool caps = (keys & 2) != 0, own = OwnLegends(), shift = own && (keys & 1) != 0;
+        // Shift only changes the picture when we draw the legends, so it costs nothing otherwise
+        bool keysChanged = own && keys != lastKeys;
         string model;
         lock (ovGate) model = string.Join(";", items.Select(i => i.P + "@" + i.X + "," + i.Y + "," + i.W + "," + i.H + "~" + i.S + "=" + ItemModel(i)))
-            + "|" + caps + ovUk + ovLegends + "|S" + ovStyle.Key() + "|L" + ovLayer + "@" + ovKeymapAt.Ticks + "|F" + (ovFocus == null ? "" : ovFocus.P + ovFocus.X + "," + ovFocus.Y) + "|X" + FlashModel() + "|T" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(OverlayTheme.Current); // a new theme (OverlayTheme.Current replaced) redraws
+            + "|" + caps + shift + ovUk + ovLegends + "|S" + ovStyle.Key() + "|L" + ovLayer + "@" + ovKeymapAt.Ticks + "|F" + (ovFocus == null ? "" : ovFocus.P + ovFocus.X + "," + ovFocus.Y) + "|X" + FlashModel() + "|T" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(OverlayTheme.Current); // a new theme (OverlayTheme.Current replaced) redraws
         bool force = ovForce;
         if (model == ovModel && ovReady && !force) return;
-        if (!force && (DateTime.UtcNow - ovSentAt).TotalMilliseconds < 1000) return;
+        if (!force && !keysChanged && (DateTime.UtcNow - ovSentAt).TotalMilliseconds < 1000) return; // Shift and Caps Lock show at once
         if (doing != "") return; // a skin is being sent; wait
         if (!Monitor.TryEnter(device, 300)) return;
         try
@@ -299,7 +307,7 @@ partial class CenterpieceService
                 if (link == null) throw new IOException("The keyboard's screen connection could not be opened.");
                 if (!ovReady) OverlayPrepare(link);
                 ovForce = false;
-                OverlayShow(link, Render(caps, false));
+                OverlayShow(link, Render(caps, false, shift));
             }
         }
         finally { Monitor.Exit(device); }
@@ -312,7 +320,6 @@ partial class CenterpieceService
     void SetStatus(string s) { lock (ovGate) { if (ovStatus == s) return; ovStatus = s; } Changes.Bump(); }
 
     [DllImport("user32.dll")] static extern short GetKeyState(int key);
-
     // ---------- Talking to the keyboard ----------
 
     static int OverlaySlot(Link link) { var p = Ask(link, 50, new byte[0], x => x.Length > 0, 3000); return p[0]; }
@@ -615,7 +622,7 @@ partial class CenterpieceService
     readonly object ovDraw = new object();
 
     // forEditor: the editor shows its own key outlines, so legends are left to the keyboard picture there as well.
-    byte[] Render(bool caps, bool forEditor)
+    byte[] Render(bool caps, bool forEditor, bool shift = false)
     {
         lock (ovDraw)
         using (var bmp = new Bitmap(ScreenW, ScreenH, PixelFormat.Format32bppArgb))
@@ -630,7 +637,7 @@ partial class CenterpieceService
                 lock (ovGate) { all = ovItems.ToArray(); items = ovShow ? all.Where(i => i.P != "caps" && OverlayAddins.Get(i.P) != null).ToArray() : new OvItem[0]; }
                 // The Caps Lock light goes under the legends, so the key keeps its label; the editor always shows it
                 if (caps || forEditor) foreach (var i in all.Where(i => i.P == "caps")) DrawCaps(g, i);
-                if (OwnLegends()) DrawLegends(g, items);
+                if (OwnLegends()) DrawLegends(g, items, shift, caps);
                 foreach (var i in items) DrawItem(g, i);
                 // On top while L1 is held, so each key says what it does even under a plugin
                 if (!forEditor || ovPreviewLayer > 0) DrawShortcutKeys(g, items);
@@ -705,6 +712,20 @@ partial class CenterpieceService
         return KeyNames[i];
     }
 
+    // What a key types with Shift held (UK or US).
+    string Shifted(int i)
+    {
+        bool uk; lock (ovGate) uk = ovUk;
+        switch (KeyNames[i])
+        {
+            case "1": return "!"; case "2": return uk ? "\"" : "@"; case "3": return uk ? "£" : "#"; case "4": return "$"; case "5": return "%";
+            case "6": return "^"; case "7": return "&"; case "8": return "*"; case "9": return "("; case "0": return ")";
+            case "-": return "_"; case "=": return "+"; case "[": return "{"; case "]": return "}"; case "\\": return uk ? "~" : "|";
+            case ";": return ":"; case "'": return uk ? "@" : "\""; case ",": return "<"; case ".": return ">"; case "/": return "?";
+        }
+        return null;
+    }
+
     // UK shifted symbols that differ from the US printing on the keycaps.
     string UkShift(int i)
     {
@@ -716,7 +737,7 @@ partial class CenterpieceService
 
     // Every legend in the one style (font, size, weight, colour, outline or shadow); keys that change on the layer being held
     // can be tinted. Nothing is left from another layer: the whole picture is drawn afresh for each layer.
-    void DrawLegends(Graphics g, OvItem[] items)
+    void DrawLegends(Graphics g, OvItem[] items, bool shift, bool caps)
     {
         var hidden = new HashSet<int>(items.SelectMany(CoveredKeys));
         int layer = ovPreviewLayer >= 0 ? ovPreviewLayer : ovLayer;
@@ -732,6 +753,12 @@ partial class CenterpieceService
             // A remapped key shows what it does now (on the layer being held), not what its keycap says.
             var mapped = MappedLegend(i, layer);
             string main = mapped != null ? mapped[1] : LegendText(i), up = mapped != null ? mapped[0] : UkShift(i);
+            if (mapped == null)
+            {
+                // Like typing: letters follow Shift and Caps Lock, and Shift shows the symbol a key types
+                if (main.Length == 1 && main[0] >= 'A' && main[0] <= 'Z') { if (shift == caps) main = main.ToLowerInvariant(); }
+                else if (shift) { var s = Shifted(i); if (s != null) { main = s; up = null; } }
+            }
             if (main == "") continue;
             var base0 = layer > 0 ? MappedLegend(i, 0) : null;
             bool changed = layer > 0 && !(base0 == null && mapped == null) && !SameLegend(base0, mapped);

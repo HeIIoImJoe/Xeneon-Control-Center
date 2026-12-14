@@ -97,9 +97,13 @@ function mirrorBar() {
   return { node, update };
 }
 
-// Two switches: the PC mirror (Nanoleaf Desktop, the Desk lights) and the TV mirror (the 4D controller and the living room). Hold either for what each covers.
-TOGGLES.screenSync = ['PC mirror', 'screen', 'screen', (d) => { const m = mirrorOf(d); return m ? !!m.running : undefined; }, (on) => setMirror(on), () => screenSyncPopup()];
-TOGGLES.tvSync = ['TV mirror', 'screen', 'screen', (d) => tvOn(d), (on) => setTvMirror(on), () => screenSyncPopup()];
+// Screen sync opens the choice of the PC mirror (Nanoleaf Desktop, the Desk lights) or the TV mirror (the 4D controller and the
+// living room), and shows on while either runs. The PC and TV switches each switch one straight away.
+const pcOn = (d) => { const m = mirrorOf(d); return m ? !!m.running : undefined; };
+const anyOn = (d) => { const p = pcOn(d), t = tvOn(d); return p || t ? true : p === undefined && t === undefined ? undefined : false; };
+TOGGLES.screenSync = ['Screen sync', 'screen', 'screen', (d) => anyOn(d), () => screenSyncPopup(), () => screenSyncPopup(), () => ['Tap to choose PC or TV', screenSyncPopup]];
+TOGGLES.pcSync = ['PC mirror', 'screen', 'screen', (d) => pcOn(d), (on) => setMirror(on), () => screenSyncPopup()];
+TOGGLES.tvSync = ['TV mirror', 'screen', 'screen', (d) => tvOn(d), (on) => setTvMirror(on), () => screenSyncPopup(), () => ["Can't read it: tap for details", screenSyncPopup]];
 
 // Every light across the whole panel; new lights appear by themselves.
 menus.lightwall = ['Nanoleaf', 'light', () => {
@@ -179,7 +183,7 @@ TYPES.lights = {
 
 CATALOG.push(['Nanoleaf', 'Lights button', 'light', { type: 'menu', what: 'lightwall', w: 2, h: 2 }], ['Nanoleaf', 'Nanoleaf lights', 'light', { type: 'lights', w: 4, h: 4 }], ['Nanoleaf', 'All lights slider', 'light', { type: 'fader', source: 'light', w: 2, h: 4 }],
   ['Nanoleaf', 'Lights switch', 'light', { type: 'toggle', what: 'lights', w: 2, h: 2 }], ['Nanoleaf', 'Scenes and colours', 'palette', { type: 'menu', what: 'lights', w: 2, h: 2 }],
-  ['Nanoleaf', 'PC mirror switch', 'screen', { type: 'toggle', what: 'screenSync', w: 2, h: 2 }], ['Nanoleaf', 'TV mirror switch', 'screen', { type: 'toggle', what: 'tvSync', w: 2, h: 2 }]);
+  ['Nanoleaf', 'Screen sync: PC or TV', 'screen', { type: 'toggle', what: 'screenSync', w: 2, h: 2 }], ['Nanoleaf', 'PC mirror switch', 'screen', { type: 'toggle', what: 'pcSync', w: 2, h: 2 }], ['Nanoleaf', 'TV mirror switch', 'screen', { type: 'toggle', what: 'tvSync', w: 2, h: 2 }]);
 CONTROLS_EXTRA.push(['PC mirror on', 'lights.mirror', { value: true }], ['PC mirror off', 'lights.mirror', { value: false }],
   ['TV mirror on', 'lights.screenSync', { which: 'tv', value: true }], ['TV mirror off', 'lights.screenSync', { which: 'tv', value: false }]);
 CONTROLS_EXTRA.push(['All lights on', 'lights.power', { value: true }], ['All lights off', 'lights.power', { value: false }], ['All lights 30%', 'lights.brightness', { value: 30 }], ['All lights 100%', 'lights.brightness', { value: 100 }]);
@@ -735,7 +739,9 @@ function screenSyncPopup() {
       const on = tvOn(S.data);
       setText(tv, on === undefined ? "Can't read it: tap to try" : on ? 'On: tap to stop and put the lights back' : 'Off: tap to start');
       tv.classList.toggle('quiet', !on);
-      tvModes.forEach((b) => b.classList.toggle('quiet', b.textContent !== s.tvMode));
+      // Running: the mode it is in now. Off: the mode it starts in.
+      const live = on ? (s.tv.find((c) => c.on) || {}).mode : '';
+      tvModes.forEach((b) => b.classList.toggle('quiet', b.textContent !== (live || s.tvMode)));
       setText(tvNote, s.tv.map((c) => c.name + ' mirrors the TV to the ' + c.room + ' lights with Sync+.' + (c.problem ? ' ' + c.problem : '') +
         (c.left.length ? ' Left out: ' + leftText(c.left) + '.' : '')).join(' ') + ' Off puts each light back to how it looked before.');
     };

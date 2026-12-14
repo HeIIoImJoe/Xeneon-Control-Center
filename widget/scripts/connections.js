@@ -254,7 +254,7 @@ function connFor(t) {
   const ty = t.type, w = t.what || '', src = t.source || '';
   if ((ty === 'media' && t.from === 'ytm') || (ty === 'fader' && src === 'ytm') || (ty === 'menu' && w === 'music')) return 'ytm';
   if (ty === 'discord' || w === 'discordMic' || w === 'discordDeafen' || (ty === 'menu' && w === 'discord')) return 'discord';
-  if (ty === 'lights' || ty === 'nanoleafLayouts' || (ty === 'fader' && src === 'light') || ['lights', 'lightwall', 'screenSync', 'tvSync', 'nanoleafMore'].includes(w)) return 'nanoleaf';
+  if (ty === 'lights' || ty === 'nanoleafLayouts' || (ty === 'fader' && src === 'light') || ['lights', 'lightwall', 'screenSync', 'pcSync', 'tvSync', 'nanoleafMore'].includes(w)) return 'nanoleaf';
   if (ty === 'cameras' || (ty === 'menu' && (w === 'cameras' || w === 'doorbell'))) return 'cameras';
   if (ty === 'hass' || ty === 'hassroom') return 'hass';
   if (ty === 'bambu' || ty === 'bambuCam' || w === 'bambu' || w === 'bambuLight') return 'bambu';
