@@ -447,15 +447,17 @@ function trNextAlert() {
   if (document.querySelector('.trAlert')) return;
   const a = trAlerts.shift();
   if (!a) return;
+  if (alertMuted('transport')) return trNextAlert(); // muted from a pop-up's Mute
   const box = h('div.spAlert.small.noSwipe.trAlert', { style: { '--team': a.colour } });
   let gone = false;
   const close = () => { if (gone) return; gone = true; box.classList.add('out'); setTimeout(() => { box.remove(); trNextAlert(); }, 350); };
   box.append(h('div.trAlertRow', null, h('button.saCard', { onclick: () => { close(); if (a.tap) a.tap(); } }, h('span.saFx', null, a.mark),
     h('div.saText', null, h('b.saWord', null, a.word), h('span.saLine', null, a.line), a.sub ? h('span.sub', null, a.sub) : null)),
   ...(a.buttons || [])));
+  alertControls(box, close, 'transport');
   $('stage').append(box);
   alertSound('transport', a.sound);
-  setTimeout(close, 20000);
+  alertLater(box, close, 20000);
 }
 const trPush = (a) => { trAlerts.push(a); trAlerts.splice(0, Math.max(0, trAlerts.length - 4)); trNextAlert(); };
 

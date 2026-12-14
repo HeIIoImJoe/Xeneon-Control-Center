@@ -752,6 +752,15 @@ function openSounds(focus) {
     const s = S.config.sounds = S.config.sounds || {};
     if (s.volume == null) s.volume = 70;
     body.append(h('p', null, 'Pop-ups on the panel can play a sound on this PC (the panel has no speaker of its own). Each app has its own alerts below.'));
+    // Pop-ups muted with the Mute button on a pop-up: listed here so they can be turned back on.
+    const muted = Object.entries(s.mute || {}).filter(([kind]) => alertMuted(kind));
+    if (muted.length) {
+      body.append(section('Muted pop-ups'));
+      for (const [kind, until] of muted) {
+        body.append(h('div.muteRow', null, h('span', null, alertName(kind) + ' pop-ups: ' + (until ? 'muted until ' + new Date(until).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : 'muted until turned back on')),
+          h('button.pill.small', { onclick: () => { alertMute(kind, null); drawer(); } }, 'Turn back on')));
+      }
+    }
     body.append(section('For every alert'));
     const on = { value: !s.off };
     body.append(field(on, ['value', 'Alert sounds on', 'check'], () => { if (on.value) delete s.off; else s.off = true; commit(); drawer(); }));

@@ -342,7 +342,7 @@ function checkPuffco() {
   if (!x) { puffWas.state = -1; return; }
   const name = x.name || x.product || 'Puffco';
   const pop = (key, word, sub, color) => {
-    devAlert({ mark: '🔥', word, line: name, sub, color, tap: () => puffcoSheet() });
+    devAlert({ kind: 'puffco', mark: '🔥', word, line: name, sub, color, tap: () => puffcoSheet() });
     alertSound('puffco', key); // Ready plays its SOUND_DEFAULTS sound unless a sound (or Off) is picked under Sounds
   };
   const state = typeof x.stateId === 'number' ? x.stateId : -1;
@@ -654,7 +654,7 @@ function checkPuffClean() {
   if (shown === k.dueId) return;
   try { localStorage.setItem('puffCleanShown', k.dueId); } catch (e) { }
   if (!tiles.some((t) => !t.noClean)) return;
-  devAlert({ mark: '🧽', word: 'TIME TO CLEAN', line: (puffDevice() && (puffDevice().name || puffDevice().product)) || 'Puffco',
+  devAlert({ kind: 'puffco', mark: '🧽', word: 'TIME TO CLEAN', line: (puffDevice() && (puffDevice().name || puffDevice().product)) || 'Puffco',
     sub: k.dueWhy === 'days' ? puffDays(k.daysSince) + ' since the last clean' : k.since + ' dabs since the last clean', color: '#2de2ff',
     tap: () => puffDabsSheet(), more: ['Cleaned', puffCleaned] });
   alertSound('puffco', 'clean:' + k.dueId);

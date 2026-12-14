@@ -643,6 +643,7 @@ partial class WallpaperService : Service
             var output = Path.Combine(cache, "keyboard-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".mp4");
             string input;
             double seconds;
+            string soft = null;
             if (p.Kind == "gif")
             {
                 var loop = GifLength(source);
@@ -651,6 +652,15 @@ partial class WallpaperService : Service
                 if (seconds > 30) seconds = Math.Floor(30 / loop) * loop;
                 if (seconds < 2) seconds = 12;
                 input = "-ignore_loop 0 -i \"" + source + "\"";
+                // A scene's animated preview is small (often about 500 pixels wide): the part chosen is stretched to
+                // 1920 x 550, so it is sharpened a little and the result says it will look soft.
+                var size = GifSize(source);
+                var across = (int)Math.Round(rw * size.Width);
+                if (size.Width > 0 && across < 1100)
+                {
+                    crop += ",unsharp=5:5:0.7";
+                    soft = "|It was made from the wallpaper's small animated preview (" + across + " pixels across, stretched to 1920), so it looks soft. For a sharp skin use Make a still skin (full size) or the interactive skin, which moves the wallpaper's own full-size layers.";
+                }
             }
             else
             {
@@ -661,7 +671,7 @@ partial class WallpaperService : Service
             var args = "-hide_banner -nostdin -y " + input + " -t " + seconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
                 + " -map 0:v:0 -an -vf \"" + crop + ",fps=30,format=yuv420p\" -c:v libx264 -profile:v baseline -level 4.2 -preset medium -crf 20 -maxrate 16M -bufsize 32M -movflags +faststart -f mp4 \"" + output + ".part\"";
             var title = p.Title;
-            return JobView(Start(key, exe, args, output, (job, file) => Hand(job, file, title, "mp4", seconds)));
+            return JobView(Start(key, exe, args, output, (job, file) => { Hand(job, file, title, "mp4", seconds); if (soft != null) job.Note += soft; }));
         }
         // A still: ffmpeg when there is one (any kind), or drawn here from a picture.
         {
@@ -882,6 +892,19 @@ partial class WallpaperService : Service
     }
 
     // How long one pass of a GIF takes, from its frame delays (in 1/100 s; 0 or 1 is played as 1/10 s by browsers).
+    // A GIF's width and height from its header (bytes 6-9), without decoding it; empty if it cannot be read.
+    static Size GifSize(string file)
+    {
+        try
+        {
+            var head = new byte[10];
+            using (var s = File.OpenRead(file)) if (s.Read(head, 0, 10) < 10) return Size.Empty;
+            if (head[0] != 'G' || head[1] != 'I' || head[2] != 'F') return Size.Empty;
+            return new Size(head[6] | head[7] << 8, head[8] | head[9] << 8);
+        }
+        catch (Exception) { return Size.Empty; }
+    }
+
     static double GifLength(string file)
     {
         try

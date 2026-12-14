@@ -486,7 +486,7 @@ function wpCrop(p) {
   };
 
   // The keyboard: a copy cropped to its screen goes into its skin library, then the tile's slot picker puts it on.
-  const kbNote = h('span.sub');
+  const kbNote = h('span.sub', { style: { whiteSpace: 'normal' } }); // it can be a couple of sentences
   const keyboard = async (stillKb) => {
     const f = frames.cp;
     const size = sizes.cp;
@@ -503,7 +503,7 @@ function wpCrop(p) {
     }
     if (!r || !r.done) { setText(kbNote, ''); return; } // closed while it was being made: the copy still lands in the library
     if (r.error) { setText(kbNote, r.error); return; }
-    setText(kbNote, (r.note || 'Done') + ', added to your keyboard skins.');
+    { const [made, soft] = String(r.note || 'Done').split('|'); setText(kbNote, made + ', added to your keyboard skins.' + (soft ? ' ' + soft : '')); }
     if (target && target.to === 'cp' && target.slot) {
       // If the slot cannot take it now, the skin stays in the library: say so, with Try again (no new copy is made).
       const put = async () => {

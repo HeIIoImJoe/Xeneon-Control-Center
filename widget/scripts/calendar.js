@@ -243,6 +243,7 @@ function calNextAlert() {
   if (document.querySelector('.calAlert')) return;
   const a = calAlerts.shift();
   if (!a) return;
+  if (alertMuted('calendar')) return calNextAlert(); // muted from a pop-up's Mute
   const e = a.event, now = Date.now();
   const box = h('div.spAlert.small.noSwipe.calAlert', { style: { '--team': a.start ? '#30a46c' : '#3b82f6' } });
   let gone = false;
@@ -252,9 +253,10 @@ function calNextAlert() {
       h('div.saText', null, h('b.saWord', null, a.start ? 'STARTING NOW' : 'MEETING ' + calIn(e, now).toUpperCase()), h('span.saLine', null, calTitle(e, a.hide)),
         h('span.sub', null, [calWhen(e), calWhere(e, a.hide)].filter(Boolean).join(' · ')))),
     e.join ? h('button.pill.calJoin.big', { onclick: () => { close(); calJoin(e); } }, icon('video'), h('span', null, 'Join')) : null));
+  alertControls(box, close, 'calendar');
   $('stage').append(box);
   alertSound('calendar', (a.start ? 'start:' : 'soon:') + e.id);
-  setTimeout(close, a.start ? 15000 : 20000);
+  alertLater(box, close, a.start ? 15000 : 20000);
 }
 
 function checkCalendar() {

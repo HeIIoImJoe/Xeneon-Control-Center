@@ -465,6 +465,13 @@ partial class CenterpieceService
                 if (J.Get(e, "speed") != null) l["speed"] = Range(e, "speed", 0, 8, 1);
                 if (J.Get(e, "density") != null) l["density"] = (int)Range(e, "density", 1, 160, 40);
                 if (J.Get(e, "size") != null) l["size"] = Range(e, "size", 1, 120, 12);
+                // Its movement turned off (a wallpaper's spinning, pulsing, water or drift): the layer stays still.
+                if (J.Get(e, "still") is bool && J.B(e, "still"))
+                {
+                    l["keyframes"] = new object[0];
+                    l["motion"] = J.O("type", "none");
+                    l.Remove("imageMotion"); l.Remove("imageMotionStart");
+                }
             }
         var rules = J.A(project, "rules").ToList();
         // The wallpaper's own reactions (its cursor ripples, pointer sparks, parallax) stay unless the person turned them off.

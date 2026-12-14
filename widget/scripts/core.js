@@ -1644,6 +1644,7 @@ function playSound(name, key, evenHere) {
 }
 // fallback: the sound when this kind has not been chosen yet (a sports tile with "Play a sound with alerts" ticked)
 function alertSound(kind, key, fallback, line) {
+  if (alertMuted(kind)) return; // muted from a pop-up's Mute: no sound or keyboard card either
   const s = soundSettings(), part = String(key || '').split(':')[0];
   alertFlash(s, kind, part, key, line);
   const own = SOUND_PARTS[kind] && SOUND_PARTS[kind].some((p) => p[0] === part) ? s[kind + '_' + part] : '';
@@ -1670,6 +1671,48 @@ function popup(title, extra) {
   const body = h('div.popBody');
   at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, title), ...(extra || [])), body);
   return { node: at.node, body, close: at.close };
+}
+
+/* ---------- Pop-ups: a close x and Mute on each ---------- */
+// Every pop-up card (.spAlert) gets a small x and a Mute button. Mutes are kept with the sounds (S.config.sounds.mute:
+// kind -> until, in ms; 0 means until turned back on), so every screen and the editor's Sounds page see them.
+const ALERT_NAMES = { sports: 'Sports', parcels: 'Parcels', food: 'Food order', calendar: 'Calendar', it: 'IT monitor', streams: 'Streams and videos',
+  transport: 'Travel', controllers: 'Controller', hass: 'Home Assistant', obs: 'OBS', puffco: 'Puffco', whatsapp: 'WhatsApp' };
+const ALERT_MUTE_TIMES = [[15, '15 minutes'], [60, '1 hour'], [240, '4 hours'], [480, '8 hours'], [1440, '24 hours'], [0, 'Until I turn them back on']];
+const alertName = (kind) => ALERT_NAMES[kind] || kind;
+function alertMuted(kind) {
+  const until = (soundSettings().mute || {})[kind];
+  return until === 0 || (typeof until === 'number' && until > Date.now());
+}
+// minutes: how long (0: until turned back on); null unmutes.
+function alertMute(kind, minutes) {
+  if (!S.config) return;
+  const s = S.config.sounds = S.config.sounds || {};
+  const m = { ...(s.mute || {}) };
+  for (const [k, until] of Object.entries(m)) if (until && until <= Date.now()) delete m[k]; // ended ones are tidied away
+  if (minutes == null) delete m[kind]; else m[kind] = minutes ? Date.now() + minutes * 60000 : 0;
+  s.mute = m;
+  save();
+}
+// Adds the x and Mute to a pop-up. close is the pop-up's own close (so its queue moves on).
+function alertControls(box, close, kind) {
+  const menu = h('div.saMuteMenu', { hidden: true },
+    h('b', null, 'Mute ' + alertName(kind) + ' pop-ups'),
+    h('div.saMuteTimes', null, ALERT_MUTE_TIMES.map(([min, label]) => h('button.pill.quiet', { onclick: (e) => {
+      e.stopPropagation();
+      alertMute(kind, min);
+      toast(alertName(kind) + ' pop-ups and their sounds are muted ' + (min ? 'for ' + label : 'until you turn them back on (Sounds, in the editor)') + '.');
+      box.saHold = false; close();
+    } }, label))));
+  const toggle = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; box.saHold = !menu.hidden; box.classList.toggle('saMenuOpen', !menu.hidden); };
+  box.append(h('div.saTools', null,
+    h('button.saTool', { 'aria-label': 'Mute ' + alertName(kind) + ' pop-ups', title: 'Mute', onclick: toggle }, icon('speakerOff')),
+    h('button.saTool', { 'aria-label': 'Close', title: 'Close', onclick: (e) => { e.stopPropagation(); box.saHold = false; close(); } }, icon('close'))), menu);
+}
+// Closes a pop-up after ms, but not while its Mute menu is open (it waits until that is closed).
+function alertLater(box, close, ms) {
+  const tick = () => { if (!box.isConnected) return; if (box.saHold) setTimeout(tick, 1500); else close(); };
+  setTimeout(tick, ms);
 }
 
 /* ---------- Start ---------- */

@@ -339,7 +339,7 @@ const HASS_LOOK = { door: ['🚪', '#0a84ff', 'OPEN'], motion: ['🏃', '#7c66dc
 
 function hassPop(part, word, line, key, tap) {
   const [mark, color] = HASS_LOOK[part] || HASS_LOOK.other;
-  if (typeof devAlert === 'function') devAlert({ mark, word, line, color, tap });
+  if (typeof devAlert === 'function') devAlert({ kind: 'hass', mark, word, line, color, tap });
   alertSound('hass', part + ':' + key);
 }
 

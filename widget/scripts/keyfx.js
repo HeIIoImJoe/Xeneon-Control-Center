@@ -259,6 +259,25 @@ function kfBudget(layers, rules, limit, cap, calm) {
 }
 // Designs saved before Key glow was renamed keep working: its first id (4 letters, h-a-l-o) reads as keyglow.
 const kfEffectId = (id) => (id === ['h', 'a', 'l', 'o'].join('') ? 'keyglow' : id);
+// What makes one of the skin's own layers move (from a wallpaper: spinning, pulsing, water...), in words; [] when still.
+const KF_IMAGE_MOTION = { water: 'Rippling water', heat: 'Heat shimmer', swim: 'Swimming', koi: 'Koi swimming' };
+function kfMoves(l) {
+  const out = [], kf = l.keyframes || [];
+  if (kf.some((k) => k.property === 'rotation')) out.push('Spinning');
+  if (kf.some((k) => k.property === 'opacity')) out.push('Pulsing');
+  if (kf.some((k) => k.property !== 'rotation' && k.property !== 'opacity')) out.push('Animated');
+  if (l.imageMotion) out.push(KF_IMAGE_MOTION[l.imageMotion] || 'Moving');
+  if (l.motion && l.motion.type && l.motion.type !== 'none') out.push(l.motion.type === 'drift' ? 'Drifting' : 'Moving');
+  return out;
+}
+// A layer as it is built: with its movement taken off when the person untick it (edits.still). The companion does the same.
+function kfStill(l) {
+  const c = { ...l };
+  if (c.still) { c.keyframes = []; c.motion = { type: 'none' }; delete c.imageMotion; delete c.imageMotionStart; }
+  delete c.still;
+  return c;
+}
+
 // Interactive skins are a beta. Making one from a Wallpaper Engine scene is kept off for now (the code stays; set true to offer it).
 const KF_BETA = ' (beta)', KF_FROM_WALLPAPER = true;
 
@@ -359,7 +378,7 @@ async function kfOpen(source, title) {
   // What came across from Wallpaper Engine.
   const rep = base.report;
   const reportBox = rep && (rep.kept.length || rep.changed.length || rep.dropped.length) ? h('details.kfReport', { open: source.kind === 'wallpaper' },
-    h('summary', null, h('b', null, 'From the wallpaper'), h('span.sub', null, ' ' + rep.kept.length + ' kept Â· ' + rep.changed.length + ' changed for the keyboard Â· ' + rep.dropped.length + ' not carried over')),
+    h('summary', null, h('b', null, 'From the wallpaper'), h('span.sub', null, ' ' + rep.kept.length + ' kept · ' + rep.changed.length + ' changed for the keyboard · ' + rep.dropped.length + ' not carried over')),
     rep.kept.length ? h('div', null, h('b', null, 'Kept'), h('ul', null, rep.kept.map((x) => h('li', null, x)))) : null,
     rep.changed.length ? h('div', null, h('b', null, 'Changed for the keyboard'), h('ul', null, rep.changed.map((x) => h('li', null, x)))) : null,
     rep.dropped.length ? h('div', null, h('b', null, 'Not carried over'), h('ul', null, rep.dropped.map((x) => h('li', null, x)))) : null) : null;
@@ -372,7 +391,7 @@ async function kfOpen(source, title) {
   const combined = () => {
     const p = JSON.parse(JSON.stringify(base.project));
     if (!fx.keepOwn) p.rules = [];
-    for (const l of p.layers) Object.assign(l, fx.edits[l.id] || {});
+    p.layers = p.layers.map((l) => kfStill({ ...l, ...(fx.edits[l.id] || {}) }));
     let n = 0;
     for (const l of fx.layers) p.layers.push({ id: 'fxa' + (++n), name: KF_AMBIENT[l.type] || l.type, type: l.type, x: 0, y: 0, width: 1920, height: 550, rotation: 0, opacity: l.opacity == null ? 1 : l.opacity,
       visible: true, locked: false, blend: 'lighter', color: l.color || '#ffffff', color2: l.color2 || '#a787ff', speed: l.speed == null ? 1 : l.speed, density: l.density || 40, size: l.size || 12,
@@ -502,10 +521,14 @@ async function kfOpen(source, title) {
     const e = fx.edits[l.id] || {}, now = { ...l, ...e };
     const set = (k, v) => { fx.edits[l.id] = { ...(fx.edits[l.id] || {}), [k]: v }; changed(false); };
     const tint = l.type !== 'image' && l.type !== 'collection';
+    const moves = kfMoves(l); // its movement (Spinning, Pulsing...): untick to keep the layer still
     return h('div.kfItem' + (now.visible === false ? '.kfOff' : ''), null,
       h('div.kfItemHead', null, tint ? colour(now.color || '#ffffff', (v) => set('color', v)) : null,
         h('b.kfKeysText', null, l.name || l.type), h('span.sub', null, l.type === 'image' ? 'Picture' : l.type === 'collection' ? 'Scene' : KF_AMBIENT[l.type] || l.type),
         h('label.wpCheck.kfShow', null, h('input', { type: 'checkbox', checked: now.visible !== false, onchange: (ev) => { set('visible', ev.target.checked); drawOwn(); } }), ' Shown')),
+      moves.length && now.visible !== false ? h('label.wpCheck.kfMoves', null,
+        h('input', { type: 'checkbox', checked: !now.still, onchange: (ev) => { set('still', !ev.target.checked); drawOwn(); } }),
+        h('span', null, now.still ? 'Kept still (tick to bring back: ' + moves.join(', ') + ')' : 'Moving: ' + moves.join(', ') + ' (untick to keep it still)')) : null,
       now.visible === false ? null : h('div.kfSliders', null,
         slider('Strength', now.opacity == null ? 1 : now.opacity, 0, 1, 0.05, (v) => set('opacity', v), (v) => Math.round(v * 100) + '%'),
         KF_DRAWN.includes(l.type) ? slider('Speed', now.speed == null ? 1 : now.speed, 0, 8, 0.1, (v) => set('speed', v), (v) => v.toFixed(1)) : null,
@@ -567,15 +590,26 @@ async function kfOpen(source, title) {
     fx.layers.push({ ...layer });
     return true;
   };
+  // What was just added is outlined for a moment and scrolled to, so it is clear where it went.
+  const showAdded = (box, n) => {
+    const items = [...box.children].filter((x) => x.classList.contains('kfItem')).slice(-n);
+    items.forEach((x) => x.classList.add('kfAdded'));
+    if (items[0]) items[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+  const lookParts = (look) => [...look.rules.map((r) => (KF_EFFECTS[r.effect] || [r.effect])[0] + (r.keys && r.keys.length ? ' (' + kfKeysText(r.keys) + ')' : '')),
+    ...look.layers.map((l) => KF_AMBIENT[l.type] || l.type)];
   const presets = h('div.kfGroup', null, h('b', null, 'Add a key effect'),
-    h('div.kfPresets', null, KF_KEY_PRESETS.map((p) => h('button.kfPreset', { onclick: () => { if (addRule(p.rule)) { drawRules(); changed(); } } }, kfThumb(() => p.rule), h('span', null, p.label)))),
+    h('div.kfPresets', null, KF_KEY_PRESETS.map((p) => h('button.kfPreset', { onclick: () => { if (addRule(p.rule)) { drawRules(); changed(); showAdded(rulesBox, 1); toast('Added ' + p.label + ' to Key effects.'); } } }, kfThumb(() => p.rule), h('span', null, p.label)))),
     h('b', null, 'Add a background effect'),
-    h('div.kfChips', null, KF_AMBIENT_PRESETS.map((p) => h('button.chip', { onclick: () => { if (addLayer(p.layer)) { drawLayers(); changed(); } } }, p.label))),
-    h('b', null, 'Or a whole look'), h('span.sub', null, 'Adds its effects to what is here'),
-    h('div.kfChips', null, KF_LOOKS.map((look) => h('button.chip', { onclick: () => {
-      if (fx.rules.length + look.rules.length > maxRules() || fx.layers.length + look.layers.length > maxLayers()) { toast('Remove some effects first: that look would go over the limit.'); return; }
+    h('div.kfChips', null, KF_AMBIENT_PRESETS.map((p) => h('button.chip', { onclick: () => { if (addLayer(p.layer)) { drawLayers(); changed(); showAdded(layersBox, 1); toast('Added ' + p.label + ' to Background effects.'); } } }, p.label))),
+    h('b', null, 'Or a whole look'), h('span.sub', null, 'Adds these effects to what is here; each can then be changed or removed above'),
+    h('div.kfChips', null, KF_LOOKS.map((look) => h('button.chip.kfLook', { onclick: () => {
+      if (fx.rules.length + look.rules.length > maxRules() || fx.layers.length + look.layers.length > maxLayers()) { toast('Remove some effects first: "' + look.label + '" would go over the limit.'); return; }
       look.rules.forEach(addRule); look.layers.forEach(addLayer); drawRules(); drawLayers(); changed();
-    } }, look.label))),
+      if (look.layers.length) showAdded(layersBox, look.layers.length);
+      showAdded(rulesBox, look.rules.length); // scrolled to last, so the key effects are the ones in view
+      toast('Added "' + look.label + '": ' + lookParts(look).join(', ') + '. They are outlined under Key effects' + (look.layers.length ? ' and Background effects' : '') + '.');
+    } }, h('span', null, look.label), h('span.sub', null, lookParts(look).join(', '))))),
     h('button.pill.quiet', { onclick: () => { fx.rules = []; fx.layers = []; drawRules(); drawLayers(); changed(); } }, 'Clear added effects'));
 
   // Build, then the finished skin and the slot picker.
@@ -595,7 +629,7 @@ async function kfOpen(source, title) {
     ' Calm fast typing: quick presses play shorter, softer and smaller, presses next to each other merge, and screen-wide flashes wait for a pause');
   const meterBox = h('div.kfMeter', null, meterInfo, limitRow, capRow, calmRow);
   const drawMeter = () => {
-    const own = (base.project.layers || []).map((l) => ({ ...l, ...(fx.edits[l.id] || {}) }));
+    const own = (base.project.layers || []).map((l) => kfStill({ ...l, ...(fx.edits[l.id] || {}) }));
     const rules = [...(fx.keepOwn ? (base.project.rules || []).filter((r) => r.target === 'all' && KF_EFFECT_AREA[r.effect]).map((r) => ({ ...r, keys: r.keys || (r.key && r.key !== 'any' ? [r.key] : []) })) : []), ...fx.rules];
     const b = kfBudget([{ type: 'solid' }, ...own, ...fx.layers], rules, fx.limit, fx.cap, fx.calm);
     const words = { light: ['Light', 'Smooth on the keyboard, even when you type fast.'], medium: ['Medium', 'Smooth for normal typing. Very fast typing with every effect playing may drop a frame now and then.'],
@@ -612,30 +646,44 @@ async function kfOpen(source, title) {
     setText(capOut, fx.cap ? fx.cap + ' effects' : 'No limit');
   };
   const changed = (redraw) => { refreshPreview(); drawMeter(); };
+  // While it builds, a window over the whole editor shows the progress (so it is not missed below the fold, and
+  // nothing can be changed half way); when it is done, the same window says how it went. Close leaves the result below.
   const build = async () => {
     if (!toolsReady || building) return;
     building = true; buildBtn.disabled = true;
+    const card = h('div.kfCoverCard', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Building the skin' });
+    const cover = h('div.kfCover', null, card);
+    at.node.append(cover);
+    const finish = (make) => {
+      wpFill(buildBox, ...make());
+      wpFill(card, ...make(), h('div.kfRow', null, h('button.pill.quiet', { onclick: () => cover.remove() }, 'Close')));
+    };
+    const bad = (text) => finish(() => [h('div.cpMsg.bad', null, icon('warning'), h('span', null, text))]);
+    wpFill(card, h('b', null, 'Building "' + (nameBox.value || 'Interactive skin') + '"'), h('p.sub', null, 'Starting...'));
     const effects = { keepOwn: fx.keepOwn, edits: fx.edits, limit: fx.limit, cap: fx.cap, calm: fx.calm, rules: fx.rules.map((r) => ({ effect: r.effect, trigger: 'keyDown', keys: r.keys, color: r.color, strength: r.strength, duration: r.duration, size: r.size || 1, colorMode: r.colorMode || '' })),
       layers: fx.layers.map((l) => ({ type: l.type, color: l.color, color2: l.color2, density: l.density, size: l.size, speed: l.speed, opacity: l.opacity })) };
     let j = await act('centerpiece', 'nativeBuild', { base: base.base, effects, name: nameBox.value });
-    if (!j) { building = false; buildBtn.disabled = !toolsReady; wpFill(buildBox, h('div.cpMsg.bad', null, icon('warning'), h('span', null, 'The build did not start. If the design was put away (the editor was open a long time), close it and open the skin again.'))); return; }
-    while (j && !j.done && buildBox.isConnected) {
-      wpFill(buildBox, h('div.cpBusy', { style: { '--level': j.progress || 0 } }, h('span', null, j.stage + '... ' + Math.round((j.progress || 0) * 100) + '%')),
-        h('div.kfRow', null, h('button.pill.quiet', { onclick: () => act('centerpiece', 'nativeCancel') }, 'Stop'),
-          h('span.sub', null, 'Unreal is building it on your PC, at low priority. Usually under a minute; the first one can take a few.')));
+    if (!j) { building = false; buildBtn.disabled = !toolsReady; bad('The build did not start. If the design was put away (the editor was open a long time), close it and open the skin again.'); return; }
+    while (j && !j.done && cover.isConnected) {
+      wpFill(card, h('b', null, 'Building "' + (nameBox.value || 'Interactive skin') + '"'),
+        h('div.cpBusy', { style: { '--level': j.progress || 0 } }, h('span', null, j.stage + '... ' + Math.round((j.progress || 0) * 100) + '%')),
+        h('p.sub', null, 'Unreal is building it on your PC, at low priority. Usually under a minute; the first one can take a few. Changes can be made again once it has finished.'),
+        h('div.kfRow', null, h('button.pill.quiet', { onclick: () => act('centerpiece', 'nativeCancel') }, 'Stop')));
       await new Promise((ok) => setTimeout(ok, 1000));
       j = await act('centerpiece', 'nativeJob');
     }
     building = false; buildBtn.disabled = !toolsReady;
-    if (!buildBox.isConnected) return;
-    if (!j) { wpFill(buildBox, h('div.cpMsg.bad', null, icon('warning'), h('span', null, 'The build\'s progress could not be read. If it finished, the skin is in your keyboard skins; otherwise tap Build skin again.'))); return; }
-    if (j.error) { wpFill(buildBox, h('div.cpMsg.bad', null, icon('warning'), h('span', null, j.error))); return; }
-    const face = h('span.cpFace.kfDone');
-    cpPic('item=' + j.result + '&big=1', face);
+    if (!cover.isConnected) return; // the editor was closed while it built
+    if (!j) { bad('The build\'s progress could not be read. If it finished, the skin is in your keyboard skins; otherwise tap Build skin again.'); return; }
+    if (j.error) { bad(j.error); return; }
     const item = () => ((cpNow() || {}).library || []).find((x) => x.id === j.result) || { id: j.result, name: j.name, ext: 'pak' };
-    wpFill(buildBox, h('div.cpMsg', null, icon('check'), h('span', null, '"' + j.name + '" is in your keyboard skins. ' + j.stage + '.')), j.mode ? h('p.sub', null, j.mode) : null, face,
-      h('div.kfRow', null, h('button.pill', { onclick: () => cpInstall(item()) }, 'Put it on the keyboard'),
-        h('span.sub', null, 'The keyboard draws it and answers your key presses by itself. This is Unreal\'s picture of its first frame.')));
+    finish(() => {
+      const face = h('span.cpFace.kfDone');
+      cpPic('item=' + j.result + '&big=1', face);
+      return [h('div.cpMsg', null, icon('check'), h('span', null, '"' + j.name + '" is in your keyboard skins. ' + j.stage + '.')), j.mode ? h('p.sub', null, j.mode) : null, face,
+        h('div.kfRow', null, h('button.pill', { onclick: () => { cover.remove(); cpInstall(item()); } }, 'Put it on the keyboard'),
+          h('span.sub', null, 'The keyboard draws it and answers your key presses by itself. This is Unreal\'s picture of its first frame.'))];
+    });
   };
   buildBtn.onclick = build;
 
@@ -742,7 +790,9 @@ document.head.append(h('style', null, `
 .kfItem { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 16px; background: var(--tile); }
 .kfItem p { margin: 0; }
 .kfItem.kfOff { opacity: 0.55; }
-.kfShow { margin-left: auto; }
+.kfShow { margin-left: auto; flex: none; }
+.kfMoves { align-items: flex-start; font-size: 0.9em; }
+.kfMoves span { white-space: normal; }
 .kfItem.wide { grid-column: 1 / -1; }
 .kfItemHead { display: flex; align-items: center; gap: 10px; }
 .kfItemHead select { padding: 8px 10px; border-radius: 10px; border: 0; color: var(--text); background: var(--line); font: inherit; font-weight: 600; }

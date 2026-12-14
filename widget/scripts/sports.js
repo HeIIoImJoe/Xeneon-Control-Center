@@ -1540,6 +1540,8 @@ function queueAlert(a) {
 function nextAlert() {
   const a = alertQueue.shift();
   if (!a) return;
+  const muteKind = a.sport === 'parcels' || a.sport === 'food' ? a.sport : 'sports';
+  if (alertMuted(muteKind)) return nextAlert(); // muted from a pop-up's Mute
   const color = (a.team && a.team.color) || 'var(--accent)';
   const fx = a.lights ? h('div.saLights', null, h('i'), h('i'), h('i'), h('i'), h('i'))
     : h('span.saFx', null, a.mark ? a.mark : a.flag ? '🏁' : a.putt ? '⛳' : a.punch ? '🥊' : a.dart ? '🎯' : SPORTS[a.sport].mark);
@@ -1550,8 +1552,9 @@ function nextAlert() {
       h('div.saText', null, h('b.saWord', null, a.word), h('span.saLine', null, a.line), a.sub ? h('span.sub', null, a.sub) : null)));
   let gone = false;
   const close = () => { if (gone) return; gone = true; box.classList.add('out'); setTimeout(() => { box.remove(); nextAlert(); }, 350); };
+  alertControls(box, close, muteKind);
   $('stage').append(box);
-  const kind = a.sport === 'parcels' || a.sport === 'food' ? a.sport : 'sports';
+  const kind =a.sport === 'parcels' || a.sport === 'food' ? a.sport : 'sports';
   // A sports moment (goal, win, kick-off...) can have its own sound under Sounds; otherwise the Sports alerts one
   const own = kind === 'sports' && a.moment && soundSettings()['sport_' + a.moment];
   const key = a.word + '|' + a.line + '|' + (a.sub || '');
@@ -1559,7 +1562,7 @@ function nextAlert() {
   if (kind === 'sports' && a.moment) alertFlash(soundSettings(), 'sports', a.moment, key, a.line);
   if (own) playSound(own, 'sports:' + key);
   else alertSound(kind, key, kind === 'sports' && a.sound ? (a.big ? 'fanfare' : 'chime') : '');
-  setTimeout(close, a.small ? 5000 : 9000);
+  alertLater(box, close, a.small ? 5000 : 9000);
 }
 
 CATALOG_GROUPS.splice(3, 0, ['Sports', 'Live scores, results and fixtures: no setup needed']);

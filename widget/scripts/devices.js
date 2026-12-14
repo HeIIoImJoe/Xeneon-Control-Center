@@ -11,6 +11,8 @@ function tilesOfType(type) {
 // A small card at the top of the panel for a few seconds, with no sound. Tapping it runs tap().
 function devAlert(a) {
   if (inWidget && typeof slotIsReal === 'function' && !slotIsReal()) return;
+  const kind = a.kind || 'controllers'; // which app it is from, for its Mute
+  if (alertMuted(kind)) return;
   const old = $('devAlert');
   if (old) old.remove();
   const box = h('div.spAlert.small.noSwipe.devAlert', { id: 'devAlert', style: { '--team': a.color || 'var(--accent)' } },
@@ -21,8 +23,9 @@ function devAlert(a) {
     a.more ? h('button.pill.saMore', { onclick: () => { close(); a.more[1](); } }, a.more[0]) : null);
   let gone = false;
   const close = () => { if (gone) return; gone = true; box.classList.add('out'); setTimeout(() => box.remove(), 350); };
+  alertControls(box, close, kind);
   $('stage').append(box);
-  setTimeout(close, 6000);
+  alertLater(box, close, 6000);
 }
 
 /* ---------- Controllers ---------- */

@@ -719,6 +719,7 @@ function stNextAlert() {
   if (document.querySelector('.stAlert')) return;
   const a = stAlerts.shift();
   if (!a) return;
+  if (alertMuted('streams')) return stNextAlert(); // muted from a pop-up's Mute
   const site = a.live ? a.live.p : a.video ? 'youtube' : a.msg ? a.msg.p : 'twitch';
   const box = h('div.spAlert.small.noSwipe.stAlert', { style: { '--team': ST_COLOURS[site] } });
   let gone = false;
@@ -752,8 +753,9 @@ function stNextAlert() {
         h('span.sub', null, ST_SITES[m.p] + ' · ' + m.ch)))));
     alertSound('chat', a.part + ':' + m.id);
   }
+  alertControls(box, close, 'streams');
   $('stage').append(box);
-  setTimeout(close, a.live || a.video ? 20000 : 9000);
+  alertLater(box, close, a.live || a.video ? 20000 : 9000);
 }
 
 // The chat for one channel ('site:name') over the whole panel (from an alert).

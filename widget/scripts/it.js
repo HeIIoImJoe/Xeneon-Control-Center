@@ -172,15 +172,17 @@ function itNextAlert() {
   if (document.querySelector('.itAlert')) return;
   const e = itAlerts.shift();
   if (!e) return;
+  if (alertMuted('it')) return itNextAlert(); // muted from a pop-up's Mute
   const box = h('div.spAlert.small.noSwipe.itAlert', { style: { '--team': e.kind === 'threat' ? '#f5a524' : e.bad ? '#e5484d' : '#30a46c' } });
   let gone = false;
   const close = () => { if (gone) return; gone = true; box.classList.add('out'); setTimeout(() => { box.remove(); itNextAlert(); }, 350); };
   box.append(h('button.saCard', { onclick: () => { close(); itAlertTap(e); } }, h('span.saFx', null, e.kind === 'threat' ? '🛡️' : e.bad ? '⚠️' : '✅'),
     h('div.saText', null, h('b.saWord', null, e.word), h('span.saLine', null, e.line), h('span.sub', null, e.sub))));
+  alertControls(box, close, 'it');
   $('stage').append(box);
   // Monitors and services each have a down and an up sound (SOUND_PARTS); threats have one
   alertSound(IT_ALERTS[e.kind], (e.kind === 'threat' ? '' : e.bad ? 'down:' : 'up:') + e.key + ':' + e.seq);
-  setTimeout(close, e.bad ? 9000 : 5000);
+  alertLater(box, close, e.bad ? 9000 : 5000);
 }
 
 /* ---------- Threat feeds ---------- */

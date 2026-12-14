@@ -327,7 +327,7 @@ function obsPopsFor(part) {
 
 function obsPop(part, word, line, key) {
   const [mark, color] = OBS_LOOK[part] || ['🎥', 'var(--accent)'];
-  if (typeof devAlert === 'function') devAlert({ mark, word, line, color, tap: () => menus.obs[2]() });
+  if (typeof devAlert === 'function') devAlert({ kind: 'obs', mark, word, line, color, tap: () => menus.obs[2]() });
   alertSound('obs', part + ':' + key);
 }
 

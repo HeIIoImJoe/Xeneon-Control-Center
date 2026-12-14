@@ -3194,3 +3194,27 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 @container (max-height: 190px) { .connWait > .connMark { display: grid; width: 1.9em; height: 1.9em; } }
 @container (max-width: 190px) { .connWait > .waitName:not(:empty) { display: block; } .connWait { gap: 0.4em; } }
 @container (max-height: 120px) { .connWait > .connMark { display: none; } .connWait { flex-direction: row; gap: 0.8em; } }
+
+/* Pop-ups: a small x and Mute beside each card, and the Mute menu under it */
+.saTools { pointer-events: auto; align-self: center; display: flex; flex-direction: column; gap: 8px; margin-left: 10px; }
+.saTool { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: color-mix(in srgb, var(--tile) 94%, transparent); color: var(--text); font-size: 1.05em; box-shadow: 0 4px 14px rgb(0 0 0 / 35%); }
+.saTool:active { transform: scale(0.94); }
+.saMuteMenu { pointer-events: auto; position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 8px; display: grid; gap: 10px; max-width: min(720px, 92vw); padding: 14px 16px; border-radius: 16px; border: 1px solid var(--line); background: var(--tile); color: var(--text); box-shadow: 0 10px 30px rgb(0 0 0 / 45%); }
+.saMuteMenu[hidden] { display: none; }
+.saMuteTimes { display: flex; flex-wrap: wrap; gap: 8px; }
+.spAlert.out .saTools, .spAlert.out .saMuteMenu { animation: saOut 0.35s ease-in forwards; }
+.muteRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
+
+/* Interactive skins: the build window over the editor, looks that say what they add, and what was just added */
+.kfCover { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 72%, transparent); backdrop-filter: blur(4px); }
+.kfCoverCard { display: grid; gap: 12px; width: min(680px, 92vw); max-height: 90vh; overflow: auto; padding: 20px 24px; border-radius: 18px; border: 1px solid var(--line); background: var(--tile); color: var(--text); box-shadow: 0 14px 40px rgb(0 0 0 / 45%); }
+.kfCoverCard .cpFace { max-width: 100%; }
+.kfLook { display: inline-grid; justify-items: start; gap: 2px; text-align: left; }
+.kfLook .sub { font-size: 0.78em; opacity: 0.75; }
+.kfItem.kfAdded { animation: kfAdded 2.4s ease-out; }
+@keyframes kfAdded { 0%, 40% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+/* Pages that scroll as a column never squash their lines to fit: they scroll instead (zero specificity, so a part
+   that is meant to stretch or shrink with its own flex rule still does) */
+:where(.cpSheet, .popBody) > * { flex-shrink: 0; }
+/* Explanations (p.sub) on these pages wrap rather than end in "..." after one line */
+:where(.cpSheet, .popBody, .kfCoverCard) p.sub { white-space: normal; overflow: visible; }

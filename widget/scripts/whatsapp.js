@@ -59,7 +59,7 @@ function checkWhatsApp() {
       if (waSeen.has(c.id) || c.muted || Date.now() - c.at > 120000) continue;
       const call = c.kind === 'call' || c.kind === 'missed';
       if (call ? !popCall : !popMsg) continue;
-      devAlert({ mark: call ? '📞' : '💬', word: c.kind === 'call' ? 'WHATSAPP CALL' : c.kind === 'missed' ? 'MISSED CALL' : 'WHATSAPP', line: c.chat,
+      devAlert({ kind: 'whatsapp', mark: call ? '📞' : '💬', word: c.kind === 'call' ? 'WHATSAPP CALL' : c.kind === 'missed' ? 'MISSED CALL' : 'WHATSAPP', line: c.chat,
         sub: waLine(c, hide).slice(0, 120), color: '#25d366', tap: () => waChatSheet(c, hide), more: waWebButton() });
       alertSound('whatsapp', (call ? 'call:' : 'msg:') + c.id);
     }
