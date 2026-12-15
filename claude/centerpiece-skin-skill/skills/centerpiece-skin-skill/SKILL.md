@@ -89,6 +89,8 @@ Measured on a real keyboard (fps read off the on-screen meter; idle / typing fas
 | The same, balls placed once per frame, one field pass with a worked-out normal, drawn at 0.5 scale | 30 / 19 (22 in the split) |
 | The same, with each ripple and dent limited to the pixels near it | 27-28 / 25 |
 | The same, skipping the effect loops when nothing is live, and a cheaper reflection lookup (accepted) | 30 / 26 at worst |
+| Shooter test: 2 full-size parallax pictures, 8 figures from lit colour and normal atlases (0.4 draw, full-size present) | 23-24 steady (accepted as the floor) |
+| The same shooter with its whole game loop (waves, cover, boss, continue codes), no text layer, no constant tables | 30 steady |
 
 What these taught:
 - Cost follows the work done per pixel, not the number of pixels. Lowering the draw scale alone rarely fixes a slow skin.
@@ -106,9 +108,19 @@ What these taught:
 - Even empty effect slots cost something if every pixel checks them. Keep a count of live effects once per frame and
   skip the whole loop when it is zero.
 - Text and many overlapping glows are among the costliest things.
+- A full-size pass that reads two pictures for every pixel and lights sprites from atlases lands near 23-24. For a
+  game that will grow, keep headroom from the start: box each sprite by its real width (not its atlas cell), skip a
+  picture where the one on top is opaque, and keep steady pacing ahead of peak fps.
 - Not about speed, but learned the same way: a live state value tops out at 65,000. Any score or counter that can
   pass that must be stored scaled (a score in thousands: write score/1000, read it back times 1000) or split over two
   cells. A game score that sticks at 65,000 is this.
+- Also not about speed: keep constant tables (`static const` arrays) small. The shared libraries already put about 400
+  table entries into every material (the key layout and the stroke font), and a design's own `library` adds to every
+  material too. Builds with 445 entries in all load (Lumen Siege, Clockwork Atelier). A build with 572 (three tables of
+  32, 32 and 108 entries, read at run-time indexes) made the keyboard reboot on load and drop the skin, though the
+  cook and the device shader check both passed; the same build without those tables loads at 30 fps. Where the limit
+  sits between 445 and 572 isn't known, nor whether size, count or type matters. Work small lookups out with
+  arithmetic or a chain of comparisons instead, or read them from a small texture.
 - The person can check the real number with "Check fps on keyboard" in the editor. Suggest it for any medium or heavy design.
 
 ## Polish rules (what makes it look premium, not cheap)

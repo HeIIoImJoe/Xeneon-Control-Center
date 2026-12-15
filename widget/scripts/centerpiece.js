@@ -96,7 +96,7 @@ function cpSkins() {
             cpFace('', it, it.ext === 'pak' ? '' : 'folder=' + it.id), h('span.cpName', null, it.name), h('span.sub', null, cpKind(it.ext) + ' · ' + cpSize(it.size)),
             it.ext === 'pak' && typeof kfPak === 'function' ? h('button.cpBin', { 'aria-label': 'See what is inside', onclick: (e) => { e.stopPropagation(); kfPak(it); } }, icon('layers')) : null))) : null);
       }),
-      (fold.folders || []).length && !(fold.items || []).length ? h('p.cpNote', null, fold.scanning ? 'Looking through your folders...' : 'No skins found in these folders yet.') : null];
+      (fold.folders || []).length && !(fold.items || []).length ? h('p.cpNote', null, fold.scanning ? 'Looking through your folders...' : 'No skins found in these folders yet.') : null].filter(Boolean); // spread into replaceChildren, where a null would show as the word "null"
   };
   loadFolders();
   // The skins and games that come with the app: read when the sheet opens and again when your skins change (for "In your skins").
