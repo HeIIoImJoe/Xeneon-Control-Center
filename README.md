@@ -6,10 +6,6 @@ Free to use, change and share under the MIT licence (see `LICENSE`). Download th
 
 📖 **[Feature guide (PDF)](docs/Xeneon-Control-Center-Feature-Guide.pdf)**: every tile and menu, with screenshots.
 
-![The main page](docs/screenshots/main-page.jpg)
-
-## Features
-
 ![Everything Xeneon Control Center can do](docs/features.jpg)
 
 ## Use it your way: with or without iCUE, on any screen
