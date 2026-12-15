@@ -144,3 +144,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Cipher Six figures and pistol
+
+The figures inside the included game `skins\cipher-six.pak` (Cipher Six) are made from the mannequin and animations of the **Universal Animation Library** by Quaternius (https://quaternius.itch.io/universal-animation-library), and the agents' pistol is `Gun_Pistol` from the **Sci-Fi Essentials Kit** by Quaternius (https://quaternius.com/packs/scifiessentialskit.html). Both are released under CC0 1.0 Universal (public domain dedication, https://creativecommons.org/publicdomain/zero/1.0/), so no credit is required, but we give it anyway. We posed and rendered the models into sprite atlases with our own tools and painted the clothes on ourselves. The sets, vehicles, effects and shaders are our own work, made for this app.
