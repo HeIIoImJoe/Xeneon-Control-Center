@@ -539,9 +539,10 @@ partial class CenterpieceService : Service
             // One that comes with the app (CenterpieceIncluded.cs): read and checked against its list when it is sent
             var inc = IncludedItem(id.Substring(4));
             if (inc == null) throw new ArgumentException("That included skin is not in this version of the app.");
+            if (!IncludedDownloaded(inc)) throw new ArgumentException("\"" + J.S(inc, "name") + "\" is not downloaded yet. Tap Download first.");
             item = J.O("name", J.S(inc, "name"), "ext", "pak");
             load = () => IncludedBytes(inc);
-            source = Path.Combine(includedDir, J.S(inc, "file"));
+            source = DownloadedPath(inc);
             included = J.S(inc, "id");
         }
         else if ((id ?? "").StartsWith("dir-"))

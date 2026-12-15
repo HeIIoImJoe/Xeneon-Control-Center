@@ -2,7 +2,9 @@
 #   .\build.ps1                  your own copy: the widget has this PC's key built in, so it connects straight away
 #   .\build.ps1 -CompanionOnly   just the app
 #   .\build.ps1 -Release         a zip to share in dist\: no key, no data, no sign-ins; each PC pairs its screen once
-param([switch]$CompanionOnly, [switch]$Release)
+#                                (the included keyboard skins' .pak files are not in it: the app downloads them from the
+#                                skins-library release; -IncludePaks puts them in, for the one update that hands them on)
+param([switch]$CompanionOnly, [switch]$Release, [switch]$IncludePaks)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $exe = Join-Path $root 'Xeneon Control Center.exe'
@@ -96,7 +98,12 @@ Copy-Item "$root\studio" "$stage\studio" -Recurse
 # The skin maker for Claude: its source (the Claude Code plugin, with the marketplace entry beside it) and the packed extension and skill.
 if (Test-Path "$root\claude") { Copy-Item "$root\claude" "$stage\claude" -Recurse; Copy-Item "$root\.claude-plugin" "$stage\.claude-plugin" -Recurse }
 # The keyboard skins and games that come with the app (skins\included.json lists them), checked for anything from this PC.
-if (Test-Path "$root\skins") { Copy-Item "$root\skins" "$stage\skins" -Recurse; if (Test-Path "$root\scan-paks.ps1") { & "$root\scan-paks.ps1" "$stage\skins" } }
+# Only the list, pictures and previews go in the zip: the .pak files (over half of it) are downloaded on request, so every one is checked here.
+if (Test-Path "$root\skins") {
+  Copy-Item "$root\skins" "$stage\skins" -Recurse
+  if (-not $IncludePaks) { Get-ChildItem "$stage\skins" -Filter *.pak | Remove-Item }
+  if (Test-Path "$root\scan-paks.ps1") { & "$root\scan-paks.ps1" "$root\skins" }
+}
 if (Test-Path "$root\docs\plugin-template") { New-Item -ItemType Directory -Force "$stage\docs" | Out-Null; Copy-Item "$root\docs\plugin-template" "$stage\docs\plugin-template" -Recurse }
 foreach ($doc in 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md') { if (Test-Path "$root\$doc") { Copy-Item "$root\$doc" $stage } }
 New-WidgetPackage "$stage\Control Center.icuewidget" "window.CC_KEY='';"

@@ -6,10 +6,10 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
-// The keyboard skins and games that come with the app ("Included"): .pak files in the skins folder next to the exe, listed in
-// skins\included.json, shipped and updated with every release (build.ps1, publish.ps1 checks them with scan-paks.ps1, and
-// FILES.sha256 signs them). From the Keyboard skins sheet they go straight into a slot (the usual install, with its rules) or
-// into the library. Each entry has a version; when an update brings a newer one, it is marked new until the list is seen.
+// The keyboard skins and games that come with the app ("Included"): listed in skins\included.json (with their pictures and
+// previews) in the skins folder next to the exe, and signed with every release (FILES.sha256). The .pak files themselves are
+// downloaded on request from the skins-library release (CenterpieceIncludedDownloads.cs) and checked against that list. From the
+// Keyboard skins sheet they go straight into a slot (the usual install, with its rules) or into the library. Each entry has a version; when an update brings a newer one, it is marked new until the list is seen.
 // add-included-skin.ps1 (on the developer's PC) adds or updates an entry.
 partial class CenterpieceService
 {
@@ -22,6 +22,8 @@ partial class CenterpieceService
         {
             case "included": return IncludedView();
             case "includedAdd": return IncludedAdd(J.S(args, "id"));
+            case "includedDownload": return IncludedDownload(J.S(args, "id"));
+            case "includedRemove": return IncludedRemove(J.S(args, "id"));
             case "includedSeen": foreach (var id in J.A(args, "ids").Select(Convert.ToString).Take(200)) MarkIncludedSeen(id); return null;
         }
         throw new ArgumentException("Unknown action.");
@@ -45,7 +47,7 @@ partial class CenterpieceService
                 var id = J.S(x, "id");
                 if (!Regex.IsMatch(id, "^[a-z0-9][a-z0-9-]{0,39}$") || list.Any(y => J.S(y, "id") == id)) continue;
                 if (!IncludedFile(J.S(x, "file"), "pak") || !Regex.IsMatch(J.S(x, "sha256"), "^[0-9a-f]{64}$")) continue;
-                if (!File.Exists(Path.Combine(includedDir, J.S(x, "file")))) continue;
+                if (!Regex.IsMatch(IncludedAsset(x), AssetPattern) || (long)J.N(x, "size") <= 0) continue;
                 list.Add(x);
             }
         }
@@ -72,6 +74,7 @@ partial class CenterpieceService
 
     object IncludedView()
     {
+        if (!adoptTried) { adoptTried = true; AdoptShipped(); }
         var seen = IncludedSeen();
         var library = new HashSet<string>(Library().OfType<Dictionary<string, object>>().Select(x => J.S(x, "id")));
         return IncludedItems().Select(x =>
@@ -84,24 +87,25 @@ partial class CenterpieceService
             return (object)J.O("id", id, "name", IncText(J.S(x, "name"), 60), "kind", J.S(x, "kind") == "game" ? "game" : "skin",
                 "version", IncText(J.S(x, "version"), 20), "description", IncText(J.S(x, "description"), 400), "interact", IncText(J.S(x, "interact"), 400),
                 "controls", controls, "credits", IncText(J.S(x, "credits"), 300), "license", IncText(J.S(x, "license"), 60),
-                "size", new FileInfo(Path.Combine(includedDir, J.S(x, "file"))).Length,
+                "size", (long)J.N(x, "size"), "downloaded", IncludedDownloaded(x), "oldDownload", IncludedOldDownload(x),
+                "downloading", (bool)IncludedDownloadState(id, x)[0], "progress", IncludedDownloadState(id, x)[1], "error", IncludedDownloadState(id, x)[2],
                 "picture", IncludedMedia(x, "picture") != null, "video", IncludedMedia(x, "video") != null,
                 // A library skin's id is the start of its file's SHA-256 (Keep), so the same file is found there by that.
                 "inLibrary", library.Contains(J.S(x, "sha256").Substring(0, 16)), "fresh", fresh);
         }).ToArray();
     }
 
-    // The file, checked against the list: a damaged or swapped file is never written to the keyboard.
+    // The downloaded file, checked against the list again: a damaged or swapped file is never written to the keyboard.
     static byte[] IncludedBytes(Dictionary<string, object> x)
     {
-        var file = Path.Combine(includedDir, J.S(x, "file"));
+        var file = DownloadedPath(x);
         var info = new FileInfo(file);
-        if (!info.Exists) throw new ArgumentException("\"" + J.S(x, "name") + "\" is missing from the app's skins folder. Update or reinstall the app.");
+        if (!info.Exists) throw new ArgumentException("\"" + J.S(x, "name") + "\" is not downloaded yet. Tap Download first.");
         if (info.Length > MaxFile) throw new ArgumentException("Skins can be up to 128 MB.");
         var bytes = File.ReadAllBytes(file);
         string sum;
         using (var sha = SHA256.Create()) sum = string.Concat(sha.ComputeHash(bytes).Select(b => b.ToString("x2")));
-        if (sum != J.S(x, "sha256")) throw new ArgumentException("\"" + J.S(x, "name") + "\" in the app's skins folder is damaged. Update or reinstall the app.");
+        if (sum != J.S(x, "sha256")) throw new ArgumentException("\"" + J.S(x, "name") + "\" in your downloads is damaged. Remove the download and download it again.");
         return Prepare(bytes, "pak");
     }
 

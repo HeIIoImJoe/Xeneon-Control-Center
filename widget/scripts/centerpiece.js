@@ -102,8 +102,15 @@ function cpSkins() {
   // The skins and games that come with the app: read when the sheet opens and again when your skins change (for "In your skins").
   let included = null, includedFor = null;
   const includedShown = new Set(); // the ones whose cards were drawn: only those count as seen
+  let includedTimer = 0;
   const loadIncluded = () => api('do', { service: 'centerpiece', action: 'included', args: {} })
-    .then((r) => { included = (r && r.result) || []; draw(true); }).catch(() => { included = []; draw(true); });
+    .then((r) => {
+      included = (r && r.result) || []; cpIncludedList = included; draw(true);
+      // A download in progress is looked at again every second, until it is done or has failed.
+      clearTimeout(includedTimer);
+      if (included.some((x) => x.downloading) && body.isConnected) includedTimer = setTimeout(loadIncluded, 1000);
+    }).catch(() => { included = []; draw(true); });
+  cpIncludedReload = loadIncluded;
   const draw = (force) => {
     if (!body.isConnected) {
       clearInterval(timer);
@@ -151,13 +158,25 @@ function cpSkins() {
 // ---------- Included with the app (CenterpieceIncluded.cs): skins and games shipped in the app's skins folder ----------
 
 let cpIncludedFilter = 'all';
+let cpIncludedList = []; // the latest list, for the sheet of one skin
+let cpIncludedReload = () => {};
+// The Download button of one entry (its size on it), its progress, or why it failed, in plain words.
+function cpIncDownload(x, after) {
+  if (x.downloading) return h('span.sub.cpIncState', null, 'Downloading... ' + x.progress + '%');
+  const btn = h('button.pill', { onclick: async (e) => {
+    e.stopPropagation(); btn.disabled = true;
+    await act('centerpiece', 'includedDownload', { id: x.id });
+    cpIncludedReload(); if (after) after();
+  } }, (x.oldDownload ? 'Download update' : 'Download') + ' · ' + cpSize(x.size));
+  return h('span.cpIncDl', null, btn, x.error ? h('span.sub.cpIncError', null, x.error) : null);
+}
 const cpIncludedKind = (x) => (x.kind === 'game' ? 'Game' : 'Interactive skin');
 // A game's first controls, short enough for its card ("Space: jump · ←/→: move").
 const cpControlsLine = (x) => (x.controls || []).slice(0, 2).map(([k, v]) => k + ': ' + v).join(' · ');
 
 function cpIncludedSection(list, redraw, shownIds) {
   if (list && !list.length) return [];
-  const head = h('div.rowHead', null, h('b', null, 'Included with the app'), h('span.sub', null, 'Made for this keyboard. New ones come with app updates.'));
+  const head = h('div.rowHead', null, h('b', null, 'Included with the app'), h('span.sub', null, 'Made for this keyboard. Each one downloads when you tap Download, so it needs an internet connection; new ones arrive with app updates.'));
   if (!list) return [head, h('p.cpNote', null, 'Reading the included skins...')];
   const filters = h('div.kfRow', null, ...[['all', 'All'], ['skin', 'Skins'], ['game', 'Games']].map(([id, name]) =>
     h('button.pill' + (cpIncludedFilter === id ? '' : '.quiet'), { onclick: () => { cpIncludedFilter = id; redraw(); } }, name)));
@@ -165,8 +184,9 @@ function cpIncludedSection(list, redraw, shownIds) {
   if (shownIds) shown.forEach((x) => shownIds.add(x.id));
   return [head, filters, h('div.cpGrid', null, shown.length ? shown.map((x) => h('div.cpCard', { role: 'button', onclick: () => cpIncluded(x) },
     cpFace('', { ext: 'pak' }, x.picture ? 'included=' + x.id : ''), h('span.cpName', null, x.name),
-    h('span.sub', null, cpIncludedKind(x) + ' · ' + cpSize(x.size) + (x.inLibrary ? ' · In your skins' : '')),
+    h('span.sub', null, cpIncludedKind(x) + ' · ' + cpSize(x.size) + (x.downloaded ? ' · Downloaded' : '') + (x.inLibrary ? ' · In your skins' : '')),
     x.kind === 'game' && (x.controls || []).length ? h('span.sub.cpControlsLine', null, cpControlsLine(x)) : null,
+    x.downloaded ? null : cpIncDownload(x),
     x.fresh ? h('span.cpBadge', null, x.fresh === 'new' ? 'New' : 'Updated') : null))
     : [h('p.cpNote', null, cpIncludedFilter === 'game' ? 'No games yet: they come with app updates.' : 'None of these yet.')])];
 }
@@ -175,13 +195,31 @@ function cpIncludedSection(list, redraw, shownIds) {
 function cpIncluded(x) {
   const at = sheetLayer(true);
   const body = h('div.cpSheet.cpIncSheet');
-  const add = h('button.pill.quiet', { disabled: x.inLibrary, onclick: async () => {
-    add.disabled = true;
-    const id = await act('centerpiece', 'includedAdd', { id: x.id });
-    if (id) { x.inLibrary = true; setText(add, 'In your skins'); toast('Added to your skins.'); } else add.disabled = false;
-  } }, x.inLibrary ? 'In your skins' : 'Add to my skins');
-  at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, x.name), add,
-    h('button.pill', { onclick: () => (cpNow() && cpNow().plugged ? cpInstall({ id: 'inc-' + x.id, name: x.name }) : toast('Plug in the Centerpiece keyboard first.')) }, 'Install to slot...')), body);
+  // The buttons follow the latest list: Download (then its progress) until the file is here, then the usual two, and Remove download.
+  const actions = h('span', { style: { display: 'contents' } });
+  const renderActions = () => {
+    const now = cpIncludedList.find((y) => y.id === x.id) || x;
+    if (!now.downloaded) { actions.replaceChildren(cpIncDownload(now, renderActions)); return; }
+    const add = h('button.pill.quiet', { disabled: now.inLibrary, onclick: async () => {
+      add.disabled = true;
+      const id = await act('centerpiece', 'includedAdd', { id: x.id });
+      if (id) { now.inLibrary = true; setText(add, 'In your skins'); toast('Added to your skins.'); } else add.disabled = false;
+    } }, now.inLibrary ? 'In your skins' : 'Add to my skins');
+    const remove = h('button.pill.quiet', { onclick: async () => {
+      remove.disabled = true;
+      await act('centerpiece', 'includedRemove', { id: x.id });
+      cpIncludedReload();
+    } }, 'Remove download');
+    actions.replaceChildren(add,
+      h('button.pill', { onclick: () => (cpNow() && cpNow().plugged ? cpInstall({ id: 'inc-' + x.id, name: x.name }) : toast('Plug in the Centerpiece keyboard first.')) }, 'Install to slot...'), remove);
+  };
+  renderActions();
+  const refresh = setInterval(() => {
+    if (!actions.isConnected) { clearInterval(refresh); return; }
+    const now = cpIncludedList.find((y) => y.id === x.id);
+    if (now) { const key = JSON.stringify([now.downloaded, now.downloading, now.progress, now.error, now.inLibrary]); if (key !== refresh.key) { refresh.key = key; renderActions(); } }
+  }, 700);
+  at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, x.name), actions), body);
   const view = h('div.cpIncView');
   cpPic(x.picture ? 'included=' + x.id : '', view);
   if (x.video) {
@@ -201,7 +239,7 @@ function cpIncluded(x) {
     x.interact ? [h('div.rowHead', null, h('b', null, x.kind === 'game' ? 'How to play' : 'How it reacts')), h('p.sub', null, x.interact)] : null,
     (x.controls || []).length ? h('div.cpControls', null, x.controls.map(([k, v]) => h('div', null, h('kbd', null, k), h('span', null, v)))) : null,
     h('p.sub', null, [cpIncludedKind(x) + ' · version ' + x.version + ' · ' + cpSize(x.size), x.credits, x.license ? 'Licence: ' + x.license : ''].filter(Boolean).join(' · ')),
-    h('p.sub', null, 'It goes into a slot you choose; the skin on show is never replaced. "Add to my skins" keeps a copy with your own skins.'));
+    h('p.sub', null, 'It goes into a slot you choose; the skin on show is never replaced. "Add to my skins" keeps a copy with your own skins. "Remove download" deletes the downloaded file; skins already in a slot or in your skins stay.'));
 }
 
 // Export a library skin to share it: the skin, its design (for the interactive skins editor) and a README

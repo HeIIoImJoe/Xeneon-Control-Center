@@ -11,6 +11,8 @@ New-Item -ItemType Directory -Force $To | Out-Null
 Get-ChildItem $To -Force | Where-Object { $_.Name -ne '.git' } | Remove-Item -Recurse -Force
 foreach ($item in $keep) { Copy-Item (Join-Path $root $item) $To -Recurse }
 Get-ChildItem $To -Recurse -Force -Include 'key.js', 'token.txt', 'config.json', 'signins.bin', '*.log', '*.icuewidget' | Remove-Item -Force
+# The included skins' .pak files are not source: they go to the skins-library release (publish.ps1), never into git.
+if (Test-Path "$To\skins") { Get-ChildItem "$To\skins" -Filter *.pak -Force | Remove-Item -Force }
 
 # Stop if anything personal slipped in.
 $token = if (Test-Path "$root\data\token.txt") { (Get-Content "$root\data\token.txt" -Raw).Trim() } else { $null }

@@ -10,3 +10,4 @@
 widget/scripts/key.js
 private-words.txt
 *.log
+/skins/*.pak

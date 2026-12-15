@@ -80,6 +80,8 @@ class UpdateService : Service
         {
             var r = J.Parse(Get("https://api.github.com/repos/" + Repo + "/releases/latest"));
             var tag = J.S(r, "tag_name").TrimStart('v', 'V');
+            // Only a version number is an app release (the skins-library release, which holds downloads only, is not one).
+            if (!Regex.IsMatch(tag, @"^\d+(\.\d+)+$")) throw new InvalidOperationException("The latest GitHub release (" + tag + ") is not a version of the app.");
             object zip = J.A(r, "assets").FirstOrDefault(x => Regex.IsMatch(J.S(x, "name"), @"^Xeneon-Control-Center-[\d.]+\.zip$"));
             object sums = J.A(r, "assets").FirstOrDefault(x => J.S(x, "name") == "SHA256SUMS.txt");
             object list = J.A(r, "assets").FirstOrDefault(x => J.S(x, "name") == "FILES.sha256");
@@ -205,6 +207,9 @@ class UpdateService : Service
                 var rel = f.Substring(appDir.Length + 1);
                 if (!widgetNew.Contains(rel) && !rel.EndsWith(@"\key.js", StringComparison.OrdinalIgnoreCase) && !rel.EndsWith(".old")) try { File.Delete(f); } catch (Exception) { }
             }
+            // The skins an older version shipped beside the program are copied to the downloads folder first (the ones the new list
+            // still names), so they stay "downloaded". Downloads live in the data folder, which an update never touches.
+            CenterpieceService.AdoptShipped();
             // Included skins (skins\included.json) the new version no longer ships go too, so the list and its files match.
             var skinsDir = Path.Combine(appDir, "skins");
             if (Directory.Exists(skinsDir))

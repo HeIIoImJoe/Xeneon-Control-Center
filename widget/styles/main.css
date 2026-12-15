@@ -1870,6 +1870,10 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .cpCard .cpFace { aspect-ratio: 1920 / 550; border-radius: 10px; margin-bottom: 4px; }
 .cpCard.on { box-shadow: 0 0 0 3px var(--accent); }
 .cpCard.empty { opacity: 0.5; }
+.cpIncDl { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.cpIncDl .pill { margin: 0; padding: 8px 16px; font-size: 0.8em; }
+.cpIncError { color: var(--bad, #e5534b); white-space: normal; }
+.cpIncState { padding: 8px 0; }
 .cpBadge { position: absolute; top: 12px; left: 12px; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: var(--on-accent, #fff); font-size: 0.75em; font-weight: 600; }
 .cpControlsLine { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cpIncView { aspect-ratio: 1920 / 550; border-radius: 14px; overflow: hidden; background: #000 center / cover no-repeat; }

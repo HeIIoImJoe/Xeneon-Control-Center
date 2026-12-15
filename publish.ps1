@@ -6,11 +6,14 @@
 # Once SignPath is set up (the repository has the two SIGNPATH_ secrets), it also pushes the version tag, waits for
 # .github\workflows\release.yml to build and code-sign the program (approve the request on SignPath), checks that what
 # came back is what this source compiles to, and releases that. Run it again if it stops while waiting: it carries on.
+#   -ShipPaks   puts the included skins' .pak files in the zip too (build.ps1 -IncludePaks). Needed once: an app that still
+#               has them in its zip deletes any file the new zip lacks, so the update that first leaves them out would take
+#               them away; this one hands them on (the new app copies them into its downloads folder).
 #   -Unsigned   skips code signing (copies that already run a signed program will refuse such an update)
 #   -DryRun     does everything into dist\dry-run and pushes, tags and publishes nothing
 #   -Local      accepted and ignored: releasing from this PC is now the only way
 # Needs Git and GitHub CLI (signed in with: gh auth login).
-param([string]$Notes = '', [switch]$Local, [switch]$Unsigned, [switch]$DryRun,
+param([string]$Notes = '', [switch]$Local, [switch]$Unsigned, [switch]$DryRun, [switch]$ShipPaks,
   [string]$OwnerData = (Join-Path (Split-Path $PSScriptRoot -Parent) 'Xeneon Control Center App\data'),
   # For trying the steps out with -DryRun only: a program standing in for SignPath's, and a throwaway signing key.
   [string]$SignedExe = '', [string]$KeyFile = '')
@@ -54,7 +57,7 @@ if (-not $DryRun) {
 }
 
 # ---------- Build and export ----------
-& "$root\build.ps1" -Release
+& "$root\build.ps1" -Release -IncludePaks:$ShipPaks
 & "$root\export-github.ps1" -To $clone
 $dist = Join-Path $root 'dist'
 $stage = Join-Path $dist "Xeneon Control Center $version"
@@ -81,7 +84,7 @@ if (Test-Path $wordsFile) {
 # Unreal skins (.pak) store their contents compressed, so the checks above cannot see into them: scan-paks.ps1 unpacks them
 # and looks for this PC's user and machine names, local paths and the private words. It must be here, and must pass.
 if (-not (Test-Path "$root\scan-paks.ps1")) { throw 'scan-paks.ps1 is missing, so the skins in the release cannot be checked. Nothing was published.' }
-try { & "$root\scan-paks.ps1" $stage $clone } catch { throw "$($_.Exception.Message) Nothing was published." }
+try { & "$root\scan-paks.ps1" $stage $clone "$root\skins" } catch { throw "$($_.Exception.Message) Nothing was published." }
 
 # Every key, sign-in and account value from the owner's own copy (if it is on this PC): none may appear. Values are never printed.
 if (Test-Path $OwnerData) {
@@ -101,6 +104,55 @@ if (Test-Path $OwnerData) {
   if (Test-Path "$root\scrapers-signing.key") { foreach ($m in [regex]::Matches([Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes("$root\scrapers-signing.key"), $null, 'CurrentUser')), '<(P|Q|DP|DQ|InverseQ|D)>([^<]+)<')) { Add-Secret 'scrapers-signing.key' $m.Groups[2].Value } }
   foreach ($s in $secrets) { foreach ($k in $texts.Keys) { if ($texts[$k].IndexOf($s.Value, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "A value from your $($s.From) is inside $k. Nothing was published." } } }
   Write-Output "Checked $($secrets.Count) private values from your own copy: none are in the release."
+}
+
+# ---------- The downloadable skins: the skins-library release ----------
+# The .pak files are not in the zip. Each is a file on a release tagged skins-library (never "latest": the app reads
+# releases/latest), named <id>-<version>.pak, so every version of the app finds the file its own list names. Only files the
+# release does not have yet are uploaded; a name that is there with different contents is an error (raise the skin's version).
+$libTag = 'skins-library'
+$skins = ((Get-Content "$root\skins\included.json" -Raw -Encoding UTF8) -replace '^\uFEFF', '') | ConvertFrom-Json
+$wanted = @()
+foreach ($s in $skins.items) {
+  $file = Join-Path "$root\skins" $s.file
+  if ($s.asset -ne "$($s.id)-$($s.version).pak") { throw "skins\included.json: $($s.id) needs asset $($s.id)-$($s.version).pak (add-included-skin.ps1 writes it)." }
+  if (-not (Test-Path $file)) { throw "skins\$($s.file) is missing, so $($s.id) cannot be offered for download." }
+  if ((Get-Item $file).Length -ne $s.size -or (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $s.sha256) { throw "skins\$($s.file) is not the file skins\included.json describes (size or SHA-256). Run add-included-skin.ps1 again." }
+  $wanted += [pscustomobject]@{ Name = $s.asset; Path = $file; Size = [long]$s.size; Sha = $s.sha256 }
+}
+if (-not $ShipPaks -and (Get-ChildItem "$stage\skins" -Filter *.pak -ErrorAction SilentlyContinue)) { throw 'The zip has .pak files in it without -ShipPaks.' }
+$remote = @{}
+$ErrorActionPreference = 'Continue'
+$viewed = @(& gh release view $libTag --repo $repo --json assets --jq '.assets[] | "\(.name)\t\(.size)\t\(.digest)"' 2>&1)
+$viewCode = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+$libExists = $viewCode -eq 0
+# Only "release not found" means it is missing: a network or sign-in problem must not look like that (and lead to a create).
+if (-not $libExists -and ($viewed -join ' ') -notmatch 'release not found') { throw "Could not read the $libTag release: $($viewed -join ' ')" }
+$assetLines = if ($libExists) { @($viewed | ForEach-Object { "$_" }) } else { @() }
+foreach ($line in @($assetLines)) { if ($line) { $p = $line -split "`t"; $remote[$p[0]] = @{ Size = [long]$p[1]; Digest = $p[2] } } }
+$toUpload = @()
+foreach ($w in $wanted) {
+  if ($remote.ContainsKey($w.Name)) {
+    $r = $remote[$w.Name]
+    if ($r.Size -ne $w.Size -or ($r.Digest -and $r.Digest -ne "sha256:$($w.Sha)")) { throw "$($w.Name) is already on the $libTag release with different contents. Raise that skin's version. Nothing was published." }
+  } else { $toUpload += $w }
+}
+$megabytes = '{0:N1}' -f ((($toUpload | Measure-Object Size -Sum).Sum) / 1MB)
+if ($DryRun) {
+  Write-Output "Dry run, skins: the $libTag release $(if ($libExists) { 'exists' } else { 'does not exist, so it would be created (a prerelease, not marked latest)' }); $($wanted.Count - $toUpload.Count) of $($wanted.Count) skins are already on it; it would upload $($toUpload.Count) ($megabytes MB): $(($toUpload | ForEach-Object { $_.Name }) -join ', ')."
+} else {
+  if (-not $libExists) {
+    Invoke-Tool gh @('release', 'create', $libTag, '--repo', $repo, '--title', 'Skins library', '--prerelease', '--latest=false', '--notes', 'Downloads for the keyboard skins and games in Xeneon Control Center. This is not an app release: the app fetches a file from here when you tap Download.') 'Creating the skins-library release failed.'
+  }
+  if ($toUpload) {
+    $uploads = Join-Path $work 'skins-upload'
+    New-Item -ItemType Directory $uploads | Out-Null
+    foreach ($w in $toUpload) { Copy-Item $w.Path (Join-Path $uploads $w.Name) }
+    Write-Output "Uploading $($toUpload.Count) skins ($megabytes MB) to the $libTag release..."
+    Invoke-Tool gh (@('release', 'upload', $libTag) + @($toUpload | ForEach-Object { Join-Path $uploads $_.Name }) + @('--repo', $repo)) 'Uploading the skins failed. Nothing was published; run this again.'
+    Remove-Item $uploads -Recurse -Force
+  }
 }
 
 # ---------- Commit (and tag, for code signing) ----------
@@ -166,6 +218,8 @@ if ($signing) {
   if ($DryRun) { Write-Output "Dry run: signed by $($signature.SignerCertificate.Subject) ($($signature.Status)); not required to be trusted." }
   elseif ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=SignPath Foundation') { throw "The signature is $($signature.Status) from $($signature.SignerCertificate.Subject), not SignPath Foundation. Nothing was released." }
   Copy-Item $signed "$stage\Xeneon Control Center.exe" -Force
+  # The checkout has no .pak files (they are not in git); -ShipPaks brings them from here.
+  if ($ShipPaks) { Copy-Item "$root\skins\*.pak" "$stage\skins" -Force }
 }
 
 # ---------- The release files ----------
