@@ -123,14 +123,17 @@ foreach ($s in $skins.items) {
 if (-not $ShipPaks -and (Get-ChildItem "$stage\skins" -Filter *.pak -ErrorAction SilentlyContinue)) { throw 'The zip has .pak files in it without -ShipPaks.' }
 $remote = @{}
 $ErrorActionPreference = 'Continue'
-$viewed = @(& gh release view $libTag --repo $repo --json assets --jq '.assets[] | "\(.name)\t\(.size)\t\(.digest)"' 2>&1)
+# No --jq: Windows PowerShell 5.1 strips double quotes inside a native argument, which broke the jq string. The JSON is parsed below instead.
+$viewed = @(& gh release view $libTag --repo $repo --json assets 2>&1)
 $viewCode = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 $libExists = $viewCode -eq 0
 # Only "release not found" means it is missing: a network or sign-in problem must not look like that (and lead to a create).
 if (-not $libExists -and ($viewed -join ' ') -notmatch 'release not found') { throw "Could not read the $libTag release: $($viewed -join ' ')" }
-$assetLines = if ($libExists) { @($viewed | ForEach-Object { "$_" }) } else { @() }
-foreach ($line in @($assetLines)) { if ($line) { $p = $line -split "`t"; $remote[$p[0]] = @{ Size = [long]$p[1]; Digest = $p[2] } } }
+if ($libExists) {
+  $libJson = (@($viewed | Where-Object { $_ -is [string] })) -join "`n"
+  foreach ($a in @(($libJson | ConvertFrom-Json).assets)) { if ($a.name) { $remote[$a.name] = @{ Size = [long]$a.size; Digest = "$($a.digest)" } } }
+}
 $toUpload = @()
 foreach ($w in $wanted) {
   if ($remote.ContainsKey($w.Name)) {
