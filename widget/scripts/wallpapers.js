@@ -13,7 +13,7 @@ const wpPanelShape = () => { const p = panel(); return p && p.w && p.h ? p.w / p
 // What a wallpaper shows as here, said on its card and in the crop tool (nothing fails silently).
 const wpTypeName = (p) => (p.type === 'web' ? 'Web' : p.type === 'application' ? 'App' : 'Scene');
 const wpKind = (p) => (p.recorded ? wpTypeName(p) + ': recorded from Wallpaper Engine, looping' : p.kind === 'video' ? 'Video'
-  : wpTypeName(p) + (p.kind === 'gif' ? ': its animated preview' : ': shown as a still') + (p.type === 'application' ? ', it only runs in Wallpaper Engine' : ', tap Record for the real motion'));
+  : wpTypeName(p) + (p.layered ? ': a sharp still from its layers, or its animated preview' : p.kind === 'gif' ? ': its animated preview' : ': shown as a still') + (p.type === 'application' ? ', it only runs in Wallpaper Engine' : ', tap Record for the real motion'));
 const wpBadgeText = (p) => (p.recorded ? 'Recorded' : p.kind === 'video' ? 'Video' : p.kind === 'gif' ? wpTypeName(p) + ': animated preview' : wpTypeName(p) + ': still');
 const wpSource = { workshop: 'From the Workshop', mine: 'Made by you', builtin: 'Comes with Wallpaper Engine' };
 const WP_SHAPES = [['', 'Any shape'], ['Ultrawide 3440 x 1440', 'Ultrawide 3440'], ['Ultrawide 2560 x 1080', 'Ultrawide 2560'], ['Dual 3840 x 1080', 'Dual 3840 x 1080'], ['Dual 5120 x 1440', 'Dual 5120 x 1440'], ['3840 x 2160', '4K'], ['2560 x 1440', '1440p'], ['1920 x 1080', '1080p']];
@@ -43,7 +43,7 @@ const wpNatural = (el) => (el.tagName === 'VIDEO' ? [el.videoWidth, el.videoHeig
 // video at a time, paused while a tile's video plays); a GIF, picture or still goes in a picture of its own.
 let wpShowing = '', wpPicUrl = '';
 function backdropWall(wall) {
-  const key = wall ? [wall.id, wall.v, wall.still ? 's' : wall.kind, wall.webm ? 'w' : ''].join('|') : '';
+  const key = wall ? [wall.id, wall.v, wall.still ? (wall.scene ? 'c' : 's') : wall.kind, wall.webm ? 'w' : ''].join('|') : '';
   if (key !== wpShowing) {
     wpShowing = key;
     const old = $('backdropWall');
@@ -52,8 +52,10 @@ function backdropWall(wall) {
     if (wall && (wall.still || wall.kind !== 'video')) {
       const img = h('img', { id: 'backdropWall', alt: '', 'aria-hidden': 'true', onload: () => wpPlaceBackdrop() });
       $('backdrop').append(img);
-      const what = wall.still ? 'still' : 'preview';
-      fetch(wpBase() + '?id=' + encodeURIComponent(wall.id) + '&what=' + what + '&v=' + wall.v, { headers: { 'X-Key': window.CC_KEY || '' } })
+      // A layered scene shown sharp: the full-size still drawn from its layers (its crop was set on that picture).
+      const what = wall.still ? (wall.scene ? 'scene' : 'still') : 'preview';
+      const pic = (w) => fetch(wpBase() + '?id=' + encodeURIComponent(wall.id) + '&what=' + w + '&v=' + wall.v, { headers: { 'X-Key': window.CC_KEY || '' } });
+      pic(what).then((r) => (r.ok || what !== 'scene' ? r : pic('preview')))
         .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
         .then((b) => { if (wpShowing !== key) return; wpPicUrl = URL.createObjectURL(b); img.src = wpPicUrl; })
         .catch((e) => panelLog('wallpaper picture failed: ' + e.message));
@@ -356,20 +358,43 @@ const wpInteractiveButton = (p, go) => (p.layered && typeof kfOpen === 'function
   ? h('div.wpInteractive', null, h('button.pill.quiet', { onclick: go }, icon('bolt'), ' Make an interactive skin (beta)'),
     h('p.sub', null, 'Built from the scene\'s layers, with effects that answer your key presses, run by the keyboard itself.')) : null);
 
+// The size of one of a wallpaper's pictures (preview, scene), or null.
+const wpPicSize = (p, what) => new Promise((done) => {
+  fetch(wpBase() + '?id=' + encodeURIComponent(p.id) + '&what=' + what + '&v=' + p.v, { headers: { 'X-Key': window.CC_KEY || '' } })
+    .then((r) => (r.ok ? r.blob() : null)).then((b) => {
+      if (!b) return done(null);
+      const url = URL.createObjectURL(b), img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); done([img.naturalWidth, img.naturalHeight]); };
+      img.onerror = () => { URL.revokeObjectURL(url); done(null); };
+      img.src = url;
+    }).catch(() => done(null));
+});
+
 // The square preview Wallpaper Engine keeps is the middle of the scene: a part of the scene, as a part of the preview.
 async function wpSceneToPreview(p, rect, sceneShape) {
-  const size = await new Promise((done) => {
-    fetch(wpBase() + '?id=' + encodeURIComponent(p.id) + '&what=preview&v=' + p.v, { headers: { 'X-Key': window.CC_KEY || '' } })
-      .then((r) => (r.ok ? r.blob() : null)).then((b) => {
-        if (!b) return done(null);
-        const url = URL.createObjectURL(b), img = new Image();
-        img.onload = () => { URL.revokeObjectURL(url); done([img.naturalWidth, img.naturalHeight]); };
-        img.onerror = () => { URL.revokeObjectURL(url); done(null); };
-        img.src = url;
-      }).catch(() => done(null));
-  });
+  const size = await wpPicSize(p, 'preview');
   if (!size || !size[1]) return rect;
-  const shape = size[0] / size[1];
+  return wpRectToPreview(rect, sceneShape, size[0] / size[1]);
+}
+// The other way: a part of the preview, as a part of the scene.
+function wpRectToScene(rect, sceneShape, shape) {
+  let { x, y, w, h: ht } = rect;
+  if (shape < sceneShape) { const part = shape / sceneShape, off = (1 - part) / 2; x = off + x * part; w *= part; }
+  else if (shape > sceneShape) { const part = sceneShape / shape, off = (1 - part) / 2; y = off + y * part; ht *= part; }
+  return { x, y, w, h: ht };
+}
+// A crop (centre and zoom) that shows this part of a picture of w x ht in a frame of W x H.
+const wpCropFromRect = (r, w, ht, W, H) => ({ x: clamp(r.x + r.w / 2, 0, 1), y: clamp(r.y + r.h / 2, 0, 1), z: clamp(W / (w * Math.max(W / w, H / ht) * r.w), 1, 8) });
+// A crop set on one of a scene's pictures, moved to the other so the same part shows (a crop from before the panel showed scenes sharp is on the preview).
+function wpCropOnto(c, from, to, size, shape) {
+  const [fw, fh] = size[from], [tw, th] = size[to];
+  if (!fw || !tw) return c;
+  const rect = wpRect(fw, fh, shape, 1, c);
+  const r = to === 'scene' ? wpRectToScene(rect, tw / th, fw / fh) : wpRectToPreview(rect, fw / fh, tw / th);
+  return { ...wpCropFromRect(r, tw, th, shape, 1), on: to };
+}
+
+function wpRectToPreview(rect, sceneShape, shape) {
   let { x, y, w, h: ht } = rect;
   if (shape < sceneShape) { const part = shape / sceneShape, off = (1 - part) / 2; x = (x - off) / part; w /= part; }
   else if (shape > sceneShape) { const part = sceneShape / shape, off = (1 - part) / 2; y = (y - off) / part; ht /= part; }
@@ -388,6 +413,14 @@ function wpCrop(p) {
   const onPanel = () => S.config.theme !== trying && theme().wall && theme().wall.id === p.id;
   const crops = { edge: { x: 0.5, y: 0.5, z: 1, ...(onPanel() ? t.wall.edge : saved.edge) }, cp: { x: 0.5, y: 0.5, z: 1, ...saved.cp } };
   let still = onPanel() ? !!t.wall.still : false;
+  // A layered scene not recorded: the panel shows it sharp, as the full-size still drawn from its layers, unless its
+  // small animated preview was chosen (or a video slot is being filled, which plays the preview).
+  const layered = p.kind !== 'video' && p.layered && !p.recorded;
+  let sceneFailed = false; // it could not be drawn from its layers: the preview stands in
+  const lay = () => layered && !sceneFailed;
+  let sharp = layered && (target ? target.to === 'edge' && String(target.slot || '')[0] === 'p' : !(onPanel() && t.wall.scene === false));
+  let edgeOn = 'preview'; // the picture in the Edge frame: 'scene' or 'preview' (a video's still counts as 'preview')
+  const picSize = {}; // the scene's two pictures, for moving a crop between them
   const sizes = { edge: [0, 0], cp: [0, 0] }; // each frame's picture: the keyboard's can be the scene itself, the panel's is what the panel plays
   const pop = sheetLayer(true);
   const body = h('div.wpCrop');
@@ -441,7 +474,7 @@ function wpCrop(p) {
       const shown = wpPlace(el, size[0], size[1], f.box.clientWidth, f.box.clientHeight, crops[which]);
       // A small preview filling a big screen looks soft: say so (the Edge is 2560 wide, the keyboard 1920).
       const need = which === 'edge' ? 2560 : 1920, have = wpRect(size[0], size[1], f.box.clientWidth, f.box.clientHeight, crops[which]).w * size[0];
-      setText(f.info, (which === 'cp' && sceneShown ? 'The scene, drawn from its layers. ' : '') + 'Shows ' + Math.round(shown * 100) + '% of the wallpaper (' + size[0] + ' x ' + size[1] + ').' + (have < need * 0.5 ? ' It is small for this screen, so it will look soft.' : '') + ' Drag to move, pinch or scroll to zoom.');
+      setText(f.info, ((which === 'cp' && sceneShown) || (which === 'edge' && lay() && edgeOn === 'scene') ? 'The scene, drawn from its layers. ' : which === 'edge' && lay() ? 'Its small animated preview. ' : '') + 'Shows ' + Math.round(shown * 100) + '% of the wallpaper (' + size[0] + ' x ' + size[1] + ').' + (have < need * 0.5 ? ' It is small for this screen, so it will look soft.' : '') + ' Drag to move, pinch or scroll to zoom.');
     }
   };
   let saveTimer = 0;
@@ -451,30 +484,42 @@ function wpCrop(p) {
     saveTimer = setTimeout(() => {
       act('wallpapers', 'crop', { id: p.id, which, crop: crops[which] });
       // On the panel already: the Edge follows the crop as it changes.
-      if (which === 'edge' && onPanel()) { const now = theme(); now.wall.edge = { ...crops.edge }; S.config.theme = now; commit(); }
+      if (which === 'edge' && onPanel() && !!theme().wall.scene === (edgeOn === 'scene')) { const now = theme(); now.wall.edge = { ...crops.edge }; S.config.theme = now; commit(); }
     }, 400);
   };
   window.addEventListener('resize', place);
 
-  const stillBox = h('input', { type: 'checkbox', checked: still, onchange: () => { still = stillBox.checked; setText(cost, wpCostNote(p.kind, still)); if (onPanel()) apply(); } });
-  const cost = h('p.sub', null, wpCostNote(p.kind, still));
+  const costText = () => (lay() ? (sharp ? 'Sharp still, drawn full size from the scene\'s layers: costs nothing once it is showing. Record it for sharp motion.'
+    : 'Animated preview: a small, low-resolution picture stretched to the panel, drawn by the processor. Record it for sharp motion.') : wpCostNote(p.kind, still));
+  const stillBox = h('input', { type: 'checkbox', checked: still, onchange: () => { still = stillBox.checked; setText(cost, costText()); if (onPanel()) apply(); } });
+  // A layered scene: sharp (the default) or its animated preview. The crop moves with the picture, then the panel follows.
+  const animBox = h('input', { type: 'checkbox', checked: !sharp, onchange: async () => {
+    sharp = !animBox.checked; setText(cost, costText());
+    const live = onPanel();
+    await load('edge', sharp ? 'scene' : 'preview');
+    if (live) apply();
+  } });
+  const cost = h('p.sub', null, costText());
+  // What the panel plays: for a layered scene, its sharp still (crop on the scene) or its animated preview.
+  const wallNow = () => ({ id: p.id, title: p.title, kind: p.kind, type: p.type, v: p.v, still: lay() ? sharp : still, ...(lay() ? { scene: sharp } : {}), edge: { ...crops.edge } });
   const apply = () => {
     const now = theme();
     delete now.video; delete now.picSlot; delete now.image;
-    now.wall = { id: p.id, title: p.title, kind: p.kind, type: p.type, v: p.v, still, edge: { ...crops.edge } };
+    now.wall = wallNow();
     S.config.theme = now;
     commit();
-    toast('"' + p.title + '" is on the panel' + (still ? ' as a still image.' : p.kind === 'video' ? '. It loops, muted, behind the tiles.' : '. It is the wallpaper\'s preview, looping.'));
+    toast('"' + p.title + '" is on the panel' + (lay() && sharp ? ', sharp, as a still drawn from its layers.' : now.wall.still ? ' as a still image.' : p.kind === 'video' ? '. It loops, muted, behind the tiles.' : '. It is the wallpaper\'s preview, looping.'));
     drawButtons();
   };
   // A look on this screen before applying it everywhere.
   const tryIt = () => {
     if (trying) return;
     const was = S.config.theme;
-    trying = S.config.theme = { ...theme(), wall: { id: p.id, title: p.title, kind: p.kind, v: p.v, still, edge: { ...crops.edge } } };
+    trying = S.config.theme = { ...theme(), wall: wallNow() };
     delete trying.video; delete trying.picSlot; delete trying.image;
     applyTheme();
     if (p.recorded) toast(still ? 'A still from its recording.' : 'Its recording from Wallpaper Engine, looping.');
+    else if (lay() && sharp) toast('A sharp still, drawn from its layers. Tap Record for the real motion.');
     else if (p.kind !== 'video' && !still) toast(p.kind === 'gif' ? 'Its animated preview. Tap Record for the real motion.' : 'Its preview picture. Tap Record for the real motion.');
     $('sheet').style.visibility = 'hidden';
     setTimeout(() => {
@@ -541,7 +586,7 @@ function wpCrop(p) {
     const rect = wpRect(size[0], size[1], f.box.clientWidth, f.box.clientHeight, crops.edge);
     act('wallpapers', 'crop', { id: p.id, which: 'edge', crop: crops.edge });
     const P = panel() || {};
-    let r = await act('wallpapers', 'edgeSlot', { id: p.id, rect, slot: target.slot, w: P.w || 2560, h: P.h || 720 });
+    let r = await act('wallpapers', 'edgeSlot', { id: p.id, rect, slot: target.slot, w: P.w || 2560, h: P.h || 720, scene: edgeOn === 'scene' });
     while (r && !r.done && pop.node.isConnected) {
       setText(slotNote, 'Making the copy for the panel... ' + Math.round((r.progress || 0) * 100) + '%');
       await new Promise((ok) => setTimeout(ok, 1000));
@@ -595,7 +640,7 @@ function wpCrop(p) {
     h('div.wpGroup', null, h('b', null, 'Edge panel'),
       h('button.pill', { onclick: apply }, onPanel() ? 'Update the panel' : 'Show on the panel'),
       h('button.pill.quiet', { onclick: tryIt }, 'Try it here for 6 s'),
-      h('label.wpCheck', null, stillBox, ' Still image'), onPanel() ? h('button.pill.quiet', { onclick: () => { useBackground(null); drawButtons(); } }, 'Take it off') : null, cost),
+      lay() ? h('label.wpCheck', null, animBox, ' Animated preview (low resolution)') : h('label.wpCheck', null, stillBox, ' Still image'), onPanel() ? h('button.pill.quiet', { onclick: () => { useBackground(null); drawButtons(); } }, 'Take it off') : null, cost),
     h('div.wpGroup', null, h('b', null, 'Centerpiece keyboard'),
       p.kind === 'image' ? null : h('button.pill', { onclick: () => keyboard(false) }, 'Make a moving skin'),
       h('button.pill' + (p.kind === 'image' ? '' : '.quiet'), { onclick: () => keyboard(true) }, 'Make a still skin'),
@@ -615,24 +660,50 @@ function wpCrop(p) {
   // panel plays: the preview, or a video's still.
   const urls = [];
   const get = (w) => fetch(wpBase() + '?id=' + encodeURIComponent(p.id) + '&what=' + w + '&v=' + p.v, { headers: { 'X-Key': window.CC_KEY || '' } });
-  const load = (which, what) => (what === 'scene' ? get('scene').then((r) => (r.ok ? r : get('preview'))) : get(what))
-    .then((r) => {
-      if (!r.ok) throw new Error(r.status === 404 && p.kind === 'video' ? 'A still of this video needs the converter (ffmpeg).' : 'HTTP ' + r.status);
-      if (which === 'cp') { sceneShown = /[?&]what=scene/.test(r.url); drawButtons(); }
-      return r.blob();
-    })
-    .then((b) => {
-      const url = URL.createObjectURL(b);
-      urls.push(url);
-      const f = frames[which];
-      const img = h('img', { src: url, alt: '', draggable: false });
-      media.push(img);
-      f.box.append(img);
-      img.onload = () => { sizes[which] = [img.naturalWidth, img.naturalHeight]; place(); };
-    })
-    .catch((e) => { loadError = e.message; wpFill(frames[which].box, h('p.problem', null, e.message)); });
+  // The Edge frame's crop is kept on the picture it shows: one set on the other picture of the scene is moved across.
+  const edgeLoaded = async () => {
+    if (!layered) return;
+    picSize[edgeOn] = sizes.edge;
+    const was = crops.edge.on === 'scene' ? 'scene' : 'preview';
+    if (was === edgeOn) return;
+    if (!picSize[was]) picSize[was] = await wpPicSize(p, was);
+    crops.edge = picSize[was] ? wpCropOnto(crops.edge, was, edgeOn, picSize, frames.edge.shape) : { ...crops.edge, on: edgeOn };
+    if (edgeOn !== 'scene') delete crops.edge.on;
+  };
+  const loads = { edge: 0, cp: 0 }; // only the newest load of a frame lands
+  const load = (which, what) => {
+    const n = ++loads[which];
+    return (what === 'scene' ? get('scene').then((r) => (r.ok ? r : get('preview'))) : get(what))
+      .then((r) => {
+        if (!r.ok) throw new Error(r.status === 404 && p.kind === 'video' ? 'A still of this video needs the converter (ffmpeg).' : 'HTTP ' + r.status);
+        if (n !== loads[which]) return null;
+        if (which === 'cp') { sceneShown = /[?&]what=scene/.test(r.url); drawButtons(); }
+        if (which === 'edge') {
+          edgeOn = /[?&]what=scene/.test(r.url) ? 'scene' : 'preview';
+          if (what === 'scene' && edgeOn !== 'scene') { sceneFailed = true; sharp = false; setText(cost, costText()); drawButtons(); }
+        }
+        return r.blob();
+      })
+      .then((b) => new Promise((done) => {
+        if (!b || n !== loads[which]) { done(); return; }
+        const url = URL.createObjectURL(b);
+        urls.push(url);
+        const f = frames[which];
+        const img = h('img', { src: url, alt: '', draggable: false, style: { visibility: 'hidden' } });
+        media.push(img);
+        img.onload = async () => {
+          if (n !== loads[which]) { done(); return; }
+          sizes[which] = [img.naturalWidth, img.naturalHeight];
+          if (which === 'edge') await edgeLoaded();
+          place(); img.style.visibility = ''; done();
+        };
+        img.onerror = () => done();
+        f.box.replaceChildren(img);
+      }))
+      .catch((e) => { loadError = e.message; wpFill(frames[which].box, h('p.problem', null, e.message)); });
+  };
   const shownAs = p.kind === 'video' ? 'still' : 'preview';
-  if (frames.edge) load('edge', shownAs);
+  if (frames.edge) load('edge', sharp ? 'scene' : shownAs);
   if (frames.cp) load('cp', p.kind !== 'video' && p.layered && !p.recorded ? 'scene' : shownAs);
   // Frees the picture when the tool closes.
   const watchClose = setInterval(() => { if (!pop.node.isConnected) { clearInterval(watchClose); window.removeEventListener('resize', place); urls.forEach((u) => URL.revokeObjectURL(u)); } }, 2000);
@@ -677,7 +748,7 @@ function wpRecordBox(p, pop, target) {
     running ? null : pick,
     p.recorded && !running ? h('button.pill.quiet', { onclick: forget }, 'Use the preview instead') : null,
     h('p.sub', null, (p.recorded ? 'This is a recording of the wallpaper as Wallpaper Engine draws it. ' : 'Particles, rain and other moving parts only run in Wallpaper Engine. ')
-      + 'Recording plays it in a Wallpaper Engine window of its own for a few seconds (it shows on your PC meanwhile, silenced) and makes that into a loop. Your desktop wallpaper and Wallpaper Engine\'s settings stay as they are; if Wallpaper Engine is closed it opens for this and closes again. The recording stays on this PC.'),
+      + 'Record starts Wallpaper Engine for a few seconds (and closes it again if it was closed), plays this wallpaper in a window of its own on your PC, silenced, and makes that into a loop. It stops at once if Wallpaper Engine shows nothing or runs into trouble, and keeps what you had. Your desktop wallpaper and Wallpaper Engine\'s settings stay as they are. The recording stays on this PC.'),
     note);
   draw();
   return box;

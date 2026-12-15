@@ -54,22 +54,92 @@ partial class WallpaperService
         Changes.Bump();
     }
 
-    // Wallpaper Engine's main program: distribution\wallpaper64.exe in current versions, the install folder in older ones.
+    // A Wallpaper Engine program fit to start: wallpaper64/32.exe in a real install, with its assets folder beside it.
+    // Never the copy in "distribution" (Wallpaper Engine 2.9 ships one with no assets or ui): started on its own it makes a
+    // fresh setup there, opens a first-run page that cannot load (a 404), fails every shader and loses the graphics
+    // device every few seconds, so the graphics driver resets again and again (the whole PC stutters) and the window
+    // stays grey.
+    static bool UsableEngine(string exe)
+    {
+        if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) return false;
+        var name = Path.GetFileName(exe).ToLowerInvariant();
+        if (name != "wallpaper64.exe" && name != "wallpaper32.exe") return false;
+        var folder = Path.GetDirectoryName(exe);
+        if (string.Equals(Path.GetFileName(folder), "distribution", StringComparison.OrdinalIgnoreCase)) return false;
+        return Directory.Exists(Path.Combine(folder, "assets"));
+    }
+
+    // The programs of the Wallpaper Engine running now (wallpaper64/32), where they can be read.
+    static List<string> RunningEngines()
+    {
+        var files = new List<string>();
+        foreach (var name in new[] { "wallpaper64", "wallpaper32" })
+            try
+            {
+                foreach (var p in Process.GetProcessesByName(name))
+                    using (p) { try { files.Add(p.MainModule.FileName); } catch (Exception) { } }
+            }
+            catch (Exception) { }
+        return files;
+    }
+
+    // Which Wallpaper Engine to use: the one running already (if it is a real install), else the install in one of
+    // Steam's libraries (wherever Steam keeps it). Null when there is none fit to start: then nothing is started.
     static string EngineExe()
     {
+        foreach (var f in RunningEngines()) if (UsableEngine(f)) return f;
+        var order = Environment.Is64BitOperatingSystem ? new[] { "wallpaper64.exe", "wallpaper32.exe" } : new[] { "wallpaper32.exe" };
         foreach (var lib in Libraries())
-        {
-            var app = Path.Combine(lib, @"steamapps\common\wallpaper_engine");
-            foreach (var f in new[] { @"distribution\wallpaper64.exe", "wallpaper64.exe", @"distribution\wallpaper32.exe", "wallpaper32.exe" })
-                if (File.Exists(Path.Combine(app, f))) return Path.Combine(app, f);
-        }
+            foreach (var f in order)
+            {
+                var exe = Path.Combine(lib, @"steamapps\common\wallpaper_engine", f);
+                if (UsableEngine(exe)) return exe;
+            }
         return null;
+    }
+
+    // Wallpaper Engine breaking while it plays the wallpaper, from what it writes to its log since "from": the graphics
+    // device lost (each loss resets the graphics driver, which stalls every screen), or its own built-in shaders missing.
+    static string EngineTrouble(string log, ref long from)
+    {
+        try
+        {
+            if (!File.Exists(log)) return null;
+            using (var s = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                if (s.Length < from) from = 0; // started again
+                if (s.Length == from) return null;
+                s.Seek(from, SeekOrigin.Begin);
+                var text = new StreamReader(s).ReadToEnd();
+                from = s.Length;
+                if (text.IndexOf("device lost", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "Wallpaper Engine's graphics stopped working while it played this wallpaper (it lost the graphics device), so the recording was stopped to keep your PC responsive.";
+                if (text.IndexOf("dx11fallback", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "Wallpaper Engine could not load its own shaders, so it cannot draw this wallpaper. The recording was stopped. Repairing Wallpaper Engine in Steam (Properties, Installed files, Verify) may help.";
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    // An empty window: what to say, with Wallpaper Engine's pause settings when they may be why.
+    static string BlankMessage(string exe)
+    {
+        var text = "Wallpaper Engine showed nothing in its window (one flat colour), so there was nothing to record. Your previous choice is kept.";
+        try
+        {
+            var config = File.ReadAllText(Path.Combine(Path.GetDirectoryName(exe), "config.json"));
+            if (Regex.IsMatch(config, "\"playback(fullscreen|maximized)\"\\s*:\\s*\"(pause|stop)\""))
+                return text + " Wallpaper Engine is set to pause while another app is fullscreen or maximised: close or restore that app, or set it to keep running in Wallpaper Engine's settings (Performance), then try again.";
+        }
+        catch (Exception) { }
+        return text + " Open Wallpaper Engine, check this wallpaper plays there, then try again.";
     }
 
     static int[] EngineProcesses()
     {
         var ids = new List<int>();
-        foreach (var name in new[] { "wallpaper64", "wallpaper32", "webwallpaper32", "wallpaperservice32", "ui32" })
+        foreach (var name in new[] { "wallpaper64", "wallpaper32", "webwallpaper32", "webwallpaper64", "wallpaperservice32", "wallpaperservice64", "wallpaperui", "ui32" })
             try { foreach (var p in Process.GetProcessesByName(name)) { ids.Add(p.Id); p.Dispose(); } } catch (Exception) { }
         return ids.ToArray();
     }
@@ -91,7 +161,10 @@ partial class WallpaperService
         var project = Path.Combine(p.Folder, "project.json");
         if (!File.Exists(project)) throw new ArgumentException("This wallpaper has no project.json, so Wallpaper Engine cannot open it.");
         var exe = EngineExe();
-        if (exe == null) throw new InvalidOperationException("Wallpaper Engine was not found in your Steam libraries.");
+        if (exe == null) throw new InvalidOperationException("Wallpaper Engine's program was not found with its assets in your Steam libraries, so nothing was started. Check Wallpaper Engine is installed and opens from Steam.");
+        // A Wallpaper Engine running from somewhere that cannot draw (it would get the commands): never record through it.
+        if (RunningEngines().Any(f => !UsableEngine(f)))
+            throw new InvalidOperationException("A Wallpaper Engine is running from a folder without its assets, which cannot draw wallpapers. Close Wallpaper Engine (its tray icon, Quit), then try again.");
         var ff = ClipConvert.Tool();
         if (ff == null) throw new InvalidOperationException("Recording needs the converter (ffmpeg), which is not set up.");
         seconds = Math.Max(5, Math.Min(30, seconds <= 0 ? 10 : seconds));
@@ -133,6 +206,21 @@ partial class WallpaperService
             }
         }) { IsBackground = true, Name = "wallpaper recording hush" };
         hush.Start();
+        // Wallpaper Engine's log watched throughout: if it starts breaking, everything stops at once (see EngineTrouble).
+        var weLog = Path.Combine(Path.GetDirectoryName(exe), "log.txt");
+        long logFrom = 0;
+        try { if (File.Exists(weLog)) logFrom = new FileInfo(weLog).Length; } catch (Exception) { }
+        var minding = true;
+        var mind = new Thread(() =>
+        {
+            while (Volatile.Read(ref minding) && j.Abort == null)
+            {
+                var bad = EngineTrouble(weLog, ref logFrom);
+                if (bad != null) { j.Abort = bad; Log.Write("wallpapers: recording stopped, Wallpaper Engine is breaking: " + bad); }
+                Thread.Sleep(400);
+            }
+        }) { IsBackground = true, Name = "wallpaper recording watch" };
+        mind.Start();
         try
         {
             // 1. Wallpaper Engine running (started here only if it was not, and closed again at the end).
@@ -141,9 +229,9 @@ partial class WallpaperService
                 j.Stage = "Starting Wallpaper Engine";
                 Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) }).Dispose();
                 started = true;
-                for (int i = 0; i < 60 && !j.Cancel && EngineProcesses().Length == 0; i++) Thread.Sleep(500);
+                for (int i = 0; i < 60 && !Halt(j) && EngineProcesses().Length == 0; i++) Thread.Sleep(500);
                 if (EngineProcesses().Length == 0) throw new InvalidOperationException("Wallpaper Engine did not start.");
-                for (int i = 0; i < 16 && !j.Cancel; i++) Thread.Sleep(500); // it reads its settings and wallpapers first
+                for (int i = 0; i < 16 && !Halt(j); i++) Thread.Sleep(500); // it reads its settings and wallpapers first
             }
             Check(j);
             j.Progress = 0.1;
@@ -153,11 +241,21 @@ partial class WallpaperService
             Engine(exe, "-control openWallpaper -file \"" + project + "\" -playInWindow \"" + title + "\" -width " + RecWidth + " -height " + RecHeight, 15000);
             opened = true;
             IntPtr window = IntPtr.Zero;
-            for (int i = 0; i < 60 && !j.Cancel && window == IntPtr.Zero; i++) { Thread.Sleep(500); window = FindWindow(null, title); }
+            for (int i = 0; i < 60 && !Halt(j) && window == IntPtr.Zero; i++) { Thread.Sleep(500); window = FindWindow(null, title); }
             Check(j);
             if (window == IntPtr.Zero) throw new InvalidOperationException("Wallpaper Engine did not open the wallpaper's window. Open Wallpaper Engine once to finish its setup, then try again.");
-            for (int i = 0; i < 6 && !j.Cancel; i++) Thread.Sleep(500); // its first frames load
+            for (int i = 0; i < 6 && !Halt(j); i++) Thread.Sleep(500); // its first frames load
             Check(j);
+            // Something in the window before recording: a scene takes a few seconds to load, and a window that stays one
+            // flat colour (Wallpaper Engine paused, or unable to draw the wallpaper) would only make an empty loop.
+            var even = "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p";
+            var gfxOk = GfxCapture(ff);
+            var probe = gfxOk ? "-filter_complex \"gfxcapture=window_title='^" + title + "$':capture_cursor=0:max_framerate=10,hwdownload,format=bgra,fps=4,scale=160:-2,format=yuv420p,signalstats,metadata=print\""
+                : "-f gdigrab -framerate 4 -draw_mouse 0 -i \"title=" + title + "\" -vf \"scale=160:-2,format=yuv420p,signalstats,metadata=print\"";
+            bool shows = false;
+            for (int i = 0; i < 6 && !Halt(j) && !shows; i++) shows = HasPicture(ff, probe + " -t 1.5");
+            Check(j);
+            if (!shows) throw new InvalidOperationException(BlankMessage(exe));
             j.Progress = 0.2;
 
             // 3. That window only, for the length chosen plus one second (the second that gets crossfaded).
@@ -166,8 +264,7 @@ partial class WallpaperService
             // Windows Graphics Capture (ffmpeg's gfxcapture) sees what the graphics card draws in that window, even when
             // other windows cover it; the older GDI grab (gdigrab) gets a black picture from Wallpaper Engine's window,
             // so it is only a fallback for ffmpeg builds without gfxcapture.
-            var even = "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p";
-            var input = GfxCapture(ff)
+            var input = gfxOk
                 ? "-filter_complex \"gfxcapture=window_title='^" + title + "$':capture_cursor=0:max_framerate=30,hwdownload,format=bgra,fps=30," + even + "\""
                 : "-f gdigrab -framerate 30 -draw_mouse 0 -i \"title=" + title + "\" -vf \"" + even + "\"";
             var captured = Run(j, ff, "-hide_banner -nostdin -y " + input + " -t " + F(length)
@@ -178,11 +275,15 @@ partial class WallpaperService
             // A capture cut short (the window closed, Wallpaper Engine stopped) makes a shorter loop, or none.
             seconds = Math.Min(seconds, captured - 1);
             if (seconds < 3) throw new InvalidOperationException("Wallpaper Engine's window closed too soon to make a loop. Try again.");
+            // And the recording itself: never an empty loop saved as the wallpaper.
+            if (!HasPicture(ff, "-i \"" + raw + "\" -vf \"fps=2,scale=160:-2,signalstats,metadata=print\"")) throw new InvalidOperationException(BlankMessage(exe));
 
             // 4. A loop: the last second fades into the first, so the end meets the start.
             j.Stage = "Making the loop";
-            var filter = "[0:v]split[x][y];[x]trim=start=1:duration=" + F(seconds) + ",setpts=PTS-STARTPTS[a];[y]trim=end=1,setpts=PTS-STARTPTS[b];[a][b]xfade=transition=fade:duration=1:offset=" + F(seconds - 1) + ",format=yuv420p";
-            Run(j, ff, "-hide_banner -nostdin -y -i \"" + raw + "\" -filter_complex \"" + filter + "\" -an -r 30 "
+            // The recording read twice (not split once): a split keeps every frame in memory until the end is reached,
+            // over a gigabyte for a 10 s 1080p loop.
+            var filter = "[0:v]trim=start=1:duration=" + F(seconds) + ",setpts=PTS-STARTPTS[a];[1:v]trim=end=1,setpts=PTS-STARTPTS[b];[a][b]xfade=transition=fade:duration=1:offset=" + F(seconds - 1) + ",format=yuv420p";
+            Run(j, ff, "-hide_banner -nostdin -y -i \"" + raw + "\" -i \"" + raw + "\" -filter_complex \"" + filter + "\" -an -r 30 "
                 + (mp4 ? "-c:v libx264 -preset medium -crf 18 -movflags +faststart -f mp4" : "-c:v libvpx-vp9 -deadline good -cpu-used 4 -row-mt 1 -b:v 8M -f webm") + " \"" + output + ".part\"",
                 seconds, 0.75, 0.99);
             Check(j);
@@ -196,7 +297,7 @@ partial class WallpaperService
         }
         catch (Exception e)
         {
-            j.Error = j.Cancel ? "Stopped." : e is InvalidOperationException && !e.Message.StartsWith("ffmpeg") ? e.Message
+            j.Error = j.Cancel ? "Stopped." : j.Abort != null ? j.Abort : e is InvalidOperationException && !e.Message.StartsWith("ffmpeg") ? e.Message
                 : j.Stage == "Recording" ? "The recording failed: Wallpaper Engine's window could not be recorded."
                 : j.Stage == "Making the loop" ? "The recording was made, but turning it into a loop failed." : "The recording failed.";
             Log.Write("wallpapers: recording " + (j.Cancel ? "cancelled" : "failed: " + e.Message));
@@ -213,6 +314,7 @@ partial class WallpaperService
                 foreach (var pid in EngineProcesses().Except(before))
                     try { using (var x = Process.GetProcessById(pid)) { x.Kill(); x.WaitForExit(5000); } } catch (Exception) { }
             }
+            Volatile.Write(ref minding, false);
             Volatile.Write(ref hushing, false);
             hush.Join(3000);
             try { int[] all; lock (seen) all = seen.ToArray(); AudioService.Hush(all, hushed, true); } catch (Exception) { }
@@ -246,7 +348,38 @@ partial class WallpaperService
         return gfx.Value;
     }
 
-    static void Check(Job j) { if (j.Cancel) throw new OperationCanceledException(); }
+    static void Check(Job j)
+    {
+        if (j.Cancel) throw new OperationCanceledException();
+        var why = j.Abort;
+        if (why != null) throw new InvalidOperationException(why);
+    }
+    static bool Halt(Job j) { return j.Cancel || j.Abort != null; }
+
+    // Whether a picture has something in it: some frame with light and dark parts in it. Frames that are each one flat
+    // colour (black, or Wallpaper Engine's grey before it draws, even switching between the two) are nothing.
+    // args: the input and its signalstats filter.
+    static bool HasPicture(string ff, string args)
+    {
+        try
+        {
+            using (var p = Process.Start(new ProcessStartInfo(ff, "-hide_banner -nostdin " + args + " -an -f null -") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true }))
+            {
+                double lo = 255, spread = 0; // this frame's darkest part; the most any frame spreads
+                string line;
+                while ((line = p.StandardError.ReadLine()) != null)
+                {
+                    var m = Regex.Match(line, @"lavfi\.signalstats\.(YMIN|YMAX)=([\d.]+)");
+                    if (!m.Success) continue;
+                    var v = double.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+                    if (m.Groups[1].Value == "YMIN") lo = v; else spread = Math.Max(spread, v - lo);
+                }
+                p.WaitForExit(10000);
+                return spread > 40; // compression speckles a flat frame by up to about 20; a real scene spreads far more
+            }
+        }
+        catch (Exception) { return true; } // not checked: the recording goes ahead as before
+    }
     static string F(double x) { return x.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture); }
 
     // One ffmpeg run, its progress mapped onto from..to of the job; stopped at once when the job is cancelled.
@@ -269,7 +402,7 @@ partial class WallpaperService
             }) { IsBackground = true };
             reader.Start();
             while (!p.WaitForExit(250))
-                if (j.Cancel) { try { p.Kill(); } catch (Exception) { } p.WaitForExit(5000); throw new OperationCanceledException(); }
+                if (Halt(j)) { try { p.Kill(); } catch (Exception) { } p.WaitForExit(5000); Check(j); }
             reader.Join(2000);
             if (p.ExitCode != 0) throw new InvalidOperationException("ffmpeg stopped (" + p.ExitCode + "): " + tail);
         }

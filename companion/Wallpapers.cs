@@ -47,7 +47,7 @@ partial class WallpaperService : Service
         public long At, Stamp;
     }
 
-    class Job { public double Progress; public string Error, Result, Note, Stage; public bool Done; public volatile bool Cancel; public DateTime At = DateTime.UtcNow; }
+    class Job { public double Progress; public string Error, Result, Note, Stage; public bool Done; public volatile bool Cancel; public volatile string Abort; public DateTime At = DateTime.UtcNow; }
 
     readonly object gate = new object();
     Dictionary<string, Paper> papers = new Dictionary<string, Paper>();
@@ -244,7 +244,7 @@ partial class WallpaperService : Service
             case "record": return Record(J.S(args, "id"), J.N(args, "seconds"));
             case "cancel": { Job j; lock (gate) jobs.TryGetValue(J.S(args, "key"), out j); if (j != null) j.Cancel = true; return null; }
             case "forgetRecording": ForgetRecording(J.S(args, "id")); return null;
-            case "edgeSlot": return EdgeSlot(J.S(args, "id"), J.Get(args, "rect"), J.S(args, "slot"), (int)J.N(args, "w"), (int)J.N(args, "h"));
+            case "edgeSlot": return EdgeSlot(J.S(args, "id"), J.Get(args, "rect"), J.S(args, "slot"), (int)J.N(args, "w"), (int)J.N(args, "h"), J.B(args, "scene"));
             case "job": { Job j; lock (gate) jobs.TryGetValue(J.S(args, "key"), out j); return j == null ? null : JobView(j); }
             case "measure": return Measure(Math.Max(2, Math.Min(8, J.N(args, "seconds"))));
             case "store": Process.Start(new ProcessStartInfo("steam://store/431960") { UseShellExecute = true }); return null; // Wallpaper Engine in the Steam app, to buy or install it
@@ -281,6 +281,7 @@ partial class WallpaperService : Service
         if (Find(id) == null) throw new ArgumentException("That wallpaper is gone.");
         Func<string, double, double, double> num = (k, lo, hi) => Math.Max(lo, Math.Min(hi, J.N(crop, k)));
         var c = J.O("x", num("x", 0, 1), "y", num("y", 0, 1), "z", num("z", 1, 8));
+        if (J.S(crop, "on") == "scene") c["on"] = "scene"; // measured on the full-size scene, not its square preview
         lock (gate)
         {
             var all = Crops() as Dictionary<string, object> ?? J.O();
@@ -712,7 +713,7 @@ partial class WallpaperService : Service
     // "Set from Wallpaper Engine" on one of the panel's background slots: a copy cropped to the panel's shape goes into
     // that slot (the same files the Backgrounds library keeps). A video slot gets a VP9 WebM loop, which every screen
     // plays (iCUE included); a picture slot a JPEG. rect is the crop as fractions of the picture { x, y, w, h }.
-    object EdgeSlot(string id, object rect, string slot, int width, int height)
+    object EdgeSlot(string id, object rect, string slot, int width, int height, bool scene)
     {
         var p = Find(id);
         if (p == null) throw new ArgumentException("That wallpaper is gone.");
@@ -731,6 +732,8 @@ partial class WallpaperService : Service
         lock (gate) { Job running; if (jobs.TryGetValue(key, out running) && !running.Done) return JobView(running); }
         var exe = ClipConvert.Tool();
         var source = p.Kind == "video" ? p.Main : p.Preview;
+        // A layered scene the crop tool showed full size (its rect is on that picture): a picture slot gets that sharp still.
+        if (scene && !video && p.Kind != "video" && p.Layered) { source = SceneStill(p); if (source == null) throw new ArgumentException("This scene could not be drawn from its layers. Go back and try again."); }
         var title = p.Title;
         var crop = string.Format(System.Globalization.CultureInfo.InvariantCulture, "crop=trunc(iw*{2}/2)*2:trunc(ih*{3}/2)*2:trunc(iw*{0}):trunc(ih*{1}),scale={4}:{5}:flags=lanczos,setsar=1", rx, ry, rw, rh, w, h);
         Directory.CreateDirectory(cache);
