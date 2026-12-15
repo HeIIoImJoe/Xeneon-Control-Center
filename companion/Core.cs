@@ -386,12 +386,18 @@ static class Program
         {
             if (!first) { System.Diagnostics.Process.Start(Server.Url); return; }
 
+            // An error on the window thread must not show Windows' "Continue / Quit" box: Quit closed the app with nothing
+            // in the log. It is logged and the app carries on. This has to be set before any window exists.
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (s, e) => WindowError(e.Exception);
+
             Store.Load();
             OverlayThemes.Apply(Store.Config); // a theme pack's colours on the keyboard overlay (Themes.cs)
             UpdateService.KeyWidget();
             // So a start at sign-in (or the lack of one) shows in the log.
             Log.Write("started" + (Environment.CurrentDirectory.Equals(Environment.SystemDirectory, StringComparison.OrdinalIgnoreCase) ? " with Windows" : ""));
-            AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Write("Crash: " + e.ExceptionObject);
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => { Log.Write("Crash: " + e.ExceptionObject); if (e.IsTerminating) RestartAfterCrash(); };
+            try { SystemEvents.SessionEnding += (s, e) => exitReason = "Windows is signing out or shutting down"; } catch (Exception) { }
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             ServicePointManager.DefaultConnectionLimit = 20;
             ServicePointManager.Expect100Continue = false;
@@ -442,7 +448,7 @@ static class Program
             menu.Items.Add("Let screens connect again", null, (s, e) => Pairing.Reset()); // after too many wrong codes (companion\Pairing.cs)
             Standalone.AddMenu(menu);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Exit", null, (s, e) => Application.Exit());
+            menu.Items.Add("Exit", null, (s, e) => { exitReason = "Exit in the tray menu"; Application.Exit(); });
             using (var icon = new NotifyIcon { Text = "Xeneon Control Center", Icon = MakeIcon(), ContextMenuStrip = menu, Visible = true })
             {
                 tray = icon;
@@ -453,12 +459,50 @@ static class Program
                 // First run: ask how it is to be used (iCUE, the Edge without iCUE, another screen, floating); the tray changes it later.
                 if (Store.FirstRun || args.Contains("--welcome")) Welcome.Show();
                 Application.Run();
+                Log.Write("closing: " + exitReason);
                 icon.Visible = false;
                 Standalone.Close();
                 Go2Rtc.Stop();
                 ClipService.KillLeftovers();
             }
         }
+    }
+
+    // Why the app is closing, for the log. Anything that closes it says so first.
+    static volatile string exitReason = "reason not recorded";
+
+    // An error on the window thread: logged, and the app keeps running. The same error is logged once a minute at most.
+    static string lastWindowError; static DateTime lastWindowErrorAt;
+    static void WindowError(Exception e)
+    {
+        var text = e == null ? "unknown" : e.GetType().Name + ": " + e.Message;
+        if (text == lastWindowError && DateTime.Now - lastWindowErrorAt < TimeSpan.FromMinutes(1)) return;
+        lastWindowError = text; lastWindowErrorAt = DateTime.Now;
+        Log.Write("window error (the app carried on): " + e);
+    }
+
+    // After a crash that ends the app, start it again, unless it has already crashed three times in the last ten minutes.
+    static void RestartAfterCrash()
+    {
+        try
+        {
+            exitReason = "a crash";
+            var file = Path.Combine(Store.Dir, "crash-restarts.txt");
+            var recent = new List<DateTime>();
+            if (File.Exists(file))
+                foreach (var line in File.ReadAllLines(file))
+                {
+                    DateTime t;
+                    if (DateTime.TryParse(line, null, System.Globalization.DateTimeStyles.RoundtripKind, out t) && DateTime.UtcNow - t < TimeSpan.FromMinutes(10)) recent.Add(t);
+                }
+            if (recent.Count >= 3) { Log.Write("crashed 3 times in 10 minutes, so it was not started again"); return; }
+            recent.Add(DateTime.UtcNow);
+            File.WriteAllLines(file, recent.Select(t => t.ToString("o")).ToArray());
+            var exe = System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName;
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, "--after " + System.Diagnostics.Process.GetCurrentProcess().Id) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) });
+            Log.Write("starting again after the crash");
+        }
+        catch (Exception x) { try { Log.Write("could not start again after the crash: " + x.Message); } catch (Exception) { } }
     }
 
     static NotifyIcon tray;
@@ -477,6 +521,7 @@ static class Program
     // Closes the app from any thread (used after an update has been put in place).
     public static void Quit()
     {
+        exitReason = "an update was installed";
         var c = ui;
         if (c != null) c.Post(_ => Application.Exit(), null); else Environment.Exit(0);
     }
