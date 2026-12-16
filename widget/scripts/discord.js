@@ -132,16 +132,20 @@ menus.discord = ['Discord', 'call', () => dcBrowse(null)];
 
 function dcSharePicker() {
   if (!dc().channel) return toast('Join a voice channel first.');
-  openSheet('Share your screen', async () => [
-    { heading: 'Open apps', note: 'Games go live straight away; for other apps Discord asks you to pick the window on your PC' },
-    ...((await act('discord', 'windows')) || []).map((w) => ({ title: w.app, sub: w.title, icon: 'apps', tap: async () => {
-      toast('Asking Discord to share ' + w.app + '...');
-      // Discord only starts a recognised game this way; otherwise the companion opens Discord's picker instead.
-      if ((await act('discord', 'share', { pid: w.pid })) === 'picker') toast('Discord only starts games directly. Pick ' + w.app + ' in Discord on your PC.');
-    } })),
-    { heading: 'Something else', note: 'A whole screen, or an app not listed here' },
-    { title: 'Choose in Discord', sub: 'Opens Discord\'s own picker on your PC', icon: 'screen', tap: async () => { await act('discord', 'share'); toast('Pick what to share in Discord on your PC.'); } }
-  ]);
+  openSheet('Share your screen', async () => {
+    const apps = (await act('discord', 'windows')) || [];
+    return [
+      ...(apps.length ? [{ heading: 'Open apps', note: 'Games go live straight away; for other apps Discord asks you to pick the window on your PC' }] : []),
+      ...apps.map((w) => ({ title: w.app, sub: w.title, icon: 'apps', tap: async () => {
+        toast('Asking Discord to share ' + w.app + '...');
+        // Discord only starts a recognised game this way; otherwise the companion opens Discord's picker instead.
+        if ((await act('discord', 'share', { pid: w.pid })) === 'picker') toast('Discord only starts games directly. Pick ' + w.app + ' in Discord on your PC.');
+      } })),
+      // With no apps listed above, "an app not listed here" would point at nothing.
+      apps.length ? { heading: 'Something else', note: 'A whole screen, or an app not listed here' } : { heading: 'Pick what to share', note: 'A whole screen or any app window' },
+      { title: 'Choose in Discord', sub: 'Opens Discord\'s own picker on your PC', icon: 'screen', tap: async () => { await act('discord', 'share'); toast('Pick what to share in Discord on your PC.'); } }
+    ];
+  });
 }
 
 /* ---------- Soundboard ---------- */
@@ -195,10 +199,14 @@ function dcPerson(u) {
   const f = fader({ label: 'Volume', icon: 'speaker', iconOff: 'speakerOff', max: 200, across: true,
     get: (data) => { const p = me(data); return p ? { value: p.volume, muted: p.muted } : null; },
     set: (value) => act('discord', 'userVolume', { user: u.id, value }), tap: (value) => act('discord', 'userMute', { user: u.id, value }) });
-  const mute = h('button.pill', { onclick: () => { const p = me(S.data); if (p) act('discord', 'userMute', { user: u.id, value: !p.muted }); } });
+  // A mark at 100% on the 0 to 200% bar, as on the tile's rows.
+  f.node.classList.add('dcVol');
+  f.node.append(h('i.dcNormal', { title: '100%: normal volume' }, h('span', null, '100%')));
+  // Mute and Reset are equals, so they look alike.
+  const mute = h('button.pill.quiet', { onclick: () => { const p = me(S.data); if (p) act('discord', 'userMute', { user: u.id, value: !p.muted }); } });
   const reset = h('button.pill.quiet', { onclick: () => act('discord', 'userReset', { user: u.id }) }, 'Reset to 100%');
   at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, u.name)),
-    h('div.dcPerson', null, img, f.node, h('div.dcButtons', null, mute, reset), h('p.sub', null, 'Only changes what you hear. Drag the bar for 0 to 200%.')));
+    h('div.dcPerson', null, img, f.node, h('div.dcButtons', null, mute, reset), h('p.sub.dcNote', null, 'Only changes what you hear. Drag the bar for 0 to 200%.')));
   const tick = () => {
     if (!at.node.isConnected) return clearInterval(timer);
     f.update(S.data);
@@ -586,6 +594,10 @@ function dcVoiceSettings() {
     get: (data) => { const v = data.discord && data.discord[key]; return v ? { value: v.volume, muted: false } : null; },
     set: (value) => act('discord', key + 'Volume', { value }) });
   const mic = side('input', 'Microphone volume', 'mic', 100), out = side('output', 'Speaker volume', 'speaker', 200);
+  // Like the people's rows: the speaker bar runs to 200%, so it gets the 100% mark; until Discord sends a level,
+  // each bar says so (pass-e.css) rather than showing a bare coloured strip.
+  out.node.classList.add('dcVol');
+  out.node.append(h('i.dcNormal', { title: '100%: normal volume' }, h('span', null, '100%')));
   const lists = h('div.dcDevices');
   let key = '';
   const drawLists = () => {
@@ -604,7 +616,7 @@ function dcVoiceSettings() {
     lists.replaceChildren(...group(x.input, 'Microphone', 'inputDevice'), ...group(x.output, 'Speakers or headphones', 'outputDevice'));
   };
   at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, 'Your voice settings')),
-    h('div.dcVoiceScroll', null, h('div.dcVoice', null, mic.node, out.node, h('p.sub', null, 'These change Discord itself: your microphone level for everyone, and how loud Discord plays for you (up to 200%).')), lists));
+    h('div.dcVoiceScroll', null, h('div.dcVoice', null, mic.node, out.node, h('p.sub.dcNote', null, 'These change Discord itself: your microphone level for everyone, and how loud Discord plays for you (up to 200%).')), lists));
   const tick = () => {
     if (!at.node.isConnected) return clearInterval(timer);
     mic.update(S.data);
@@ -799,11 +811,14 @@ TYPES.discord = {
       leave.classList.remove('armed');
       act('discord', 'leave');
     });
+    leave.classList.add('dcLeave'); // red, as in Discord, so it reads as hanging up
     const mic = press('mic', 'Mute microphone', () => act('discord', 'mute', { value: !dc().mute }));
     const deaf = press('headphones', 'Deafen', () => act('discord', 'deafen', { value: !dc().deaf }));
     const cam = press('video', 'Camera', () => (dcCan('video') ? act('discord', 'video') : toast(DC_RECONNECT)));
     const share = press('screen', 'Share your screen', () => (!dcCan('share') ? toast(DC_RECONNECT) : dc().share ? act('discord', 'share') : dcSharePicker()));
     const mode = h('button.dcMode', { onclick: () => act('discord', 'mode', { ptt: !dc().ptt }) });
+    // "VA" and "PTT" puzzle people; a tile with room for them says the words in full.
+    const modeWords = !compact && !!spot && spot.w >= 7;
     const sounds = press('music', 'Soundboard', () => dcSounds(t));
     const voice = press('settings', 'Your microphone and speakers', dcVoiceSettings);
     const browse = press('list', 'Servers and channels', () => dcBrowse(t));
@@ -877,6 +892,9 @@ TYPES.discord = {
               get: (data) => { const me = ((data.discord && data.discord.users) || []).find((p) => p.id === u.id); return me && !me.self ? { value: me.volume, muted: me.muted } : null; },
               set: (value) => act('discord', 'userVolume', { user: u.id, value }), tap: () => dcPerson(rows[id].u) });
             f.node.querySelector('.face').append(flags);
+            // Discord's volumes run to 200%, so the normal 100% sits half way: a mark there says so.
+            f.node.classList.add('dcVol');
+            f.node.append(h('i.dcNormal', { title: '100%: normal volume' }, h('span', null, '100%')));
             rows[id] = { node: f.node, img, flags, name: f.label, f };
           }
           people.append(rows[id].node);
@@ -969,7 +987,7 @@ TYPES.discord = {
       share.classList.toggle('on', !!x.share);
       cam.classList.toggle('off', !dcCan('video'));
       share.classList.toggle('off', !dcCan('share'));
-      setText(mode, x.ptt ? 'PTT' : 'VA');
+      setText(mode, x.ptt ? (modeWords ? 'Push to talk' : 'PTT') : modeWords ? 'Voice activity' : 'VA');
       mode.classList.toggle('on', !!x.ptt);
       mode.setAttribute('aria-label', x.ptt ? 'Push to talk: tap for voice activity' : 'Voice activity: tap for push to talk');
 
@@ -978,7 +996,11 @@ TYPES.discord = {
       if (live && (textPins.join() !== pinKey || Date.now() - pinSent > 60000)) { pinKey = textPins.join(); pinSent = Date.now(); dcAsk('pins', { channels: textPins }); }
 
       if (live) { drawTabs(x); drawChips(x); } else chips.replaceChildren();
-      if (side) { side.node.hidden = !live; if (live) side.update(x); }
+      // The servers column waits for Discord's server list: until it has one, it would be an empty grey panel.
+      if (side) {
+        if (live) side.update(x);
+        side.node.hidden = !live || !(dcLists.servers && dcLists.servers.length);
+      }
       // Side by side, the chat stays on the one picked last (or the default) while the call stays in view.
       if (view !== 'voice') dcLastChat[t.id] = view;
       const chatView = split ? (view !== 'voice' ? view : dcLastChat[t.id] || t.defChat || '') : inChat ? view : '';
@@ -1029,6 +1051,7 @@ function dcMini(t, node, spot) {
   const mic = press('mic', 'Mute microphone', () => act('discord', 'mute', { value: !dc().mute }));
   const deaf = press('headphones', 'Deafen', () => act('discord', 'deafen', { value: !dc().deaf }));
   const leave = press('hangUp', 'Leave voice', () => act('discord', 'leave'));
+  leave.classList.add('dcLeave');
   const join = press('call', 'Join your default channel', () => t.defVoice && act('discord', 'join', { channel: t.defVoice }));
   join.classList.add('on');
   const more = press('full', 'Open the full Discord tile', () => openTileSheet(t, 'Discord'));

@@ -110,6 +110,8 @@ menus.lightwall = ['Nanoleaf', 'light', () => {
   const list = h('div.columns'), sheet = $('sheet'), sync = mirrorBar(), watts = h('span.lightPower');
   let key = null, faders = [];
   let switches = [];
+  const allOn = h('button.pill', { onclick: () => act('lights', 'power', { value: true }) }, 'All on');
+  const allOff = h('button.pill', { onclick: () => act('lights', 'power', { value: false }) }, 'All off');
   const column = (l) => lightColumn(l, fader(lightSource(l.id)), press('palette', l.name + ' scenes and colours', () => lightSheet(l.id, l.name)));
   const refresh = () => {
     sync.update();
@@ -134,9 +136,15 @@ menus.lightwall = ['Nanoleaf', 'light', () => {
         }));
       } else {
         faders = lights.map(column); switches = [];
+        // No lights yet: what to do, with the button that does it, in a normal-sized sheet.
         list.replaceChildren(...(lights.length ? faders.map((c) => c.node)
-          : [h('p.problem', null, 'No lights yet. Add them in the editor, under Connections.')]));
+          : [h('div.lwEmpty', null, h('span.connMark.big', null, icon('light')), h('b', null, 'No lights yet'),
+            h('span.sub', null, 'Add your Nanoleaf lights once, and every light shows here with its own slider.'),
+            typeof connSetupButton === 'function' ? connSetupButton('nanoleaf', 'Add lights', 'add') : null)]));
       }
+      const none = !lights.length && !(rooms && rooms.length);
+      allOn.hidden = allOff.hidden = none;
+      sheet.classList.toggle('wide', !none);
     }
     faders.forEach((f) => f.update(S.data));
     // Each room's switch says what tapping it does, from the room as it is now.
@@ -149,8 +157,7 @@ menus.lightwall = ['Nanoleaf', 'light', () => {
       sw.title = up.some((l) => l.windowOnly) ? 'Includes a light switched through Nanoleaf Desktop, which jumps to the front for a moment' : '';
     }
   };
-  sheet.replaceChildren(h('div.sheetTop', null, press('back', 'Back', closeSheet), h('b', null, 'Lights'),
-    h('button.pill', { onclick: () => act('lights', 'power', { value: true }) }, 'All on'), h('button.pill', { onclick: () => act('lights', 'power', { value: false }) }, 'All off'), sync.node, watts), list);
+  sheet.replaceChildren(h('div.sheetTop', null, press('back', 'Back', closeSheet), h('b', null, 'Lights'), allOn, allOff, sync.node, watts), list);
   sheet.classList.remove('full');
   sheet.classList.add('wide');
   sheet.hidden = false;

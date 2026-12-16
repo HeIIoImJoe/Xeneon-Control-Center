@@ -42,6 +42,16 @@ function captureStatus(service, d) {
   return s.status === 'ready' ? 'Overlay on' : 'Overlay off: turn it on in NVIDIA App';
 }
 
+// The same in a few words, for a small button tile; tapping it still shows the full line.
+function captureShort(service, d) {
+  const s = (d || S.data)[service];
+  if (!s) return 'Not connected';
+  if (s.error) return 'Not available';
+  if (service === 'moments') return s.status === 'disabled' ? 'Switched off' : 'Not ready';
+  if (s.status === 'missing') return 'Not installed';
+  return s.status === 'ready' ? 'Ready' : 'Overlay off';
+}
+
 // Whether a button can work now. Moments on/off works whenever Moments is there; everything else needs it switched on.
 const captureReady = (service, d, action) => {
   const s = (d || S.data)[service];
@@ -201,7 +211,7 @@ TYPES.capbutton = {
     const id = CAPTURE_BUTTONS[t.what] ? t.what : 'moments:clip';
     const lasting = id === 'moments:desktop' || id === 'moments:toggle';
     const f = face(t, mark, name), status = h('span.sub');
-    node.classList.add('switch');
+    node.classList.add('switch', 'capButton');
     node.append(h('button.press', { onclick: async () => {
       if (!captureReady(svc, null, action)) return toast(captureStatus(svc));
       if (!lasting) {
@@ -213,7 +223,8 @@ TYPES.capbutton = {
     return (d) => {
       const s = d[svc] || {}, ready = captureReady(svc, d, action);
       node.classList.toggle('missing', !ready);
-      setText(status, ready ? note(s) : captureStatus(svc, d));
+      // A few words, the same at every size; tapping it shows the full line.
+      setText(status, ready ? note(s) : captureShort(svc, d));
       if (lasting) node.classList.toggle('on', capOn(id, s));
     };
   }

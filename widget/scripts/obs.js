@@ -182,10 +182,13 @@ TYPES.obs = {
     const dot = h('span.obsDot'), title = h('b', null, t.label || 'OBS Studio'), sceneName = h('span.sub.obsNowScene');
     const open = appButton('obs');
     const problem = h('p.problem.obsProblem');
-    const controls = obsControls(t, spot.h <= 3);
+    // Icons only on a short narrow tile; a wide one has the full-width row under the scenes and mixer (pass-b.css).
+    const controls = obsControls(t, spot.h <= 3 && !wide);
     const scenes = obsSceneGrid(wide && tall ? 24 : wide ? 12 : 8);
     const mixer = !t.noAudio && spot.h >= 4 && obsMixer(t, !wide, wide ? 6 : 3);
-    const stats = !t.noStats && spot.h >= 3 && h('div.obsStats');
+    // A narrow three-row tile has no room for the stats as well: they wrapped and cut the second row of scenes.
+    // They still show on a wide or taller tile, and on the OBS stats tile.
+    const stats = !t.noStats && (spot.h >= 4 || (spot.h >= 3 && wide)) && h('div.obsStats');
     node.classList.add('obsTile', wide ? 'wide' : 'narrow', tall ? 'tall' : 'short');
     node.append(h('div.top', null, dot, title, sceneName, open), problem,
       h('div.obsBody', null, h('div.obsMain', null, scenes.node, controls.node), mixer ? mixer.node : null));
@@ -214,13 +217,26 @@ TYPES.obsscenes = {
   build(t, node, spot) {
     const problem = h('p.problem.obsProblem'), scenes = obsSceneGrid(99);
     node.classList.add('obsTile', 'obsScenesTile');
-    node.append(h('div.top', null, icon('layers'), h('b', null, t.label || 'Scenes')), problem, scenes.node);
+    // Whole rows only: the rows share the height (pass-b.css), so a part of the next row never peeks in at the bottom.
+    // The rest scroll, and the menu button lists every scene.
+    const room = spot.h * 90 - 72, roomFit = Math.max(1, Math.round((room + 6) / 62));
+    const rowsFit = (room - (roomFit - 1) * 6) / roomFit < 44 ? Math.max(1, roomFit - 1) : roomFit;
+    const colsFit = Math.max(1, Math.floor((spot.w * 88 - 18) / 124));
+    // A few scenes on a roomy tile spread over at least two rows (or as many as keep buttons under ~96 px tall),
+    // so they use the height instead of one strip along the top; many scenes keep every column and scroll.
+    const shape = (n) => {
+      const rows = Math.min(rowsFit, Math.max(Math.ceil(n / colsFit), Math.min(2, n), Math.floor(room / 96)));
+      scenes.node.style.setProperty('--rows', rows);
+      scenes.node.style.setProperty('--cols', Math.max(1, Math.min(colsFit, Math.ceil(n / rows))));
+    };
+    node.append(h('div.top', null, icon('layers'), h('b', null, t.label || 'Scenes'), press('more', 'All scenes', () => menus.obs[2]())), problem, scenes.node);
     return (d) => {
       const up = obsUp(d);
       node.classList.toggle('missing', !up);
       problem.hidden = up;
       setText(problem, obsStatus(d));
       scenes.update(d);
+      shape((obsNow(d).scenes || []).length);
     };
   }
 };
@@ -233,6 +249,8 @@ TYPES.obsaudio = {
     const mixer = obsMixer({ ...t, hide }, across, across ? Math.max(1, spot.h) : Math.max(1, Math.floor(spot.w / 1.5)));
     const problem = h('p.problem.obsProblem');
     node.classList.add('obsTile', 'obsAudioTile');
+    // Upright faders on a tile four rows or taller have room for a title, so it reads as OBS's mixer and not Windows'.
+    if (!across && spot.h >= 4) node.append(h('div.top', null, icon('mixer'), h('b', null, t.label || 'OBS audio')));
     node.append(problem, mixer.node);
     return (d) => {
       const up = obsUp(d);

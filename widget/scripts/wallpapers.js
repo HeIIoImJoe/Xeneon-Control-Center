@@ -830,8 +830,9 @@ function wpSlotButton(slot) {
   return h('button.wpSlotBtn', { onclick: (e) => { e.preventDefault(); e.stopPropagation(); wpSetFrom({ to: 'edge', slot }); } }, icon('picture'), 'Set from Wallpaper Engine');
 }
 function wpCpSlot(card, s, c) {
-  return h('div.wpSlotWrap', null, card, h('button.wpSlotBtn', { disabled: !!(c && c.doing), onclick: (e) => { e.stopPropagation(); wpSetFrom({ to: 'cp', slot: s.slot }); } },
-    icon('picture'), 'Set from Wallpaper Engine'));
+  // A short label on one line (the full one wrapped to two under each slot); the full words stay for a screen reader.
+  return h('div.wpSlotWrap', null, card, h('button.wpSlotBtn', { disabled: !!(c && c.doing), 'aria-label': 'Set from Wallpaper Engine', title: 'Set from Wallpaper Engine',
+    onclick: (e) => { e.stopPropagation(); wpSetFrom({ to: 'cp', slot: s.slot }); } }, icon('picture'), 'Wallpaper Engine'));
 }
 
 // The guided page under Connections (connections.js) when Wallpaper Engine is not installed.

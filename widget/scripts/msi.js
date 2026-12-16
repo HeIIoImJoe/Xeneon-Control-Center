@@ -76,7 +76,10 @@ function msiSheet() {
       ...MSI_OLED.flatMap(group),
       ...MSI_PICTURE.flatMap(group)
     ];
-  }, true);
+  }, true).then(() => {
+    // All thirteen presets fit on the sheet: four narrower columns of shorter rows instead of two (they ran off the bottom).
+    for (const b of document.querySelectorAll('#sheet .sheetTop > b')) if (b.textContent === 'MSI monitor' && b.parentNode.nextElementSibling) b.parentNode.nextElementSibling.classList.add('msiRows');
+  });
 }
 
 // One tile, several layouts: it chooses what to show from its size, so every setting it shows is one tap away.
@@ -86,7 +89,8 @@ function msiSheet() {
 const MSI_GAME = [0, 1, 2, 3, 4, 5], MSI_PRO = [11, 12, 13, 14, 15, 16, 17];
 const MSI_PICK = [0, 1, 5, 14, 16, 17]; // when there is only room for six
 const MSI_DIM = [['stillDim', 'Still image'], ['logoDim', 'Logos'], ['taskbarDim', 'Taskbar'], ['barDim', 'Black bars']];
-const MSI_SHORT = { 'Role-playing': 'RPG', 'Display P3': 'P3', 'Adobe RGB': 'Adobe', 'Peak 1000 nits': 'Peak 1000', 'True Black 400': 'True Black', 'Brighter EOTF': 'Brighter', Medium: 'Med', Maximum: 'Max', DisplayPort: 'DP' };
+const MSI_SHORT = { 'Role-playing': 'RPG', 'Display P3': 'P3', 'Adobe RGB': 'Adobe', 'Peak 1000 nits': 'Peak 1000', 'True Black 400': 'True Black', 'Brighter EOTF': 'Brighter', Medium: 'Med', Maximum: 'Max', DisplayPort: 'DP',
+  'After 24 hours of use': 'After 24 h of use' }; // the long one was cut ("After 24 hours of...") in a narrow column
 
 TYPES.msi = {
   fields: [['label', 'Title', 'text']],
@@ -99,6 +103,9 @@ TYPES.msi = {
     const tall = H >= 7, mid = H >= 5;
     node.classList.add('msiTile', 'msiCols' + cols);
     node.classList.toggle('msiShort', H < 5);
+    // Under 5 wide the profile badge goes (the chosen profile is lit in the grid) so the monitor's name is not cut to
+    // "MPG...", and "Last refresh" goes too: it is in All MSI settings, under OLED care.
+    node.classList.toggle('msiNarrow', W < 5);
     let v = {}; // the values shown: the monitor's, changed at once when tapped so the tile answers before the monitor does
     const ups = []; // each control's redraw from v
     const send = (key, val) => { v[key] = val; ups.forEach((u) => u()); msiSet(key, val); };
@@ -147,11 +154,15 @@ TYPES.msi = {
       cols > 1 && allModes ? h('div.msiSub', null, 'Professional') : null, cols > 1 && allModes ? modes(MSI_PRO, perRow) : null);
 
     // OLED care: pixel shift, the four dimming switches, and the panel refresh with when it last ran.
-    const when = h('span.msiWhen');
+    // "Last refresh" and "31 h ago" apart, so a short tile can keep just the time beside the button.
+    const whenLead = h('span.msiWhenLead'), whenAgo = h('span'), when = h('span.msiWhen', null, whenLead, whenAgo);
     const oled = card(head('OLED care'), row('Pixel shift', seg('pixelShift')),
-      (tall || cols > 1) && mid ? h('div.msiToggles', null, MSI_DIM.map(([k, l]) => toggle(k, l))) : null,
+      // Two columns 4 high also show the dimming switches: the column was only pixel shift over empty space.
+      (cols > 1 ? H >= 4 : tall && mid) ? h('div.msiToggles', null, MSI_DIM.map(([k, l]) => toggle(k, l))) : null,
       cols > 1 && tall ? row('Still image dimming amount', seg('stillLevel')) : null,
       cols > 1 && tall ? row('Taskbar dimming amount', seg('taskbarLevel')) : null,
+      // The black bar amount fills what was an empty band above Panel refresh on the 8-high tiles.
+      cols > 1 && tall ? row('Black bar dimming amount', seg('barLevel')) : null,
       cols > 1 && tall ? row('Refresh reminder', seg('reminder', true)) : null,
       h('div.msiRefreshRow', null, msiRefreshButton(), when));
 
@@ -175,7 +186,8 @@ TYPES.msi = {
       note.hidden = !!(m && m.present && m.canChange !== false && !m.busy);
       setText(note, !m || !m.present ? 'Connect the monitor\'s USB cable (its upstream USB port) to this PC.'
         : m.busy ? 'Busy: close MSI Gaming Intelligence to use these controls.' : 'This MSI model has not been checked yet, so its settings are shown but not changed.');
-      setText(when, msiAgo(m && m.refreshedAt));
+      const ago = msiAgo(m && m.refreshedAt), lead = ago.startsWith('Last refresh ') ? 'Last refresh ' : '';
+      setText(whenLead, lead); setText(whenAgo, ago.slice(lead.length));
       if (!m || !m.present) return;
       const k = JSON.stringify(m.values || {});
       if (k === lastKey) return;

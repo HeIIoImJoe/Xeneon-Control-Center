@@ -126,11 +126,24 @@ const trLineList = () => Object.entries(TFL_LINES).map(([id, [name]]) => [id, na
 const trPinned = (t) => (t.lines && t.lines.length ? t.lines : Object.keys(TFL_LINES));
 const trLines = (d, t) => { const x = trData(d); return x && x.tfl ? x.tfl.lines.filter((l) => trPinned(t).includes(l.id)) : []; };
 
+// A sheet whose first rows are facts, not actions: they show as heading lines (openSheet's headings), and the
+// list gets classes so pass-c.css can style them (bigger, coloured, wrapping) without touching other sheets.
+async function trInfoSheet(title, rows, ...classes) {
+  await openSheet(title, async () => rows.filter(Boolean));
+  const list = [...$('sheet').querySelectorAll('.rows')].pop();
+  if (list) list.classList.add('trSheet', ...classes);
+}
+
+const TR_TFL_STATUS = 'https://tfl.gov.uk/tube-dlr-overground/status/';
+
+// The status in its colour, with TfL's reason under it when there is one, then the way to TfL's own page.
+// itOpen (it.js) hands the address to the browser on the PC.
 function trLineSheet(l) {
-  openSheet(l.name, async () => [
-    { title: l.status, sub: (l.also || []).length ? 'Also: ' + l.also.join(', ') : '', icon: trSevFine(l.sev) ? 'check' : 'warning', stay: true },
-    l.reason ? { title: l.reason, sub: 'From TfL', icon: 'list', stay: true } : null
-  ].filter(Boolean));
+  const also = (l.also || []).length ? 'Also: ' + l.also.join(', ') : '';
+  trInfoSheet(l.name, [
+    { heading: l.status, note: [l.reason, also].filter(Boolean).join(' ') },
+    { title: 'TfL status page', sub: 'Every line, in the browser on your PC', icon: 'open', tap: () => itOpen(TR_TFL_STATUS) }
+  ], 'trSev', trSevClass(l.sev));
 }
 
 TYPES.tflStatus = {
@@ -139,14 +152,18 @@ TYPES.tflStatus = {
   share: ['label', 'lines', 'fold', 'noPopups'],
   compact: { label: 'Line status', icon: 'train', when: (s) => s.w <= 3 && s.h <= 2,
     summary: (d, t) => { const l = trLines(d, t); if (!l.length) return ''; const bad = l.filter((x) => !trSevFine(x.sev)); return bad.length ? (bad.length === 1 ? bad[0].name + ': ' + bad[0].status : bad.length + ' lines disrupted') : 'Good service'; } },
-  build(t, node) {
+  build(t, node, spot) {
     const sub = h('span.sub'), body = h('div.trBody.trLines');
+    // A narrow tile has no room for name and status side by side: each line stacks them, lines with good service
+    // fold into one row so the disrupted ones come first, and the header drops the TfL time to keep its title.
+    const narrow = spot.w <= 3, fold = t.fold || narrow;
     node.classList.add('trTile');
-    node.append(h('div.top', null, icon('train'), h('b', null, t.label || 'Line status'), sub), body);
+    node.classList.toggle('narrow', narrow);
+    node.append(h('div.top', null, icon('train'), h('b', null, t.label || (narrow ? 'Lines' : 'Line status')), sub), body);
     return (d) => {
       const x = trData(d), lines = trLines(d, t);
       setText(sub, x && x.tfl && x.tfl.at ? 'TfL · ' + trClock(x.tfl.at) : '');
-      trDraw(body, [lines, x && x.tfl && x.tfl.problem, t.fold], () => {
+      trDraw(body, [lines, x && x.tfl && x.tfl.problem, fold], () => {
         if (!x || !x.tfl || (!lines.length && !x.tfl.problem)) return [h('div.trEmpty', null, h('span.sub', null, 'Asking TfL...'))];
         if (!lines.length) return [trSetup(node, 'TfL did not answer', x.tfl.problem)];
         const rows = lines.slice().sort((a, b) => trSevRank(a.sev) - trSevRank(b.sev));
@@ -154,7 +171,7 @@ TYPES.tflStatus = {
         const row = (l) => h('button.trLine.' + trSevClass(l.sev), { onclick: () => trLineSheet(l) }, trLineMark(l.id, l.mode), h('b', null, l.name), h('span.trStatus', null, l.status));
         return [
           ...bad.map(row),
-          ...(t.fold && good.length ? [h('div.trLine.good.trFold', null, h('span.trMark.trAll'), h('b', null, bad.length ? 'Every other line' : 'All lines'), h('span.trStatus', null, 'Good service'))] : good.map(row)),
+          ...(fold && good.length ? [h('div.trLine.good.trFold', null, h('span.trMark.trAll'), h('b', null, bad.length ? (narrow ? 'Other lines' : 'Every other line') : 'All lines'), h('span.trStatus', null, 'Good service'))] : good.map(row)),
           x.tfl.problem ? h('span.sub.trNote', null, x.tfl.problem) : null
         ];
       });
@@ -325,10 +342,12 @@ async function trQr(r, app) {
   at.body.append(h('div.trQr', null, svg, h('span.sub', null, 'Point your phone\'s camera at the code, then tap the link it shows.')));
 }
 
+// Quiet pills: with several trips, a row of solid accent buttons per trip outshouted the times themselves.
+// Side by side cards on a short tile keep small labels, with "Google" left out (pass-c.css); the title names each in full.
 const trTripButtons = (r) => h('div.trGo', null,
-  h('button.pill', { onclick: (e) => { e.stopPropagation(); trOpen(r, 'waze'); } }, icon('route'), h('span', null, 'Waze')),
-  h('button.pill', { onclick: (e) => { e.stopPropagation(); trOpen(r, 'google'); } }, icon('globe'), h('span', null, 'Google Maps')),
-  h('button.pill', { onclick: (e) => { e.stopPropagation(); trPhoneMenu(r); } }, icon('qr'), h('span', null, 'Phone')));
+  h('button.pill.quiet', { title: 'Open in Waze', onclick: (e) => { e.stopPropagation(); trOpen(r, 'waze'); } }, icon('route'), h('span', null, 'Waze')),
+  h('button.pill.quiet', { title: 'Open in Google Maps', onclick: (e) => { e.stopPropagation(); trOpen(r, 'google'); } }, icon('globe'), h('span', null, h('span.trLong', null, 'Google '), 'Maps')),
+  h('button.pill.quiet', { title: 'Open on your phone', onclick: (e) => { e.stopPropagation(); trPhoneMenu(r); } }, icon('qr'), h('span', null, 'Phone')));
 
 function trPhoneMenu(r) {
   openSheet('Open on your phone', async () => [
@@ -338,17 +357,19 @@ function trPhoneMenu(r) {
 
 function trTripSheet(r) {
   const x = tfData() || {};
-  openSheet(r.name, async () => [
-    r.mins >= 0 ? { title: r.mins + ' min' + (r.km > 0 ? ' · ' + r.km + ' km' : ''), sub: [trTripLine(r), trProvider[r.provider] || '', r.at ? 'checked ' + trClock(r.at) : ''].filter(Boolean).join(' · '), icon: 'car', stay: true } : null,
-    r.noTraffic > 0 && r.live ? { title: r.noTraffic + ' min without traffic', icon: 'clock', stay: true } : null,
-    r.leaveBy ? { title: 'Leave by ' + trClock(r.leaveBy), sub: 'To arrive by ' + r.arriveBy, icon: 'timer', stay: true } : null,
-    r.problem ? { title: r.problem, icon: 'warning', stay: true } : null,
+  // The time and when to leave are one header line, not rows that look like buttons; the actions below are then
+  // in the same places on every trip, whatever facts it has.
+  const head = r.mins >= 0 ? r.mins + ' min' + (r.km > 0 ? ' · ' + r.km + ' km' : '') + (r.leaveBy ? ' · leave by ' + trClock(r.leaveBy) : '') : r.problem || 'No time yet';
+  const note = [r.mins >= 0 ? r.problem : '', trTripLine(r), r.noTraffic > 0 && r.live ? r.noTraffic + ' min without traffic' : '',
+    r.leaveBy && r.arriveBy ? 'to arrive by ' + r.arriveBy : '', trProvider[r.provider] || '', r.at ? 'checked ' + trClock(r.at) : ''].filter(Boolean).join(' · ');
+  trInfoSheet(r.name, [
+    { heading: head, note },
     { title: 'Open in Waze', sub: 'On your PC', icon: 'route', tap: () => trOpen(r, 'waze') },
     { title: 'Open in Google Maps', sub: 'On your PC', icon: 'globe', tap: () => trOpen(r, 'google') },
     { title: 'Waze on your phone', sub: 'A QR code', icon: 'qr', tap: () => trQr(r, 'waze') },
     { title: 'Google Maps on your phone', sub: 'A QR code', icon: 'qr', tap: () => trQr(r, 'google') },
     { title: 'Check again now', sub: x.provider === 'google' ? 'Counts as one Google check' : '', icon: 'restart', tap: () => act('traffic', 'refresh', { id: r.id }) }
-  ].filter(Boolean));
+  ], 'trTripInfo');
 }
 
 TYPES.tripTime = {
@@ -362,6 +383,8 @@ TYPES.tripTime = {
     const sub = h('span.sub'), body = h('div.trBody.trTrips');
     node.classList.add('trTile');
     node.classList.toggle('wide', spot.w >= spot.h * 2.2);
+    // A short tile shows whole trips only, one per swipe, instead of slicing the next card in half.
+    node.classList.toggle('short', spot.h <= 3);
     node.append(h('div.top', null, icon('car'), h('b', null, t.label || 'Trip time'), sub), body);
     return (d) => {
       const x = tfData(d), list = trTrips(d, t);
@@ -376,9 +399,25 @@ TYPES.tripTime = {
           h('span.sub', null, r.problem || [trTripLine(r), r.leaveBy ? 'leave by ' + trClock(r.leaveBy) : ''].filter(Boolean).join(' · ')),
           one || spot.h >= 3 ? trTripButtons(r) : null));
       });
+      trFitTrips(node, body);
     };
   }
 };
+
+// Taller list tiles: as many whole trip cards as fit share the height (the rest a swipe away), so no card is cut in half
+// at the bottom edge. Short and wide tiles have their own layouts.
+function trFitTrips(node, body) {
+  requestAnimationFrame(() => {
+    const cards = [...body.children].filter((c) => c.classList.contains('trTrip') && !c.classList.contains('one'));
+    const on = cards.length > 1 && !node.classList.contains('short') && !node.classList.contains('wide');
+    body.classList.toggle('trFit', false);
+    if (!on) return;
+    const gap = 8, room = body.clientHeight, tall = Math.max(...cards.map((c) => c.offsetHeight));
+    const k = Math.max(1, Math.min(cards.length, Math.floor((room + gap) / (tall + gap))));
+    body.style.setProperty('--trk', k);
+    body.classList.toggle('trFit', true);
+  });
+}
 
 // Adding and changing trips (tile settings and Connections). Addresses go straight to the companion, encrypted.
 function trTripForm() {
@@ -508,7 +547,7 @@ function checkTransport() {
       if (r.leaveBy && covers(leaveOn, r) && now >= r.leaveBy - 5 * 60000 && now < r.leaveBy + 10 * 60000 && !trSeen['leave:' + r.id + ':' + today]) {
         trMark('leave:' + r.id + ':' + today);
         trPush({ colour: '#30a46c', mark: '🚗', word: now >= r.leaveBy ? 'TIME TO LEAVE' : 'LEAVE IN ' + Math.max(1, Math.round((r.leaveBy - now) / 60000)) + ' MIN',
-          line: r.name + ': ' + r.mins + ' min now', sub: 'To arrive by ' + r.arriveBy, sound: 'leave:' + r.id, tap: () => trTripSheet(r),
+          line: r.name + ': ' + r.mins + ' min now', sub: r.arriveBy ? 'To arrive by ' + r.arriveBy : '', sound: 'leave:' + r.id, tap: () => trTripSheet(r),
           buttons: [h('button.pill.big', { onclick: () => trOpen(r, 'waze') }, icon('route'), h('span', null, 'Waze'))] });
       }
     }

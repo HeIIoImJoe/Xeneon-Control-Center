@@ -76,8 +76,9 @@ function parcelSites(d) {
   return ((((d || S.data).parcels || {}).sites) || []).map((s) => ({ ...s, ok: s.state === 'on', words: s.state === 'error' ? s.note || 'Not answering' : PARCEL_SITE_WORDS[s.state] || s.state }));
 }
 
-function parcelSettings() {
-  return openSheet('Parcel tracking', async () => {
+// The list gets a class once drawn, so pass-c.css can let its long notes wrap instead of cutting them off.
+async function parcelSettings() {
+  await openSheet('Parcel tracking', async () => {
     const rows = [{ heading: 'Where parcels come from', note: 'Shop follows the orders it finds in your e-mail; Amazon is read from Your Orders' }];
     for (const s of parcelSites()) {
       rows.push({ title: s.name, sub: s.words + (s.ok ? '' : ' · tap to sign in'), icon: s.ok ? 'check' : 'person', active: s.ok,
@@ -88,6 +89,8 @@ function parcelSettings() {
       { title: 'Check everything now', sub: 'Otherwise every few minutes', icon: 'repeat', tap: () => { act('parcels', 'refresh'); toast('Checking your parcels'); } });
     return rows;
   });
+  const list = [...$('sheet').querySelectorAll('.rows')].pop();
+  if (list) list.classList.add('parcelSheetList');
 }
 
 menus.parcels = ['Parcel tracking', 'parcel', () => parcelSettings()];

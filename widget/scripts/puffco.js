@@ -469,6 +469,9 @@ TYPES.puffco = {
     node.classList.toggle('short', spot.h < 4);
     node.classList.toggle('narrow', spot.w < 5);
     node.classList.toggle('flat', spot.h < 3); // two rows: the reconnect bar drops its second line
+    // Tall and not wide (6x8): the dial goes above the profiles so they get the whole width; side by side they were
+    // tall empty cards with their names cut.
+    node.classList.toggle('stack', spot.w >= 5 && spot.w < 8 && spot.h >= 7);
     const swap = press('bluetooth', 'Switch between your Puffcos', () => { const o = puffOther(); if (o) puffSwitch(o); });
     node.append(h('div.puffGlow'), h('div.top', null, icon('bolt'), title, status, battery, swap, press('more', 'Profiles, lights and devices', () => puffcoSheet())), live, empty);
     let profKey = '';
@@ -694,7 +697,14 @@ TYPES.puffcoDabs = {
       setText(status, k.connected ? '' : 'last seen');
       setText(today, String(k.today)); setText(week, String(k.week)); setText(avg, String(k.average)); setText(total, k.total.toLocaleString());
       const days = (k.days || []).slice(-n), top = Math.max(1, ...days);
-      chart.replaceChildren(...days.map((v, i) => h('i' + (i === days.length - 1 ? '.today' : ''), { style: { height: Math.max(3, Math.round(v / top * 100)) + '%' }, title: v + ' dabs' })));
+      // Each bar has its day under it: the weekday over 7 days ("Mon", or "M" on a narrow tile), and over 30 days
+      // the date every seventh day counting back from today, so the bars read as days.
+      const dayOf = (i) => new Date(Date.now() - (days.length - 1 - i) * 86400000);
+      const label = (i) => (n === 7 ? dayOf(i).toLocaleDateString(undefined, { weekday: spot.w >= 4 ? 'short' : 'narrow' })
+        : (days.length - 1 - i) % 7 === 0 ? String(dayOf(i).getDate()) : '');
+      chart.replaceChildren(...days.map((v, i) => h('div.pdDay', null,
+        h('div.pdBar', null, h('i' + (i === days.length - 1 ? '.today' : ''), { style: { height: Math.max(3, Math.round(v / top * 100)) + '%' }, title: v + ' dabs' })),
+        h('span.pdDayName', null, label(i)))));
       setText(cleanText, puffCleanLine(k));
       node.style.setProperty('--pd-tone', puffCleanTone(k));
       node.classList.toggle('due', !!k.due);

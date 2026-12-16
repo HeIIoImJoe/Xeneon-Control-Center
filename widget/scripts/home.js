@@ -191,9 +191,12 @@ TYPES.cameras = {
       const next = ids.join() + cameraList().map((c) => c.name).join();
       if (next === key) return;
       key = next;
-      node.querySelectorAll(':scope > .cameras, :scope > .problem').forEach((n) => n.remove());
+      node.querySelectorAll(':scope > .cameras, :scope > .camEmpty').forEach((n) => n.remove());
+      // No cameras yet: what the tile is for and a button to add them, like other tiles waiting to be set up.
       node.prepend(ids.length ? cameraWall(ids, spot.w, spot.h, openCamera)
-        : h('p.problem', null, 'Add your cameras on your PC: open the editor from the tray icon, then Cameras.'));
+        : h('div.camEmpty', null, h('span.connMark', null, icon('video')), h('b', null, 'No cameras yet'),
+          h('span.sub', null, 'Add them in the editor on your PC, under Cameras.'),
+          typeof connSetupButton === 'function' ? connSetupButton('cameras', 'Add cameras', 'add') : null));
     };
   }
 };

@@ -27,6 +27,56 @@ function itDraw(body, value, make) {
 
 const itEmpty = (title, text) => h('div.itEmpty', null, h('b', null, title), h('span', null, text));
 
+// Tabs that would wrap onto a second row (a small tile) stay on one row: the ones that do not fit move into a
+// More tab, which lists them in a sheet. Measured after layout, so it runs again whenever the picked tab changes.
+function itFitTabs(tabs) {
+  requestAnimationFrame(() => {
+    const old = tabs.querySelector('.itTabMore');
+    if (old) old.remove();
+    const all = [...tabs.querySelectorAll('.itTab')];
+    all.forEach((b) => { b.hidden = false; });
+    if (all.length < 2 || !tabs.offsetWidth) return;
+    const top = all[0].offsetTop;
+    if (!all.some((b) => b.offsetTop > top)) return;
+    const more = h('button.itTab.itTabMore');
+    tabs.append(more);
+    const label = () => {
+      const on = all.find((b) => b.hidden && b.classList.contains('on'));
+      more.classList.toggle('on', !!on);
+      more.textContent = (on ? on.textContent : 'More') + ' ▾';
+    };
+    all.forEach((b) => { if (b.offsetTop > top) b.hidden = true; });
+    label();
+    for (let i = all.length - 1; i > 0 && more.offsetTop > top; i--) { all[i].hidden = true; label(); }
+    more.onclick = () => openSheet('Show', async () => all.filter((b) => b.hidden).map((b) => ({ title: b.textContent, icon: b.classList.contains('on') ? 'check' : 'list', tap: () => b.click() })));
+  });
+}
+
+// A grid of buttons shows whole rows only: what would be cut at the bottom goes into a "+N more" button in the last
+// place, which lists the rest in a sheet. name(n) gives each button's title there; data-group, if set, its group.
+function itFitGrid(body, title, name) {
+  requestAnimationFrame(() => {
+    const old = body.querySelector('.itMore');
+    if (old) old.remove();
+    const kids = [...body.children];
+    kids.forEach((n) => { n.hidden = false; });
+    const box = body.getBoundingClientRect();
+    if (!box.height || kids.length < 2 || kids[kids.length - 1].getBoundingClientRect().bottom <= box.bottom + 1) return;
+    // The More button takes the last place that fits, and moves back until it is whole itself.
+    let cut = Math.max(0, kids.findIndex((n) => n.getBoundingClientRect().bottom > box.bottom + 1) - 1);
+    let rest = [];
+    const label = h('b');
+    const more = h('button.itLink.itMore', { onclick: () => openSheet(title, async () => rest.map((n) => ({ title: name(n), sub: n.dataset.group || '', icon: 'open', tap: () => n.click() }))) }, label);
+    body.append(more);
+    do {
+      rest = kids.slice(cut);
+      kids.forEach((n, i) => { n.hidden = i >= cut; });
+      label.textContent = '+' + rest.length + ' more';
+      body.insertBefore(more, rest[0]);
+    } while (cut-- > 0 && more.getBoundingClientRect().bottom > box.bottom + 1);
+  });
+}
+
 /* ---------- Service status ---------- */
 
 const itStatusList = (d, t) => {
@@ -251,9 +301,11 @@ TYPES.itthreats = {
       tabs.querySelectorAll('.itTab').forEach((b) => b.classList.toggle('on', b === e.currentTarget));
       body.scrollTop = 0;
       draw(S.data);
+      itFitTabs(tabs);
     } }, name)));
     node.classList.add('itTile');
     node.append(itHead('warning', t.label || 'Threat feeds'), tabs, body, problem);
+    itFitTabs(tabs);
     const draw = (d) => {
       const data = { ...itThreats(d, t), connected: !!itData(d).radarConnected };
       setText(problem, (data.problems || []).join(' · '));
@@ -500,7 +552,13 @@ function itPasswordPop() {
   const pop = popup('Password generator');
   const out = h('output.itPass'), size = h('b');
   const make = () => { out.textContent = itPassword(itPassOptions) || 'Choose at least one kind'; size.textContent = itPassOptions.length + ' characters'; };
-  const toggle = (id, label) => h('button.itTab' + (itPassOptions[id] ? '.on' : ''), { onclick: (e) => { itPassOptions[id] = !itPassOptions[id]; e.currentTarget.classList.toggle('on', itPassOptions[id]); make(); } }, label);
+  // Switches: a tick and the accent when on, an outline when off (pass-c.css), so the two states differ in any theme.
+  const toggle = (id, label) => h('button.itTab.itSwitch' + (itPassOptions[id] ? '.on' : ''), { 'aria-pressed': String(!!itPassOptions[id]), onclick: (e) => {
+    itPassOptions[id] = !itPassOptions[id];
+    e.currentTarget.classList.toggle('on', itPassOptions[id]);
+    e.currentTarget.setAttribute('aria-pressed', String(itPassOptions[id]));
+    make();
+  } }, label);
   const step = (by) => { itPassOptions.length = clamp(itPassOptions.length + by, 8, 64); make(); };
   pop.body.append(out,
     h('div.itForm', null, h('button.pill.quiet', { onclick: () => step(-4) }, 'Shorter'), size, h('button.pill.quiet', { onclick: () => step(4) }, 'Longer')),

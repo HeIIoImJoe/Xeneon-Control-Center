@@ -137,7 +137,7 @@ function cpSkins() {
       h('div.rowHead', null, h('b', null, 'Your skins'), h('span.sub', null, 'Kept on this PC. Tap one to put it on the keyboard.')),
       h('div.cpGrid', null, (c.library || []).map((item) => cpLibraryCard(c, item)),
         h('button.cpCard.cpAdd', { onclick: () => { act('centerpiece', 'add'); toast('Choose skins in the window on your PC.'); } },
-          h('span.cpFace', null, icon('add')), h('span.cpName', null, 'Add from PC'), h('span.sub', null, '.pak, MP4, MOV, AVI, PNG or JPEG'))),
+          h('span.cpFace', null, icon('add')), h('span.cpName', null, 'Add from PC'), h('span.sub.cpWrap', null, '.pak, MP4, MOV, AVI, PNG or JPEG'))),
       ...cpIncludedSection(included, () => draw(true), includedShown),
       ...folderSection(),
       ...(backgrounds && backgrounds.length ? [
@@ -319,7 +319,9 @@ function cpLibraryCard(c, item) {
   const share = h('button.cpBin.cpExport' + (fx ? '.withFx' : ''), { 'aria-label': 'Export to share', onclick: (e) => { e.stopPropagation(); cpExport(item); } }, icon('download'));
   return h('div.cpCard', { role: 'button', onclick: () => cpInstall(item) },
     cpFace('', item, item.ext === 'pak' ? (designed ? 'item=' + item.id : '') : 'item=' + item.id), h('span.cpName', null, item.name),
-    h('span.sub', null, (designed ? 'Interactive skin (beta)' : cpKind(item.ext)) + ' · ' + cpSize(item.size)), fx, share, bin);
+    // The size on its own line (it was cut to "· 76..."), and the buttons in a row under the card, off the picture.
+    h('span.sub.cpKindLine', null, designed ? 'Interactive skin (beta)' : cpKind(item.ext)), h('span.sub', null, cpSize(item.size)),
+    h('div.cpCardActions', null, fx, share, bin));
 }
 
 // Choose the slot it goes into. The one on show is never written over; replacing a skin asks twice.
@@ -645,6 +647,8 @@ function cpOverlay() {
   at.node.append(h('div.fmBody.cpOverlay', null, h('div.cpBoardWrap', null, board), tools, add, opts, status));
 
   const nameOf = (p) => (o.catalog.find((c) => c.id === p) || { name: p }).name;
+  // One setting group per row: its label first, its choices beside it (they wrap under each other, never under the label).
+  const row = (label, ...kids) => h('div.cpOvRow', null, h('span.cpOvLabel', null, label), h('div.cpOvCtl', null, ...kids.filter((k) => k !== '' && k != null)));
   const box = (label, on, tap, cls) => h('button.fmBox.small' + (cls || '') + (on ? '.on' : ''), { onclick: tap }, label);
   const refresh = async () => {
     const url = await act('centerpiece', 'overlayPreview', previewLayer ? { layer: 1 } : null);
@@ -722,28 +726,26 @@ function cpOverlay() {
     const order = ['Keyboard', 'Everyday', 'PC', 'Apps', 'Plugins'], groupOf = (c) => c.group || 'Apps';
     const rank = (c) => (order.includes(groupOf(c)) ? order.indexOf(groupOf(c)) : order.length);
     const sorted = [...o.catalog].sort((a, b) => rank(a) - rank(b));
-    add.replaceChildren(h('span.cpOvLabel', null, 'Add'), ...sorted.flatMap((c, n) => [
-      ...(n === 0 || groupOf(sorted[n - 1]) !== groupOf(c) ? [h('span.cpOvLabel', null, groupOf(c))] : []),
-      box(c.name, false, () => {
+    const addBox = (c) => box(c.name, false, () => {
         // New plugins start where their add-in says (lined up with the keys), or in the middle; drag them from there
         const it = c.id === 'caps' ? { p: 'caps', s: 'glow', c: 0xffc400, ...cpCapsSpot() }
           : { p: c.id, w: c.w, h: c.h, x: c.x >= 0 ? c.x : snap((CP_SW - c.w) / 2), y: c.y >= 0 ? c.y : snap((CP_SH - c.h) / 2) };
         items.push(it); picked = items.length - 1; drawFrames(); drawTools(); saveItems();
-      })]));
+      });
+    const groups = [...new Set(sorted.map(groupOf))];
+    add.replaceChildren(h('span.cpOvHead', null, 'Add a plugin'), ...groups.map((g) => row(g, ...sorted.filter((c) => groupOf(c) === g).map(addBox))));
     opts.replaceChildren(
-      h('span.cpOvLabel', null, 'Legends'),
-      box('Keyboard\'s own', o.legends && !o.uk, () => send({ legends: true, uk: false })),
-      box('UK', o.legends && o.uk, () => send({ legends: true, uk: true })),
-      box('Hidden', !o.legends, () => send({ legends: false })),
+      row('Legends',
+        box('Keyboard\'s own', o.legends && !o.uk, () => send({ legends: true, uk: false })),
+        box('UK', o.legends && o.uk, () => send({ legends: true, uk: true })),
+        box('Hidden', !o.legends, () => send({ legends: false }))),
       ...legendStyle(),
-      h('span.cpOvLabel', null, 'Plugins'),
-      box(o.show ? 'Shown' : 'Hidden', o.show, () => send({ show: !o.show })),
+      row('Plugins', box(o.show ? 'Shown' : 'Hidden', o.show, () => send({ show: !o.show }))),
       ...keyJobs(),
-      h('span.cpOvLabel', null, 'Timer'),
-      ...CP_TIMERS.map(([s, l]) => box(l, false, () => send0('overlayTimer', { seconds: s }))),
-      o.timerEnd ? box('Stop', false, () => send0('overlayTimer', { seconds: 0 })) : '',
-      ...(o.sleep == null ? [] : [h('span.cpOvLabel', null, 'Let the screen sleep after no input'),
-        ...CP_SLEEP.map(([m, l]) => box(l, o.sleep === m, () => { if (o.sleep !== m) send({ sleep: m }); }))]));
+      row('Timer', ...CP_TIMERS.map(([s, l]) => box(l, false, () => send0('overlayTimer', { seconds: s }))),
+        o.timerEnd ? box('Stop', false, () => send0('overlayTimer', { seconds: 0 })) : ''),
+      o.sleep == null ? '' : row('Screen sleep', h('span.cpOvHint.cpOvWide', null, 'Let the screen sleep after no input:'),
+        ...CP_SLEEP.map(([m, l]) => box(l, o.sleep === m, () => { if (o.sleep !== m) send({ sleep: m }); }))));
     const c = cpNow() || {};
     setText(status, (c.otherApp ? 'Centerpiece Companion is running: close it first, as it draws its own overlay. ' : '')
       + (o.on ? (o.status || 'On') : 'Off: the keyboard is left as it is.')
@@ -768,15 +770,15 @@ function cpOverlay() {
       } catch (e) { keyMsg = (e && e.message) || 'The keyboard did not take the change.'; }
       draw(); refresh();
     };
-    return [h('span.cpOvLabel', null, 'L1 keys'),
-      h('span.cpOvHint', null, 'What each key does while L1 is held. Changes are saved on the keyboard; a key can do one thing, so picking a key that already has a job replaces it.'),
+    return [row('L1 keys',
+      h('span.cpOvHint.cpOvWide', null, 'What each key does while L1 is held. Changes are saved on the keyboard; a key can do one thing, so picking a key that already has a job replaces it.'),
       ...kj.jobs.map((j) => h('label.cpKeyJob', null, h('span', null, j.name),
         h('select', { 'aria-label': j.name + ': key', onchange: (e) => pick(j, e.target.value) },
           h('option', { value: '', selected: !j.keys.length }, j.keys.length ? 'Not on a key (clear)' : 'Not on a key'),
           ...kj.keys.filter((k) => k.free).map((k) => h('option', { value: k.key, selected: j.keys[0] === k.key },
             k.name + (taken[k.key] && taken[k.key] !== j.name ? '  (now ' + taken[k.key] + ')' : k.now ? '  (now ' + k.now + ')' : '')))),
         j.keys.length > 1 ? h('span.cpOvHint', null, 'also on ' + j.keys.slice(1).map((k) => (kj.keys[k] || {}).name).join(', ')) : '')),
-      keyMsg ? h('span.cpOvHint', null, keyMsg) : ''];
+      keyMsg ? h('span.cpOvHint.cpOvWide', null, keyMsg) : '')];
   };
   // One style for every legend the app draws (UK, or around plugins): the picture above shows it; Layer 1 shows it with L1 held
   const legendStyle = () => {
@@ -785,16 +787,16 @@ function cpOverlay() {
     const set = (part) => send({ legendStyle: { ...st, ...part } });
     const swatch = (c, on, tap, label) => h('button.cpSwatch' + (on ? '.on' : '') + (c ? '' : '.cpSwatchNone'), { style: c ? { background: c } : {}, onclick: tap, 'aria-label': label, title: label });
     return [
-      h('span.cpOvLabel', null, 'Legend font'), ...ch.fonts.map((f) => h('button.fmBox.small' + (st.font === f ? '.on' : ''), { onclick: () => set({ font: f }), style: { fontFamily: f } }, f)),
-      h('span.cpOvLabel', null, 'Size'), ...ch.sizes.map((n) => box(n + '%', st.size === n, () => set({ size: n }))),
-      h('span.cpOvLabel', null, 'Weight'), ...ch.weights.map((w) => box(CP_LEGEND_WEIGHTS[w] || w, st.weight === w, () => set({ weight: w }))),
-      h('span.cpOvLabel', null, 'Colour'), swatch('', st.colour === '', () => set({ colour: '' }), 'Theme text colour'), h('span.cpOvHint', null, 'Theme'),
-      ...CP_LEGEND_COLOURS.map((c) => swatch(c, st.colour === c, () => set({ colour: c }), c)),
-      h('span.cpOvLabel', null, 'Edge'), ...ch.effects.map((e) => box(CP_LEGEND_EFFECTS[e] || e, st.effect === e, () => set({ effect: e }))),
-      h('span.cpOvLabel', null, 'Layer 1 keys'), swatch('', st.layer1 === '', () => set({ layer1: '' }), 'Same colour'), h('span.cpOvHint', null, 'Same'),
-      ...CP_LEGEND_COLOURS.map((c) => swatch(c, st.layer1 === c, () => set({ layer1: c }), c)),
-      box(previewLayer ? 'Showing layer 1' : 'Show layer 1', !!previewLayer, () => { previewLayer = previewLayer ? 0 : 1; draw(); refresh(); }),
-      previewLayer ? h('span.cpOvHint', null, 'F keys and \\ are left blank here: while L1 is held the keyboard draws those itself.') : ''];
+      row('Legend font', ...ch.fonts.map((f) => h('button.fmBox.small' + (st.font === f ? '.on' : ''), { onclick: () => set({ font: f }), style: { fontFamily: f } }, f))),
+      row('Size', ...ch.sizes.map((n) => box(n + '%', st.size === n, () => set({ size: n })))),
+      row('Weight', ...ch.weights.map((w) => box(CP_LEGEND_WEIGHTS[w] || w, st.weight === w, () => set({ weight: w })))),
+      row('Colour', swatch('', st.colour === '', () => set({ colour: '' }), 'Theme text colour'), h('span.cpOvHint', null, 'Theme'),
+        ...CP_LEGEND_COLOURS.map((c) => swatch(c, st.colour === c, () => set({ colour: c }), c))),
+      row('Edge', ...ch.effects.map((e) => box(CP_LEGEND_EFFECTS[e] || e, st.effect === e, () => set({ effect: e })))),
+      row('Layer 1 keys', swatch('', st.layer1 === '', () => set({ layer1: '' }), 'Same colour'), h('span.cpOvHint', null, 'Same'),
+        ...CP_LEGEND_COLOURS.map((c) => swatch(c, st.layer1 === c, () => set({ layer1: c }), c)),
+        box(previewLayer ? 'Showing layer 1' : 'Show layer 1', !!previewLayer, () => { previewLayer = previewLayer ? 0 : 1; draw(); refresh(); }),
+        previewLayer ? h('span.cpOvHint.cpOvWide', null, 'F keys and \\ are left blank here: while L1 is held the keyboard draws those itself.') : '')];
   };
   const send0 = async (action, args) => { const r = await act('centerpiece', action, args); if (r) { o = r; draw(); } refresh(); };
 
@@ -952,6 +954,12 @@ const cpSizeClasses = (node, spot) => {
   node.classList.toggle('low', spot.h < 3);
   node.classList.toggle('narrow', spot.w < 6);
   node.classList.toggle('tiny', spot.w < 4 || spot.h < 2);
+  // Under 8 wide the "Slot 2 · Skin" line beside the name goes, so the name stays whole ("Finalmouse Sl..." before).
+  node.classList.toggle('noStatus', spot.w < 8);
+  node.classList.toggle('cramped', spot.w < 5); // under 5 wide even the legends button gives way
+  // Very wide and only 4 or 5 high: the preview keeps the keyboard's own shape beside the slots, instead of a thin
+  // band that zoomed into the middle of the skin.
+  node.classList.toggle('cpWide', spot.h >= 4 && spot.w >= spot.h * 5);
 };
 
 TYPES.centerpiece = {
@@ -974,11 +982,19 @@ TYPES.centerpiece = {
     let cpLegendsNow;
     const legendsBtn = cpLegendsButton(() => { if (typeof cpLegendsNow === 'boolean') cpLegendsSet(!cpLegendsNow); });
     legendsBtn.hidden = true;
+    legendsBtn.classList.add('cpLegendsBtn');
+    // Under 6 wide only the first buttons fit beside the name (they ran past the edge at 4x3): the rest (marked cpMore)
+    // stay on the wider sizes. The legends button keeps showing down to 5 wide, as it shows whether legends are on;
+    // under 5 wide it goes too. Mouse settings (or key actuation without the mouse) and Skins always show.
+    const more = (b) => { b.classList.add('cpMore'); return b; };
+    const keysBtn = press('gauge', 'Key actuation', cpKeys);
+    const wide = node.classList.contains('cpWide') && style !== 'strip';
     node.append(...[
       h('div.top', null, ...[icon('keyboard'), title, status,
-        style === '' ? press('mouse', 'Mouse settings', cpMouse) : null, press('gauge', 'Key actuation', cpKeys), press('screen', 'Keyboard overlay', cpOverlay), legendsBtn, press('layers', 'Skins', cpSkins),
-        typeof wpSetFrom === 'function' ? press('picture', 'Wallpaper Engine', () => wpSetFrom({ to: 'cp' })) : null].filter(Boolean)),
-      style === 'strip' ? null : hero, strip, style === '' ? mouseRow : null, msg].filter(Boolean));
+        style === '' ? press('mouse', 'Mouse settings', cpMouse) : null, style === '' ? more(keysBtn) : keysBtn, more(press('screen', 'Keyboard overlay', cpOverlay)), legendsBtn, press('layers', 'Skins', cpSkins),
+        typeof wpSetFrom === 'function' ? more(press('picture', 'Wallpaper Engine', () => wpSetFrom({ to: 'cp' }))) : null].filter(Boolean)),
+      wide ? h('div.cpWideBody', null, hero, strip) : null,
+      style === 'strip' || wide ? null : hero, wide ? null : strip, style === '' ? mouseRow : null, msg].filter(Boolean));
     let shown = '', moving = '', drawing = '', stopDrawing = null;
     return (d) => {
       const c = cpNow(d);
@@ -1058,6 +1074,19 @@ TYPES.fmmouse = {
     const art = h('div.fmTileArt', { innerHTML: CP_MOUSE_SVG });
     const cell = h('i'), level = h('span'), battery = h('div.fmTileBattery', null, h('div.fmTileCell', null, cell), level);
     const stats = h('div.fmTileStats'), line = h('span.fmTileLine');
+    // A line tile two or more rows high lets its settings run onto a second line instead of cutting them short.
+    node.classList.toggle('fmTwoLines', style === 'line' && spot.h >= 2);
+    // The stat cards: as many columns as fit the space beside the battery (and the mouse picture, on taller tiles),
+    // then balanced so no card sits alone on a row (BHOP was left on its own at 6x3). On a tile under 3 high only
+    // one row fits, so it keeps the first cards and the rest are in the mouse settings.
+    const statRoom = spot.w * CELL - 40 - (spot.w < 4 ? 0 : 40) - (spot.h < 4 || spot.w < 6 ? 0 : (spot.h * CELL - 80) * 0.625 + 14);
+    const statCols = Math.max(1, Math.floor((statRoom + 8) / 108));
+    const fitStats = (cards) => {
+      const shown = spot.h < 3 ? cards.slice(0, statCols) : cards;
+      const cols = Math.ceil(shown.length / Math.ceil(shown.length / statCols || 1)) || 1;
+      stats.style.gridTemplateColumns = 'repeat(' + cols + ', minmax(0, 1fr))';
+      return shown;
+    };
     node.setAttribute('role', 'button');
     node.addEventListener('click', (e) => { if (!e.target.closest('.top button')) cpMouse(); });
     if (style === 'button') node.append(icon('mouse'), title, sub);
@@ -1077,20 +1106,22 @@ TYPES.fmmouse = {
       if (!m) { setText(sub, 'Reading the mouse...'); setText(line, 'Tap to see its settings'); return; }
       const active = (m.profiles || []).find((p) => p.active);
       setText(sub, style === 'button' ? (m.battery != null ? m.battery + '%' : 'Settings') : (active ? active.name : m.firmware || ''));
-      setText(line, cpMouseLine(m) + (active ? ' · ' + active.name : ''));
+      // The name is already the title beside it (it showed twice), so the line starts with the settings; a title of
+      // the tile's own keeps the mouse's name in the line.
+      setText(line, [t.label ? m.family : '', cpMouseLine(Object.assign({}, m, { family: '' })), active ? active.name : ''].filter(Boolean).join(' · '));
       const b = m.battery != null ? m.battery : 0;
       cell.style.height = b + '%';
       cell.classList.toggle('low', b <= 20);
       level.textContent = m.battery != null ? m.battery + '%' : '';
       const stat = (label, value) => (value == null || value === '' ? null : h('div.fmTileStat', null, h('span', null, label), h('b', null, String(value))));
       const click = m.clicks && (m.clicks.l || m.clicks.r);
-      stats.replaceChildren(...[
+      stats.replaceChildren(...fitStats([
         stat('DPI', m.dpi),
         stat('LOD', m.lod != null ? m.lod + ' mm' : null),
         m.polling ? stat('Polling', m.polling + ' Hz') : null,
         click ? stat('Clicks', click.mode === 'mechanical' ? 'Mechanical' : click.mode === 'ultraclick' ? 'Ultraclick' : (click.depth != null ? click.depth.toFixed(2) + ' mm' : 'Analog')) : null,
         stat('Bhop', CP_BHOP[m.bhop] || null)
-      ].filter(Boolean));
+      ].filter(Boolean)));
     };
   }
 };

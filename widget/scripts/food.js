@@ -83,8 +83,9 @@ function foodSources(d) {
   return (web.sites || []).map((s) => ({ ...s, ok: s.state === 'on', words: s.state === 'error' ? s.note || 'Not answering' : FOOD_SITE_WORDS[s.state] || s.state }));
 }
 
-function foodSheet() {
-  return openSheet('Order tracking', async () => {
+// The list gets a class once drawn, so pass-c.css can size the sheet to a short list instead of a wide empty card.
+async function foodSheet() {
+  await openSheet('Order tracking', async () => {
     const f = S.data.food || {};
     const rows = [{ heading: 'Websites', note: 'Signed in, the panel follows your orders straight from Uber Eats and Deliveroo' }];
     for (const s of foodSources()) {
@@ -96,6 +97,8 @@ function foodSheet() {
       { title: 'Phone Link', sub: f.phoneLink ? 'Running: order notifications from your phone are read too' : 'Not running \u00b7 tap to open it', icon: 'call', active: !!f.phoneLink, tap: () => act('food', 'phoneLink') });
     return rows;
   });
+  const list = [...$('sheet').querySelectorAll('.rows')].pop();
+  if (list) list.classList.add('foodSheetList', ...(list.querySelectorAll('.row').length === 1 ? ['oneRow'] : []));
 }
 
 menus.food = ['Order tracking', 'shop', () => foodSheet()];

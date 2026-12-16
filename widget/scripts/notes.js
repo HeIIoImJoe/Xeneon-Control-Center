@@ -172,7 +172,8 @@ function nbBoard(t, body, doc) {
     if (card.parentNode !== board) board.append(card);
   }
   for (const c of [...board.children]) if (!wanted.has(c)) c.remove();
-  if (!notes.length) board.append(h('div.nbHint', null, h('b', null, 'No notes yet'), h('span', null, 'Tap New note to write one. Drag notes to arrange them; Shift-click to pick several.')));
+  // The hint is for touch: Shift-click to pick several still works with a mouse, but the panel has no Shift key.
+  if (!notes.length) board.append(h('div.nbHint', null, h('b', null, 'No notes yet'), h('span', null, 'Tap New note to write one, then drag notes to arrange them.')));
 }
 
 function nbDrag(t, _body, _board, card, n) {

@@ -275,7 +275,8 @@ function stDrawModBar(ctx) {
   const sig = JSON.stringify([ctx.modView, mods.map((c) => c.p + c.name), ctx.filter, held.map((x) => x.id), stActingAs('twitch'), stActingAs('kick')]);
   if (ctx.bar.dataset.sig === sig) return;
   ctx.bar.dataset.sig = sig;
-  ctx.bar.hidden = !ctx.modView && !mods.length;
+  // With no channels chosen yet, only the setup hint shows: filters and "You do not moderate" mean nothing there.
+  ctx.bar.hidden = !ctx.shown.length || (!ctx.modView && !mods.length);
   const parts = [];
   if (ctx.modView) {
     parts.push(h('div.stFilters.hStrip', null, h('button.chip' + (!ctx.filter ? '.on' : ''), { onclick: () => ctx.setFilter('') }, 'All'),

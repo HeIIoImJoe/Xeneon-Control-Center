@@ -253,7 +253,9 @@ TYPES.whatsapp = {
 // Its Add section ('WhatsApp') is listed in tiles.js (CATALOG_GROUPS).
 CATALOG.push(['WhatsApp', 'WhatsApp messages', 'chat', { type: 'whatsapp', w: 6, h: 4 }]);
 // A switch for the WhatsApp Web window: on opens it over the panel, off closes it.
-TOGGLES.waWeb = ['WhatsApp Web', 'globe', 'globe', (d) => { const w = waWeb(d); return w && w.edge ? !!w.open : undefined; }, (on) => (on ? waWebOpen() : waWebClose())];
+// Without Microsoft Edge it cannot open: the switch says so in place of a plain "Not available".
+TOGGLES.waWeb = ['WhatsApp Web', 'globe', 'globe', (d) => { const w = waWeb(d); return w && w.edge ? !!w.open : undefined; }, (on) => (on ? waWebOpen() : waWebClose()), null,
+  (d) => { const w = waWeb(d); return w && w.edge === false ? ['Needs Microsoft Edge', () => toast('WhatsApp Web opens in Microsoft Edge, which is not on this PC.')] : null; }];
 CATALOG.push(['WhatsApp', 'WhatsApp Web window', 'globe', { type: 'toggle', what: 'waWeb', w: 2, h: 2 }]);
 
 // Pop-ups run whatever page is showing, from the data the panel already polls.

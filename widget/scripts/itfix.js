@@ -88,7 +88,7 @@ TYPES.itlinks = {
     ['customers', 'Customers, one per line: "Contoso, contoso.com" (kept in this layout only, never in shared packs)', 'textarea'],
     ['links', 'Your own links, one per line: "Ticket system, https://helpdesk.example.com"', 'textarea']],
   compact: { label: 'Admin links', icon: 'open', when: (s) => s.w <= 3 && s.h <= 2, summary: () => 'Tap to open' },
-  build(t, node) {
+  build(t, node, spot) {
     const customers = itPairs(t.customers, IT_DOMAIN), own = itPairs(t.links, /^https?:\/\/\S+$/i);
     const groups = [
       ...(customers.length ? [['customers', 'Customers', customers]] : []),
@@ -96,20 +96,29 @@ TYPES.itlinks = {
       ...IT_LINK_GROUPS
     ];
     let group = groups.some((g) => g[0] === itLinksPicked[t.id]) ? itLinksPicked[t.id] : groups[0][0];
+    // A two-row tile has no room for tabs and links both, and a More tab beside a "+N more" button said the same
+    // thing twice: it shows the links of every group (the picked one first) and one "+N more" for the rest.
+    const small = spot.h <= 2;
     const body = h('div.itBody.itLinks');
+    const link = (id, name, value, from) => h('button.itLink', { 'data-group': from || '', onclick: () => (id === 'customers' ? itCustomerSheet(name, value) : itOpen(value)) },
+      h('b', null, name), id === 'customers' ? h('span.sub', null, value) : null);
     const draw = () => {
-      const [id, , rows] = groups.find((g) => g[0] === group);
-      body.replaceChildren(...rows.map(([name, value]) => h('button.itLink', { onclick: () => (id === 'customers' ? itCustomerSheet(name, value) : itOpen(value)) },
-        h('b', null, name), id === 'customers' ? h('span.sub', null, value) : null)));
+      const shown = small ? [...groups.filter((g) => g[0] === group), ...groups.filter((g) => g[0] !== group)] : groups.filter((g) => g[0] === group);
+      body.replaceChildren(...shown.flatMap(([id, title, rows]) => rows.map(([name, value]) => link(id, name, value, small ? title : ''))));
       body.scrollTop = 0;
+      // Whole rows of links only (it.js): the rest go into a "+N more" button.
+      itFitGrid(body, small ? 'Admin links' : groups.find((g) => g[0] === group)[1], (n) => n.querySelector('b').textContent);
     };
     const tabs = h('div.itTabs.noSwipe', null, groups.map(([id, name]) => h('button.itTab' + (id === group ? '.on' : ''), { onclick: (e) => {
       group = itLinksPicked[t.id] = id;
       tabs.querySelectorAll('.itTab').forEach((b) => b.classList.toggle('on', b === e.currentTarget));
       draw();
+      itFitTabs(tabs);
     } }, name)));
     node.classList.add('itTile');
-    node.append(itHead('open', t.label || 'Admin links'), tabs, body);
+    node.classList.toggle('small', small);
+    node.append(itHead('open', t.label || 'Admin links'), ...(small ? [] : [tabs]), body);
+    if (!small) itFitTabs(tabs);
     draw();
     return () => {};
   }
@@ -240,14 +249,18 @@ function itToolsPop(host, run) {
         h('div', null, h('b', null, x.name), h('span.sub.itWrap', null, x.detail)))),
       h('button.pill.quiet', { onclick: () => itCopy(text) }, 'Copy all'));
   };
-  const buttons = (needs) => IT_TOOLS.filter((x) => x[2] === needs).map(([action, name]) => h('button.itTab', { onclick: () => go(action, name, needs) }, name));
+  const buttons = (needs) => IT_TOOLS.filter((x) => x[2] === needs).map(([action, name]) => h('button.itTab' + (needs ? '.itNeedsHost' : ''), { onclick: () => go(action, name, needs) }, name));
+  // The tools that need a host look switched off until one is typed (a tap still says what is missing).
+  const ready = () => pop.body.querySelectorAll('.itNeedsHost').forEach((b) => b.classList.toggle('waiting', !box.value.trim()));
+  box.addEventListener('input', ready);
   pop.body.append(
     h('div.itForm', null, buttons(false), h('button.itTab', { onclick: () => itSmtpPop() }, 'SMTP test')),
     h('div.itForm', null, box),
-    h('div.itForm', null, buttons(true), h('button.itTab', { onclick: () => act('it', 'net.open', { tool: 'rdp', host: box.value.trim() }).then((r) => { if (r && r.error) toast(r.error); }) }, 'Remote Desktop')),
+    h('div.itForm', null, buttons(true), h('button.itTab.itNeedsHost', { onclick: () => act('it', 'net.open', { tool: 'rdp', host: box.value.trim() }).then((r) => { if (r && r.error) toast(r.error); }) }, 'Remote Desktop')),
     out,
     h('span.sub', null, 'Open on this PC'),
     h('div.itForm', null, IT_WINDOWS.map(([tool, name]) => h('button.itTab', { onclick: () => act('it', 'net.open', { tool }).then((r) => { if (r) toast(r.error || (tool === 'flushdns' ? 'DNS cache flushed.' : 'Opened on your PC.')); }) }, name))));
+  ready();
   const tool = run && IT_TOOLS.find((x) => x[0] === run);
   if (tool) go(...tool);
 }
@@ -283,7 +296,8 @@ function itSmtpPop(toEnding) {
   };
   pop.body.append(h('div.itForm', null, from, to),
     h('div.itForm', null, h('button.pill', { onclick: () => go(true) }, 'Send test email'), h('button.pill.quiet', { onclick: () => go(false) }, 'Check without sending'),
-      h('button.itTab', { onclick: () => { extra.hidden = !extra.hidden; } }, 'Server, port, sign-in')),
+      // The same size as the buttons beside it; it shows or hides the server, port and sign-in boxes.
+      h('button.pill.quiet', { title: 'Server, port and sign-in', onclick: () => { extra.hidden = !extra.hidden; } }, 'Server settings…')),
     extra, out);
   setTimeout(() => (itSmtp.from ? to : from).focus(), 50);
 }

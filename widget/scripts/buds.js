@@ -18,6 +18,16 @@ function budsSummary(name) {
 
 // The menu stays open after a choice and redraws from what the Buds report, so several changes can be made in a row.
 function budsSheet() {
+  // Not connected: one full-width card saying so, with a button to Bluetooth settings (a half-width list row before,
+  // its words cut and no clear way on).
+  if (!budsNow()) {
+    const at = sheetLayer();
+    at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, 'Galaxy Buds')),
+      h('div.budsSheetAway', null, icon('headphones'), h('b', null, 'Your Galaxy Buds are not connected'),
+        h('span.sub', null, 'Connect them to this PC over Bluetooth.'),
+        h('button.pill', { onclick: () => { at.close(); pick('actions', 'run', { steps: [{ kind: 'open', text: 'ms-settings:bluetooth' }] })(); } }, icon('bluetooth'), h('span', null, 'Bluetooth settings'))));
+    return Promise.resolve();
+  }
   const title = budsName(budsNow());
   const isOpen = () => { const sheet = $('sheet'), top = sheet.querySelector('.sheetTop b'); return !sheet.hidden && top && top.textContent === title; };
   const change = (action, value) => async () => {
@@ -70,17 +80,26 @@ TYPES.buds = {
       const b = h('button', { onclick: () => act('buds', 'noise', { value: v }), title: name }, icon(mark), h('span', null, v === 1 ? 'ANC' : v === 2 ? 'Ambient' : name));
       return [v, b];
     });
+    // Not connected: one clear message with a way to Bluetooth settings, in place of empty L, R and Case boxes that
+    // were nearly invisible and, on big tiles, mostly empty space.
+    const awayWords = h('b'), away = h('div.budsAway', null, icon('headphones'), awayWords,
+      h('span.sub', null, 'Connect them to this PC over Bluetooth'),
+      h('button.pill', { onclick: pick('actions', 'run', { steps: [{ kind: 'open', text: 'ms-settings:bluetooth' }] }) }, icon('bluetooth'), h('span', null, 'Bluetooth settings')));
+    const sidesBox = h('div.budsSides', null, Object.values(sides).map((r) => r.node)), modesBox = h('div.budsModes', null, modes.map(([, b]) => b));
     node.classList.add('buds');
     node.classList.toggle('short', spot.h < 3);
     node.append(
       h('div.top', null, icon('headphones'), title, status, press('more', 'Equaliser and more', () => menus.buds[2]())),
-      h('div.budsSides', null, Object.values(sides).map((r) => r.node)),
-      h('div.budsModes', null, modes.map(([, b]) => b)));
+      sidesBox, modesBox, away);
     return (d) => {
       const b = budsNow(d), raw = d.buds;
       setText(title, t.label || budsName(raw));
-      setText(status, b ? (b.eq !== null && b.eq !== undefined ? BUDS_EQ[b.eq] || '' : '') : raw ? 'Connecting...' : 'Not connected');
+      setText(status, b ? (b.eq !== null && b.eq !== undefined ? BUDS_EQ[b.eq] || '' : '') : '');
+      setText(awayWords, raw ? 'Connecting...' : 'Not connected');
       node.classList.toggle('missing', !b);
+      node.classList.toggle('budsOff', !b);
+      sidesBox.hidden = modesBox.hidden = !b;
+      away.hidden = !!b;
       for (const [key, r] of Object.entries(sides)) {
         const s = !b ? null : key === 'case' ? (b.case ? { battery: b.case } : null) : b[key];
         r.node.classList.toggle('gone', !s);

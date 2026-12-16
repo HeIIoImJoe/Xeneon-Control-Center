@@ -479,18 +479,38 @@ function sportsFloat(fx, tab, events, mine) {
   }));
 }
 
-// Tabs fit the tile however many there are: tighter first, then two rows on a tall tile, then just the
-// sport marks. Only a small tile that still cannot fit them all is left with tap arrows (armStrips).
+// Tabs fit the tile however many there are, always on one row so the scores never move down: tighter first, then
+// names for all but the last two or so sports, which move into a "+N" tab that lists them in a sheet (a wide tile
+// keeps its names); then just the sport marks (the picked sport keeps its name) with "+N" for what is still left.
+// A tab hidden under the strip's scroll arrows was easy to miss, so arrows are the last resort.
 function fitSportTabs(tabs, spot) {
   if (!tabs.isConnected || !tabs.clientWidth) return false;
   const over = () => tabs.scrollWidth > tabs.clientWidth + 2;
   tabs.classList.remove('tight', 'wrap', 'marks');
-  // A tall tile keeps every name on one row, which scrolls sideways with the strip arrows (core.js armStrips), so the
-  // scores never move down; a shorter one shows only the sports' marks when the names do not fit.
-  for (const step of ['tight', spot.h >= 6 ? null : 'marks']) {
-    if (!over()) break;
-    if (step) tabs.classList.add(step);
-  }
+  const old = tabs.querySelector('.spMore');
+  if (old) old.remove();
+  const all = [...tabs.querySelectorAll('.spTab')];
+  all.forEach((b) => { b.hidden = false; });
+  tabs.classList.add('tight');
+  if (!over()) return true;
+  const more = h('button.spTab.spMore', { 'aria-label': 'More sports', onclick: () => openSheet('Sports', async () =>
+    all.filter((b) => b.hidden).map((b) => ({ title: b.querySelector('.spMark').textContent + ' ' + b.getAttribute('aria-label'), icon: 'flag', tap: () => b.click() }))) }, '+1');
+  tabs.append(more);
+  // Hides sports from the end (never the picked one) until the row fits or `most` are hidden.
+  const squeeze = (most) => {
+    for (let i = all.length - 1; i >= 0 && over() && all.filter((b) => b.hidden).length < most; i--) {
+      if (all[i].classList.contains('on')) continue;
+      all[i].hidden = true;
+      more.textContent = '+' + all.filter((b) => b.hidden).length;
+    }
+  };
+  squeeze(Math.min(3, Math.floor(all.length / 3)));
+  if (!over()) return true;
+  all.forEach((b) => { b.hidden = false; });
+  more.textContent = '+1';
+  tabs.classList.add('marks');
+  if (!over()) { more.remove(); return true; }
+  squeeze(all.length);
   return true;
 }
 
@@ -538,6 +558,8 @@ TYPES.sports = {
       if (key === drawn) return;
       drawn = key;
       const scroll = body.scrollTop;
+      // The floating props are for a board of scores: behind a waiting or problem message they only get in the way.
+      node.classList.toggle('spQuiet', !events.length);
       if (!events.length) {
         const waiting = feeds.some((f) => !f.next || f.loading);
         const problem = feeds.map((f) => f.error).find(Boolean);
@@ -572,7 +594,14 @@ function sportsTicker(t, node, spot, keys) {
     if (key === drawn) return;
     drawn = key;
     node.dataset.sport = ev ? ev.sport : keys[0];
-    if (!ev) { box.replaceChildren(h('div.spEmpty.small', null, h('span.spMark', null, SPORTS[keys[0]].mark), h('span.sub', null, 'Getting scores...'))); return; }
+    if (!ev) {
+      // The same words as the bigger board: waiting, the feed's problem, or nothing on.
+      const feeds = keys.flatMap((k) => feedsFor(t, k));
+      const waiting = feeds.some((f) => !f.next || f.loading), problem = feeds.map((f) => f.error).find(Boolean);
+      box.replaceChildren(h('div.spEmpty.small', null, h('span.spMark', null, SPORTS[keys[0]].mark),
+        h('span.sub', null, waiting ? 'Getting scores...' : problem || 'Nothing on right now')));
+      return;
+    }
     const card = gameLine(ev, mine);
     card.classList.add('spSwap');
     box.replaceChildren(card);

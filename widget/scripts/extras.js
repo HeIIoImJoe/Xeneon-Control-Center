@@ -17,11 +17,14 @@ TYPES.stopwatch = {
     const go = press('play', 'Start or pause', () => { const v = read(); write(v.since ? { ...v, since: 0, before: elapsed(v) } : { ...v, since: Date.now() }); });
     const lap = press('flag', 'Lap', () => { const v = read(); if (v.since) write({ ...v, laps: [elapsed(v), ...v.laps].slice(0, 50) }); });
     const reset = press('close', 'Reset', () => write({ since: 0, before: 0, laps: [] }));
+    const narrow = spot.w < 3;
     const draw = () => {
       const v = read();
       setText(time, show(elapsed(v)));
       setIcon(go.firstChild, v.since ? 'pause' : 'play');
       node.classList.toggle('on', !!v.since);
+      // A narrow stopwatch has room for two buttons: Lap while it runs (it only counts then), Reset once it is paused.
+      if (narrow) { lap.hidden = !v.since; reset.hidden = !!v.since; }
       const shown = v.laps.slice(0, Math.max(0, spot.h * 2 - 3));
       if (laps.dataset.key !== v.laps.join()) {
         laps.dataset.key = v.laps.join();
@@ -119,6 +122,7 @@ TYPES.worldclock = {
       .map((l) => { const [name, zone] = l.includes('=') ? l.split('=').map((x) => x.trim()) : [l.split('/').pop().replace(/_/g, ' '), l]; return { name, zone }; });
     const rows = zones.map((z) => ({ ...z, time: h('b'), day: h('span.sub') }));
     node.classList.add('sensor', 'worldclock');
+    node.style.setProperty('--n', rows.length); // the times grow to share the tile's width (pass-a.css)
     node.append(h('div.readings', null, rows.map((r) => h('div.reading', null, h('span.sub', null, r.name), r.time, r.day))));
     return () => {
       const now = new Date(), here = now.toDateString();

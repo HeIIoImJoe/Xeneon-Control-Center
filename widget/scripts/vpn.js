@@ -35,7 +35,11 @@ function vpnGo(v, country) {
 function vpnSheet(prefer) {
   return openSheet('VPN', async () => {
     const all = vpnList();
-    if (!all.length) return [{ title: 'No VPN app found', sub: 'Install Proton VPN or NordVPN on this PC', icon: 'shield' }];
+    // No VPN app: where to get one, instead of a lone row with nothing to tap ("More countries" opened to this).
+    const get = (url) => () => (typeof connOpenUrl === 'function' ? connOpenUrl(url) : window.open(url, '_blank', 'noreferrer'));
+    if (!all.length) return [{ heading: 'No VPN app found', note: 'This works with Proton VPN or NordVPN. Install one on this PC, open it once, and its countries show here.' },
+      { title: 'Get Proton VPN', sub: 'protonvpn.com/download', icon: 'open', tap: get('https://protonvpn.com/download') },
+      { title: 'Get NordVPN', sub: 'nordvpn.com/download', icon: 'open', tap: get('https://nordvpn.com/download/') }];
     return all.flatMap((v) => {
       const st = vpnStatus(null, v);
       return [
@@ -77,6 +81,8 @@ TYPES.vpn = {
     // Proton VPN is pressed through its own window, so it must be running; NordVPN's command line needs its app too.
     const opens = { proton: appButton('proton'), nord: appButton('nord') };
     node.classList.add('vpnTile', spot.w >= 5 && spot.h <= 2 ? 'row' : spot.w >= 4 ? 'wide' : 'tall');
+    // A small tile two rows high (3x2): a smaller shield and type, so the circle, the state and its line all fit.
+    node.classList.toggle('mini', spot.w < 5 && spot.h <= 2);
     node.append(ring, h('div.vpnText', null, title, state, sub, opens.proton, opens.nord), ...(chips ? [chips] : []));
     return (d) => {
       const v = vpnPick(d, t.vpn), st = vpnStatus(d, v);

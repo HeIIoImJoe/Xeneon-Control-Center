@@ -226,7 +226,8 @@ TYPES.games = {
       const k = JSON.stringify([GM.rev, src, layout(), d.running, (d.downloads || []).map((x) => x.key), d.fav, d.hidden, d.cats, d.recent, d.settings, GM.games.length]);
       if (k === key) return;
       key = k;
-      if (!GM.games.length) { body.replaceChildren(h('div.gmEmpty', null, d.error ? d.error : GM.loading || d.rev ? 'Finding your games...' : 'Waiting for the companion...')); return; }
+      // Nothing loaded yet: an icon and a title over the state, not a lone grey line.
+      if (!GM.games.length) { body.replaceChildren(h('div.gmEmpty.gmWaiting', null, icon('game'), h('b', null, d.error ? 'Games could not be read' : 'Game library'), h('span', null, d.error ? d.error : GM.loading || d.rev ? 'Finding your games...' : 'Waiting for the companion...'))); return; }
       if (layout() === 'showcase') gmShowcase(t, body, height);
       else gmShelves(t, body, spot);
     };
@@ -493,7 +494,7 @@ function gmAddSection(t) {
 function gmSettings(t) {
   const { layer, close } = gmLayer();
   const box = h('div.gmCard.gmSettings');
-  const draw = () => {
+  let draw = () => {
     const d = gmData(), s = d.settings || {}, st = d.steam || {}, prof = st.profile;
     const toggle = (k, label, sub) => h('button.gmToggle' + (s[k] !== false ? '.on' : ''), { onclick: () => act('games', 'settings', { [k]: s[k] === false }).then(() => setTimeout(draw, 400)) },
       h('span.gmSwitch'), h('span', null, h('b', null, label), h('span.sub', null, sub)));
@@ -510,9 +511,11 @@ function gmSettings(t) {
           toggle('free', 'Free games on Epic', 'This week\'s free games and the next ones, to claim in the Epic launcher'),
           toggle('bnet', 'Games on Battle.net', 'Blizzard and Call of Duty games, to install or buy in Battle.net'),
           h('span.gmGroup', null, 'Steam'),
-          prof ? h('p.sub', null, 'Signed in as ' + prof.name + (prof.playing ? ', playing ' + prof.playing : '')) : st.user ? h('p.sub', null, 'Steam account: ' + st.user) : h('p.sub', null, st.found ? '' : 'Steam is not installed.'),
-          h('div.gmButtons', null, ['online', 'away', 'invisible', 'offline'].map((x) => h('button.gmBtn.quiet' + (prof && ((x === 'online' && prof.state === 1) || (x === 'away' && prof.state === 3)) ? '.lit' : ''), { onclick: () => { act('games', 'status', { status: x }); toast('Steam status: ' + x + '.'); } }, x[0].toUpperCase() + x.slice(1)))),
-          h('div.gmButtons', null, h('button.gmBtn.quiet', { onclick: () => act('games', 'bigPicture', { on: true }) }, icon('screen'), ' Big Picture'), h('button.gmBtn.quiet', { onclick: () => act('games', 'bigPicture', { on: false }) }, icon('close'), ' Leave Big Picture'),
+          prof ? h('p.sub', null, 'Signed in as ' + prof.name + (prof.playing ? ', playing ' + prof.playing : '')) : st.user ? h('p.sub', null, 'Steam account: ' + st.user) : h('p.sub', null, st.found ? '' : 'Steam is not installed, so its status and Big Picture buttons are not shown. Install Steam on this PC to use them.'),
+          // Without Steam its buttons would do nothing: only the Xbox app's stays.
+          !st.found ? h('div.gmButtons', null, h('button.gmBtn.quiet', { onclick: () => act('games', 'xbox') }, icon('game'), ' Open Xbox app')) : null,
+          !st.found ? null : h('div.gmButtons', null, ['online', 'away', 'invisible', 'offline'].map((x) => h('button.gmBtn.quiet' + (prof && ((x === 'online' && prof.state === 1) || (x === 'away' && prof.state === 3)) ? '.lit' : ''), { onclick: () => { act('games', 'status', { status: x }); toast('Steam status: ' + x + '.'); } }, x[0].toUpperCase() + x.slice(1)))),
+          !st.found ? null : h('div.gmButtons', null, h('button.gmBtn.quiet', { onclick: () => act('games', 'bigPicture', { on: true }) }, icon('screen'), ' Big Picture'), h('button.gmBtn.quiet', { onclick: () => act('games', 'bigPicture', { on: false }) }, icon('close'), ' Leave Big Picture'),
             h('button.gmBtn.quiet', { onclick: () => act('games', 'steam') }, icon('game'), ' Open Steam'), h('button.gmBtn.quiet', { onclick: () => act('games', 'xbox') }, icon('game'), ' Open Xbox app'))),
         h('div.gmCol', null,
           h('span.gmGroup', null, 'Steam Web API key'),
@@ -529,6 +532,11 @@ function gmSettings(t) {
           hidden.length ? h('div.gmCats', null, hidden.map((g) => h('button.gmChip', { onclick: () => act('games', 'hide', { key: g.key, on: false }).then(() => setTimeout(draw, 300)) }, g.name, ' ↺')), h('button.gmChip.on', { onclick: () => act('games', 'unhideAll').then(() => setTimeout(draw, 300)) }, 'Show all')) : h('p.sub', null, 'None. Hide a game from its card.'))));
   };
   layer.append(box);
+  // The settings scroll inside the card, which stays on the panel; while more is below, the bottom edge fades.
+  const more = () => requestAnimationFrame(() => { const cols = box.querySelector('.gmCols'); if (cols) cols.classList.toggle('gmMore', cols.scrollHeight - cols.scrollTop - cols.clientHeight > 4); });
+  box.addEventListener('scroll', more, { capture: true, passive: true });
+  const draw0 = draw;
+  draw = () => { draw0(); more(); };
   draw();
   // Follow the Microsoft sign-in as it happens elsewhere (the code, then signed in).
   let seen = JSON.stringify(gmData().xboxLive || {});

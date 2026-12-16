@@ -778,7 +778,7 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .grow .face img { width: 1.8em; height: 1.8em; }
 .grow .face .icon { font-size: 1.6em; }
 /* A big button: icon and words in the middle. */
-@container (min-width: 330px) and (min-height: 300px) {
+@container (min-width: 300px) and (min-height: 300px) {
   .press { align-items: center; justify-content: center; gap: 0.6em; text-align: center; }
   .press .icon { font-size: 3em; }
   .switch .press .icon { width: 2em; height: 2em; font-size: 2.4em; }
@@ -824,6 +824,7 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .weatherText { min-width: 0; display: flex; flex-direction: column; }
 .skyNow { font-size: min(24cqh, 3.4em); line-height: 1; }
 .weather:has(.forecast) { justify-content: space-between; padding: 16px 22px; }
+.weather:has(.forecast) .weatherNow { flex: 1; justify-content: center; } /* the sky right now, in the middle of the room above the forecast */
 .weather:has(.forecast) .weatherText b { font-size: min(22cqh, 14cqw); }
 .forecast { display: flex; justify-content: space-between; gap: 0.6em; padding-top: 0.6em; border-top: 2px solid var(--line); }
 .forecast div { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 0.15em; }
@@ -3289,3 +3290,887 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .msiShort .msiCard { gap: 0.4em; padding: 0.45em 0.6em; }
 .cpControl > .cpSeg { align-self: stretch; }
 .cpControl .cpLocked { display: block; white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.35; color: var(--muted); }
+
+/* ==================== UI pass, 2026-12-16: spacing, fit and readability at every tile size ==================== */
+
+/* ---------- Readings ---------- */
+
+/* Small rings (tiles.js fitFlow adds .under): the ring at the top of its cell with the number inside, the name on its
+   own line under it, so "CPU load" is not cut to "CPU..." inside a ring too small to hold it. */
+/* --d is the ring's size and --top where it starts, so ring and name sit together in the middle of the cell (the
+   cq units resolve in each part, against the reading). */
+.readings.ring.under { column-gap: 8px; }
+.readings.ring.under .reading { --d: min(100cqw, 100cqh - 1.5em); --top: calc((100cqh - var(--d) - 1.3em) / 2); }
+.readings.ring.under .reading::before { top: var(--top); height: var(--d); }
+.readings.ring.under .reading .value { position: absolute; left: 50%; top: calc(var(--top) + var(--d) / 2); transform: translate(-50%, -50%); }
+.readings.ring.under .reading .value b { font-size: clamp(0.95em, var(--d) * 0.26, 2em); }
+.readings.ring.under .reading > .sub { position: absolute; left: 0; right: 0; top: calc(var(--top) + var(--d) + 0.2em); max-width: none; font-size: 0.8em; text-align: center; }
+
+/* "No reading" in the middle of the tile, whatever the style, not in a different corner for each. */
+.readings > .noReading { margin: auto; grid-column: 1 / -1; align-self: center; justify-self: center; text-align: center; white-space: normal; }
+
+/* A narrow bar tile: the name on its own line above the number, so "Drive C" is not cut to "D..". */
+@container (width < 230px) {
+  .sensor:not(.topApps) .readings.bar .reading { flex-direction: column; align-items: flex-start; gap: 0; }
+}
+/* One bar on a big tile (a single drive): a big number and a thick bar, so the tile does not look like one stray line. */
+.sensor:not(.topApps) .readings.bar.single { justify-content: center; }
+.sensor:not(.topApps) .readings.bar.single .reading { flex-direction: column; align-items: flex-start; gap: 0.15em; padding-bottom: 1.1em; }
+.sensor:not(.topApps) .readings.bar.single .reading::after { height: 10px; border-radius: 5px; }
+.sensor:not(.topApps) .readings.bar.single .reading .sub { font-size: clamp(0.84em, 7cqmin, 1.5em); }
+.sensor:not(.topApps) .readings.bar.single .value b { font-size: clamp(1.25em, 16cqmin, 3.4em); }
+
+/* Low, average and high under a graph: readable, not footnote-sized. */
+.graphStats { font-size: 0.86em; }
+
+/* Busiest apps on a tall tile (tiles.js .tallList): rows together under the title, in bigger text. */
+.topApps.tallList .readings.bar { justify-content: flex-start; gap: 1.1em; padding-top: 0.6em; font-size: 1.3em; }
+
+/* Speed test on a wide tile: each number stays near its name instead of across the tile. */
+.speedStats { max-width: 14em; }
+
+/* ---------- Windows mixer ---------- */
+
+/* Every column shares the width (tiles.js sets --apps), so a wide mixer is filled, up to a comfortable column width. */
+.columns.winmixer { justify-content: center; }
+.columns.winmixer > .column { flex: 1 1 0; width: auto; max-width: 220px; }
+.columns.winmixer > .columns { flex: var(--apps, 1) 1 0; max-width: calc(var(--apps, 1) * 228px); }
+.columns.winmixer > .columns > .column { flex: 1 1 0; max-width: 220px; }
+/* Speakers and microphone have a device button under them: app columns keep the same room empty, so every slider is
+   the same height and the names line up. */
+.columns.winmixer:has(> .column > .round) > .columns > .column::after { content: ""; flex: none; height: 44px; }
+/* The level meter shows only while there is sound: an empty groove at the edge looked like a scroll bar. */
+.columns.winmixer .meter { background: transparent; }
+
+/* ---------- Sonar mixer ---------- */
+
+/* Not connected: the reason (and Open GG) under the dimmed sliders. */
+.sonarMix { flex-direction: column; }
+.sonarMix > .problem { flex: none; margin: 0; padding: 2px 16px 10px; }
+.sonarMix > .openApp { align-self: center; margin: 0 0 12px; }
+.sonarMix.sonarOff > .columns { opacity: 0.45; }
+
+/* ---------- Sliders ---------- */
+
+/* The whole tile is the slider: a faint tint shows its extent, so a slider at 0% is more than a line at the bottom. */
+.faderTile > .fader { background: color-mix(in srgb, var(--text) 4%, transparent); }
+/* Nothing to control: what is wrong in words where the number goes (tiles.js FADER_NONE). */
+.faderTile > .fader.missing .number { font-family: inherit; font-size: 0.8em; color: var(--muted); white-space: nowrap; }
+/* Lying across, the words go under the name rather than squeezing it to "YouT...". */
+.faderTile > .fader.across.missing > .face { display: grid; grid-template: "mark name" auto "mark note" auto / auto minmax(0, 1fr); align-content: center; column-gap: 12px; }
+.faderTile > .fader.across.missing > .face > :first-child { grid-area: mark; align-self: center; }
+.faderTile > .fader.across.missing > .face > .label { grid-area: name; }
+.faderTile > .fader.across.missing > .face > .number { grid-area: note; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Music ---------- */
+
+/* Art as wide as it may be yet shorter than the tile (tiles.js .controlsUnder): seek bar and buttons under art and song. */
+.media.controlsUnder { grid-template: "art info" minmax(0, 1fr) "seek seek" auto "controls controls" auto / auto minmax(0, 1fr); row-gap: 6px; }
+.media.controlsUnder .art { height: min(44cqw, 100cqh - 160px); align-self: center; }
+.media.controlsUnder .controls { justify-content: center; gap: 1.5em; }
+
+/* ---------- Switches, buttons and menus ---------- */
+
+/* Not available: the same dashed ring at every size, at full strength, with the name and reason still easy to read. */
+.tile.switch.missing { opacity: 1; }
+.switch.missing .press .icon { color: var(--muted); background: transparent; outline: 2px dashed color-mix(in srgb, var(--text) 45%, transparent); outline-offset: -2px; }
+.switch.missing .words > .label { color: color-mix(in srgb, var(--text) 78%, transparent); }
+
+/* A 4x4 button (about 328 pixels wide) is big too: icon and words in the middle, as main.css does from 330 pixels. */
+@container (min-width: 300px) and (min-height: 290px) {
+  .pressTile > .press { align-items: center; justify-content: center; gap: 0.6em; text-align: center; }
+  .pressTile > .press .icon { font-size: 3em; }
+  .pressTile.switch > .press .icon { width: 2em; height: 2em; font-size: 2.4em; }
+  .pressTile > .press .words { align-items: center; }
+  .pressTile > .press .label { font-size: 1.25em; }
+}
+/* A long, low button: icon and words in the middle rather than at one end of an empty bar. */
+@container (aspect-ratio > 2.5) and (min-width: 480px) {
+  .pressTile > .press { justify-content: center; }
+}
+
+/* ---------- Clock, timer, stopwatch, world clocks ---------- */
+
+/* Digits sized from the room beside the padding, so a square clock is bigger than a low one and a 2x2 one still fits. */
+.clockTile > b { font-size: min(46cqh, (100cqw - 40px) * 0.34); }
+.clockTile .clockTime > b { font-size: min(46cqh, (100cqw - 40px) * 0.27); }
+.clockTile.h12 > b, .clockTile.h12 .clockTime > b { font-size: min(46cqh, 24cqw); }
+.clockTile > .sub { font-size: clamp(1em, 6cqh, 1.5em); }
+
+/* A long, low timer (tiles.js .beside): the time on the left, its buttons together on the right. */
+.timerTile.beside { flex-direction: row; align-items: center; justify-content: space-between; gap: 1em; }
+.timerTile.beside > b { font-size: min(56cqh, 24cqw); }
+.timerTile.beside > .controls { justify-content: flex-end; gap: 0.6em; }
+
+/* Stopwatch: time and buttons centred and as big as the tile allows; in the middle until there are laps to list. */
+.stopwatch { align-items: center; }
+.stopwatch > .label { align-self: flex-start; }
+.stopwatch > b { font-size: min(30cqh, (100cqw - 36px) * 0.24); }
+.stopwatch > .controls { justify-content: center; gap: 0.8em; }
+.stopwatch > .laps { align-self: stretch; }
+.stopwatch:not(:has(.laps > div)) { justify-content: center; }
+.stopwatch:not(:has(.laps > div)) > .laps { flex: 0 0 0; }
+
+/* World clocks: times grow to share the width (extras.js sets --n); a narrow tile lists them as rows, name and time. */
+.worldclock .reading b { font-size: clamp(1.4em, min(28cqh, 100cqw / var(--n, 3) * 0.26), 3.6em); }
+@container (width < 330px) {
+  .worldclock .readings { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; align-content: space-evenly; }
+  .worldclock .reading { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 0.6em; }
+  .worldclock .reading b { font-size: clamp(1.1em, 13cqh, 2em); }
+  .worldclock .reading b + .sub { display: none; }
+}
+
+
+/* ---------- OBS ---------- */
+
+/* The scene on air sits at the right of the header, next to Open OBS, not floating in the middle. */
+.obsNowScene { text-align: right; }
+
+/* Scene buttons grow to share the row, so names are not cut while half the tile is empty. */
+.obsScenes { grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
+
+/* A wide OBS control tile: scenes beside the mixer, and the stream and record buttons in a full-width row under both,
+   so their timers have room (they ran over each other in the scenes column). */
+.obsTile.wide .obsBody { display: grid; grid-template-columns: minmax(0, 1fr) 46%; grid-template-rows: minmax(0, 1fr) auto; gap: 8px 10px; }
+.obsTile.wide .obsBody:not(:has(> .obsMixer)) { grid-template-columns: minmax(0, 1fr); }
+.obsTile.wide .obsMain { display: contents; }
+.obsTile.wide .obsScenes { grid-column: 1; grid-row: 1; }
+.obsTile.wide .obsMixer { grid-column: 2; grid-row: 1; }
+.obsTile.wide .obsControls { grid-column: 1 / -1; grid-row: 2; }
+
+/* A button is never narrower than what it shows: in too little room the row wraps instead of overlapping. */
+.obsControls { container-type: inline-size; }
+.obsBtn { min-width: fit-content; }
+/* In a narrow row a running stream or recording shows its icon and timer only (the colour says which is on). */
+@container (width < 520px) {
+  .obsBtn:has(.obsBtnTime:not(:empty)) .obsBtnText { display: none; }
+  .obsBtn { padding: 10px; }
+}
+
+/* A narrow, short OBS control tile: scene buttons a little tighter so names fit three across. */
+.obsTile.narrow.short .obsScene { padding: 4px 8px; font-size: 0.92em; }
+
+/* The Scenes tile: whole rows that share the height (obs.js sets --rows), the rest scroll. */
+.obsScenesTile .obsScenes { grid-auto-rows: calc((100% - (var(--rows, 2) - 1) * 6px) / var(--rows, 2)); }
+/* The menu button does not make the header taller (obs.js counts on a slim header for its whole rows). */
+.obsScenesTile > .top .round { margin: -10px -6px -10px auto; }
+
+/* OBS audio: names a little smaller, and wrapping onto a second line at a space, instead of being cut. */
+.obsMixer .fader:not(.across) .face .label { white-space: normal; overflow-wrap: break-word; line-height: 1.15; font-size: 0.8em;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.obsMixer .fader:not(.across) .face { padding-inline: 2px; }
+
+/* ---------- Streaming ---------- */
+
+/* The player's "did not load" message, drawn by the panel over the frame, wrapped and centred to fit any size. */
+.stPlayerProblem { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 12px 16px; text-align: center; background: #000; }
+.stPlayerProblem .sub { white-space: normal; max-width: 560px; color: #ddd; }
+
+/* The player's bar: the name gives way first, and the volume slider shrinks rather than running off the edge. */
+.stPlayerBar > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stPlayerBar .stVol { flex: 0 1 140px; min-width: 60px; }
+.stPlayerBar .round { flex: none; }
+/* A small player: the speaker button still mutes; the slider and site badge wait for a bigger tile or the full panel. */
+@container (width < 460px) {
+  .stPlayerBar .stVol, .stPlayerBar .stSite { display: none; }
+}
+
+/* Who's live on a short tile: plain list rows without pictures (streams.js stFitCards sets stNoPics). */
+.stLive.stNoPics { grid-auto-rows: max-content; }
+.stLive.stNoPics .stThumb { display: none; }
+.stLive.stNoPics > .stCard:not(.off) { height: auto; justify-content: center; }
+.stWatching { display: none; }
+.stLive.stNoPics .stWatching { display: inline; }
+
+/* Chat moderation on a small tile: the filters go (they show on a bigger tile), and the note wraps instead of being cut. */
+.stModBar .sub { white-space: normal; }
+@container (width < 340px) {
+  .stModView .stFilters { display: none; }
+  .stModBar { padding: 0 2px 4px; }
+}
+
+/* ---------- Game capture: Moments and NVIDIA ---------- */
+
+/* The title keeps its word; the status gives way to it. */
+.capture > .top > b { flex: none; }
+.capture > .top .sub { flex: 0 1 auto; min-width: 0; max-width: none; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.capture > .top > .round { flex: none; }
+
+/* When the app is not there, dim the buttons once, not the tile and then the buttons again: the title, the reason and
+   "No clips yet" stay readable. */
+.tile.capture.missing { opacity: 1; }
+.capture.missing .captureButtons { opacity: 0.55; }
+.capture.missing .captureButtons button.missing { opacity: 1; }
+.capture .captureButtons button.missing { opacity: 0.6; }
+.capture .clipStrip .problem { color: var(--sub); }
+
+/* One-action buttons (Clip it, Save replay, Record...). */
+.capButton .words .sub { overflow: hidden; text-overflow: ellipsis; }
+/* A short button: a smaller ring, and the status kept to one line, so two-line names still leave room for it. */
+@container (height < 200px) {
+  .capButton .press { gap: 4px; padding: 12px 14px; }
+  .capButton.grow .press .icon, .capButton .press .icon { width: 2.3em; height: 2.3em; font-size: 1.2em; }
+  .capButton .words .label { line-height: 1.15; }
+  .capButton .words .sub { white-space: nowrap; }
+}
+/* A tall, narrow button: icon and words together in the middle, not at opposite ends. */
+@container (height >= 300px) and (width < 330px) {
+  .capButton .press { align-items: center; justify-content: center; gap: 0.8em; text-align: center; }
+  .capButton .press .words { align-items: center; }
+}
+
+
+/* ---------- Travel (transport.js) ---------- */
+
+/* Line colours that are near black (Northern) vanished on the dark rows: a faint outline keeps every bar visible. */
+.trMark { outline: 1px solid color-mix(in srgb, var(--text) 35%, transparent); outline-offset: -1px; }
+
+/* Line status on a narrow tile: name over status, smaller rows, no TfL time in the header. */
+.trTile.narrow { padding: 10px 10px; gap: 6px; }
+.trTile.narrow > .top > .sub { display: none; }
+.trTile.narrow .trLines { gap: 4px; }
+.trTile.narrow .trLine { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 8px; row-gap: 0; min-height: 0; padding: 3px 8px 3px 6px; line-height: 1.15; border-radius: 8px; }
+.trTile.narrow .trLine > .trMark { grid-row: 1 / 3; height: auto; align-self: stretch; }
+.trTile.narrow .trLine > b { font-size: 0.86em; }
+.trTile.narrow .trLine > .trStatus { max-width: none; font-size: 0.8em; }
+
+/* Departure boards side by side are a grid: the set-up and waiting messages still sit in the middle of the tile. */
+.trTile.wide .trBoard:has(> .trEmpty) { display: flex; }
+
+/* Trip time on a short tile: each trip is a whole page of the list (swipe for the next), never half a card. */
+.trTile.short .trTrips { scroll-snap-type: y mandatory; }
+.trTile.short .trTrip { flex: 0 0 100%; scroll-snap-align: start; justify-content: center; overflow: hidden; }
+.trTile.short .trTrip .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trTile.short.wide .trTrips { flex-wrap: nowrap; }
+.trTile.short.wide .trTrip:not(.one) { flex: 1 1 0; min-width: 0; }
+/* Side by side cards on a short tile: icon-only buttons so all three stay on one row. */
+.trTile.short.wide .trTrip:not(.one) .trGo { flex-wrap: nowrap; }
+.trTile.short.wide .trTrip:not(.one) .trGo .pill { padding: 6px 12px; }
+.trTile.short.wide .trTrip:not(.one) .trGo .pill > span:not(.icon) { display: none; }
+
+/* ---------- Calendar (calendar.js) ---------- */
+
+/* Agenda: rows cut at the bottom are hidden by calFit (their [hidden] must beat .calRow's display). */
+.calBody > [hidden] { display: none !important; }
+.calMore { flex: none; align-self: flex-start; min-height: 28px; padding: 2px 10px; border-radius: 8px; font-size: 0.85em; font-weight: 600; color: var(--muted); background: var(--line); }
+/* A narrow agenda: time and title only, no until/where line, so each row stays short and whole. */
+.calTile.narrow .calRow { gap: 8px; min-height: 36px; padding: 4px 8px; }
+.calTile.narrow .calRow .sub { display: none; }
+.calTile.narrow .calWhen { width: auto; font-size: 0.85em; }
+.calTile.narrow .calRow .pill.calJoin { padding: 4px 10px; }
+.calTile.narrow .calRow .pill.calJoin > span:not(.icon) { display: none; }
+
+/* Week strip events: the time on its own line over a title that may wrap to two lines, instead of one truncated line. */
+.calWeekTile .calChip { display: flex; flex-direction: column; gap: 1px; flex: none; white-space: normal; }
+.calWeekTile .calChip > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; line-height: 1.2; }
+.calChipAt { font-style: normal; font-family: var(--numbers); font-size: 0.85em; opacity: 0.8; }
+.calMoreN { flex: none; font-size: 0.75em; }
+/* Bigger strips get bigger text, so wide columns are not left mostly empty. */
+@container (min-width: 1100px) { .calWeekTile .calChip { font-size: 0.85em; } .calWeekTile .calDate { font-size: 1.6em; } .calWeekTile .calDow { font-size: 0.82em; } }
+@container (min-width: 1100px) and (min-height: 600px) { .calWeekTile .calChip { font-size: 0.95em; padding: 5px 8px; } .calWeekTile .calDate { font-size: 1.9em; } }
+@container (min-width: 1800px) { .calWeekTile .calChip { font-size: 1em; padding: 5px 8px; } .calWeekTile .calDate { font-size: 1.9em; } .calWeekTile .calDow { font-size: 0.9em; } }
+/* A two-row strip: dots for the day's events. */
+.calWeekTile.dots .calCol { padding: 6px; gap: 2px; }
+.calDots { display: flex; align-items: center; gap: 4px; min-height: 14px; }
+.calDot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.calDot.past { opacity: 0.5; }
+.calDot[data-busy="free"] { background: var(--muted); }
+.calDot[data-busy="away"] { background: #a855f7; }
+.calDots .sub { font-size: 0.75em; }
+
+/* Next meeting on a tall tile: the countdown grows and the group sits in the middle, not in a corner. */
+@container (min-height: 420px) {
+  .calNextTile:not(.wide) .calNext { align-items: center; text-align: center; gap: 12px; }
+  .calNextTile:not(.wide) .calCount { font-size: clamp(2.2em, 13cqw, 4.2em); }
+  .calNextTile:not(.wide) .calWhat { align-items: center; text-align: center; max-width: 100%; }
+  .calNextTile:not(.wide) .calWhat b { font-size: 1.45em; }
+  .calNextTile:not(.wide) .calJoin { align-self: center; }
+}
+
+/* ---------- IT and security (it.js, itfix.js) ---------- */
+
+/* Tabs and links moved into More by itFitTabs/itFitGrid (their [hidden] must beat the buttons' display). */
+.itTabs > [hidden], .itBody > [hidden] { display: none !important; }
+.itTabs .itTabMore { white-space: nowrap; }
+
+/* Admin links: rows share the tile's height, so a tall tile has bigger buttons instead of an empty bottom,
+   and a long name has room for its second line. */
+.itLinks { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); grid-auto-rows: minmax(44px, 1fr); }
+.itLink { min-height: 44px; }
+.itLink b { overflow-wrap: anywhere; }
+.itLink.itMore { align-items: center; color: var(--muted); }
+
+/* Service status with nothing to list: the message sits in the middle of the tile, not at the top. */
+.itStatus:has(> .itEmpty) { display: flex; }
+
+/* IT tools: the facts share the space above the tool buttons, so one or two facts are not a small card
+   in a corner with an empty middle. */
+.itGrid { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); grid-auto-rows: minmax(54px, 1fr); align-content: stretch; }
+.itGrid > .itFact { justify-content: center; align-self: center; width: 100%; height: 100%; max-height: 150px; box-sizing: border-box; }
+@container (min-height: 600px) { .itGrid > .itFact b { font-size: 1.3em; } }
+/* A short feed tile: the waiting or empty message is its title only, so it is not cut in half. */
+@container (max-height: 200px) { .itTile .itBody > .itEmpty { padding: 0; } .itTile .itBody > .itEmpty > span { display: none; } }
+
+/* ---------- Parcels (parcels.js) ---------- */
+
+/* No parcels: the message sits in the middle of the tile, not under the header. */
+.parcelBody > .foodEmpty { margin: auto 0; }
+
+/* ---------- Sticky notes board (notes.js) ---------- */
+
+/* The empty board's hint wraps into a short block instead of one line across a wide board. */
+.nbHint > span { max-width: 36ch; }
+
+/* ---------- Sports (sports.js) ---------- */
+
+/* Sports moved into the "+N" tab by fitSportTabs. */
+.spTabs > .spTab[hidden] { display: none !important; }
+.spTab.spMore { justify-content: center; min-width: 48px; padding: 0 14px; color: var(--text); }
+/* The floating props start under the tab bar, so none sits behind the tabs or the settings button. */
+.spBoard > .spFx { top: 64px; border-top-left-radius: 0; border-top-right-radius: 0; }
+/* No scores to show: the props go, leaving the message on a plain background. */
+.spBoard.spQuiet > .spFx { display: none; }
+/* A small tile's message may be a whole sentence: it wraps beside the mark instead of running off. */
+.spEmpty.small { padding: 0 8px; }
+.spEmpty.small .sub { white-space: normal; text-align: left; }
+
+
+/* ---------- Finalmouse and Centerpiece (centerpiece.js) ---------- */
+/* Under 6 wide the extra header buttons stay on the wider sizes (they ran past the right edge at 4x3). */
+.centerpiece.narrow .top .cpMore { display: none; }
+/* Under 8 wide the slot line goes and the name keeps its room; the buttons sit at the right. */
+.centerpiece.noStatus .top .sub { display: none; }
+.centerpiece.noStatus .top b { flex: 1 0 auto; max-width: none; }
+.centerpiece.tiny.noStatus .top b { flex: 1 1 0; }
+/* The keyboard tile's name and its first button were touching. */
+.centerpiece .top b { margin-right: 8px; }
+/* The mouse line in the keyboard tile is cut with an ellipsis, not at the tile's edge. */
+.cpMouseRow > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Two rows high: the slot pictures get the room (they were slivers under the mouse line); the mouse button up top opens it. */
+.centerpiece.low:not(.stripOnly) .cpMouseRow { display: none; }
+
+/* Very wide tiles: the preview keeps the keyboard screen's own shape (1920x550) beside the slots. */
+.cpWideBody { flex: 1; min-height: 0; display: flex; gap: 10px; }
+.cpWideBody .cpHero { flex: none; height: 100%; aspect-ratio: 1920 / 550; }
+.cpWideBody .cpStrip { flex: 1 1 0; min-width: 0; }
+
+/* Slot names sit on the picture on a dark plate, so they read on bright skins, and may take two lines instead of
+   being cut ("Paper Lan..."). */
+.cpSlot .cpFace { bottom: 5px; }
+.centerpiece.stripOnly .cpSlot .cpFace { bottom: 3px; }
+.cpSlotName { position: absolute; left: 5px; right: 5px; bottom: 5px; z-index: 1; padding: 14px 6px 5px; border-radius: 0 0 8px 8px;
+  background: linear-gradient(to bottom, transparent, rgb(0 0 0 / 0.78) 55%); color: #fff; text-align: center; line-height: 1.15;
+  white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; text-shadow: 0 1px 2px rgb(0 0 0 / 0.6); }
+.centerpiece.stripOnly .cpSlotName { left: 3px; right: 3px; bottom: 3px; }
+
+/* The mouse card: the stat columns are set in centerpiece.js from the room there is. */
+.fmTileMouse.low .fmTileStat { padding: 6px 10px; }
+/* A line tile two rows high: the settings take two lines. */
+.fmStyle-line.fmTwoLines .fmTileLine { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.3; }
+.fmStyle-line > b { flex: none; }
+.fmStyle-line.fmTwoLines { flex-wrap: wrap; align-content: center; row-gap: 4px; }
+.fmStyle-line.fmTwoLines .fmTileLine { flex-basis: 100%; }
+/* A narrow card: the profile name beside the title goes (only its first letter showed at 3x2). */
+.fmTileMouse.narrow .top .sub { display: none; }
+/* A tall mouse button: a bigger mouse and name, not a small group lost in the middle. */
+@container (min-height: 300px) {
+
+  .fmStyle-button > .icon { font-size: 3em; }
+  .fmStyle-button b { font-size: 1.2em; }
+  .fmStyle-button .sub { font-size: 1.1em; }
+}
+
+/* ---------- MSI monitor (msi.js) ---------- */
+/* "Last refresh 31 h ago" moves under the Panel refresh button when the column is too narrow for both on one line
+   (it was cut to "L..." and "Last refres..."). */
+.msiRefreshRow { flex-wrap: wrap; row-gap: 0.25em; }
+.msiWhen { flex: 1 0 auto; max-width: 100%; }
+/* Under 5 wide: the name gets the header, and the refresh button its row. */
+.msiNarrow .msiBadge:not(.hdr), .msiNarrow .msiWhen { display: none; }
+/* Very wide tiles: the segmented controls stop at a comfortable width instead of stretching across 660px. */
+.msiSeg, .msiCols3 .msiToggles { max-width: 560px; }
+/* A short tile keeps only "31 h ago" beside the button: there is no room for a second line. */
+.msiShort .msiWhenLead { display: none; }
+.msiShort .msiWhen { flex: 0 1 auto; min-width: 0; }
+
+/* ---------- Puffco (puffco.js) ---------- */
+/* The smallest tile (no dial): the temperature takes the name's place up top, whole ("2" before, next to the battery). */
+.puffco.narrow.short .top > b { display: none; }
+.puffco.narrow.short .top .sub { flex: 1 1 auto; font-weight: 600; color: var(--text); }
+.puffco.narrow.short { padding-bottom: 14px; }
+/* Profile pills give their names more room: a smaller dot and padding ("Flav...", "Balanc..." before). */
+.puffProfile { padding: 4px 10px; column-gap: 7px; }
+.puffco .puffDot { width: 8px; height: 8px; }
+.puffco.narrow .puffProfile { padding: 0 8px; column-gap: 6px; font-size: 0.9em; }
+/* Beside the profiles the dial takes a little less of the width, so "246°C · 0:50" is whole at 6x5. */
+.puffco:not(.narrow):not(.short):not(.stack) { --dial: max(56px, min(calc(100cqh - 116px), 34cqw)); }
+/* Tall and not wide: the dial on top, the profiles across the whole width under it. */
+.puffco.stack { --dial: min(36cqh, 62cqw); }
+.puffco.stack .puffLive { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+.puffco.stack .puffDial { justify-self: center; }
+.puffco.narrow.short .top .sub { flex: 1 1 auto; min-width: 3.6em; } /* "232°C" stays whole; the time while heating may be cut */
+.puffco.narrow.short .top .round { width: 40px; height: 40px; }
+.puffco.narrow.short .puffProfile { padding: 0 6px; column-gap: 5px; font-size: 0.8em; }
+.puffco.narrow.short .puffDot { width: 6px; height: 6px; }
+
+/* Dab tracker: each bar with its day under it (the bars had no days). */
+.pdChart { align-items: stretch; }
+.pdDay { flex: 1; min-width: 2px; display: flex; flex-direction: column; gap: 3px; }
+.pdBar { flex: 1; min-height: 0; display: flex; align-items: flex-end; }
+.pdBar > i { flex: 1; }
+.pdDayName { flex: none; height: 1.2em; font-size: 0.72em; line-height: 1.2em; text-align: center; color: var(--muted); white-space: nowrap; overflow: visible; }
+
+/* ---------- Galaxy Buds (buds.js) ---------- */
+/* Not connected: one readable message and a way to Bluetooth settings, in place of the empty L, R and Case boxes. */
+.budsSides[hidden], .budsModes[hidden], .budsAway[hidden] { display: none; }
+.buds.budsOff { opacity: 1; }
+.budsAway { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; }
+.budsAway > .icon { font-size: 2em; color: var(--muted); }
+.budsAway > b { font-size: 1.1em; }
+.budsAway .sub { white-space: normal; }
+.budsAway .pill { margin-top: 6px; display: inline-flex; align-items: center; gap: 8px; }
+/* Two rows: the message and the button on one line. */
+.buds.short .budsAway { flex-direction: row; flex-wrap: wrap; gap: 4px 10px; }
+.buds.short .budsAway > .icon, .buds.short .budsAway .sub { display: none; }
+.buds.short .budsAway .pill { margin-top: 0; }
+.budsAway .pill { align-self: center; }
+.buds.short .budsAway .pill { padding: 6px 14px; font-size: 0.85em; }
+@container (width < 300px) { .buds.short .budsAway .pill span:not(.icon) { display: none; } }
+
+/* ---------- VPN (vpn.js) ---------- */
+/* 3x2: the shield was cut at the top and the install line at the bottom. */
+.vpnTile.mini { padding: 8px 10px; gap: 3px; }
+.vpnTile.mini .vpnShield { width: min(56px, 34cqh); }
+.vpnTile.mini .vpnShield .icon { font-size: 1.5em; }
+.vpnTile.mini .vpnText { gap: 1px; max-width: 100%; }
+.vpnTile.mini .vpnText > b { display: none; }
+.vpnTile.mini .vpnState { font-size: 1.1em; }
+.vpnTile.mini .vpnText .sub { font-size: 0.78em; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+
+/* ---------- Game library (games.js) ---------- */
+/* Waiting or finding games: an icon and a title over the state. */
+.gmEmpty.gmWaiting { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.gmWaiting > .icon { font-size: 2.4em; opacity: 0.7; }
+.gmWaiting > b { color: var(--text); font-size: 1.15em; }
+/* Up to about 12 wide the store chips are a little narrower, so all seven fit beside the buttons ("Other" was half
+   under the scroll arrow at 10 wide); wider than they fit, the arrow still shows. */
+@container (width < 1060px) { .gmTop .gmChip { padding: 0 13px; } .gmTop { gap: 8px; } }
+
+/* ---------- Controller battery (devices.js) ---------- */
+/* "No controller connected" spans the tile and sits in its middle (it was a narrow block in the first column). */
+.padList > .padEmpty { grid-column: 1 / -1; }
+
+
+/* ---------- Waiting covers on every tile (connections.js connTileWatch) ---------- */
+/* The tile's own parts stay hidden under the cover, so none peeks out below it (a faint line on Light layouts). */
+.tile:has(> .connWait) > :not(.connWait, .cover) { visibility: hidden; }
+/* Two cells wide: the tile's name takes two lines rather than being cut ("Scenes and colo..."), and the Set up button
+   fits inside the tile, its words wrapping onto a second line when they must ("Set up Web clip", "Add a printer"). */
+@container (max-width: 190px) {
+  .connWait { gap: 0.35em; padding: 0.5em 0.4em; }
+  .connWait > .waitName:not(:empty) {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; font-size: 0.8em; }
+  .tile .connWait > .connSetup {
+    max-width: 100%; min-height: 44px; padding: 4px 0.75em; gap: 0.35em; border-radius: 22px; font-size: 0.85em; line-height: 1.15; white-space: normal; text-wrap: balance; text-align: center; }
+}
+
+/* ---------- Discord voice ---------- */
+/* Leave voice is red, as in Discord, so it reads as hanging up; armed (tap again) it gets a white ring. */
+.round.dcLeave { color: #fff; background: #d83c3e; }
+.round.dcLeave.armed { box-shadow: 0 0 0 3px #fff; }
+/* The mode button's full words ("Voice activity") on tiles with room for them. */
+.dcMode { white-space: nowrap; }
+/* Volume rows run to 200%: the right half is striped as the boost range and a mark at the middle shows where normal
+   (100%) is, so a half fill reads as normal. Your own row has no volume, so neither shows there. */
+.people .dcVol.self > .dcNormal { display: none; }
+.dcVol > .dcNormal { position: absolute; left: 50%; top: 22%; bottom: 22%; width: 2px; margin-left: -1px; border-radius: 1px; pointer-events: none;
+  background: color-mix(in srgb, var(--text) 35%, transparent); }
+/* Tall tiles: the rows grow to fill the call area instead of leaving its bottom empty (never shrinking: a full call scrolls). */
+.discord:not(.dcMini) .people:not(.dcTiles) > .fader { flex: 1 0 62px; max-height: 84px; }
+.discord.dcCompact:not(.dcMini) .people:not(.dcTiles) > .fader { flex-basis: 78px; max-height: 96px; }
+/* The small tile (4x4 and the like): bigger faces, with the spare room shared above and below them. */
+.dcMini .dcFaces { flex: 0 1 auto; margin: auto 0; }
+@container (min-height: 260px) and (min-width: 260px) {
+  .dcMini .dcFace { width: auto; height: auto; }
+  .dcMini .dcFace img { width: 52px; height: 52px; }
+  .dcMini .dcFaces { gap: 6px; }
+}
+
+/* ---------- Home Assistant room ---------- */
+/* Waiting for a room, the title stays at full strength; only the empty body is dimmed (main.css dims everything else). */
+.tile.missing.hassRoom:has(> .problem:not(:empty)) > .top { opacity: 1; }
+
+/* ---------- Camera wall with no cameras: mark, words and an Add cameras button, centred ---------- */
+.camEmpty { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5em; padding: 12px; text-align: center; }
+.camEmpty > .sub { max-width: 24em; white-space: normal; text-wrap: balance; }
+.camEmpty > .connSetup { align-self: center; flex: none; margin-top: 0.2em; }
+@container (max-height: 260px) { .camEmpty > .sub { display: none; } }
+@container (max-height: 190px) { .camEmpty > .connMark { display: none; } }
+
+
+/* ==================== UI pass, round 2: regressions from round 1 and what was left ==================== */
+
+/* ---------- Windows mixer ---------- */
+
+/* Speakers' and microphone's device buttons sit in the top corner of their sliders instead of under them, so every
+   slider (apps too) runs the full height: no empty band under the app sliders, and the names still line up. */
+.columns.winmixer > .column { position: relative; }
+.columns.winmixer > .column > .round { position: absolute; z-index: 1; top: 6px; right: 6px; width: 36px; height: 36px; font-size: 0.85em;
+  background: color-mix(in srgb, var(--surface) 75%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent); }
+.columns.winmixer > .column > .round:active { background: var(--line); }
+.columns.winmixer > .column:has(> .round) > .fader .face > :first-child { align-self: flex-start; margin-left: 6px; }
+.columns.winmixer > .column:has(> .round) .meter { top: 48px; height: auto; }
+.columns.winmixer:has(> .column > .round) > .columns > .column::after { display: none; }
+
+/* ---------- Switches ---------- */
+
+/* Not available: a solid, dimmed ring at every size (2x2 included), and the words in readable grey. */
+.switch.missing .press .icon, .switch.ringOnly.missing .press .icon { color: color-mix(in srgb, var(--text) 55%, transparent); background: transparent;
+  outline: 2px solid color-mix(in srgb, var(--text) 26%, transparent); outline-offset: -2px; }
+.switch.missing .words > .sub { color: color-mix(in srgb, var(--text) 72%, transparent); }
+/* A 2x2 switch shows only its ring for on and off, but "Not available" is said in words too. */
+.switch.ringOnly.missing .words > .sub:not(.offer) { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Low switches (tiles.js .oneLine): the name on one line, a size smaller when long, so the state below is never cut. */
+.switch.oneLine .words > .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.switch.oneLine .words > .label.long { font-size: 0.8em; }
+/* The Details "..." button in the top-right corner, not floating at mid-height. */
+.pressTile > .round { align-self: flex-start; margin: 10px 10px 0 0; }
+
+/* ---------- Buttons and menus ---------- */
+
+/* A tall, narrow button (2x4): icon and words together in the middle, not at the two ends of an empty column. */
+@container (aspect-ratio < 0.7) {
+  .pressTile > .press { align-items: center; justify-content: center; gap: 0.6em; text-align: center; }
+  .pressTile > .press .words { align-items: center; max-width: 100%; }
+}
+/* A menu tile opens a list: a chevron in its corner says so. */
+.menuTile > .press { position: relative; }
+.menuTile > .press::after { content: "\E76C"; position: absolute; top: 14px; right: 14px; font: 0.9em/1 "Segoe Fluent Icons", "Segoe MDL2 Assets"; color: var(--muted); }
+/* What the list holds (tiles.js MENU_HINTS): left out where it would be cut. */
+@container (width < 200px) { .menuTile .sub.hint { display: none; } }
+
+/* ---------- Sliders ---------- */
+
+/* The slider's extent shows as a faint panel with an edge, so an empty slider or one at 0% still reads as a slider. */
+.faderTile > .fader { border-radius: inherit; background: color-mix(in srgb, var(--text) 7%, transparent); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--text) 9%, transparent); }
+/* No data: a grey level line at the empty end, where the orange one would be. */
+.faderTile > .fader.missing::after { content: ""; position: absolute; inset: auto 0 0; height: 5px; background: color-mix(in srgb, var(--text) 22%, transparent); }
+.faderTile > .fader.across.missing::after { inset: 0 auto 0 0; width: 5px; height: auto; }
+
+/* ---------- Readings ---------- */
+
+/* Network on a 2x2: the arrows big enough to read at a glance. */
+.readings .reading > .sub.glyph { font-size: 1.5em; line-height: 1; color: var(--text); }
+/* Speed test: each number right after its name, not across the tile. */
+.speedRow { justify-content: flex-start; }
+.speedRow > .sub { flex: 0 0 5.4em; }
+/* Busiest apps on a tall tile: bigger rows spread over the whole height. */
+.topApps.tallList .readings.bar { justify-content: space-evenly; gap: 0; padding-top: 0; font-size: 1.25em; }
+
+/* ---------- Clock and world clocks ---------- */
+
+/* A square clock (tiles.js .twoLine): weekday over day and month, in big type under the time. */
+.clockTile.twoLine > .sub { white-space: pre-line; font-size: clamp(1.2em, 9cqh, 2.2em); line-height: 1.2; margin-top: 0.25em; }
+/* World clocks: the times share the width a little more generously (6x4 back to about 50px). */
+.worldclock .reading b { font-size: clamp(1.4em, min(28cqh, 100cqw / var(--n, 3) * 0.32), 3.6em); }
+@container (width < 330px) { .worldclock .reading b { font-size: clamp(1.1em, 13cqh, 2em); } }
+
+
+/* Recent clips tiles: the "..." button back in the top-right corner (the title no longer stretches to push it there). */
+.clipsTile > .top > .round { margin-left: auto; }
+
+/* OBS mixer: every channel name gets the same two-line box, top-aligned, so names and values line up across faders
+   whether a name wraps or not. */
+.obsMixer .fader:not(.across) .face .label { height: 2.3em; }
+
+/* OBS scenes tile: as many columns as obs.js chose (--cols), so a few scenes spread over the height. */
+.obsScenesTile .obsScenes { grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); }
+
+/* Who's live list rows (no pictures): rows share the height (streams.js sets --row), whole rows only. */
+.stLive.stNoPics { grid-auto-rows: var(--row, max-content); }
+.stLive.stNoPics > .stCard:not(.off) { height: var(--row, auto); }
+
+/* Moments/NVIDIA pill when the app is not there: dimmed once, gently, so the icons stay visible. */
+.capture.missing .captureButtons { opacity: 0.75; }
+.capture .captureButtons button.missing { opacity: 0.75; }
+.capture.missing .captureButtons button.missing { opacity: 1; }
+.captureButtons button:first-child.missing { color: var(--text); }
+
+/* OBS one-action buttons (Go live, Record...) on a tall, narrow tile: icon and words together in the middle. */
+@container (height >= 300px) and (width < 330px) {
+  .obsButtonTile .press { align-items: center; justify-content: center; gap: 0.8em; text-align: center; }
+  .obsButtonTile .press .words { align-items: center; }
+}
+
+
+/* ---------- Calendar ---------- */
+
+/* Agenda: "+N more" now sits in the header (calFit), where the source name gave way to it, so the list fills to the bottom. */
+.calTile > .top > .calMore { flex: none; align-self: center; margin-left: 6px; color: var(--text); }
+.calTile > .top:has(> .calMore) > .sub { display: none; }
+/* Week strip: "+N more" at the same size as the chips above it. */
+.calWeekTile .calMoreN { font-size: 0.85em; }
+@container (min-width: 1100px) { .calWeekTile .calMoreN { font-size: 0.85em; } }
+@container (min-width: 1100px) and (min-height: 600px) { .calWeekTile .calMoreN { font-size: 0.95em; } }
+@container (min-width: 1800px) { .calWeekTile .calMoreN { font-size: 1em; } }
+
+/* ---------- IT and security ---------- */
+
+/* IT tools: fact cards keep their natural height, grouped in the middle of the space (round 1 stretched one fact into a slab);
+   they still share the width, so a lone Public IP card is not a small box beside a gap. */
+.itGrid { grid-auto-rows: max-content; align-content: center; }
+.itGrid > .itFact { align-self: stretch; height: auto; max-height: none; min-height: 64px; }
+/* Short tiles keep the empty state's hint line when there is room for it: only the threat feeds, under their
+   tab row, drop it. */
+@container (max-height: 200px) {
+  .itTile .itBody:not(.itFeed) > .itEmpty { padding: 4px; }
+  .itTile .itBody:not(.itFeed) > .itEmpty > span { display: block; }
+}
+/* Admin links: the "+N more" button reads as a button, and a small tile's last row keeps a margin from the edge. */
+.itLink.itMore { color: var(--text); font-weight: 600; background: color-mix(in srgb, var(--text) 14%, transparent); }
+.itTile.small > .itLinks { margin-bottom: 4px; }
+
+/* ---------- Travel ---------- */
+
+/* Trip time cards side by side on a short tile: small labels under the icons (round 1 had icons only),
+   "Google Maps" shortened to "Maps". */
+.trTile.short.wide .trTrip:not(.one) .trGo { gap: 6px; }
+.trTile.short.wide .trTrip:not(.one) .trGo .pill { flex: 1 1 0; min-width: 0; flex-direction: column; justify-content: center; gap: 2px; padding: 4px 6px; border-radius: 12px; font-size: 0.72em; line-height: 1.1; }
+.trTile.short.wide .trTrip:not(.one) .trGo .pill > span:not(.icon) { display: inline; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trTile.short.wide .trTrip:not(.one) .trLong { display: none; }
+
+
+/* ---------- Centerpiece (centerpiece.js) ---------- */
+/* The legends button stays down to 5 wide (it shows whether legends are on); under 5 it gives way too. */
+.centerpiece.cramped .top .cpLegendsBtn { display: none; }
+/* Too small for the name (3x2 showed "Ce..."): the keyboard icon and the buttons only. */
+.centerpiece.tiny .top > b { display: none; }
+.centerpiece.tiny .top > .icon:first-child { margin-right: auto; }
+/* 6 and 7 wide: slightly narrower header buttons leave a clear gap after the name (the icons touched it at 6x8). */
+.centerpiece.noStatus:not(.tiny) .top .round { width: 46px; }
+.centerpiece.noStatus:not(.tiny) .top b { margin-right: 16px; }
+
+/* ---------- MSI monitor (msi.js) ---------- */
+/* Very wide three-column tiles: each column stops at a comfortable width (so no control stretches across 660px), the three kept together in the middle,
+   and every control fills its column, so the right edges line up in all three. */
+.msiSeg, .msiCols3 .msiToggles { max-width: none; }
+@container (min-width: 1800px) {
+  .msiCols3 .msiBody { grid-template-columns: minmax(0, 720px) minmax(0, 620px) minmax(0, 620px); justify-content: center; }
+}
+
+/* ---------- Puffco (puffco.js) ---------- */
+/* The control buttons sat closer to the bottom edge than the sides. */
+.puffco, .puffco.narrow.short { padding-bottom: 18px; }
+
+/* ---------- Galaxy Buds (buds.js) ---------- */
+/* 3x2: the name stays whole beside a slightly smaller menu button ("Galaxy B..." before). */
+.buds.short .top .round { width: 44px; }
+.buds.short .top > b { flex: 1 0 auto; }
+.buds.short .top .sub { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+/* 3x2 not connected: the hint line comes back under the message, filling what was an empty band. */
+.buds.short .budsAway .sub { display: block; order: 3; flex-basis: 100%; font-size: 0.8em; }
+
+
+/* ---------- Waiting covers (connections.js connSetupButton) ---------- */
+/* The button holds its full words and a short word; the short one shows only on a cover two cells wide, where the
+   full words wrapped into a cramped two-line pill ("Set up / Web clip") or ran to the tile's edges ("Add a printer"). */
+.connSetup > .csShort { display: none; }
+@container (max-width: 190px) {
+  .tile .connWait > .connSetup { padding: 0 1em; white-space: nowrap; font-size: 0.9em; }
+  .connWait > .connSetup > .csFull { display: none; }
+  .connWait > .connSetup > .csShort { display: inline; }
+  /* A two-line name splits evenly ("Screen sync: / PC or TV", not "TV" alone). */
+  .connWait > .waitName:not(:empty) { text-wrap: balance; }
+}
+
+/* ---------- Discord voice: volume rows ---------- */
+/* The rows run to 200%, so normal sits half way: a tall mark there shows where normal is, so a half fill reads as normal at a
+   glance. The stripes round 1 put on the right half said nothing on their own, so they go. */
+.dcVol > .dcNormal { top: 14%; bottom: 14%; }
+/* The row already shows its own % value, so the mark needs no label of its own. */
+.dcVol > .dcNormal > span { display: none; }
+
+
+/* ---------- Owner-layout pass ---------- */
+/* Trip time, taller tiles (transport.js trFitTrips): the whole cards that fit share the height and the rest snap into
+   view on a swipe, instead of the last one being sliced by the bottom edge. */
+.trTrips.trFit { scroll-snap-type: y mandatory; }
+.trTrips.trFit > .trTrip { flex: 0 0 calc((100% - (var(--trk, 1) - 1) * 8px) / var(--trk, 1)); justify-content: center; scroll-snap-align: start; overflow: hidden; }
+/* Weather: the words for the sky now stay readable where they pass over the bright sun or moon picture behind them. */
+.weather .weatherText { position: relative; z-index: 1; text-shadow: 0 1px 3px rgb(0 0 0 / 55%), 0 0 12px rgb(0 0 0 / 35%); }
+/* Weather with a forecast: the conditions now sit in the middle, under the sun, so the sun is softer there and the
+   words keep the full text colour. */
+.weather:has(.forecast) .skyGlow { opacity: 0.45; }
+.weather:has(.forecast) .weatherText .sub, .weather:has(.forecast) .weatherText span { color: var(--text); opacity: 0.92; }
+
+/* ===== UI pass, round 3 (pop-up sheets), 2026-12-16 ===== */
+/* UI pass round 3 (sheets), group a: merged into main.css when done. */
+
+/* ---------- Floating sheets stay inside the panel ---------- */
+
+/* Centred in the room below the top bar (core.js sets --sheet-top to its bottom edge, 0 with no bar), and never taller
+   than that room: the bar stays in view and the card never runs off the bottom; what does not fit scrolls. */
+#sheet:not(.full) { top: calc(var(--sheet-top, 0px) + (100% - var(--sheet-top, 0px)) / 2); max-height: calc((100% - var(--sheet-top, 0px)) * 0.94); }
+#sheet:not(.full):has(.columns, .sheetFill) { height: calc((100% - var(--sheet-top, 0px)) * 0.9); }
+
+/* More below (core.js .moreBelow): a soft fade at the bottom edge of whatever scrolls. A list inside the card fades
+   its own last row; the card itself (a long form) gets a fade that stays at its bottom edge as it scrolls. */
+#sheet .moreBelow { mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent); }
+#sheet.moreBelow:not(.full)::after { content: ""; position: sticky; bottom: 0; flex: none; display: block; height: 48px; margin: -48px -20px 0;
+  pointer-events: none; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--bg) 92%, transparent)); }
+
+/* ---------- Text boxes ---------- */
+
+/* Placeholders read like the grey sub text around them, not a faint whisper (every sheet and pop-up). */
+::placeholder { color: var(--muted); opacity: 1; }
+
+/* UI pass round 3 (sheets), group b: merged into main.css when done. */
+
+/* UI pass round 3 (sheets), group c: merged into main.css when done. */
+
+/* ---------- Travel sheets (transport.js trInfoSheet) ---------- */
+
+/* The first heading holds the facts (status, or time and leave-by): bigger, and its note wraps in full text colour. */
+.trSheet > .rowHead:first-child { flex-wrap: wrap; row-gap: 4px; padding-bottom: 10px; }
+.trSheet > .rowHead:first-child > b { font-size: 1.5em; }
+.trSheet > .rowHead:first-child > .sub { flex: 1 1 100%; white-space: normal; overflow: visible; font-size: 0.95em; color: var(--text); opacity: 0.85; }
+/* A line's status in its severity colour, as on the tile. */
+.trSheet.trSev.good > .rowHead:first-child > b { color: #30a46c; }
+.trSheet.trSev.warn > .rowHead:first-child > b { color: #f5a524; }
+.trSheet.trSev.bad > .rowHead:first-child > b { color: #e5484d; }
+.trSheet.trSev.quiet > .rowHead:first-child > b { color: var(--muted); }
+/* Action subtitles readable on the see-through sheet. */
+.trSheet > .row .sub { opacity: 1; color: color-mix(in srgb, var(--text) 75%, transparent); }
+
+/* ---------- Calendar event sheet ---------- */
+
+/* The status row ("In 25 min", "Ended at 14:00") is a label, not a button. */
+.calSheetList > .rowHead + .row { grid-column: 1 / -1; height: auto; min-height: 56px; padding: 6px 4px; background: none; box-shadow: none; pointer-events: none; }
+.calSheetList > .rowHead + .row > div > span:first-child { font-size: 1.2em; font-weight: 700; }
+
+/* ---------- IT tools sheets ---------- */
+
+/* Troubleshoot: tools that need a host look switched off until one is typed. */
+.itTab.itNeedsHost.waiting { opacity: 0.45; }
+/* Placeholders readable in the IT tools' boxes. */
+.itInput::placeholder { color: var(--muted); opacity: 1; }
+/* Password generator switches: on is accent with a tick, off is an outline. */
+.itTab.itSwitch { border: 2px solid transparent; }
+.itTab.itSwitch.on::before { content: "✓ "; font-weight: 700; }
+.itTab.itSwitch:not(.on) { background: none; border-color: color-mix(in srgb, var(--text) 35%, transparent); color: var(--muted); }
+
+/* ---------- Parcels, food and notes sheets ---------- */
+
+/* Parcel tracking: section notes wrap instead of being cut off. */
+.parcelSheetList > .rowHead { flex-wrap: wrap; row-gap: 2px; }
+.parcelSheetList > .rowHead > .sub { flex: 1 1 260px; min-width: 0; white-space: normal; overflow: visible; }
+/* Order tracking with one row: the card fits its list instead of a 900px card with one tile-sized row. */
+#sheet:not(.full):has(> .rows.foodSheetList.oneRow) { width: min(560px, 94%); }
+#sheet:not(.full):has(> .rows.foodSheetList.oneRow) .rowHead { flex-wrap: wrap; }
+#sheet:not(.full):has(> .rows.foodSheetList.oneRow) .rowHead > .sub { white-space: normal; }
+/* Sticky notes opened from a small tile: the sheet's own title names it, so the board's "Notes" label goes. */
+#sheet .nbTitle, .sheetLayer .nbTitle { display: none; }
+
+/* UI pass round 3 (sheets), group d: merged into main.css when done. */
+
+/* ---------- Keyboard overlay sheet (centerpiece.js cpOverlay) ---------- */
+/* Each setting group is a row: its label first in a fixed column, its choices wrapping beside it; text at least ~14px. */
+.cpOvAdd, .cpOvOpts { flex-direction: column; align-items: stretch; gap: 10px; }
+.cpOvRow { display: flex; align-items: flex-start; gap: 12px; }
+.cpOvRow > .cpOvLabel { flex: 0 0 8.5em; margin: 0; padding-top: 14px; font-size: 0.72em; }
+.cpOvCtl { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cpOvHead { font-size: 0.8em; font-weight: 700; }
+.cpOverlay .cpOvHint { font-size: 0.7em; opacity: 0.75; }
+.cpOvCtl > .cpOvWide { flex-basis: 100%; }
+.cpOverlay .fmBox.small { font-size: 0.72em; }
+.cpOverlay .cpKeyJob { font-size: 0.72em; }
+.cpOverlay .cpKeyJob select { min-height: 44px; }
+
+/* ---------- Keyboard skins sheet (centerpiece.js cpSkins, wallpapers.js wpCpSlot) ---------- */
+/* Your skins: the buttons sit in a row under the card's words, off the picture, at a full 48px. */
+.cpCardActions { display: flex; gap: 8px; margin-top: 4px; }
+.cpCardActions:empty { display: none; }
+.cpCardActions .cpBin, .cpCardActions .cpBin.cpExport, .cpCardActions .cpBin.cpFx { position: static; width: 48px; height: 48px; background: color-mix(in srgb, var(--text) 10%, transparent); }
+.cpCardActions .cpBin.armed { color: var(--ink); background: var(--accent); }
+/* The kind and the size each on their own line, so neither is cut; the formats Add from PC takes may wrap. */
+.cpCard .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpCard .sub.cpWrap { white-space: normal; }
+/* "Wallpaper Engine" under each slot: one line, a full-height button. */
+.wpSlotWrap .wpSlotBtn { min-height: 48px; white-space: nowrap; }
+
+/* ---------- Wallpapers sheet (wallpapers.js) ---------- */
+/* The Find box is as tall as the buttons beside it, with a readable placeholder. */
+.wpBar .wpSearch { min-height: 48px; padding: 0 14px; font: inherit; font-size: 1em; border-radius: 12px; }
+.wpBar .wpSearch::placeholder { color: var(--text); opacity: 0.6; }
+/* "Comes with Wallpaper Engine" may take two lines instead of being cut. */
+.wpGrid .wpCard .sub { white-space: normal; }
+
+/* ---------- Galaxy Buds sheet (buds.js), not connected ---------- */
+.budsSheetAway { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 8px 0 4px; padding: 28px 24px; border-radius: 16px; text-align: center;
+  background: color-mix(in srgb, var(--text) 6%, transparent); }
+.budsSheetAway > .icon { font-size: 2.2em; opacity: 0.75; }
+.budsSheetAway > b { font-size: 1.15em; }
+.budsSheetAway .sub { white-space: normal; }
+.budsSheetAway .pill { align-self: center; display: inline-flex; align-items: center; gap: 8px; min-height: 48px; }
+
+/* ---------- Key actuation sheet (centerpiece.js cpKeys) ---------- */
+/* Readable values (10-11px before), on a small plate of the key's colour so a deep fill's edge never runs through them
+   ("1.5" on Shift and Ctrl). */
+.cpKeyBoard .cpKey { font-size: clamp(13px, 3cqh, 19px); }
+.cpKeyBoard .cpKeyValue { font-size: max(15px, 0.95em); line-height: 1.25; opacity: 1; padding: 0 6px; border-radius: 6px; background: var(--tile); }
+.cpKeyBoard .cpKey.on .cpKeyValue { background: transparent; }
+
+/* ---------- MSI monitor sheet (msi.js msiSheet) ---------- */
+/* Four columns of shorter rows, so every picture preset is in view without scrolling (two columns ran off the bottom). */
+.rows.msiRows { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.rows.msiRows .row { height: 58px; gap: 12px; padding: 0 14px; }
+
+/* ---------- Games settings (games.js gmSettings, its own layer) ---------- */
+/* The card never runs past the panel's bottom (the stage can be taller than the screen): the columns scroll inside it,
+   and while more is below, the bottom edge fades (.gmMore, set in games.js). */
+.gmLayer .gmCard.gmSettings { max-height: min(90%, calc(100vh - 48px)); overflow: hidden; }
+.gmSettings .gmCols { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.gmSettings .gmCols.gmMore { mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent); }
+/* A row with a note (Panel refresh) grows to show two lines of it instead of cutting it after three words. */
+.rows.msiRows .row { height: auto; min-height: 58px; padding-block: 6px; }
+.rows.msiRows .row .sub { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.rows.msiRows .row:has(.sub:not(:empty)) { grid-column: span 2; }
+
+/* UI pass round 3 (sheets), group e: merged into main.css when done. */
+
+/* ---------- Discord sheets ---------- */
+/* Your voice settings: until Discord sends a level, a bar says so instead of being a bare coloured strip with no fill,
+   mark or %. */
+.dcVoice .fader.missing .number::after { content: "Waiting for Discord"; font-weight: 500; color: var(--muted); }
+.dcVoice .fader.missing > .dcNormal { display: none; }
+/* The notes under the bars (voice settings, a person's volume) at a readable size and strength. */
+.dcVoice > .dcNote, .dcPerson > .dcNote { font-size: 0.95rem; line-height: 1.4; white-space: normal; text-align: center; color: color-mix(in srgb, var(--text) 75%, transparent); }
+
+/* ---------- Lights and Web clip sheets with nothing set up: the words and a Set up button, in a sheet sized to them ---------- */
+.lwEmpty, .clipEmpty { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 24px 20px 32px; text-align: center; }
+.lwEmpty > b, .clipEmpty > b { font-size: 1.2em; }
+.lwEmpty > .sub, .clipEmpty > .sub { max-width: 30em; white-space: normal; font-size: 0.95em; }
+.lwEmpty > .connSetup, .clipEmpty > .connSetup { align-self: center; margin-top: 6px; }
+#sheet:not(.full):has(> .columns > .lwEmpty) { height: auto; }
+
+/* ---------- Setup pages opened as a sheet on the panel (connections.js connGo) ---------- */
+/* The state reads as a plain line ("Not set up yet"), not as a small link. */
+.connSheet .connWho > .connState { font-size: 1rem; }
+.connSheet .connWho > .connState.setup::after { content: none; }
+/* The card's way to set it up is the main button. */
+.form.connSheet button.connMain { min-height: 48px; padding: 0 22px; border-radius: 24px; display: inline-flex; align-items: center; gap: 8px; font-weight: 600;
+  align-self: flex-start; justify-self: start; width: auto; color: var(--ink, #fff); background: var(--accent); }
+/* The room left below the steps for the on-screen keyboard is only needed while a box is being typed in; otherwise the
+   sheet ends with its content. */
+[data-place="widget"] .form.connSheet:has(> .connSteps):not(:has(input:focus, textarea:focus)) { padding-bottom: 16px; }
+
+/* ---------- Stream full-panel player (streams.js stWatch) ---------- */
+/* The volume slider in the theme's colour, not the browser's blue. */
+.stVol { accent-color: var(--accent); }
+/* A player that failed: its message over the black stage, readable, with Try again and Pop out. */
+.stCannot.stFailed { z-index: 1; background: #000; }
+.stCannot.stFailed > b { font-size: 1.3em; }
+.stCannot.stFailed > .sub { font-size: 1.15rem; line-height: 1.4; color: #ddd; }
+.stFailButtons { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 6px; }
+.stFailButtons > .pill { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
+

@@ -70,16 +70,20 @@ function calEmpty(s, t) {
 // A note under the list: the copy shown is from before Outlook closed, or a problem with an otherwise working source.
 const calNote = (c) => (!c ? '' : c.stale ? 'Outlook is closed: this is from ' + calTime(c.readAt) + '.' : c.problem || '');
 
-function calSheet(e, hide) {
-  return openSheet(calTitle(e, hide), async () => {
-    const now = Date.now();
+// The first row under the heading is the event's status ("In 25 min", "Ended at 14:00"): pass-c.css draws it as a
+// label, not a button (the list gets the calSheetList class once drawn). Join goes once the event is over.
+async function calSheet(e, hide) {
+  await openSheet(calTitle(e, hide), async () => {
+    const now = Date.now(), status = calIn(e, now);
     return [
       { heading: calDayName(e.start), note: calWhen(e) },
-      { title: calIn(e, now), sub: [calWhere(e, hide), e.recurring ? 'Repeats' : '', e.busy === 'tentative' ? 'Tentative' : ''].filter(Boolean).join(' · '), icon: 'clock', stay: true },
-      e.join ? { title: 'Join on ' + CAL_JOIN[e.join], sub: 'Opens on your PC', icon: 'video', tap: () => calJoin(e) } : null,
+      { title: status.charAt(0).toUpperCase() + status.slice(1), sub: [calWhere(e, hide), e.recurring ? 'Repeats' : '', e.busy === 'tentative' ? 'Tentative' : ''].filter(Boolean).join(' · '), icon: 'clock', stay: true },
+      e.join && e.end > now ? { title: 'Join on ' + CAL_JOIN[e.join], sub: 'Opens on your PC', icon: 'video', tap: () => calJoin(e) } : null,
       calData() && calData().source === 'outlook' ? { title: 'Open Outlook', sub: 'The calendar, on your PC', icon: 'open', tap: calOpenOutlook } : null
     ].filter(Boolean);
   });
+  const list = [...$('sheet').querySelectorAll('.rows')].pop();
+  if (list) list.classList.add('calSheetList');
 }
 
 // The published-link box, in each calendar tile's settings. The link is kept by the companion, encrypted, not in the layout.
@@ -104,6 +108,33 @@ function calDraw(body, value, make) {
   body.replaceChildren(...make().filter(Boolean),
     ...(stale ? [h('button.pill.openApp.calReopen', { onclick: (e) => { e.stopPropagation(); calOpenOutlook(); } }, icon('open'), h('span', null, 'Open Outlook'))] : []));
   body.scrollTop = at;
+  return true;
+}
+
+// The agenda shows whole rows only: rows that would be cut at the bottom are hidden and a "+N more" button in the
+// header (top) opens the rest in a sheet. In the header it takes no row of its own, so the list fills to the bottom.
+// Measured after layout; a tile with no size yet is left as drawn.
+function calFit(body, hide, top) {
+  requestAnimationFrame(() => {
+    const old = top.querySelector('.calMore');
+    if (old) old.remove();
+    const kids = [...body.children], rows = kids.filter((n) => n.matches('.calRow, .calDay'));
+    const tail = kids.filter((n) => !rows.includes(n));
+    rows.forEach((n) => { n.hidden = false; });
+    const box = body.getBoundingClientRect();
+    if (!box.height || !rows.length || rows[rows.length - 1].getBoundingClientRect().bottom <= box.bottom + 1) return;
+    // Room for Open Outlook when it follows the list.
+    const limit = box.bottom + 1 - tail.reduce((sum, n) => sum + n.offsetHeight + 6, 0);
+    let cut = rows.findIndex((n) => n.getBoundingClientRect().bottom > limit);
+    if (cut < 1) cut = 1; // always keep the first row
+    while (cut > 1 && rows[cut - 1].matches('.calDay')) cut--; // never leave a day heading with no row under it
+    const rest = rows.slice(cut).filter((n) => n.calEvent).map((n) => n.calEvent);
+    rows.slice(cut).forEach((n) => { n.hidden = true; });
+    if (!rest.length) return;
+    top.append(h('button.calMore', { onclick: () => openSheet('More events', async () => rest.map((e) => ({
+      title: calTitle(e, hide), sub: [calDayName(e.start), calWhen(e)].filter(Boolean).join(' · '), icon: e.join ? 'video' : 'calendar', tap: () => calSheet(e, hide) }))) },
+    '+' + rest.length + ' more'));
+  });
 }
 
 /* ---------- Agenda: today and the next few days ---------- */
@@ -115,17 +146,20 @@ TYPES.calendar = {
   share: CAL_SHARE,
   compact: { label: 'Agenda', icon: 'calendar', when: (s) => s.w <= 3 && s.h <= 2,
     summary: (d, t) => { const c = calData(d), n = calUpcoming(c, Date.now()).filter((e) => e.start < calDayStart(Date.now()) + 86400000).length; return !c || !c.source ? '' : n ? n + ' more today' : 'Nothing more today'; } },
-  build(t, node) {
+  build(t, node, spot) {
     const sub = h('span.sub'), body = h('div.calBody'), note = h('span.sub.calNote');
     node.classList.add('calTile');
-    node.append(h('div.top', null, icon('calendar'), h('b', null, t.label || 'Agenda'), sub), body, note);
+    // A narrow agenda keeps time and title on each row and leaves out the until/where line (pass-c.css).
+    node.classList.toggle('narrow', spot.w <= 3);
+    const top = h('div.top', null, icon('calendar'), h('b', null, t.label || 'Agenda'), sub);
+    node.append(top, body, note);
     return (d) => {
       const c = calData(d), now = Date.now(), status = calStatus(c);
       const days = Number(t.days) || 3, until = calDayStart(now) + days * 86400000;
       const list = status ? [] : c.events.filter((e) => e.end > calDayStart(now) && e.start < until && !(t.noAllDay && e.allDay));
       setText(sub, status ? '' : c.source === 'ics' ? 'Published calendar' : 'Outlook');
       setText(note, calNote(c));
-      calDraw(body, [status, list, t.hideTitles], () => {
+      const drawn = calDraw(body, [status, list, t.hideTitles], () => {
         if (status) return [calEmpty(status, t)];
         if (!list.length) return [h('div.calEmpty', null, h('span.calMark', null, '☕'), h('b', null, 'Nothing on'), h('span.sub', null, days === 1 ? 'No more events today.' : 'No events in the next ' + days + ' days.'))];
         const out = [];
@@ -134,13 +168,14 @@ TYPES.calendar = {
           const dayOf = Math.max(calDayStart(e.start), calDayStart(now));
           if (dayOf !== day) { day = dayOf; out.push(h('div.calDay', null, calDayName(dayOf))); }
           const state = calNow(e, now) ? '.now' : e.end <= now ? '.past' : '';
-          out.push(h('button.calRow' + state, { 'data-busy': e.busy, onclick: () => calSheet(e, t.hideTitles) },
+          out.push(Object.assign(h('button.calRow' + state, { 'data-busy': e.busy, onclick: () => calSheet(e, t.hideTitles) },
             h('span.calWhen', null, e.allDay ? 'All day' : calTime(e.start)),
             h('div', null, h('b', null, calTitle(e, t.hideTitles)), h('span.sub', null, [e.allDay ? '' : calTime(e.end) === calTime(e.start) ? '' : 'until ' + calTime(e.end), calWhere(e, t.hideTitles)].filter(Boolean).join(' · '))),
-            e.end > now ? calJoinButton(e) : null));
+            e.end > now ? calJoinButton(e) : null), { calEvent: e }));
         }
         return out;
       });
+      if (drawn) calFit(body, t.hideTitles, top);
     };
   }
 };
@@ -187,11 +222,19 @@ TYPES.calendarWeek = {
     summary: (d) => { const c = calData(d); if (!c || !c.source) return ''; const end = calDayStart(Date.now()) + 7 * 86400000; return c.events.filter((e) => e.start < end && e.end > Date.now()).length + ' this week'; } },
   build(t, node, spot) {
     const body = h('div.calWeek');
-    node.classList.add('calTile');
+    // A two-row strip has no room for event names: each day shows a dot per event and the count instead.
+    const dots = spot.h <= 2;
+    node.classList.add('calTile', 'calWeekTile');
+    node.classList.toggle('dots', dots);
     node.append(h('div.top', null, icon('calendar'), h('b', null, t.label || 'This week')), body);
     return (d) => {
       const c = calData(d), now = Date.now(), status = calStatus(c), today = calDayStart(now);
-      const per = Math.max(1, Math.floor(spot.h * 1.2) - 1);
+      // Events that fit a column: each one is a time line over a title of up to two lines.
+      const per = Math.max(1, Math.floor((spot.h * 88 - 150) / 56));
+      const chip = (e) => h('span.calChip' + (e.end <= now ? '.past' : calNow(e, now) ? '.now' : ''), { 'data-busy': e.busy },
+        e.allDay ? null : h('i.calChipAt', null, calTime(e.start)), h('span', null, calTitle(e, t.hideTitles)));
+      const dotRow = (list) => h('span.calDots', null, ...list.slice(0, 3).map((e) => h('i.calDot' + (e.end <= now ? '.past' : ''), { 'data-busy': e.busy })),
+        list.length > 3 ? h('span.sub', null, '+' + (list.length - 3)) : null);
       calDraw(body, [status, status ? null : c.events, t.hideTitles], () => {
         if (status) return [calEmpty(status, t)];
         return Array.from({ length: 7 }, (_, i) => {
@@ -202,9 +245,8 @@ TYPES.calendarWeek = {
           return h('button.calCol' + (i === 0 ? '.today' : ''), { onclick: () => list.length && openSheet(calDayName(start), async () => list.map((e) => ({
             title: calTitle(e, t.hideTitles), sub: [calWhen(e), calWhere(e, t.hideTitles)].filter(Boolean).join(' · '), icon: e.join ? 'video' : 'calendar', tap: () => calSheet(e, t.hideTitles) }))) },
             h('span.calDow', null, date.toLocaleDateString([], { weekday: 'short' })), h('b.calDate', null, String(date.getDate())),
-            ...list.slice(0, per).map((e) => h('span.calChip' + (e.end <= now ? '.past' : calNow(e, now) ? '.now' : ''), { 'data-busy': e.busy },
-              (e.allDay ? '' : calTime(e.start) + ' ') + calTitle(e, t.hideTitles))),
-            list.length > per ? h('span.sub', null, '+' + (list.length - per) + ' more') : null,
+            ...(dots ? [list.length ? dotRow(list) : null] : list.slice(0, per).map(chip)),
+            !dots && list.length > per ? h('span.sub.calMoreN', null, '+' + (list.length - per) + ' more') : null,
             list.length ? null : h('span.sub.calFree', null, 'Free'));
         });
       });

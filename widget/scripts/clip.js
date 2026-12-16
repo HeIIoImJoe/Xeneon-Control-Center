@@ -60,6 +60,15 @@ function clipView() {
 }
 
 menus.clip = ['Web clip', 'globe', () => {
+  // No page chosen yet: a normal-sized sheet that says so, with the button to set it up, and nothing to reload.
+  if (!(S.data.clip || {}).url) {
+    const at = sheetLayer();
+    at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, clipName())),
+      h('div.clipEmpty', null, h('span.connMark.big', null, icon('globe')), h('b', null, 'No page chosen yet'),
+        h('span.sub', null, 'Choose the web page, and the charts on it to show, on your PC.'),
+        typeof connSetupButton === 'function' ? connSetupButton('clip', 'Set up Web clip') : null));
+    return;
+  }
   const at = sheetLayer(true);
   at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, clipName()),
     h('button.pill', { onclick: () => act('clip', 'reload') }, 'Reload')), clipView());

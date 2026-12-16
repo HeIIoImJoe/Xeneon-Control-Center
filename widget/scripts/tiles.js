@@ -116,14 +116,27 @@ const TOGGLES = {
 /* ---------- Lists that open over the panel ---------- */
 
 const pick = (service, action, args) => () => act(service, action, args);
-const rowsOf = async (promise, map) => ((await promise) || []).map(map);
-const endpointRows = async (flow) => [
-  flow === 'in' ? { heading: 'Recording devices', note: 'The microphone apps use unless they choose their own' } : { heading: 'Playback devices', note: 'Where Windows plays sound unless an app chooses its own' },
-  ...await rowsOf(act('audio', 'devices', { flow }), (x) => ({
+// A list from the companion; anything else (an error, or nothing yet) is an empty list rather than a crash.
+const rowsOf = async (promise, map) => { const r = await promise; return Array.isArray(r) ? r.map(map) : []; };
+const endpointRows = async (flow) => {
+  // Windows is given 8 seconds to list its devices, so the sheet never sits on "Loading..." for good.
+  const late = new Promise((done) => setTimeout(() => done('late'), 8000));
+  const answer = await Promise.race([act('audio', 'devices', { flow }).catch(() => null), late]);
+  const rows = await rowsOf(answer, (x) => ({
     title: x.name, sub: S.data.audio && S.data.audio[flow] && S.data.audio[flow].id === x.id ? 'In use now' : '', icon: flow === 'in' ? 'mic' : 'headphones',
     active: S.data.audio && S.data.audio[flow] && S.data.audio[flow].id === x.id, tap: pick('audio', 'setDefault', { flow, id: x.id })
-  }))
-];
+  }));
+  const kind = flow === 'in' ? 'input' : 'output';
+  return [
+    flow === 'in' ? { heading: 'Recording devices', note: 'The microphone apps use unless they choose their own' } : { heading: 'Playback devices', note: 'Where Windows plays sound unless an app chooses its own' },
+    // An empty list says so in words, with a way to ask again and Windows' own sound settings.
+    ...(rows.length ? rows : [
+      { title: answer === 'late' ? 'Windows did not answer' : 'No ' + kind + ' devices found', sub: answer === 'late' ? 'Try again in a moment' : 'Check the ' + (flow === 'in' ? 'microphone' : 'speakers or headphones') + ' are plugged in and turned on', icon: 'warning' },
+      { title: 'Refresh', sub: 'Ask Windows for the list again', icon: 'restart', stay: true, tap: () => menus[flow === 'in' ? 'input' : 'output'][2]() },
+      { title: 'Sound settings', sub: 'Opens Windows sound settings', icon: 'settings', tap: openSettings('sound') }
+    ])
+  ];
+};
 const openSettings = (page) => pick('actions', 'run', { steps: [{ kind: 'open', text: 'ms-settings:' + page }] });
 
 // Splits a list into headed groups, in the order given: groups = [[heading, note, test], ...]; a row goes in the first group it passes.
@@ -135,6 +148,14 @@ function grouped(list, groups, row) {
     return mine.length ? [{ heading, note }, ...mine.map(row)] : [];
   });
 }
+
+// What a small menu tile's list holds, said under its name (menus from other files included; a menu not named here
+// shows no line).
+const MENU_HINTS = {
+  monitorInput: 'Choose the cable', power: 'Lock, sleep, restart', networks: 'Join a network', devices: 'Paired devices', music: 'Playlists and queue',
+  discord: 'Servers and channels', moments: 'Clips and capture', nvidia: 'Clips and capture', vpn: 'Countries and servers', lights: 'Scenes and colours',
+  obs: 'Switch scene', food: 'Your orders', parcels: 'Your parcels', wallpapers: 'Choose a wallpaper', backgrounds: 'Choose a background', cameras: 'Camera wall'
+};
 
 // Menus that can show their list inside a big tile, and how often (seconds) the list is refreshed there.
 const INLINE_MENUS = { output: 10, input: 10, monitorInput: 30, networks: 60, devices: 15, power: 3600, lights: 30, music: 30, discord: 300 };
@@ -183,6 +204,13 @@ const menus = {
 function sonarSheet(channel) {
   const name = SONAR[channel][0], mic = channel === 'chatCapture';
   openSheet('Sonar ' + name, async () => {
+    // Sonar not answering: say why and what to do, rather than "Nothing to show."
+    const d = S.data.sonar;
+    if (!d || d.error || !(d.channels || []).length) return [
+      { heading: 'SteelSeries Sonar', note: (d && d.error) || 'Not connected' },
+      { title: 'SteelSeries Sonar isn\'t running', sub: 'Open SteelSeries GG and turn Sonar on', icon: 'warning', tap: () => openApp('gg') },
+      { title: 'Try again', sub: 'Ask Sonar for its devices and presets', icon: 'restart', stay: true, tap: () => sonarSheet(channel) }
+    ];
     const [presets, outputs] = await Promise.all([channel === 'master' ? [] : act('sonar', 'presets', { channel }), act('sonar', 'outputs', { channel })]);
     const preset = (p) => ({ title: p.name, icon: p.favorite ? 'star' : 'mixer', active: p.active, stay: true, choice: true, tap: pick('sonar', 'preset', { id: p.id }) });
     const list = presets || [];
@@ -228,10 +256,19 @@ function readingSeverity(m) {
   return '';
 }
 
+// The line runs the graph's whole width even before a full minute is kept, so a fresh graph is not a sliver at one side.
 function graph(values, max) {
-  const top = max || Math.max(1, ...values) * 1.15;
-  return values.map((v, i) => (i * 100 / 59).toFixed(1) + ',' + (40 - clamp(v / top, 0, 1) * 38).toFixed(1)).join(' ');
+  const top = max || Math.max(1, ...values) * 1.15, span = Math.max(1, values.length - 1);
+  return values.map((v, i) => (i * 100 / span).toFixed(1) + ',' + (40 - clamp(v / top, 0, 1) * 38).toFixed(1)).join(' ');
 }
+
+// Names for a narrow tile, where "Download" would be cut to "Do..." and "CPU load" to "CPU l...": an arrow says which
+// way at a glance, and the part's own short name is enough. The whole name shows with the mouse resting on it.
+const SHORT_NAMES = { down: '↓', up: '↑', cpu: 'CPU', gpu: 'GPU', ram: 'RAM' };
+
+// Process names as Windows gives them: one in capitals ("OUTLOOK") reads as shouting next to "Spotify", so it gets a capital
+// letter only. Short ones ("VLC", "OBS") are left alone, as those are names said letter by letter.
+const topAppName = (name) => (/^[A-Z][A-Z0-9]{4,}$/.test(name) ? name[0] + name.slice(1).toLowerCase() : name);
 
 /* ---------- Tile types ---------- */
 
@@ -262,12 +299,20 @@ function fitView(list, style, n, spot, titled) {
 // and a grid when there are several, whichever leaves each reading closest to a comfortable shape.
 function fitFlow(list, style, n, spot, titled) {
   const W = spot.w * CELL - 36, H = spot.h * CELL - 28 - (titled ? 30 : 0);
-  const ideal = style === 'ring' ? 1 : style === 'graph' ? 1.2 : 1.4;
-  let cols = n, best = -Infinity;
-  for (let c = 1; c <= n; c++) {
-    const r = Math.ceil(n / c), score = -Math.abs(Math.log((W / c) / (H / r) / ideal)) - (c * r - n) * 0.4;
-    if (score > best) { best = score; cols = c; }
-  }
+  const pick = (ideal) => {
+    let cols = n, best = -Infinity;
+    for (let c = 1; c <= n; c++) {
+      const r = Math.ceil(n / c), score = -Math.abs(Math.log((W / c) / (H / r) / ideal)) - (c * r - n) * 0.4;
+      if (score > best) { best = score; cols = c; }
+    }
+    return cols;
+  };
+  let cols = pick(style === 'ring' ? 1 : style === 'graph' ? 1.2 : 1.4);
+  // Rings too small to hold their name ("CPU..." on a 2x2): the name goes under each ring, so a ring and its name
+  // are taller than wide, and two of them sit side by side.
+  const under = style === 'ring' && Math.min(W / cols, H / Math.ceil(n / cols)) < 120;
+  if (under) cols = pick(0.8);
+  list.classList.toggle('under', under);
   list.classList.toggle('flow', n > 1);
   list.classList.toggle('stacked', n > 1 && cols === 1);
   list.style.setProperty('--cols', cols);
@@ -402,16 +447,25 @@ function face(tile, name, label) {
   return { mark, text, all: [mark, text] };
 }
 
+// What a slider with nothing to control says where its number goes, so an empty tile does not look broken.
+const FADER_NONE = {
+  out: 'No device', in: 'No device', sonar: 'Not connected', app: 'Not playing', bright: 'Not available', light: 'Not connected',
+  ytm: (d) => (d.ytm && !d.ytm.error && !d.ytm.status ? 'Nothing playing' : 'Not connected')
+};
+
 const TYPES = {
   fader: {
     fields: [['source', 'Controls', 'select', sourceOptions], ...LOOK, ['steps', 'Script steps ($value holds the level)', 'steps', null, (t) => t.source === 'script']],
     build(t, node, spot) {
       const s = source(t.source, t);
       const f = fader({ ...s, label: t.label || s.label, icon: t.icon || s.icon, iconOff: t.icon ? null : s.iconOff, across: spot.w > spot.h });
+      const number = f.node.querySelector('.number'), none = FADER_NONE[(t.source || 'out').split(':')[0]] || 'Not available';
+      node.classList.add('faderTile');
       node.append(f.node);
       return (d) => {
         if (!t.label && t.source && t.source.startsWith('bright:')) { const m = monitorsOf(d).find((x) => t.source === 'bright:' + x.id); if (m) setText(f.label, m.name); }
         f.update(d);
+        if (f.node.classList.contains('missing')) setText(number, typeof none === 'function' ? none(d) : none);
       };
     }
   },
@@ -428,6 +482,10 @@ const TYPES = {
       // A 2x2 switch keeps its name to one line and shows its state on the icon's ring (main.css), not in a line of text
       // that would sit on the tile's edge; words that offer something to tap still show.
       if (spot.w <= 2 && spot.h <= 2) node.classList.add('ringOnly');
+      // Any low switch (3x2 too) keeps its name to one line, so a wrapped name ("Keyboard / legends") cannot push the
+      // state off the bottom; a long name steps down a size first, as on a 2x2.
+      const oneLine = spot.h <= 2;
+      node.classList.add('pressTile', ...(oneLine ? ['oneLine'] : []));
       const main = h('button.press', { onclick: () => { if (typeof state === 'boolean') set(!state); else if (instead) instead[1](); } }, f.mark, h('span.words', null, f.text, status));
       node.append(main);
       if (details && spot.w > 2) node.append(press('more', 'Details', details));
@@ -443,8 +501,8 @@ const TYPES = {
         if (f.text.textContent !== name || !f.text.dataset.sized) {
           setText(f.text, name);
           f.text.dataset.sized = '1';
-          // On a 2x2 switch a long name steps down a size to stay whole on its one line (measured once drawn).
-          if (node.classList.contains('ringOnly')) requestAnimationFrame(() => { f.text.classList.remove('long'); f.text.classList.toggle('long', f.text.scrollWidth > f.text.clientWidth + 1); });
+          // On a low switch a long name steps down a size to stay whole on its one line (measured once drawn).
+          if (oneLine) requestAnimationFrame(() => { f.text.classList.remove('long'); f.text.classList.toggle('long', f.text.scrollWidth > f.text.clientWidth + 1); });
         }
         const said = f.text.textContent + (status.textContent ? ': ' + status.textContent : '');
         if (main.title !== said) main.title = said; // the whole name and state, also for a screen reader
@@ -473,10 +531,16 @@ const TYPES = {
         return () => { if (Date.now() - at > INLINE_MENUS[t.what] * 1000 && !S.editing) fill(); };
       }
       const status = h('span.sub'), f = face(t, name, label);
+      // menuTile: a chevron in the corner says a tap opens a list (pass-a.css).
+      node.classList.add('pressTile', 'menuTile');
       node.append(h('button.press', { onclick: () => open() }, f.mark, h('span.words', null, f.text, status)));
       return (d) => {
         const flow = t.what === 'output' ? 'out' : t.what === 'input' ? 'in' : null;
-        setText(status, flow && d.audio && d.audio[flow] ? d.audio[flow].name.split(' (')[0] : '');
+        // With no state of its own to show, the line under the name says what the list holds.
+        // (.hint: a 2x2 tile leaves it out, as it would be cut.)
+        const device = flow && d.audio && d.audio[flow] ? d.audio[flow].name.split(' (')[0] : '';
+        status.classList.toggle('hint', !device);
+        setText(status, device || MENU_HINTS[t.what] || '');
       };
     }
   },
@@ -508,6 +572,9 @@ const TYPES = {
       // Shapes: short (one row), narrow (no art), tall (art on top), and with room to spare YouTube Music also lists what plays next.
       const shape = ytm && !t.simple && spot.w >= 11 && spot.h >= 6 ? 'big' : ytm && !t.simple && spot.w >= 11 && spot.h >= 4 ? 'side' : spot.h >= 6 ? 'tall' : '';
       node.classList.add('media', spot.h < 4 ? 'short' : 'full', spot.w < 5 && spot.h < 6 ? 'narrow' : 'roomy', ...(shape ? [shape] : []));
+      // Art beside the song is as wide as it may be (44% of the tile) yet shorter than the tile: rather than a gap under it,
+      // the seek bar and buttons run the whole width under the art and the song (6x4, for one).
+      if (!shape && spot.h >= 4 && spot.w >= 5 && spot.h * CELL - 26 - 0.44 * spot.w * CELL > 60) node.classList.add('controlsUnder');
       const queue = (shape === 'big' || shape === 'side') && h('div.queue');
       let queueKey = '';
       node.append(...[
@@ -543,7 +610,8 @@ const TYPES = {
           : { setup: 'Connect YouTube Music', pairing: 'Code ' + m.code, closed: 'YouTube Music is closed' }[m.status];
         setText(title, m.title || idle || 'Nothing playing');
         setText(artist, m.title ? m.artist : (spotify ? { idle: 'Play a song in Spotify to control it from here' }
-          : { setup: 'In its settings, turn on companion authorization', pairing: 'Check it matches, then choose Allow in YouTube Music' })[m.status] || '');
+          : { setup: 'In its settings, turn on companion authorization', pairing: 'Check it matches, then choose Allow in YouTube Music' })[m.status]
+          || (m.title || idle ? '' : spotify ? 'Play a song in Spotify to control it here' : ytm ? 'Play a song in YouTube Music to control it here' : 'Play something on this PC to control it here'));
         setup.hidden = spotify ? m.status !== 'closed' : m.status !== 'setup';
         if (openYtm) openYtm.show(m.title ? {} : d);
         node.classList.toggle('empty', !m.title);
@@ -648,6 +716,8 @@ const TYPES = {
         }
         if (Object.keys(columns).join() !== had) refitMixerNames(list);
         apps.classList.toggle('none', !running.length);
+        // The apps' share of the width, so every column is as wide as the speakers' and the mixer fills a wide tile.
+        apps.style.setProperty('--apps', Math.max(1, running.length));
       };
     }
   },
@@ -658,7 +728,7 @@ const TYPES = {
     compact: {
       label: 'Sonar', icon: 'mixer',
       when: (s, t) => (s.w * CELL) / (t.channels && t.channels.length ? t.channels.length : 6) < 80,
-      summary: (d) => { const m = sonarChannel(d, 'master'); return d.sonar && d.sonar.error ? 'Not running' : m ? (m.muted ? 'Muted' : 'Master ' + m.volume + '%') : ''; }
+      summary: (d) => { const m = sonarChannel(d, 'master'); return d.sonar && d.sonar.error ? 'Not running' : m ? (m.muted ? 'Muted' : 'Master ' + m.volume + '%') : 'Not connected'; }
     },
     build(t, node, spot) {
       const ids = t.channels && t.channels.length ? t.channels : Object.keys(SONAR);
@@ -667,10 +737,14 @@ const TYPES = {
         return { f, node: h('div.column', null, f.node, spot.h > 3 && press('mixer', SONAR[id][0] + ' presets and output', () => sonarSheet(id))) };
       });
       const problem = h('p.problem'), openGg = appButton('gg'); // while SteelSeries GG is closed (core.js)
+      node.classList.add('sonarMix');
       node.append(h('div.columns', null, columns.map((c) => c.node)), problem, openGg);
       return (d) => {
         columns.forEach((c) => c.f.update(d));
-        setText(problem, (d.sonar && d.sonar.error) || '');
+        // No channels at all (Sonar not answering yet): say so, rather than six empty sliders and no word why.
+        const none = !(d.sonar && d.sonar.error) && !((d.sonar && d.sonar.channels) || []).length;
+        node.classList.toggle('sonarOff', none || !!(d.sonar && d.sonar.error));
+        setText(problem, (d.sonar && d.sonar.error) || (none ? 'Waiting for SteelSeries Sonar. Is GG running with Sonar on?' : ''));
         openGg.show(d.sonar && d.sonar.error ? d : {});
       };
     }
@@ -701,14 +775,19 @@ const TYPES = {
             }
             return r;
           });
-          list.replaceChildren(...(rows.length ? rows.map((r) => r.node) : [h('span.sub', null, 'No reading')]));
+          // Nothing to show: the words sit in the middle of the tile whatever its style (pass-a.css).
+          list.replaceChildren(...(rows.length ? rows.map((r) => r.node) : [h('span.sub.noReading', null, 'No reading')]));
           list.classList.toggle('single', rows.length === 1);
           if (VIEWS.some(([v]) => v === t.style)) fitView(list, t.style, rows.length, spot, !!t.label);
           else if (t.style !== 'bar') fitFlow(list, t.style || 'number', rows.length, spot, !!t.label);
         }
         found.forEach((m, i) => {
           const [value, unit] = reading(m, t), r = rows[i];
-          setText(r.name, (t.names && t.names[m.id]) || m.name.replace(': used', ':'));
+          const full = (t.names && t.names[m.id]) || m.name.replace(': used', ':');
+          const short = spot.w <= 2 && !(t.names && t.names[m.id]) && SHORT_NAMES[m.id];
+          setText(r.name, short || full);
+          r.name.classList.toggle('glyph', !!short && short.length === 1); // an arrow, drawn bigger (pass-a.css)
+          if (r.name.title !== full) r.name.title = full;
           setText(r.value, value);
           setText(r.unit, unit);
           r.node.style.setProperty('--level', clamp(m.value / (m.max || Math.max(1, ...(S.history[m.id] || [1]))), 0, 1));
@@ -730,6 +809,7 @@ const TYPES = {
     build(t, node) {
       const key = 'button:' + t.id;
       const f = face(t, 'bolt', 'Button');
+      node.classList.add('pressTile');
       if (t.toggles) node.classList.add('switch');
       const isOn = () => t.toggles && localStorage.getItem(key) === '1';
       const draw = () => {
@@ -765,13 +845,21 @@ const TYPES = {
       if (t.style === 'analog') return analogClock(t, node, spot);
       const time = h('b'), date = h('span.sub'), secs = spot.w >= 6 && spot.h >= 4 && !t.simple && h('span.secs');
       if (t.noDate) date.hidden = true;
-      node.classList.add('clock');
+      // clockTile: the digits are sized for this tile alone (pass-a.css), not for the weather and countdown that share .clock.
+      node.classList.add('clock', 'clockTile', ...(t.hour12 ? ['h12'] : []));
       node.append(secs ? h('div.clockTime', null, time, secs) : time, date);
+      // A narrow clock has no room for "Wednesday 16 December": a shorter date stays whole ("Wed 16 Dec" on a 2x2).
+      const dateStyle = { weekday: spot.w < 3 ? 'short' : 'long', day: 'numeric', month: spot.w < 4 ? 'short' : 'long' };
+      // A square-ish clock (4x4) is held back by its width, not its height: the date takes two big lines, weekday
+      // over day and month, so the tile is filled rather than half empty (pass-a.css .twoLine).
+      const twoLine = !secs && spot.h >= 4 && spot.w >= 3 && spot.w < spot.h * 1.6;
+      if (twoLine) node.classList.add('twoLine');
       return () => {
         const now = new Date();
         setText(time, now.toLocaleTimeString([], { hour: t.hour12 ? 'numeric' : '2-digit', minute: '2-digit', hour12: !!t.hour12 }));
         if (secs) setText(secs, String(now.getSeconds()).padStart(2, '0'));
-        setText(date, now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }));
+        setText(date, twoLine ? now.toLocaleDateString([], { weekday: 'long' }) + '\n' + now.toLocaleDateString([], { day: 'numeric', month: 'long' })
+          : now.toLocaleDateString([], dateStyle));
       };
     }
   },
@@ -823,7 +911,9 @@ const TYPES = {
         node.classList.toggle('done', !!v.end && rest === 0);
         setIcon(go.firstChild, v.end && rest > 0 ? 'pause' : 'play');
       };
-      node.classList.add('timer');
+      node.classList.add('timer', 'timerTile');
+      // A long, low timer: the time on the left and its buttons together on the right, not spread across the tile.
+      if (spot.w >= spot.h * 3) node.classList.add('beside');
       // A narrow timer keeps start and reset; +1 and +5 need more room.
       const roomy = spot.w >= 3;
       node.append(time, h('div.controls', null, roomy && h('button.round', { onclick: () => add(60) }, '+1'), roomy && h('button.round', { onclick: () => add(300) }, '+5'), go, press('close', 'Reset', () => write({ left: 0 }))));
@@ -843,7 +933,9 @@ const TYPES = {
       const fit = { bar: (spot.h * 2 - 2) * (two ? 2 : 1), list: spot.h * 3 - 2, cards: Math.floor(W / 125) * Math.max(1, Math.floor(H / 75)),
         columns: Math.floor(W / 64), ring: Math.floor(W / Math.max(80, H)) }[style];
       const count = Number(t.count) || clamp(fit, 1, 8);
-      node.classList.add('sensor');
+      node.classList.add('sensor', 'topApps');
+      // A tall list of bars: rows sit together under the title, in bigger text, rather than spread far apart.
+      if (style === 'bar' && !two && spot.h >= 6) node.classList.add('tallList');
       node.append(h('span.label', null, t.label || 'Busiest apps'), list);
       return (d) => {
         const apps = ((d.system && d.system.top) || []).slice(0, count);
@@ -854,7 +946,7 @@ const TYPES = {
         while (list.children.length < apps.length) list.append(h('div.reading', null, h('span.sub'), h('span.value', null, h('b'), h('small', null, '%'))));
         apps.forEach((a, i) => {
           const row = list.children[i];
-          setText(row.firstChild, a.name);
+          setText(row.firstChild, topAppName(a.name));
           setText(row.lastChild.firstChild, String(a.value));
           const level = String(clamp(a.value / 100, 0, 1));
           if (row.style.getPropertyValue('--level') !== level) row.style.setProperty('--level', level);
@@ -947,7 +1039,7 @@ function speedTile(t, node) {
     const wide = W / H >= 1.5;
     stats.hidden = !wide;
     const size = wide ? Math.min(H, W * 0.45) : Math.min(W, H);
-    const cx = wide ? size / 2 + 4 : W / 2, cy = H / 2 + size * 0.05, r = size * 0.36, lw = Math.max(5, r * 0.13);
+    const cx = wide ? size / 2 + 4 : W / 2, cy = H / 2 + size * 0.05, r = size * 0.4, lw = Math.max(5, r * 0.13);
     const tint = (p) => (p === 'up' ? UP : accent);
 
     // The run so far, as a soft wave along the bottom.
@@ -968,14 +1060,14 @@ function speedTile(t, node) {
     ctx.globalAlpha = 0.13; ctx.strokeStyle = ink; ctx.lineWidth = lw;
     ctx.beginPath(); ctx.arc(cx, cy, r, a0, a0 + sweep); ctx.stroke();
 
-    // Scale marks; numbers only when there is room for them.
+    // Scale marks; numbers only when there is room for them (a 2x2 dial is too small: they crowd the GO).
     ctx.lineWidth = 2;
     ctx.font = Math.round(r * 0.12) + 'px ' + font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const v of TICKS) {
       const t = a0 + sweep * frac(v), c = Math.cos(t), sn = Math.sin(t);
       ctx.globalAlpha = 0.35; ctx.strokeStyle = ink;
       ctx.beginPath(); ctx.moveTo(cx + c * (r + lw * 0.95), cy + sn * (r + lw * 0.95)); ctx.lineTo(cx + c * (r + lw * 1.45), cy + sn * (r + lw * 1.45)); ctx.stroke();
-      if (r > 62) { ctx.globalAlpha = 0.5; ctx.fillStyle = ink; ctx.fillText(v >= 1000 ? v / 1000 + 'G' : v, cx + c * (r - lw * 1.7), cy + sn * (r - lw * 1.7)); }
+      if (r > 80) { ctx.globalAlpha = 0.5; ctx.fillStyle = ink; ctx.fillText(v >= 1000 ? v / 1000 + 'G' : v, cx + c * (r - lw * 1.7), cy + sn * (r - lw * 1.7)); }
     }
 
     // The reading itself, glowing while it moves.
@@ -1028,7 +1120,8 @@ function speedTile(t, node) {
     ctx.globalAlpha = 1; ctx.fillStyle = ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.font = '600 ' + Math.round(r * (big.length > 4 ? 0.4 : 0.5)) + 'px ' + font;
     ctx.fillText(big, cx, cy - r * 0.04);
-    ctx.globalAlpha = 0.65; ctx.font = Math.round(r * 0.16) + 'px ' + font;
+    // Never smaller than 13 px, so "Tap to test" can be read on a small dial.
+    ctx.globalAlpha = 0.65; ctx.font = Math.max(13, Math.round(r * 0.16)) + 'px ' + font;
     ctx.fillText(caption, cx, cy + r * 0.38);
     ctx.globalAlpha = 1;
   }

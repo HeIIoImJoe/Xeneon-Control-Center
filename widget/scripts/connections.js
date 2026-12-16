@@ -203,7 +203,7 @@ function connPage(body, c, opts) {
     result.className = 'connResult ' + now.kind;
     setText(result, now.kind === 'live' ? 'Working: ' + c.name + ' answered.' : now.kind === 'setup' ? 'Not set up yet. Follow the steps below.' : now.kind === 'info' ? now.word + '.' : now.word + '. ' + (c.id === 'obs' || c.id === 'hass' ? 'Check the address and that it is running, then press Connect again.' : 'Follow the steps below again.'));
     const badge = body.querySelector('.connHero .connState');
-    if (badge) badge.replaceWith(connBadge(now));
+    if (badge) badge.replaceWith(connBadge(opts.sheet && now.kind === 'setup' ? { ...now, word: 'Not set up yet' } : now));
   };
   const links = (typeof c.links === 'function' ? c.links() : c.links) || [];
   const card = c.card();
@@ -215,11 +215,19 @@ function connPage(body, c, opts) {
     // Once it works, the setup steps fold away.
     const steps = card.querySelector(':scope > ol');
     if (steps && st.kind === 'live') { const fold = h('details.connFold', null, h('summary', null, 'Setup steps')); steps.replaceWith(fold); fold.append(steps); }
+    // As a sheet on the panel, before it is set up, the card's first button is the way to set it up ("Open cameras
+    // and doorbell", "Pair Wi-Fi lights"): it looks like the main button (pass-e.css), not a faint row.
+    const main = opts.sheet && st.kind === 'setup' && [...card.querySelectorAll('button')].find((b) => !b.closest('details'));
+    if (main) main.classList.add('connMain');
   }
+  // A printer test with no printer added only says "not set up", so it waits for the first printer.
+  const canTest = c.id !== 'pins' && !(c.id === 'bambu' && st.kind === 'setup');
   body.append(
     opts.sheet ? null : h('div.connTop', null, h('button.connBack', { onclick: () => openConnections() }, icon('back'), 'All connections')),
-    h('div.connHero', null, h('span.connMark.big', null, icon(c.mark)), h('div.connWho', null, h('b', null, c.name), connBadge(st)),
-      c.id === 'pins' ? null : test),
+    // As a sheet the name is already in its title bar, and the state reads as a plain line, not a link-like "Set up ›".
+    h('div.connHero', null, h('span.connMark.big', null, icon(c.mark)),
+      h('div.connWho', null, opts.sheet ? null : h('b', null, c.name), connBadge(opts.sheet && st.kind === 'setup' ? { ...st, word: 'Not set up yet' } : st)),
+      canTest ? test : null),
     result,
     h('p.connUsed', null, h('b', null, 'Used for: '), c.used),
     links.length && st.kind !== 'live' ? h('div.connLinks', null, links.map(([label, url]) => h('button', { onclick: () => connOpenUrl(url) }, icon('open'), label))) : null,
@@ -322,10 +330,14 @@ function connGo(x, back) {
 }
 
 // The button a waiting tile shows in place of "set this up under Connections". x: a connection id, or connNeeds' answer.
+// It carries a short word too ("Set up", "Add"), which a cover two cells wide shows in place of the full words
+// (main.css); the full words stay in its title, for a screen reader and a long press.
 function connSetupButton(x, label, glyph) {
   const c = x && x.name ? x : CONNECTIONS.find((y) => y.id === x);
-  return h('button.pill.connSetup.noSwipe', { onclick: (e) => { e.stopPropagation(); e.preventDefault(); connGo(c); } },
-    icon(glyph || 'link'), label || 'Set up ' + (c ? c.name : ''));
+  const words = label || 'Set up ' + (c ? c.name : '');
+  const short = /^set up\b/i.test(words) ? 'Set up' : words.length <= 8 ? words : words.split(' ')[0];
+  return h('button.pill.connSetup.noSwipe', { title: words, 'aria-label': words, onclick: (e) => { e.stopPropagation(); e.preventDefault(); connGo(c); } },
+    icon(glyph || 'link'), h('span.csFull', null, words), h('span.csShort', null, short));
 }
 
 // After a tile is added (editor.js): once its service has had a moment to answer, ask if it still needs connecting.

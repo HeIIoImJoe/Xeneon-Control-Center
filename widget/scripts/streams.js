@@ -137,7 +137,7 @@ window.addEventListener('message', (e) => {
 });
 
 // Mute, volume and quality for a player frame (Kick's player has no API: only mute, by reloading it).
-function stControls(p, frame, startMuted) {
+function stControls(p, frame, startMuted, onProblem) {
   const state = { muted: startMuted, volume: 0.5 };
   const send = (cmd, value) => frame.contentWindow && frame.contentWindow.postMessage({ cmd, value }, ST_HOME);
   const mute = h('button.round', { 'aria-label': 'Sound', onclick: (e) => { e.stopPropagation(); state.muted = !state.muted; send('muted', state.muted); draw(); } }, icon('speaker'));
@@ -146,6 +146,7 @@ function stControls(p, frame, startMuted) {
   const quality = h('select.stQuality', { hidden: true, 'aria-label': 'Quality', onchange: (e) => send('quality', e.target.value) });
   const draw = () => { setIcon(mute.firstChild, state.muted || state.volume === 0 ? 'speakerOff' : 'speaker'); vol.value = Math.round(state.volume * 100); };
   const heard = (s) => {
+    if (s.problem && onProblem) onProblem(s.problem);
     if (typeof s.muted === 'boolean') state.muted = s.muted;
     if (typeof s.volume === 'number') state.volume = s.volume;
     if (s.qualities && s.qualities.length) {
@@ -158,7 +159,8 @@ function stControls(p, frame, startMuted) {
   };
   frame.addEventListener('load', () => stPlayers.set(frame.contentWindow, heard));
   draw();
-  return { nodes: [mute, vol, quality], forget: () => stPlayers.delete(frame.contentWindow) };
+  // listen: hear the frame from as soon as it is on the page. A player that fails says so before its load event.
+  return { nodes: [mute, vol, quality], listen: () => { if (frame.contentWindow) stPlayers.set(frame.contentWindow, heard); }, forget: () => stPlayers.delete(frame.contentWindow) };
 }
 
 // The full-panel player: video, controls, chat beside it (ours for Twitch, the site's own for Kick and YouTube live) and Pop out.
@@ -176,7 +178,9 @@ function stWatch(e) {
   const out = h('button.pill.quiet', { onclick: () => stPopOut(p, name, video) }, icon('open'), h('span', null, 'Pop out'));
   const leave = () => { if (controls) controls.forget(); if (chatView) chatView.stop(); at.close(); };
   // Age-gated or sign-in-only: the same stream in the signed-in window, where a sign-in stays.
-  const signed = h('button.pill.quiet', { onclick: () => { leave(); stSignedIn(p, name, video); } }, icon('person'), h('span', null, 'Signed in'));
+  // Named for what it opens, so it does not read as a "you are signed in" state.
+  const signed = h('button.pill.quiet', { title: 'Watch in the signed-in window, which keeps your sign-in', onclick: () => { leave(); stSignedIn(p, name, video); } },
+    icon('person'), h('span', null, 'Signed-in window'));
   const top = h('div.sheetTop', null, press('back', 'Back', leave),
     h('b', null, p === 'youtube' && e.title ? e.title : display || name), h('span.stSite', { 'data-site': p }, ST_SITES[p]));
   if (stNeedsSignIn(e)) {
@@ -191,7 +195,16 @@ function stWatch(e) {
     top.append(h('span.stGrow'), signed, out);
   } else if (stCanEmbed(p)) {
     frame = stFrame(stPlayerSrc(p, name, { muted, video }));
-    controls = stControls(p, frame, muted);
+    // The player page's own message is small text in the corner of a black stage; say it here, readably, with the
+    // two ways on: try again, or watch it in the browser.
+    const failed = (text) => {
+      if (stage.querySelector('.stCannot')) return;
+      const card = h('div.stCannot.stFailed', null, h('b', null, 'The stream did not load'), h('span.sub', null, text),
+        h('div.stFailButtons', null, h('button.pill', { onclick: () => { card.remove(); frame.src = stPlayerSrc(p, name, { muted, video }); controls.listen(); } }, icon('restart'), h('span', null, 'Try again')),
+          h('button.pill.quiet', { onclick: () => stPopOut(p, name, video) }, icon('open'), h('span', null, 'Pop out'))));
+      stage.append(card);
+    };
+    controls = stControls(p, frame, muted, failed);
     stage.append(frame);
     top.append(h('span.stGrow'), ...controls.nodes, chatBtn, signed, out);
   } else {
@@ -212,6 +225,8 @@ function stWatch(e) {
     side.append(chatBox);
   };
   at.node.replaceChildren(top, h('div.stWatch', null, stage, side));
+  // On the page now, so the player can be heard from the start (a failing player says so before its load event).
+  if (controls) controls.listen();
 }
 
 /* ---------- Twitch chat, read anonymously over IRC (one connection for the whole panel) ---------- */
@@ -835,10 +850,20 @@ function stFitCards(body, thumbs) {
       const used = Math.min(count, cols * rows);
       if (!best || used > best.used) best = { cols, rows, used };
     }
+    // No card with a picture fits and only one would show, squeezed (a short, narrow tile): list rows without pictures.
+    const list = thumbs && !best && smallest && smallest.cols === 1 && count > 1;
+    const pics = thumbs && !list;
+    body.classList.toggle('stNoPics', list);
+    if (list) {
+      const rowH = info - 8, rows = Math.max(1, Math.floor((H + gap) / (rowH + gap)));
+      const cols = Math.max(1, Math.min(Math.floor((W + gap) / (230 + gap)), Math.ceil(count / rows)));
+      best = { cols, rows, used: 0 };
+    }
     best = best || smallest;
     body.style.setProperty('--cols', best.cols);
     // With pictures, the rows share the height (the picture takes what the words leave); without, cards keep their size.
-    body.style.setProperty('--row', thumbs ? Math.floor((H - (best.rows - 1) * gap) / best.rows) + 'px' : 'auto');
+    // In the list (no pictures) the rows share the height too, so the last row is never cut at the bottom; the rest scroll.
+    body.style.setProperty('--row', pics || list ? Math.floor((H - (best.rows - 1) * gap) / best.rows) + 'px' : 'auto');
   };
   // Measured on the next frame, not inside the observer: resizing the cards there would re-trigger it in the same frame.
   let frame = 0;
@@ -886,7 +911,9 @@ TYPES.streamslive = {
           h('span.stLiveTag', null, 'LIVE'), h('span.stViewers', null, '👁 ' + stViewers(e.viewers))),
         h('div.stInfo', null, stAvatar(e),
           h('div.stWords', null, h('b', null, e.display || e.name, ' ', h('span.stSite', { 'data-site': e.p }, ST_SITES[e.p])), h('span.stTitle', null, e.title || ''),
-            h('span.sub', null, [e.game, t.noThumbs ? stViewers(e.viewers) + ' watching' : '', stUptime(e.since)].filter(Boolean).join(' · '))),
+            h('span.sub', null, [e.game, t.noThumbs ? stViewers(e.viewers) + ' watching' : '', stUptime(e.since)].filter(Boolean).join(' · '),
+              // The viewer count is on the picture; when a short tile leaves the pictures out (stNoPics), it shows here.
+              t.noThumbs ? null : h('span.stWatching', null, ' · ' + stViewers(e.viewers) + ' watching'))),
           h('button.round.stOut', { 'aria-label': 'Pop out', onclick: (ev) => { ev.stopPropagation(); stPopOut(e.p, e.name, e.video); } }, icon('open'))))),
       ...off.map((e) => h('div.stCard.off', { onclick: () => stPopOut(e.p, e.name) }, h('div.stInfo', null, stAvatar(e),
         h('div.stWords', null, h('b', null, e.display || e.name, ' ', h('span.stSite', { 'data-site': e.p }, ST_SITES[e.p])), h('span.sub', null, e.missing ? 'Channel not found' : 'Offline'))))),
@@ -945,8 +972,15 @@ TYPES.streamsplayer = {
         return;
       }
       const frame = stFrame(stPlayerSrc(pick.p, pick.name, { muted: !t.sound, video: pick.video }));
-      controls = stControls(pick.p, frame, !t.sound);
+      // The player page's own message runs past the frame's edges on a small tile; show it here instead, wrapped to fit
+      // (Pop out stays in the bar underneath).
+      const failed = (text) => {
+        if (box.querySelector('.stPlayerProblem')) return;
+        box.append(h('div.stPlayerProblem', null, h('span.sub', null, text)));
+      };
+      controls = stControls(pick.p, frame, !t.sound, failed);
       box.replaceChildren(frame);
+      controls.listen();
       bar.replaceChildren(h('b', null, pick.display || pick.name), h('span.stSite', { 'data-site': pick.p }, ST_SITES[pick.p]), h('span.stGrow'), ...controls.nodes, big, out);
     };
   }

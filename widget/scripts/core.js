@@ -908,6 +908,13 @@ function liftTitle(node, n, shift, mid) {
   const found = tileTitle(node, shift - 2, shift + n.d);
   if (!found) return;
   const title = found.e, tb = found.b;
+  // A title with its own line under it ("5 in channel") stays where it is: lifted alone it would leave that line behind.
+  const block = title.parentElement;
+  if (block && block !== node) for (const e of block.children) {
+    if (e === title || !still(e) || !shows(e, node) || !e.textContent.trim()) continue;
+    const b = box(e);
+    if (b.y0 >= tb.y1 - 2 && b.y0 - tb.y1 < 24 && b.x0 < tb.x1 && b.x1 > tb.x0) return;
+  }
   // The icon just before it on the same line, if any.
   const group = [title];
   let icon = null, ib = null;
@@ -1660,6 +1667,32 @@ function closeSheet() {
   $('sheet').querySelectorAll('video').forEach((v) => v.pause());
   $('sheet').hidden = true;
 }
+
+// A floating sheet stays inside the panel below the top bar (--sheet-top, used in the stylesheet), so the bar stays in
+// view, and never runs past the bottom: what does not fit scrolls. Anything that scrolls and has more below its bottom
+// edge gets .moreBelow, which the stylesheet shows as a soft fade. Watched here once for every way a sheet is opened
+// (openSheet, sheetLayer, popup and the files that fill #sheet themselves).
+(function watchSheet() {
+  const sheet = $('sheet');
+  if (!sheet) return;
+  let queued = 0;
+  const scrolls = (n) => { const y = getComputedStyle(n).overflowY; return y === 'auto' || y === 'scroll'; };
+  const check = () => {
+    queued = 0;
+    if (sheet.hidden) return;
+    const bar = $('topbar');
+    const top = bar && !bar.hidden && !sheet.classList.contains('full') ? bar.offsetTop + bar.offsetHeight : 0;
+    if (sheet.style.getPropertyValue('--sheet-top') !== top + 'px') sheet.style.setProperty('--sheet-top', top + 'px');
+    for (const n of [sheet, ...sheet.querySelectorAll('*')]) {
+      const more = n.clientHeight > 0 && n.scrollHeight - n.scrollTop - n.clientHeight > 4 && scrolls(n);
+      if (more !== n.classList.contains('moreBelow')) n.classList.toggle('moreBelow', more);
+    }
+  };
+  const soon = () => { if (!queued) queued = requestAnimationFrame(check); };
+  new MutationObserver(soon).observe(sheet, { attributes: true, attributeFilter: ['hidden', 'class'], childList: true, subtree: true });
+  sheet.addEventListener('scroll', soon, { capture: true, passive: true });
+  window.addEventListener('resize', soon);
+})();
 
 // A video or picture in a pop-up. src: an address, or a path on the companion like /media/clip?t=...
 // buttons: [label, onclick] shown beside the title (e.g. open in the browser).
