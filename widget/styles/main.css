@@ -3236,14 +3236,47 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 /* Explanations (p.sub) on these pages wrap rather than end in "..." after one line */
 :where(.cpSheet, .popBody, .kfCoverCard) p.sub { white-space: normal; overflow: visible; }
 
-/* ---------- MSI monitor tile (msi.js) ---------- */
-.msiTile { display: flex; flex-direction: column; gap: 10px; }
-.msiTile .msiRow { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.msiTile .msiRange { flex: 1; min-width: 0; accent-color: var(--accent); height: 28px; }
-.msiTile .msiLevel { min-width: 3.2em; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
-.msiTile .msiLabel { color: var(--muted); white-space: nowrap; }
-.msiTile .msiModes, .msiTile .msiShift { display: flex; flex-wrap: wrap; gap: 8px; }
-.msiTile .msiWhen { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.msiTile .msiRefresh { display: inline-flex; align-items: center; gap: 8px; }
-.msiTile .msiRefresh.armed { background: #c0392b; color: #fff; }
-.msiTile.missing .msiRow, .msiTile.missing .msiModes { opacity: 0.35; pointer-events: none; }
+/* ---------- MSI monitor tile (msi.js): one, two or three columns by the tile's width ---------- */
+.msiTile { display: flex; flex-direction: column; gap: 0.55em; min-height: 0; }
+.msiTop { display: flex; align-items: center; gap: 0.5em; min-width: 0; }
+.msiTop > b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.05em; }
+.msiTop .round { flex: none; }
+.msiBadge { flex: none; padding: 0.2em 0.7em; border-radius: 1em; font-size: 0.78em; font-weight: 600; color: var(--ink); background: var(--accent); white-space: nowrap; }
+.msiBadge.hdr { color: var(--text); background: var(--line); }
+.msiBody { flex: 1; min-height: 0; display: grid; gap: 0.6em; grid-template-columns: 1fr; align-content: start; overflow-y: auto; scrollbar-width: none; }
+.msiCols2 .msiBody, .msiCols3 .msiBody { align-content: stretch; }
+.msiCols2 .msiBody { grid-template-columns: 1.15fr 1fr; }
+.msiCols3 .msiBody { grid-template-columns: 1.15fr 1fr 1fr; }
+.msiCard { display: flex; flex-direction: column; gap: 0.55em; min-width: 0; padding: 0.7em 0.8em; border-radius: 0.9em; background: color-mix(in srgb, var(--text) 5%, transparent); }
+.msiCols1 .msiCard { padding: 0.55em 0.65em; }
+.msiHead { display: flex; align-items: center; justify-content: space-between; font-size: 0.72em; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.msiSub { margin-bottom: -0.25em; font-size: 0.72em; color: var(--muted); }
+.msiSlider { display: flex; flex-direction: column; gap: 0.25em; }
+.msiSliderTop { display: flex; align-items: center; gap: 0.45em; font-size: 0.88em; }
+.msiSliderTop span:not(.icon) { flex: 1; color: var(--muted); }
+.msiSliderTop .icon { font-size: 1.05em; }
+.msiValue { font-family: var(--numbers); font-variant-numeric: tabular-nums; }
+.msiRange { --f: 50%; width: 100%; height: 1.9em; margin: 0; background: transparent; -webkit-appearance: none; appearance: none; touch-action: none; }
+.msiRange::-webkit-slider-runnable-track { height: 0.55em; border-radius: 1em; background: linear-gradient(to right, var(--accent) var(--f), var(--line) var(--f)); }
+.msiRange::-webkit-slider-thumb { -webkit-appearance: none; width: 1.35em; height: 1.35em; margin-top: -0.4em; border-radius: 50%; background: var(--text); box-shadow: 0 1px 4px rgb(0 0 0 / 0.4); }
+.msiModes, .msiSeg { display: grid; gap: 0.35em; }
+.msiModes button, .msiSeg button { min-width: 0; padding: 0.5em 0.3em; border-radius: 0.6em; font-size: 0.84em; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--line); }
+.msiModes button.on, .msiSeg button.on { color: var(--ink); background: var(--accent); }
+.msiSeg { gap: 0.2em; padding: 0.2em; border-radius: 0.75em; background: var(--line); }
+.msiSeg button { padding: 0.42em 0.3em; background: transparent; }
+.msiField { display: flex; flex-direction: column; gap: 0.3em; min-width: 0; }
+.msiLabel { font-size: 0.8em; color: var(--muted); }
+.msiToggles { display: grid; grid-template-columns: 1fr 1fr; gap: 0.35em; }
+.msiToggle { display: flex; align-items: center; gap: 0.5em; min-width: 0; padding: 0.5em 0.6em; border-radius: 0.6em; font-size: 0.84em; text-align: left; background: var(--line); }
+.msiToggle span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msiToggle i { flex: none; position: relative; width: 1.9em; height: 1.05em; border-radius: 1em; background: color-mix(in srgb, var(--text) 25%, transparent); transition: background 0.15s; }
+.msiToggle i::after { content: ''; position: absolute; top: 0.15em; left: 0.15em; width: 0.75em; height: 0.75em; border-radius: 50%; background: var(--text); transition: transform 0.15s; }
+.msiToggle.on i { background: var(--accent); }
+.msiToggle.on i::after { transform: translateX(0.85em); background: var(--ink); }
+.msiRefreshRow { display: flex; align-items: center; gap: 0.6em; min-width: 0; margin-top: auto; }
+.msiRefresh { flex: none; display: inline-flex; align-items: center; gap: 0.45em; }
+.msiRefresh.armed { background: #c0392b; color: #fff; }
+.msiWhen { flex: 1; min-width: 0; font-size: 0.78em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msiNote { margin: 0; font-size: 0.8em; }
+.msiTile.missing .msiBody { opacity: 0.35; pointer-events: none; }
+.msiShort .msiCard { gap: 0.4em; padding: 0.45em 0.6em; }

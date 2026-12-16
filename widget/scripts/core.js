@@ -6,6 +6,9 @@ const standalone = location.port === '47820' && new URLSearchParams(location.sea
 const inWidget = location.port !== '47820' || standalone; // otherwise this is the editor page in a browser
 // On a screen other than the Xeneon Edge (or in a floating window) the panel takes the window's own shape, in whole cells.
 const fitScreen = standalone && new URLSearchParams(location.search).has('fit');
+// The panel window the app opens itself (Standalone.cs adds screen=1). The same address opened by hand in a browser
+// only shows the panel: it never takes its window size as the screen's, which would make tiles stop fitting on the Edge.
+const panelWindow = standalone && new URLSearchParams(location.search).has('screen');
 
 const S = {
   data: {}, online: null, problem: '',
@@ -749,7 +752,7 @@ function useBackground(item) {
 const SLOTS = [[840, 344], [840, 696], [1688, 696], [2536, 696], [696, 416], [696, 840], [696, 1688], [696, 2536]];
 const CELL = 85;
 const view = () => [document.documentElement.clientWidth, document.documentElement.clientHeight];
-const slotIsReal = () => fitScreen || view()[0] >= 600; // iCUE also draws small previews
+const slotIsReal = () => (!standalone || panelWindow) && (fitScreen || view()[0] >= 600); // iCUE also draws small previews
 
 function nativeSize() {
   const [w, h] = view();

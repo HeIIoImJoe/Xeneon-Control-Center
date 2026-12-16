@@ -120,7 +120,7 @@ All screenshots use made-up sample data.
 *Puffco: heat profiles, the lantern, battery, and the dab tracker with its cleaning reminder, plus top bar parts.*
 
 ![MSI monitor](docs/screenshots/msi-monitor.jpg)
-*MSI OLED monitor: picture profiles, brightness, pixel shift, panel refresh and every OLED care setting, over the monitor's own USB cable.*
+*MSI OLED monitor at three tile sizes: picture profiles, brightness and contrast, OLED care with pixel shift, dimming and panel refresh, and colour and HDR settings on the widest, over the monitor's own USB cable.*
 
 | | |
 |---|---|

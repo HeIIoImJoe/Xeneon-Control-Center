@@ -279,7 +279,7 @@ static class Standalone
         KillLeftovers();
         var b = floats ? FloatingPlace() : screen.Bounds;
         // On the Edge the panel keeps iCUE's sizes; anywhere else it takes the shape of its screen or window.
-        var url = Server.Url.TrimEnd('/') + "/?panel=" + Uri.EscapeDataString(Panel) + (floats || !EdgeShaped(screen) ? "&fit=1" : "");
+        var url = Server.Url.TrimEnd('/') + "/?panel=" + Uri.EscapeDataString(Panel) + "&screen=1" + (floats || !EdgeShaped(screen) ? "&fit=1" : "");
         // No sign-in, sync or pop-ups on this profile (Edge signs new profiles in to the Windows account otherwise).
         var args = (floats ? "--app=\"" + url + "\"" : "--kiosk \"" + url + "\" --edge-kiosk-type=fullscreen") +
             " --user-data-dir=\"" + profile + "\" --no-first-run --no-default-browser-check" +
