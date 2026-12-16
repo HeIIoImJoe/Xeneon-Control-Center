@@ -7,7 +7,7 @@ const IT_SERVICES = [['github', 'GitHub'], ['cloudflare', 'Cloudflare'], ['disco
   ['figma', 'Figma'], ['reddit', 'Reddit'], ['1password', '1Password'], ['digitalocean', 'DigitalOcean'], ['vercel', 'Vercel'], ['npm', 'npm'], ['linear', 'Linear']];
 const IT_DEFAULT = ['github', 'cloudflare', 'discord', 'slack', 'm365', 'azure', 'aws', 'gcloud'];
 const IT_LEVELS = { major: 0, down: 0, minor: 1, warn: 1, maint: 2, unknown: 3, wait: 4, ok: 5, up: 5 };
-const IT_FEEDS = [['kev', 'Exploited (CISA)'], ['nvd', 'CVE search'], ['sonicwall', 'SonicWall'], ['radar', 'Outages (Radar)']];
+const IT_FEEDS = [['kev', 'Exploited (CISA)'], ['high', 'High scores'], ['nvd', 'CVE search'], ['sonicwall', 'SonicWall'], ['radar', 'Outages (Radar)']];
 
 const itData = (d) => (d || S.data).it || {};
 const IT_THREAT_MAP = 'https://securitycenter.sonicwall.com/m/page/capture-labs-threat-metrics';
@@ -162,7 +162,7 @@ TYPES.itmon = {
 // Pop-ups for a monitor going down or coming back, a pinned service having trouble or recovering, and new exploited
 // vulnerabilities. Your own monitors sound by default (Alert pulse down, All clear back up: SOUND_DEFAULTS); services
 // and threats are silent unless a sound is chosen for them under Sounds.
-SOUND_KINDS.push(['monitors', 'Monitors down and back up'], ['status', 'Service incidents and recoveries'], ['threats', 'New exploited vulnerabilities']);
+SOUND_KINDS.push(['monitors', 'Monitors down and back up'], ['status', 'Service incidents and recoveries'], ['threats', 'New exploited and high-score vulnerabilities']);
 const IT_ALERTS = { monitor: 'monitors', status: 'status', threat: 'threats' };
 let itSeen = null;
 const itAlerts = [];
@@ -171,7 +171,7 @@ function itAlertTap(e) {
   if (e.kind === 'monitor') return itMonSheet(e.key);
   if (e.kind === 'status') { const s = (itData().status || {})[e.key]; return s && itStatusSheet(s); }
   if (e.items.length === 1) return itThreatSheet(e.items[0]);
-  return openSheet('New exploited vulnerabilities', async () => e.items.map((x) => ({ title: x.title, sub: x.id + ' · ' + x.sub, icon: 'warning', tap: () => itOpen(x.link) })));
+  return openSheet(e.word === 'NEW CVE' ? 'New high-score CVEs' : 'New exploited vulnerabilities', async () => e.items.map((x) => ({ title: x.title, sub: x.id + (x.score ? ' · ' + x.score.toFixed(1) : '') + ' · ' + x.sub, icon: 'warning', tap: () => itOpen(x.link) })));
 }
 
 function itNextAlert() {
@@ -199,7 +199,7 @@ const itPicked = {}; // tile id -> the feed showing
 
 function itThreatSheet(x) {
   return openSheet(x.id || 'Advisory', async () => [
-    { title: x.title, sub: [x.sub, x.date].filter(Boolean).join(' · '), icon: 'warning', stay: true },
+    { title: x.title, sub: [x.score ? 'CVSS ' + x.score.toFixed(1) : '', x.exploited ? 'exploited (listed by CISA)' : '', x.sub, x.date].filter(Boolean).join(' · '), icon: 'warning', stay: true },
     { title: 'Read it in full', sub: 'In the browser on your PC', icon: 'open', tap: () => itOpen(x.link) }
   ]);
 }
@@ -207,7 +207,8 @@ function itThreatSheet(x) {
 function itThreatRows(feed, data) {
   const row = (x) => h('button.itRow', { onclick: () => itThreatSheet(x) },
     h('div', null, h('b', null, x.title), h('span.sub', null, [x.id, x.sub].filter(Boolean).join(' · '))),
-    h('span.itDate', null, x.fresh ? h('i.itNew', null, 'New') : null, x.date));
+    h('span.itDate', null, x.exploited && feed === 'high' ? h('i.itNew.itKev', null, 'Exploited') : x.fresh && feed !== 'high' ? h('i.itNew', null, 'New') : null, x.date),
+    x.score ? h('i.itScore' + (x.score >= 9 ? '.crit' : ''), null, x.score.toFixed(1)) : null);
   if (feed === 'radar') {
     if (!data.radar && data.connected) return [itEmpty('Waiting for Cloudflare', 'The first answer is on its way.')];
     if (!data.radar) { const e = itEmpty('Not connected', 'A free Cloudflare token shows attack and outage trends here.'); if (typeof connSetupButton === 'function') e.append(connSetupButton('radar', 'Set up Cloudflare Radar')); return [e]; }
@@ -215,9 +216,10 @@ function itThreatRows(feed, data) {
     return [...data.radar.attacks.map(line), ...data.radar.outages.map(line), data.radar.outages.length ? null : h('span.sub.itNote', null, 'No internet outages in the last week.')];
   }
   if (feed === 'nvd' && !data.keywords) return [itEmpty('No keywords', 'Add product names to search for in this tile\'s settings.')];
-  const list = data[feed];
-  const rows = !list ? [itEmpty('Loading', 'Asking for the latest entries...')]
-    : list.length ? list.map(row) : [itEmpty('Nothing found', feed === 'kev' ? 'No entry matches your vendors.' : 'No entries in the last 90 days.')];
+  const list = data[feed], least = (data.minScore || 8.5).toFixed(1);
+  const rows = !list ? [itEmpty('Loading', feed === 'high' ? 'Reading the last week of CVEs from NVD. The first time takes about a minute.' : 'Asking for the latest entries...')]
+    : list.length ? list.map(row) : [itEmpty('Nothing found', feed === 'kev' ? 'No entry matches your vendors.' : feed === 'high' ? 'No CVE scored ' + least + ' or more in the last week.' : 'No entries in the last 90 days.')];
+  if (feed === 'high' && list && list.length) rows.unshift(h('span.sub.itNote', null, data.highCount + ' scored ' + least + '+ this week' + (data.highExploited ? ' · ' + data.highExploited + ' exploited' : '') + ' · checked every 2 h'));
   // SonicWall's map page is only linked, never framed: it is heavy to draw and its terms do not allow showing it elsewhere.
   if (feed === 'sonicwall') rows.unshift(h('button.pill.quiet.itMap', { onclick: () => itOpen(IT_THREAT_MAP) }, 'SonicWall threat map'));
   return rows;
@@ -227,7 +229,9 @@ TYPES.itthreats = {
   fields: [['label', 'Title', 'text'], ['sources', 'Feeds', 'checks', () => IT_FEEDS],
     ['vendors', 'CISA: only these vendors or products (e.g. Microsoft, Fortinet, Cisco). Empty for all', 'text'],
     ['keywords', 'CVE search: product keywords, comma separated (up to 6)', 'text'],
-    ['alerts', 'Pop up when CISA adds an exploited vulnerability', 'select', () => [['', 'Only for the vendors above'], ['on', 'Always'], ['off', 'Never']]]],
+    ['alerts', 'Pop up when CISA adds an exploited vulnerability', 'select', () => [['', 'Only for the vendors above'], ['on', 'Always'], ['off', 'Never']]],
+    ['minScore', 'High scores: lowest CVSS score to pull', 'select', () => [['', '8.5'], ['7', '7.0'], ['8', '8.0'], ['9', '9.0'], ['9.5', '9.5']]],
+    ['highAlerts', 'High scores: pop up', 'select', () => [['', 'When one becomes exploited'], ['new', 'Also for new ones (grouped, about 150 a day at 8.5)'], ['off', 'Never']]]],
   // The Radar token is kept by the companion, encrypted, not in the layout.
   form(t, body) {
     if (!itFeeds(t).some(([id]) => id === 'radar')) return;
@@ -238,7 +242,7 @@ TYPES.itthreats = {
         h('button', { onclick: (e) => { e.preventDefault(); save(''); } }, 'Remove'))));
   },
   compact: { label: 'Threat feeds', icon: 'warning', when: (s) => s.w <= 3 && s.h <= 2,
-    summary: (d, t) => { const n = (itThreats(d, t).kev || []).filter((x) => x.fresh).length; return n ? n + ' new exploited' : 'Tap to open'; } },
+    summary: (d, t) => { const x = itThreats(d, t), n = (x.kev || []).filter((e) => e.fresh).length; return n ? n + ' new exploited' : x.highCount ? x.highCount + ' high-score CVEs' : 'Tap to open'; } },
   build(t, node) {
     const feeds = itFeeds(t), body = h('div.itBody.itFeed'), problem = h('span.sub.itNote');
     let feed = itPicked[t.id] && feeds.some(([id]) => id === itPicked[t.id]) ? itPicked[t.id] : (feeds[0] || [])[0];

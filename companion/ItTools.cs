@@ -38,7 +38,7 @@ class ItService : Service
     // ---------- What the tiles ask for ----------
     class StatusSource { public string Id, Name, Kind, Url, Link, Regions; }
     class Monitor_ { public string Key, Name, Kind, Target, Keyword, Expect, Type; public int Every; public bool Quiet; }
-    class ThreatTile { public string[] Sources, Vendors, Keywords; public bool Alerts; }
+    class ThreatTile { public string[] Sources, Vendors, Keywords; public bool Alerts; public double MinScore = 8.5; public string HighAlerts = ""; }
 
     Dictionary<string, List<string>> statusTiles = new Dictionary<string, List<string>>();
     Dictionary<string, StatusSource> sources = new Dictionary<string, StatusSource>();
@@ -177,7 +177,7 @@ class ItService : Service
                     var chosen = J.A(t, "sources").OfType<string>().ToArray();
                     newThreats[id] = new ThreatTile
                     {
-                        Sources = chosen.Length > 0 ? chosen : new[] { "kev", "nvd", "sonicwall", "radar" },
+                        Sources = chosen.Length > 0 ? chosen : new[] { "kev", "high", "nvd", "sonicwall", "radar" },
                         Vendors = Words(J.S(t, "vendors"), 20),
                         Keywords = Words(J.S(t, "keywords"), MaxKeywords)
                     };
@@ -185,6 +185,10 @@ class ItService : Service
                     var tile = newThreats[id];
                     var alerts = J.S(t, "alerts");
                     tile.Alerts = tile.Sources.Contains("kev") && (alerts == "on" || (alerts == "" && tile.Vendors.Length > 0));
+                    // High scores: every new CVE scored this or more. "" pops up when one becomes exploited, "new" for new ones too.
+                    double least;
+                    if (double.TryParse(J.S(t, "minScore"), NumberStyles.Float, CultureInfo.InvariantCulture, out least)) tile.MinScore = Math.Max(4, Math.Min(10, least));
+                    tile.HighAlerts = J.S(t, "highAlerts");
                     break;
                 }
                 case "ittools": tools = true; break;
@@ -202,7 +206,7 @@ class ItService : Service
                 lock (jobs) jobs.Remove("m:" + gone); // put back later, it is checked at once
             }
         }
-        watching = newMonitors.Count > 0 || loud.Count > 0 || newThreats.Values.Any(t => t.Alerts);
+        watching = newMonitors.Count > 0 || loud.Count > 0 || newThreats.Values.Any(t => t.Alerts || (t.Sources.Contains("high") && t.HighAlerts != "off"));
     }
 
     // "Name, ping host every=30s" | "tcp host:443" | "https://site keyword=Welcome" | "dns example.com MX [expected]" | "tls host"
@@ -327,7 +331,8 @@ class ItService : Service
         foreach (var m in mons) { var one = m; Due("m:" + m.Key, () => Check(one)); }
         foreach (var s in pages) { var one = s; Due("s:" + s.Id, () => FetchStatus(one)); }
         var use = new HashSet<string>(threats.SelectMany(t => t.Sources));
-        if (use.Contains("kev")) Due("kev", FetchKev);
+        if (use.Contains("kev") || use.Contains("high")) Due("kev", FetchKev); // high scores show which are exploited
+        if (use.Contains("high")) Due("high", FetchHigh);
         if (use.Contains("sonicwall")) Due("sonicwall", FetchSonicWall);
         var token = Store.Secret("radarToken");
         if (use.Contains("radar") && token.Length > 0) Due("radar", FetchRadar);
@@ -552,9 +557,34 @@ class ItService : Service
         if (kevSeen == null) { kevSeen = new HashSet<string>(list.Select(x => x.Id)); return; }
         var fresh = list.Where(x => kevSeen.Add(x.Id)).ToList();
         var wanted = fresh.Where(x => threatTiles.Values.Any(t => t.Alerts && Matches(x, t.Vendors))).ToList();
+        NoticeExploited(fresh.Except(wanted).ToList());
         if (wanted.Count == 0) return;
         Alert("threat", wanted[0].Id, true, "NEW EXPLOITED", wanted.Count == 1 ? wanted[0].Title : wanted.Count + " new vulnerabilities",
             wanted.Count == 1 ? wanted[0].Id : string.Join(", ", wanted.Take(3).Select(x => x.Id)), wanted.Take(10).Select(x => Row(x, "kev")).ToArray());
+    }
+
+    // A watched high-score CVE that CISA has just listed as exploited. Called inside gate.
+    void NoticeExploited(List<Threat> fresh)
+    {
+        Threat h;
+        var hit = fresh.Where(x => high.TryGetValue(x.Id, out h) && threatTiles.Values.Any(t => t.Sources.Contains("high") && t.HighAlerts != "off" && h.Score >= t.MinScore)).ToList();
+        if (hit.Count == 0) return;
+        Alert("threat", hit[0].Id, true, "NOW EXPLOITED", hit.Count == 1 ? hit[0].Title : hit.Count + " high-score CVEs are now exploited",
+            string.Join(", ", hit.Take(3).Select(x => x.Id + " · " + high[x.Id].Score.ToString("0.0", CultureInfo.InvariantCulture))),
+            hit.Take(10).Select(x => Row(high[x.Id], "high", true)).ToArray());
+    }
+
+    // New CVEs at or above a tile's score, for tiles that asked for them: one pop-up for each check. Called inside gate.
+    void NoticeHigh(List<Threat> fresh)
+    {
+        var tiles = threatTiles.Values.Where(t => t.Sources.Contains("high") && t.HighAlerts == "new").ToList();
+        if (tiles.Count == 0) return;
+        var wanted = fresh.Where(x => tiles.Any(t => x.Score >= t.MinScore)).OrderByDescending(x => x.Score).ToList();
+        if (wanted.Count == 0) return;
+        var least = tiles.Min(t => t.MinScore).ToString("0.0", CultureInfo.InvariantCulture);
+        Alert("threat", wanted[0].Id, true, "NEW CVE", wanted.Count == 1 ? wanted[0].Title : wanted.Count + " new CVEs scored " + least + " or more",
+            string.Join(", ", wanted.Take(3).Select(x => x.Id + " · " + x.Score.ToString("0.0", CultureInfo.InvariantCulture))),
+            wanted.Take(10).Select(x => Row(x, "high", kevIds.Contains(x.Id))).ToArray());
     }
 
     static bool Matches(Threat x, string[] vendors)
@@ -811,7 +841,7 @@ class ItService : Service
     }
 
     // ---------- Threat feeds ----------
-    class Threat { public string Id, Title, Sub, Link, Vendor; public DateTime Date; }
+    class Threat { public string Id, Title, Sub, Link, Vendor; public DateTime Date; public double Score; }
     List<Threat> kev, sonicwall;
     readonly Dictionary<string, List<Threat>> nvd = new Dictionary<string, List<Threat>>(StringComparer.OrdinalIgnoreCase);
     object radar;
@@ -834,7 +864,7 @@ class ItService : Service
                 Link = "https://nvd.nist.gov/vuln/detail/" + Uri.EscapeDataString(J.S(v, "cveID"))
             }).OrderByDescending(t => t.Date).ToList();
             if (list.Count == 0) throw new InvalidDataException("empty");
-            lock (gate) { kev = list; NoticeKev(list); }
+            lock (gate) { kev = list; kevIds = new HashSet<string>(list.Select(x => x.Id), StringComparer.OrdinalIgnoreCase); NoticeKev(list); }
             Problem("kev", null);
             return 6 * 3600;
         }
@@ -846,14 +876,15 @@ class ItService : Service
 
     object NvdAsk(string word, int start, DateTime from, DateTime to)
     {
+        return NvdQuery("keywordSearch=" + Uri.EscapeDataString(word) + "&pubStartDate=" + NvdDate(from) + "&pubEndDate=" + NvdDate(to)
+            + "&resultsPerPage=200&startIndex=" + start);
+    }
+
+    object NvdQuery(string query)
+    {
             var wait = nvdNext - DateTime.UtcNow;
             if (wait > TimeSpan.Zero) Thread.Sleep(wait);
-            try
-            {
-                return J.Parse(Get("https://services.nvd.nist.gov/rest/json/cves/2.0?keywordSearch=" + Uri.EscapeDataString(word)
-                    + "&pubStartDate=" + NvdDate(from) + "&pubEndDate=" + NvdDate(to)
-                    + "&resultsPerPage=200&startIndex=" + start));
-            }
+            try { return J.Parse(Get("https://services.nvd.nist.gov/rest/json/cves/2.0?" + query)); }
             finally { nvdNext = DateTime.UtcNow.AddSeconds(7); }
     }
 
@@ -901,6 +932,109 @@ class ItService : Service
             return 3600;
         }
         catch (Exception) { Problem("nvd", "NVD did not answer (it limits how often it can be asked)"); return 300; }
+    }
+
+    // ---------- High scores: every new CVE scored at or above a tile's score (8.5 unless changed) ----------
+    // About 150 a day score 8.5 or more, so the last week is kept. The first check reads the week by publish date, a page
+    // at a time; later checks read only what NVD changed since, which brings in newly scored CVEs and drops rescored ones.
+    // Shares NVD's pace with the keyword search: each page waits its turn instead of holding a worker.
+    const int HighDays = 7;
+    readonly Dictionary<string, Threat> high = new Dictionary<string, Threat>(StringComparer.OrdinalIgnoreCase);
+    HashSet<string> kevIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    DateTime highChecked = DateTime.MinValue, highFrom, highTo;
+    int highStart;
+    bool highBusy;
+    readonly List<Threat> highNew = new List<Threat>();
+
+    int FetchHigh()
+    {
+        if (!Monitor.TryEnter(nvdGate)) return 5;
+        try
+        {
+            var soon = (int)Math.Ceiling((nvdNext - DateTime.UtcNow).TotalSeconds);
+            return soon > 0 ? soon : AskHigh();
+        }
+        finally { Monitor.Exit(nvdGate); }
+    }
+
+    // NVD's own score when it has one, otherwise the highest the reporter (CNA) gave.
+    static double CveScore(object c, out string severity, out bool byNvd)
+    {
+        double primary = -1, other = -1; string pSev = "", oSev = "";
+        foreach (var kind in new[] { "cvssMetricV40", "cvssMetricV31", "cvssMetricV30" })
+            foreach (var m in J.A(c, "metrics." + kind))
+            {
+                var s = J.N(m, "cvssData.baseScore");
+                var sev = J.S(m, "cvssData.baseSeverity");
+                if (sev == "") sev = J.S(m, "baseSeverity");
+                if (J.S(m, "type") == "Primary") { if (s > primary) { primary = s; pSev = sev; } }
+                else if (s > other) { other = s; oSev = sev; }
+            }
+        byNvd = primary >= 0;
+        severity = byNvd ? pSev : oSev;
+        return byNvd ? primary : other;
+    }
+
+    int AskHigh()
+    {
+        var first = highChecked == DateTime.MinValue;
+        try
+        {
+            if (!highBusy)
+            {
+                highTo = DateTime.UtcNow;
+                highFrom = first ? highTo.AddDays(-HighDays) : highChecked.AddMinutes(-15);
+                highStart = 0; highBusy = true; highNew.Clear();
+            }
+            var range = first ? "pubStartDate=" + NvdDate(highFrom) + "&pubEndDate=" + NvdDate(highTo)
+                : "lastModStartDate=" + NvdDate(highFrom) + "&lastModEndDate=" + NvdDate(highTo);
+            var j = NvdQuery(range + "&resultsPerPage=2000&startIndex=" + highStart);
+            var total = (int)J.N(j, "totalResults");
+            var got = J.A(j, "vulnerabilities");
+            var oldest = DateTime.UtcNow.AddDays(-HighDays);
+            lock (gate)
+            {
+                var floor = threatTiles.Values.Where(t => t.Sources.Contains("high")).Select(t => t.MinScore).DefaultIfEmpty(8.5).Min();
+                foreach (var v in got)
+                {
+                    var c = J.Get(v, "cve");
+                    var id = J.S(c, "id");
+                    if (id == "") continue;
+                    string severity; bool byNvd;
+                    var score = CveScore(c, out severity, out byNvd);
+                    var published = When(J.S(c, "published"));
+                    if (J.S(c, "vulnStatus") == "Rejected" || score < floor || published < oldest) { high.Remove(id); continue; }
+                    var description = J.A(c, "descriptions").Where(d => J.S(d, "lang") == "en").Select(d => J.S(d, "value")).FirstOrDefault() ?? "";
+                    var known = high.ContainsKey(id);
+                    var x = new Threat
+                    {
+                        Id = id, Score = score, Date = published,
+                        Title = Short(description, 150),
+                        Sub = severity.ToLowerInvariant() + (byNvd ? " · scored by NVD" : " · scored by the reporter, not NVD yet"),
+                        Link = "https://nvd.nist.gov/vuln/detail/" + Uri.EscapeDataString(id)
+                    };
+                    high[id] = x;
+                    if (!known && !first) highNew.Add(x);
+                }
+            }
+            highStart += got.Length;
+            if (got.Length > 0 && highStart < total) return 7; // the next page, in its turn
+            highBusy = false;
+            highChecked = highTo;
+            lock (gate)
+            {
+                foreach (var gone in high.Where(kv => kv.Value.Date < oldest).Select(kv => kv.Key).ToList()) high.Remove(gone);
+                NoticeHigh(highNew);
+            }
+            Problem("high", null);
+            return 2 * 3600;
+        }
+        catch (Exception)
+        {
+            highBusy = false; // starts this check again; what was read stays
+            Problem("high", "NVD did not answer (it limits how often it can be asked)");
+            return 300;
+        }
     }
 
     int FetchSonicWall()
@@ -959,7 +1093,11 @@ class ItService : Service
         catch (Exception) { Problem("radar", "Could not read Cloudflare's answer"); return 900; }
     }
 
-    static object Row(Threat t, string source) { return J.O("id", t.Id, "title", t.Title, "sub", t.Sub, "link", t.Link, "date", Day(t.Date), "fresh", (DateTime.UtcNow - t.Date).TotalDays < 7, "source", source); }
+    static object Row(Threat t, string source, bool exploited = false)
+    {
+        return J.O("id", t.Id, "title", t.Title, "sub", t.Sub, "link", t.Link, "date", Day(t.Date), "fresh", (DateTime.UtcNow - t.Date).TotalDays < 7, "source", source,
+            "score", t.Score > 0 ? (object)Math.Round(t.Score, 1) : null, "exploited", exploited);
+    }
 
     // One tile's view, filtered by its vendors and keywords. Called inside gate.
     object Threats(ThreatTile t)
@@ -972,6 +1110,15 @@ class ItService : Service
             var found = t.Keywords.Where(nvd.ContainsKey).SelectMany(w => nvd[w]).GroupBy(x => x.Id).Select(g => g.First()).OrderByDescending(x => x.Date).Take(25).Select(x => Row(x, "nvd")).ToArray();
             if (t.Keywords.Length > 0 && t.Keywords.Any(nvd.ContainsKey)) o["nvd"] = found;
         }
+        if (t.Sources.Contains("high") && highChecked != DateTime.MinValue)
+        {
+            // Exploited ones first, then the newest.
+            var list = high.Values.Where(x => x.Score >= t.MinScore).ToList();
+            o["high"] = list.OrderByDescending(x => kevIds.Contains(x.Id)).ThenByDescending(x => x.Date).Take(60).Select(x => Row(x, "high", kevIds.Contains(x.Id))).ToArray();
+            o["highCount"] = list.Count;
+            o["highExploited"] = list.Count(x => kevIds.Contains(x.Id));
+        }
+        if (t.Sources.Contains("high")) o["minScore"] = t.MinScore;
         if (t.Sources.Contains("sonicwall") && sonicwall != null) o["sonicwall"] = sonicwall.Take(20).Select(x => Row(x, "sonicwall")).ToArray();
         if (t.Sources.Contains("radar") && radar != null) o["radar"] = radar;
         o["problems"] = feedProblems.Where(kv => t.Sources.Contains(kv.Key)).Select(kv => (object)kv.Value).ToArray();

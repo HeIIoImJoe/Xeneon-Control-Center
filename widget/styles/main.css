@@ -2158,6 +2158,9 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .pill.itMap { flex: none; margin: 0; padding: 8px 18px; font-size: 0.86em; }
 .itDate { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-size: 0.8em; color: var(--muted); }
 .itNew { font-style: normal; font-weight: 700; color: #f5a524; }
+.itNew.itKev { color: #e5484d; }
+.itScore { flex: none; align-self: center; min-width: 2.6em; margin-left: 0.5em; padding: 0.15em 0.45em; border-radius: 0.5em; font-style: normal; font-weight: 700; font-family: var(--numbers); text-align: center; color: #1a1205; background: #f5a524; }
+.itScore.crit { color: #fff; background: #e5484d; }
 .itTabs { flex: none; display: flex; flex-wrap: wrap; gap: 6px; }
 .itTab { min-height: 42px; padding: 6px 14px; border-radius: 22px; background: var(--line); font-size: 0.86em; }
 .itTab.on { background: var(--accent); color: var(--ink); }
