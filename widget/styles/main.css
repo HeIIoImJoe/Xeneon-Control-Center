@@ -2854,10 +2854,14 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 /* Under a wrapping pill: the tile is notched round it (core.js shapeNotches sets clip-path and --notch-edge). The theme's
    edge and shadow are box-shadows, which the clip would cut through, so the edge is drawn along the notch instead. */
 #grid > .tile.notched { box-shadow: none; border-radius: 0; } /* the clip's path rounds its corners */
-#grid > .tile.notched::before { content: ''; position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; top: calc(-1 * var(--notch-push, 0px));
+#grid > .tile.notched::before { content: ''; position: absolute; z-index: 2; inset: 0;
   background: var(--notch-edge, none) center / 100% 100% no-repeat; pointer-events: none; }
-/* Its insides start below the notch when they would sit in it; the tile itself still reaches the top. */
-#grid > .tile.notchPush { border-top: var(--notch-push, 0px) solid transparent; }
+/* Its insides start below the notch when they would sit in it; the tile itself still reaches the top. Padding, not a
+   border: a background picture or gradient starts at the padding edge and would show a seam at a border. */
+#grid > .tile.notchPush { padding-top: var(--notch-push, 0px); }
+#grid > button.tile.notchPush { padding-top: calc(var(--notch-push, 0px) + 14px); }
+/* Its title, and the icon before it, go back up into the corner beside the pill when they fit there (core.js liftTitle). */
+#grid > .tile .notchLift { position: relative; z-index: 3; }
 /* Being moved or resized in the editor, it is a plain box: the clip is cut for its old size. */
 #grid > .tile.notched.moving { clip-path: none !important; border-radius: var(--radius); }
 #grid > .tile.notched.moving::before { display: none; }

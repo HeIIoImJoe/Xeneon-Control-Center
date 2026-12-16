@@ -873,6 +873,61 @@ function notchCovers(node, n, shift = 0) { // shift: how far its insides were mo
   }
   return false;
 }
+// A tile whose insides moved below the notch: its title, and the icon just before it, go back up into the free corner
+// beside the pill when they fit there (sliding right, past the pill, if that is where the room is), level with the
+// titles of the tiles beside it. The rest stays below the notch. Undone first, so it is measured where it really sits.
+// Where something sits in its tile, in the panel's pixels (words measured as the words themselves).
+function tileBox(node, e) {
+  const k = S.scale || 1, t = node.getBoundingClientRect(), words = document.createRange();
+  {
+    const text = !(e instanceof SVGElement) && e.tagName !== 'IMG' && e.textContent.trim();
+    if (text) words.selectNodeContents(e);
+    const r = text ? words.getBoundingClientRect() : e.getBoundingClientRect();
+    return { x0: (r.left - t.left) / k, x1: (r.right - t.left) / k, y0: (r.top - t.top) / k, y1: (r.bottom - t.top) / k };
+  }
+}
+const stillBox = (e) => getComputedStyle(e).position === 'static';
+// A tile's title: the highest bold or label words in it whose top is between lo and hi.
+function tileTitle(node, lo, hi) {
+  let title = null, tb = null;
+  for (const e of node.querySelectorAll('b, strong, .label, h1, h2, h3')) {
+    if (e.closest('.cover') || !e.textContent.trim() || !stillBox(e) || !shows(e, node)) continue;
+    const b = tileBox(node, e);
+    if (!(b.x1 > b.x0) || b.y0 < lo || b.y0 > hi) continue;
+    if (!tb || b.y0 < tb.y0 - 1) { title = e; tb = b; }
+  }
+  return title && { e: title, b: tb };
+}
+function unlift(node) { for (const e of node.querySelectorAll('.notchLift')) { e.classList.remove('notchLift'); e.style.removeProperty('top'); e.style.removeProperty('left'); } }
+// mid: the middle height of the titles of the unmoved tiles in the top row, to line up with, when there are any.
+function liftTitle(node, n, shift, mid) {
+  unlift(node);
+  if (!n || !(shift > 0)) return;
+  const box = (e) => tileBox(node, e), still = stillBox;
+  // The title, in its first row (just below the notch).
+  const found = tileTitle(node, shift - 2, shift + n.d);
+  if (!found) return;
+  const title = found.e, tb = found.b;
+  // The icon just before it on the same line, if any.
+  const group = [title];
+  let icon = null, ib = null;
+  for (const e of node.querySelectorAll('.icon, svg, img')) {
+    if (e.closest('.cover') || title.contains(e) || e.contains(title) || (e.matches('svg, img') && e.closest('.icon')) || !still(e) || !shows(e, node)) continue;
+    const b = box(e), mid = (b.y0 + b.y1) / 2;
+    if (mid < tb.y0 || mid > tb.y1 || b.x1 > tb.x0 + 1 || tb.x0 - b.x1 > 40) continue;
+    if (!ib || b.x1 > ib.x1) { icon = e; ib = b; }
+  }
+  if (icon) group.unshift(icon);
+  const x0 = ib ? Math.min(ib.x0, tb.x0) : tb.x0, x1 = tb.x1, room = 6;
+  let dx = 0;
+  if (x1 <= n.a - room || x0 >= n.b + room) dx = 0; // already clear of the pill
+  else if (n.b + room + (x1 - x0) <= n.w - Math.max(8, x0)) dx = (n.b + n.w - (x1 - x0)) / 2 - x0; // room on the right of the pill: centred in it
+  else return;
+  // Up by as much as the insides moved down, or to the height of the other titles in the row when that is close.
+  let up = shift;
+  if (mid != null) { const want = (tb.y0 + tb.y1) / 2 - mid; if (Math.abs(want - shift) < 30 && tb.y0 - want >= 0) up = want; }
+  for (const e of group) { e.classList.add('notchLift'); e.style.top = -up + 'px'; if (dx) e.style.left = dx + 'px'; }
+}
 // Whether an element is really seen: not hidden, nor faded out by itself or what holds it.
 function shows(e, top) {
   if (getComputedStyle(e).visibility === 'hidden') return false;
@@ -885,6 +940,7 @@ function shapeNotches() {
   if (!barWraps()) return;
   const push = (S.barPush && S.barPush.of === S.panel) ? S.barPush : (S.barPush = { of: S.panel, ids: new Set() });
   let again = false;
+  const lift = [];
   const measured = !!S.barSpan && S.barSpan.of === S.panel; // until the pill is measured, only a guess: no redraws for it
   for (const node of $('grid').children) {
     if (!node.dataset.spot) continue;
@@ -894,6 +950,7 @@ function shapeNotches() {
     if (!n) node.classList.remove('notched'); // square-cornered without its clip otherwise
     if (!measured) continue;
     const shift = parseFloat(node.style.getPropertyValue('--notch-push')) || 0;
+    unlift(node); // measured where it really sits
     // Once moved down, its insides stay down while the notch stays where it is: what a tile shows comes and goes with
     // its data, and it would swing back and forth. Only when the notch moves is it looked at again.
     const keys = push.keys || (push.keys = {});
@@ -901,7 +958,21 @@ function shapeNotches() {
     if (push.ids.has(id) ? !n || (keys[id] !== key && !notchCovers(node, n, shift)) : n && notchCovers(node, n)) {
       if (push.ids.has(id)) push.ids.delete(id); else { push.ids.add(id); keys[id] = key; }
       again = true;
+      continue;
     } else if (push.ids.has(id)) keys[id] = key;
+    if (push.ids.has(id)) lift.push([node, n, shift]);
+  }
+  if (lift.length) {
+    // The titles of the top row's tiles that stay where they are, to line the lifted ones up with.
+    const mids = [];
+    for (const node of $('grid').children) {
+      if (!node.dataset.spot || JSON.parse(node.dataset.spot).y !== 0 || parseFloat(node.style.getPropertyValue('--notch-push'))) continue;
+      const tt = tileTitle(node, 0, 80);
+      if (tt) mids.push((tt.b.y0 + tt.b.y1) / 2);
+    }
+    mids.sort((p, q) => p - q);
+    const mid = mids.length ? mids[mids.length >> 1] : null;
+    for (const [node, n, shift] of lift) liftTitle(node, n, shift, mid);
   }
   if (again) { clearTimeout(notchRedraw); notchRedraw = setTimeout(notchRelayout, 0); }
 }
