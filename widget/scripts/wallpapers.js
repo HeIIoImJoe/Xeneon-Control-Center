@@ -427,7 +427,8 @@ function wpCrop(p) {
   wpFill(pop.node, h('div.sheetTop', null, press('back', 'Back', () => { pop.close(); if (wpRefresh) wpRefresh(); }), h('b', null, p.title),
     h('span.sub', null, wpKind(p))), body);
 
-  // One picture for both frames: a still frame of a video (two moving copies would cost twice), or the animated preview.
+  // The frames show what each place would get: a video or recording playing (muted, looping, one download for both), a
+  // scene drawn sharp from its layers, or the animated preview.
   let loadError = ''; // loadError: why the wallpaper could not be shown (then said under the buttons)
   let sceneShown = false; // the scene drawn from its layers (not its square preview) is in the frames
   const media = [];
@@ -491,7 +492,11 @@ function wpCrop(p) {
 
   const costText = () => (lay() ? (sharp ? 'Sharp still, drawn full size from the scene\'s layers: costs nothing once it is showing. Record it for sharp motion.'
     : 'Animated preview: a small, low-resolution picture stretched to the panel, drawn by the processor. Record it for sharp motion.') : wpCostNote(p.kind, still));
-  const stillBox = h('input', { type: 'checkbox', checked: still, onchange: () => { still = stillBox.checked; setText(cost, costText()); if (onPanel()) apply(); } });
+  const stillBox = h('input', { type: 'checkbox', checked: still, onchange: () => {
+    still = stillBox.checked; setText(cost, costText());
+    if (p.kind === 'video' && frames.edge) load('edge', still ? 'still' : 'video'); // the panel's frame shows what the panel will
+    if (onPanel()) apply();
+  } });
   // A layered scene: sharp (the default) or its animated preview. The crop moves with the picture, then the panel follows.
   const animBox = h('input', { type: 'checkbox', checked: !sharp, onchange: async () => {
     sharp = !animBox.checked; setText(cost, costText());
@@ -671,8 +676,28 @@ function wpCrop(p) {
     if (edgeOn !== 'scene') delete crops.edge.on;
   };
   const loads = { edge: 0, cp: 0 }; // only the newest load of a frame lands
+  // A video (or a recording) plays in the frames, muted and looping: downloaded once for both (with the key in a header,
+  // as the panel's own background video is), freed when the tool closes.
+  let videoUrl = null;
+  const playVideo = (which, n) => (videoUrl || (videoUrl = get('video').then((r) => {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.blob();
+  }).then((b) => { const u = URL.createObjectURL(b); urls.push(u); return u; }))).then((url) => new Promise((done) => {
+    if (n !== loads[which]) { done(); return; }
+    const v = h('video', { src: url, draggable: false, style: { visibility: 'hidden' } });
+    v.muted = true; v.loop = true; v.autoplay = true; v.playsInline = true;
+    media.push(v);
+    v.onloadedmetadata = () => {
+      if (n !== loads[which]) { done(); return; }
+      sizes[which] = [v.videoWidth, v.videoHeight];
+      place(); v.style.visibility = ''; v.play().catch(() => {}); done();
+    };
+    v.onerror = () => { done(); if (n === loads[which]) load(which, 'still'); }; // cannot play here: its still instead
+    frames[which].box.replaceChildren(v);
+  }));
   const load = (which, what) => {
     const n = ++loads[which];
+    if (what === 'video') return playVideo(which, n).catch(() => { videoUrl = null; if (n === loads[which]) load(which, 'still'); });
     return (what === 'scene' ? get('scene').then((r) => (r.ok ? r : get('preview'))) : get(what))
       .then((r) => {
         if (!r.ok) throw new Error(r.status === 404 && p.kind === 'video' ? 'A still of this video needs the converter (ffmpeg).' : 'HTTP ' + r.status);
@@ -702,11 +727,17 @@ function wpCrop(p) {
       }))
       .catch((e) => { loadError = e.message; wpFill(frames[which].box, h('p.problem', null, e.message)); });
   };
-  const shownAs = p.kind === 'video' ? 'still' : 'preview';
-  if (frames.edge) load('edge', sharp ? 'scene' : shownAs);
+  // A video moves in the frames (the panel's frame shows a still when the panel is set to a still image).
+  const shownAs = p.kind === 'video' ? 'video' : 'preview';
+  if (frames.edge) load('edge', sharp ? 'scene' : p.kind === 'video' && still ? 'still' : shownAs);
   if (frames.cp) load('cp', p.kind !== 'video' && p.layered && !p.recorded ? 'scene' : shownAs);
-  // Frees the picture when the tool closes.
-  const watchClose = setInterval(() => { if (!pop.node.isConnected) { clearInterval(watchClose); window.removeEventListener('resize', place); urls.forEach((u) => URL.revokeObjectURL(u)); } }, 2000);
+  // Frees the pictures and stops the videos when the tool closes.
+  const watchClose = setInterval(() => {
+    if (pop.node.isConnected) return;
+    clearInterval(watchClose); window.removeEventListener('resize', place);
+    media.forEach((m) => { if (m.tagName === 'VIDEO') { m.pause(); m.removeAttribute('src'); m.load(); } });
+    urls.forEach((u) => URL.revokeObjectURL(u));
+  }, 2000);
 }
 
 

@@ -148,3 +148,7 @@ SOFTWARE.
 ## Cipher Six figures and pistol
 
 The figures inside the included game `skins\cipher-six.pak` (Cipher Six) are made from the mannequin and animations of the **Universal Animation Library** by Quaternius (https://quaternius.itch.io/universal-animation-library), and the agents' pistol is `Gun_Pistol` from the **Sci-Fi Essentials Kit** by Quaternius (https://quaternius.com/packs/scifiessentialskit.html). Both are released under CC0 1.0 Universal (public domain dedication, https://creativecommons.org/publicdomain/zero/1.0/), so no credit is required, but we give it anyway. We posed and rendered the models into sprite atlases with our own tools and painted the clothes on ourselves. The sets, vehicles, effects and shaders are our own work, made for this app.
+
+## MSI monitor control protocol
+
+The MSI monitor tile (`companion\MsiMonitor.cs`, `widget\scripts\msi.js`) is our own code. The register codes, value lists and frame format it uses come from the protocol notes of **display-control-lite** by RainbowGravity (https://github.com/RainbowGravity/display-control-lite, MIT licence) and **msi-mpg-271qr-control** by storkme (https://github.com/storkme/msi-mpg-271qr-control). No code from either project, or from MSI, is included. MSI and MPG are trademarks of Micro-Star International; this app is not made or endorsed by MSI.

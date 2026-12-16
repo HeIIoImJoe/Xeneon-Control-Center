@@ -3235,3 +3235,15 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 :where(.cpSheet, .popBody) > * { flex-shrink: 0; }
 /* Explanations (p.sub) on these pages wrap rather than end in "..." after one line */
 :where(.cpSheet, .popBody, .kfCoverCard) p.sub { white-space: normal; overflow: visible; }
+
+/* ---------- MSI monitor tile (msi.js) ---------- */
+.msiTile { display: flex; flex-direction: column; gap: 10px; }
+.msiTile .msiRow { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.msiTile .msiRange { flex: 1; min-width: 0; accent-color: var(--accent); height: 28px; }
+.msiTile .msiLevel { min-width: 3.2em; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.msiTile .msiLabel { color: var(--muted); white-space: nowrap; }
+.msiTile .msiModes, .msiTile .msiShift { display: flex; flex-wrap: wrap; gap: 8px; }
+.msiTile .msiWhen { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msiTile .msiRefresh { display: inline-flex; align-items: center; gap: 8px; }
+.msiTile .msiRefresh.armed { background: #c0392b; color: #fff; }
+.msiTile.missing .msiRow, .msiTile.missing .msiModes { opacity: 0.35; pointer-events: none; }

@@ -51,9 +51,13 @@ The app comes with interactive skins and games for the Finalmouse Centerpiece ke
 | Rock Pool | Interactive skin | A sunny rock pool from above, with fish, anemones, a crab and shimmering light on the sand. Taps send out ripples that scatter the fish and close the anemones, holding a key brings the crab to your finger, letting go of Space sends in a wave, and a slap makes a big splash that sends everything hiding. There's a hidden secret. |
 | Orbital Table | Interactive skin | A holographic star chart on a starship deck, with a turning planet above the keys. Tap to launch satellites into orbit, hold to charge a targeting beam that fires when you let go, let go of Space to flare the planet's shield, and slap to make the hologram glitch and re-form. There's a hidden secret. |
 | Parkour Pirates | Game | An endless deck-runner across a line of ships at sunset. Left and Right switch lanes, Up jumps crates, barrels and cannons, Down slides under booms and rigging nets, and you weave round the tall cargo stacks. Between ships, run the gangplank or leap the gap, or grab a rope and swing across. Grab gold doubloons, a lodestone that pulls them in, and a bubble that saves you once. It gets faster the further you go. Miss a jump and it's overboard! |
+| Ricochet Garden | Game | A glowing seed bounces in long arcs across a night garden that fills the whole keyboard. Hold the key under it as it falls and a leaf opens to knock it back up; where it hits the leaf decides where it flies. Knock it into the floating flowers to clear the bed, with three seeds, a score and a best score, and a faster seed on each new bed. |
+| Burrowbud | Game | A pet in a lamp-lit burrow: Bud, a small round moss creature with leaf ears and a glowing tail. Tap to hatch its egg, then look after it with your keys: F feeds it, B throws a ball, W gives it a bath, L turns out the lights so it sleeps, Enter does tricks and Space hops. Stroke it by tapping the keys on it. It has five needs and a face that shows its mood, and with good care it grows from a baby into a grown Bud with a flower on its head. |
 | Terrarium | Interactive skin | A pet corn snake in a mossy terrarium. It wanders, gets hungry, has moods and sleeps. Tap and it looks at you, stroke it, play with it, or hold a key to drop food and watch it strike and swallow. Slap and it hides under the bark. There's a hidden secret. |
 | Paper Lanterns | Interactive skin | Sky lanterns rise over a lake at dusk, with shooting stars. Tap to launch a lantern, hold to make it glow, and slap for a gust. Tap a shooting star to make a wish. There's a hidden secret. |
 | Monsoon Pane | Interactive skin | Rain on a window over a city at dusk, where every drop is a tiny lens. Tap for big drops, hold to fog the glass, let go to wipe it clear, and slap for lightning. Left alone, the city lights come on one by one. There's a hidden secret. |
+| Circuit Bloom | Interactive skin | A dark circuit board where every key sends green current racing along the copper traces. When two presses meet, the loop between them lights up; hold a key to charge its pad, and let go of a held key or Space to flood the whole board with light. |
+| Ink Tide | Interactive skin | Each key drops coloured ink into a shallow basin, with a colour for each part of the keyboard. The ink swirls and mixes like real pigment into a marbled picture that builds as you type; hold to pour a pool, let go of Space or Enter to stir a whirlpool, and after two minutes alone a tide washes it clean. |
 | Liquid Chrome | Interactive skin | A pool of liquid metal in a photo studio. Tap for ripples, double-tap for spikes, hold to pull a tall spike, and slap to split it into droplets that pull back together. There's a hidden secret. |
 | Abyssal Ballet HD | Interactive skin | Moon jellies drift through the deep sea at three depths. Tap for a ripple of light, hold a light and they swim to it, and slap to scatter them. |
 | Aurora Fjord | Interactive skin | Northern lights over a still, mirrored fjord, with snow and shooting stars. Tap for rays, hold to bend the aurora down to you, and slap for a substorm and a meteor. |
@@ -112,11 +116,25 @@ All screenshots use made-up sample data.
 ![Round cooler screen layouts](docs/screenshots/round-pump.jpg)
 *Layouts for the round screens on Corsair coolers: PC, cooler, clock, music and weather.*
 
+![Puffco](docs/screenshots/puffco.jpg)
+*Puffco: heat profiles, the lantern, battery, and the dab tracker with its cleaning reminder, plus top bar parts.*
+
+![MSI monitor](docs/screenshots/msi-monitor.jpg)
+*MSI OLED monitor: picture profiles, brightness, pixel shift, panel refresh and every OLED care setting, over the monitor's own USB cable.*
+
 | | |
 |---|---|
 | ![Keyboard overlay on the Centerpiece](docs/screenshots/keyboard-overlay.jpg) Live plugins on the Centerpiece keyboard's screen | ![Keyboard overlay editor](docs/screenshots/keyboard-overlay-editor.jpg) Keyboard overlay editor |
 | ![Finalmouse tiles](docs/screenshots/finalmouse-tiles.jpg) Keyboard skins and mouse tiles | ![Key actuation](docs/screenshots/key-actuation.jpg) Key actuation and keyboard profiles |
 | ![Mouse settings](docs/screenshots/mouse-settings.jpg) Finalmouse mouse settings | ![Parcels, food orders and VPN](docs/screenshots/parcels-food-vpn.jpg) Parcels, food orders and VPN |
+| ![Your skins and the five keyboard slots](docs/screenshots/centerpiece-skins.jpg) Your skins and the five keyboard slots, with their pictures | ![Mouse click actuation](docs/screenshots/mouse-clicks.jpg) Finalmouse click actuation: Ultraclick, intent trigger, release point |
+| ![Make an interactive skin](docs/screenshots/interactive-skins.jpg) Make an interactive skin: with your own Claude, or from a template | ![Aquarium skin maker](docs/screenshots/aquarium-skin.jpg) The koi aquarium skin maker |
+
+![The interactive skin editor](docs/screenshots/skin-editor.jpg)
+*The interactive skin editor: a live preview you can tap, the keyboard load estimate, the skin's own layers and key effects (shown with Aurora valley, an MIT example skin from Centerpiece Companion).*
+
+| | |
+|---|---|
 | ![Live sports scores](docs/screenshots/sports.jpg) Live sports scores | ![Game library](docs/screenshots/games.jpg) Game library |
 | ![Cameras, doorbell and game clips](docs/screenshots/cameras-clips.jpg) Cameras, doorbell and game clips | ![Bambu Lab printer](docs/screenshots/printer.jpg) Bambu Lab printer |
 | ![Synthwave theme](docs/screenshots/theme-synthwave.jpg) Themes | ![Updates](docs/screenshots/updates.jpg) One-tap updates |
@@ -189,6 +207,7 @@ Windows SmartScreen may warn about the app because it is not code-signed. Choose
 | Discord messages | The same Discord connection as voice. Channels and DMs show pictures, GIFs, video, emoji, stickers, link previews, replies and reactions, as in Discord. |
 | Wallpaper Engine | Wallpaper Engine installed through Steam. Crop any of your wallpapers separately for the panel and the Centerpiece keyboard. Browse the Steam Workshop with your own free Steam Web API key; **Get in Steam** opens the item so Steam downloads it. Scene wallpapers with moving parts can be turned into a real moving loop with **Record from Wallpaper Engine**, which plays them in a window of their own for a few seconds; your desktop wallpaper and Wallpaper Engine's settings are never changed. |
 | Puffco | A Puffco Peak or Proxy paired with Windows over Bluetooth. Battery, heat cycles with a live countdown, profiles (pin your own), lantern colours and moods. A **dab tracker** counts dabs today, this week and per day from the device's own counter, with a cleaning reminder every so many dabs or days (a pop-up, a sound, a top bar part and a keyboard add-in); marking it cleaned changes nothing on the device. Heat and lights change only when you tap. |
+| MSI monitor | An MSI OLED monitor with its USB upstream cable plugged into this PC (no MSI software needed). Picture profiles, brightness, pixel shift, panel refresh and the OLED care settings (still image, logo, taskbar and black bar dimming), plus colour temperature, detail enhancement and input. Changes are on for the MPG271QX QD-OLED; other MSI models show their settings read-only. |
 | Controllers | Xbox controllers on Bluetooth, USB or the Xbox adapter, including Elite and SCUF: battery levels and a low-battery alert. |
 | IT and security | Service status pages you pin (GitHub, Cloudflare, Microsoft 365 and many more), your own monitors (ping, ports, websites, DNS, certificate expiry), CISA and NVD vulnerability feeds, Cloudflare Radar (free API token, template **Read Cloudflare Radar data**), SonicWall Capture Labs threat metrics, and network tools. |
 | Parcels | Follows parcels from Shop (which finds orders in your e-mail), Amazon (UK), and tracking numbers you add (Royal Mail, Parcelforce, DPD, Evri, UPS, Yodel, DHL, InPost, FedEx). Sign in to Shop and Amazon once from the tile. Shows a list or a scrolling ticker, with pop-ups for each tracking update. Only the status is kept, never your address. |

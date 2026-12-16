@@ -1277,6 +1277,7 @@ const CATALOG_GROUPS = [
   ['Galaxy Buds', 'Needs Galaxy Buds connected to this PC over Bluetooth'],
   ['Bambu Lab printers', 'Any Bambu Lab 3D printer on your network, added under Connections'],
   ['Centerpiece and Finalmouse', 'The Centerpiece keyboard and Finalmouse mice plugged into this PC: skins, key actuation and mouse settings. The mouse tiles work without the keyboard'],
+  ['MSI monitor', 'An MSI OLED monitor whose USB cable (upstream port) is plugged into this PC'],
   ['Puffco', 'Puffco Peak or Proxy, paired over Bluetooth'],
   ['Food delivery', 'Uber Eats and Deliveroo: sign in to the websites on this PC, or let Phone Link pass on your phone\'s notifications'],
   ['Parcels', 'Parcels from the shops and carriers you sign in to on this PC'],
