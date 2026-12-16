@@ -445,8 +445,12 @@ function cpKeys() {
       h('div.cpControls', null,
         h('div.cpControl', null, h('b', null, 'Actuation'), h('span.sub', null, 'How far down a key goes before it counts'), step('actuation', 0.2, 3.9, nowA)),
         h('div.cpControl', null, h('b', null, 'Rapid trigger'), h('span.sub', null, 'Lets go as soon as the key starts rising'),
-          h('div.cpSeg', null, [['Leave', null], ['On', true], ['Off', false]].map(([label, v]) =>
-            h('button' + ((want.rapid === v) ? '.on' : ''), { disabled: !sel.length, onclick: () => { want.rapid = v; draw(); } }, label + (v !== null && nowRt === v && want.rapid === null ? ' (now)' : ''))))),
+          // Only for keys that all have it the same way: a mix of on and off keys is locked, so one tap never evens them out by surprise.
+          sel.length && nowRt === null ? h('span.sub.cpLocked', null, 'Locked: the chosen keys are a mix of on and off. Choose keys that are all the same to change it')
+            : h('div.cpSeg', null, [['On', true], ['Off', false]].map(([label, v]) => {
+              const shown = want.rapid !== null ? want.rapid : nowRt;
+              return h('button' + (sel.length && shown === v ? '.on' : ''), { disabled: !sel.length, onclick: () => { want.rapid = v === nowRt ? null : v; draw(); } }, label);
+            }))),
         h('div.cpControl', null, h('b', null, 'Sensitivity'), h('span.sub', null, 'Rapid trigger travel'), step('sensitivity', 0.2, 1.0, nowS)),
         apply));
   };

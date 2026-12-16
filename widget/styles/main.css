@@ -3283,3 +3283,5 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .msiNote { margin: 0; font-size: 0.8em; }
 .msiTile.missing .msiBody { opacity: 0.35; pointer-events: none; }
 .msiShort .msiCard { gap: 0.4em; padding: 0.45em 0.6em; }
+.cpControl > .cpSeg { align-self: stretch; }
+.cpControl .cpLocked { display: block; white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.35; color: var(--muted); }
