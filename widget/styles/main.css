@@ -4174,3 +4174,7 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .stFailButtons { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 6px; }
 .stFailButtons > .pill { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
 
+
+/* Buds held by another app (usually Samsung's Galaxy Buds app): on 2-row tiles the heading and a labelled Close button say it all. */
+.buds.short.budsBusy .budsAway .sub { display: none; }
+.buds.short.budsBusy .budsAway .pill span:not(.icon) { display: inline; }

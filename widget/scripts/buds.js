@@ -4,6 +4,11 @@ const BUDS_NOISE = [[0, 'Off', 'speaker'], [1, 'Noise cancelling', 'headphones']
 const BUDS_NOISE_NOTES = ['No noise control', 'Blocks out the sound around you', 'Lets the sound around you in', 'Changes with your surroundings'];
 const BUDS_EQ =['Normal', 'Bass boost', 'Soft', 'Dynamic', 'Clear', 'Treble boost'];
 const budsNow = (d) => { const b = (d || S.data).buds; return b && b.connected ? b : null; };
+// Connected to Windows but another app (usually Samsung's Galaxy Buds app) holds the channel this app reads them through.
+const budsBusy = (d) => { const b = (d || S.data).buds; return b && !b.connected && b.busy ? b.busy : null; };
+// Only Samsung's own app is offered a Close button; anything else is named but left alone.
+const budsCloseHolder = (after) => h('button.pill.budsCloseHolder', { onclick: async (e) => { e.currentTarget.disabled = true; await act('buds', 'closeHolder'); if (after) after(); } }, icon('close'), h('span', null, 'Close Galaxy Buds app'));
+const budsBusyWords = (by) => ['In use by the ' + by, 'Only one app can read your Buds at a time. Close the ' + by + ' to see them here.'];
 const budsName = (b) => (b ? b.name.replace(/^.*?'s\s+/, '') : 'Galaxy Buds');
 const budsWhere = { ear: 'In ear', out: 'Out', case: 'In case' };
 
@@ -23,9 +28,10 @@ function budsSheet() {
   if (!budsNow()) {
     const at = sheetLayer();
     at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, 'Galaxy Buds')),
-      h('div.budsSheetAway', null, icon('headphones'), h('b', null, 'Your Galaxy Buds are not connected'),
-        h('span.sub', null, 'Connect them to this PC over Bluetooth.'),
-        h('button.pill', { onclick: () => { at.close(); pick('actions', 'run', { steps: [{ kind: 'open', text: 'ms-settings:bluetooth' }] })(); } }, icon('bluetooth'), h('span', null, 'Bluetooth settings'))));
+      h('div.budsSheetAway', null, icon('headphones'), h('b', null, budsBusy() ? budsBusyWords(budsBusy())[0] : 'Your Galaxy Buds are not connected'),
+        h('span.sub', null, budsBusy() ? budsBusyWords(budsBusy())[1] : 'Connect them to this PC over Bluetooth.'),
+        budsBusy() === 'Galaxy Buds app' ? budsCloseHolder(at.close)
+          : h('button.pill', { onclick: () => { at.close(); pick('actions', 'run', { steps: [{ kind: 'open', text: 'ms-settings:bluetooth' }] })(); } }, icon('bluetooth'), h('span', null, 'Bluetooth settings'))));
     return Promise.resolve();
   }
   const title = budsName(budsNow());
@@ -82,9 +88,10 @@ TYPES.buds = {
     });
     // Not connected: one clear message with a way to Bluetooth settings, in place of empty L, R and Case boxes that
     // were nearly invisible and, on big tiles, mostly empty space.
-    const awayWords = h('b'), away = h('div.budsAway', null, icon('headphones'), awayWords,
-      h('span.sub', null, 'Connect them to this PC over Bluetooth'),
-      h('button.pill', { onclick: pick('actions', 'run', { steps: [{ kind: 'open', text: 'ms-settings:bluetooth' }] }) }, icon('bluetooth'), h('span', null, 'Bluetooth settings')));
+    const awayWords = h('b'), awaySub = h('span.sub', null, 'Connect them to this PC over Bluetooth'), away = h('div.budsAway', null, icon('headphones'), awayWords,
+      awaySub,
+      h('button.pill.budsBt', { onclick: pick('actions', 'run', { steps: [{ kind: 'open', text: 'ms-settings:bluetooth' }] }) }, icon('bluetooth'), h('span', null, 'Bluetooth settings')), budsCloseHolder());
+const closeHolderBtn = away.querySelector('.budsCloseHolder'), btBtn = away.querySelector('.budsBt');
     const sidesBox = h('div.budsSides', null, Object.values(sides).map((r) => r.node)), modesBox = h('div.budsModes', null, modes.map(([, b]) => b));
     node.classList.add('buds');
     node.classList.toggle('short', spot.h < 3);
@@ -95,7 +102,14 @@ TYPES.buds = {
       const b = budsNow(d), raw = d.buds;
       setText(title, t.label || budsName(raw));
       setText(status, b ? (b.eq !== null && b.eq !== undefined ? BUDS_EQ[b.eq] || '' : '') : '');
-      setText(awayWords, raw ? 'Connecting...' : 'Not connected');
+      const by = budsBusy(d);
+      const small = spot.h < 3; // 2-row tiles: short words so the heading and its button both fit
+      setText(awayWords, by ? (small ? 'In use by ' + (by === 'Galaxy Buds app' ? 'Buds app' : by) : budsBusyWords(by)[0]) : raw ? 'Connecting...' : 'Not connected');
+      setText(closeHolderBtn.lastChild, small ? 'Close app' : 'Close Galaxy Buds app');
+      setText(awaySub, by ? budsBusyWords(by)[1] : 'Connect them to this PC over Bluetooth');
+      node.classList.toggle('budsBusy', !!by);
+      closeHolderBtn.hidden = by !== 'Galaxy Buds app'; btBtn.hidden = !closeHolderBtn.hidden;
+      if (closeHolderBtn.hidden) closeHolderBtn.disabled = false;
       node.classList.toggle('missing', !b);
       node.classList.toggle('budsOff', !b);
       sidesBox.hidden = modesBox.hidden = !b;

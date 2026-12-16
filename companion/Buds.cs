@@ -20,7 +20,7 @@ class BudsService : Service
 
     readonly object gate = new object(), connecting = new object();
     Socket socket;
-    string name = "", lastError;
+    string name = "", lastError, busy; // busy: what holds the channel when another app has it
     DateTime nextTry = DateTime.MinValue, statusAt = DateTime.MinValue;
     int left = -1, right = -1, caseLevel = -1, placeLeft, placeRight, noise = -1, eq = -1;
     bool finding;
@@ -38,7 +38,7 @@ class BudsService : Service
         lock (gate)
         {
             if (name == "") return null;
-            if (socket == null) return J.O("name", name, "connected", false);
+            if (socket == null) return J.O("name", name, "connected", false, "busy", busy);
             return J.O("name", name, "connected", true, "left", Side(left, placeLeft), "right", Side(right, placeRight),
                 "case", caseLevel > 0 ? (object)caseLevel : null, "noise", noise >= 0 ? (object)noise : null, "eq", eq >= 0 ? (object)eq : null, "finding", finding);
         }
@@ -97,21 +97,35 @@ class BudsService : Service
                 using (var device = Rt.Wait(BluetoothDevice.FromIdAsync(d.Id)))
                     if (device != null) { found = device.Name; at = device.BluetoothAddress; break; }
             }
-            if (found == null) { lock (gate) { name = ""; Reset(); } return; }
+            if (found == null) { lock (gate) { name = ""; busy = null; Reset(); } return; }
 
             var s = new Socket((AddressFamily)32, SocketType.Stream, (ProtocolType)3);
             try { s.Connect(new BluetoothEndPoint(at, Serial)); }
             catch (SocketException e)
             {
                 s.Close();
-                lock (gate) name = found;
+                // Only one app at a time can hold the Buds' channel. When another one has it (usually Samsung's Galaxy
+                // Buds app), say so instead of looking like a connection that never finishes.
+                lock (gate) { name = found; busy = e.SocketErrorCode == SocketError.AddressAlreadyInUse ? Holder() : null; }
                 if (e.Message != lastError) Log.Write("buds: could not open the channel: " + e.Message);
                 lastError = e.Message;
                 return;
             }
-            lock (gate) { socket = s; name = found; statusAt = DateTime.Now; lastError = null; }
+            lock (gate) { socket = s; name = found; statusAt = DateTime.Now; lastError = null; busy = null; }
             new Thread(() => Listen(s)) { IsBackground = true, Name = "buds reader" }.Start();
         }
+    }
+
+    static string Holder()
+    {
+        try
+        {
+            var list = System.Diagnostics.Process.GetProcessesByName("BudsManager");
+            foreach (var p in list) p.Dispose();
+            if (list.Length > 0) return "Galaxy Buds app";
+        }
+        catch (Exception) { }
+        return "another app";
     }
 
     void Reset() { left = right = caseLevel = noise = eq = -1; placeLeft = placeRight = 0; finding = false; }
@@ -228,6 +242,22 @@ class BudsService : Service
                 Refresh();
                 return null;
             case "state": return Current(); // straight after a change, before the next snapshot
+            case "closeHolder":
+                // Tapped by the person on the panel: closes Samsung's Galaxy Buds app (only that app, only when it runs),
+                // then opens this app's channel straight away.
+                var holders = System.Diagnostics.Process.GetProcessesByName("BudsManager");
+                if (holders.Length == 0) throw new InvalidOperationException("The Galaxy Buds app is not running.");
+                foreach (var p in holders)
+                    using (p)
+                    {
+                        try { if (!p.CloseMainWindow() || !p.WaitForExit(3000)) { p.Kill(); p.WaitForExit(5000); } }
+                        catch (Exception e) { throw new InvalidOperationException("Could not close the Galaxy Buds app: " + e.Message); }
+                    }
+                Log.Write("buds: closed the Galaxy Buds app (asked from the panel)");
+                Thread.Sleep(1000); // Windows frees the channel a moment after the app ends
+                lock (gate) { nextTry = DateTime.MinValue; busy = null; }
+                Reread();
+                return Current();
             case "reconnect":
                 lock (gate) nextTry = DateTime.MinValue;
                 Reread();
