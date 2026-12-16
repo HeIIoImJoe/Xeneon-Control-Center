@@ -92,6 +92,7 @@ const capOpen = (service, clip) => async () => {
     ['Open in browser', () => act(service, 'browser', { path: clip.path }).then((r) => { if (r !== undefined) toast('Opened in your browser on the PC'); })],
     ['Play on PC', () => act(service, 'open', { path: clip.path }).then((r) => { if (r !== undefined) toast('Playing on your PC'); })]
   ]);
+  if (!clip.picture) pop.body.append(capTrimBar(service, clip, pop));
   if (direct) return;
   pop.say('Getting the clip ready for this screen...');
   while (pop.node.isConnected && !$('sheet').hidden) {
@@ -103,6 +104,104 @@ const capOpen = (service, clip) => async () => {
     await new Promise((done) => setTimeout(done, 1000));
   }
 };
+
+// Under a playing clip: mark a start and an end while it plays, then save that part as a copy or share it on Discord.
+// With no marks, Share sends the whole clip.
+function capTrimBar(service, clip, pop) {
+  const marks = { from: null, to: null };
+  const video = () => pop.node.querySelector('video');
+  const time = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+  const span = h('b.capSpan'), save = h('button.pill', { onclick: () => capTrim(service, clip, marks) }, icon('download'), h('span', null, 'Save trimmed copy'));
+  const show = () => {
+    const v = video(), end = marks.to !== null ? marks.to : v && isFinite(v.duration) ? v.duration : null;
+    setText(span, marks.from === null && marks.to === null ? 'Whole clip' : time(marks.from || 0) + ' to ' + (end === null ? 'the end' : time(end)));
+    save.disabled = marks.from === null && marks.to === null;
+  };
+  const mark = (which) => () => {
+    const v = video();
+    if (!v) { toast('Wait for the clip to start playing'); return; }
+    marks[which] = Math.round(v.currentTime * 10) / 10;
+    if (marks.from !== null && marks.to !== null && marks.to - marks.from < 1) { toast('The end has to be after the start'); marks[which] = null; }
+    show();
+  };
+  const bar = h('div.capTrim',  null,
+    h('button.pill.quiet', { onclick: mark('from') }, icon('pin'), h('span', null, 'Start here')),
+    span,
+    h('button.pill.quiet', { onclick: mark('to') }, h('span', null, 'End here'), icon('stop')),
+    h('button.pill.quiet', { onclick: () => { marks.from = marks.to = null; show(); } }, h('span', null, 'Clear')),
+    save,
+    h('button.pill', { onclick: () => capShare(service, clip, marks, video()) }, icon('upload'), h('span', null, 'Share to Discord')));
+  show();
+  return bar;
+}
+
+const capRange = (marks) => ({ from: marks.from || 0, to: marks.to || 0 });
+
+// Saves the marked part next to the clip (it then shows in the clip list too).
+async function capTrim(service, clip, marks) {
+  const args = { path: clip.path, ...capRange(marks) };
+  toast('Saving the trimmed copy...');
+  for (;;) {
+    let r;
+    try { r = (await api('do', { service, action: 'trim', args })).result || {}; }
+    catch (e) { toast(e.message); if (ffmpegNeeded(e.message)) ffmpegPopup(e.message); return; }
+    if (r.done) { toast('Saved: ' + r.name + ' (' + r.mb + ' MB)'); return; }
+    await new Promise((done) => setTimeout(done, 1000));
+  }
+}
+
+// Discord's own app offers no way to post a file for you, so the clip goes on the PC's clipboard and Discord opens at
+// the channel picked here: one paste (Ctrl+V) and Enter in Discord sends it.
+async function capShare(service, clip, marks, v) {
+  const at = sheetLayer();
+  const body = h('div.popBody.capShare');
+  at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, 'Share to Discord')), body);
+  const say = (text, sub) => body.replaceChildren(h('div.capShareSay', null, h('b', null, text), sub ? h('span.sub', null, sub) : ''));
+  const range = capRange(marks);
+  const length = v && isFinite(v.duration) ? v.duration : 0;
+  const part = length && (range.from || range.to) ? ((range.to || length) - range.from) / length : 1;
+  const guess = (clip.mb || 0) * part;
+  const go = async (fit) => {
+    say('Getting the clip ready...');
+    for (;;) {
+      if (!body.isConnected) return;
+      let r;
+      try { r = (await api('do', { service, action: 'share', args: { path: clip.path, ...range, fit } })).result || {}; }
+      catch (e) { say('Could not get the clip ready', e.message); if (ffmpegNeeded(e.message)) ffmpegPopup(e.message); return; }
+      if (r.done) return pickChannel(r);
+      say('Getting the clip ready: ' + Math.round((r.progress || 0) * 100) + '%', fit ? 'Making it fit under 10 MB' : '');
+      await new Promise((done) => setTimeout(done, 1000));
+    }
+  };
+  const row = (title, sub, mark, tap) => h('button.row', { onclick: tap }, icon(mark), h('span.rowText', null, h('b', null, title), sub ? h('span.sub', null, sub) : ''));
+  const pickChannel = async (r) => {
+    const opened = (where) => { toast('In Discord: Ctrl+V, then Enter to send'); at.close(); };
+    say('Loading your servers...');
+    let servers;
+    try { servers = (await api('do', { service: 'discord', action: 'servers' })).result || []; } catch (e) { servers = null; }
+    const head = h('div.capShareSay', null, h('b', null, 'Ready: ' + r.mb + ' MB, on the clipboard'), h('span.sub', null, 'Pick where to send it, then paste it in Discord with Ctrl+V'));
+    const list = h('div.capShareList');
+    const showServers = () => list.replaceChildren(
+      row('Just open Discord', 'Pick the chat there', 'open', () => { pick('actions', 'run', { steps: [{ kind: 'open', text: 'discord://' }] })(); opened(); }),
+      ...(servers || []).map((s) => row(s.name, '', 'people', () => showChannels(s))));
+    const showChannels = async (s) => {
+      list.replaceChildren(h('p.sub', null, 'Loading channels...'));
+      let chans = [];
+      try { chans = ((await api('do', { service: 'discord', action: 'channels', args: { server: s.id } })).result || []).filter((c) => !c.voice); } catch (e) { }
+      list.replaceChildren(row('Back to servers', s.name, 'back', showServers),
+        ...chans.map((c) => row('# ' + c.name, s.name, 'chat', () => act('discord', 'open', { channel: c.id, guild: s.id }).then((x) => { if (x !== undefined) opened(); }))));
+    };
+    showServers();
+    if (servers === null) list.prepend(h('p.sub', null, 'Discord is not connected here, so its channels cannot be listed.'));
+    body.replaceChildren(head, list);
+  };
+  if (guess > 9.7) {
+    body.replaceChildren(h('div.capShareSay', null, h('b', null, 'About ' + Math.round(guess) + ' MB'), h('span.sub', null, 'Discord takes up to 10 MB without Nitro')),
+      h('div.capShareList', null,
+        row('Make it fit under 10 MB', 'Lower quality, for any Discord account', 'shrink', () => go(true)),
+        row('Full quality', 'Needs Nitro for files over 10 MB', 'full', () => go(false))));
+  } else go(false);
+}
 
 // The menu: the controls, then the newest clips with pictures. Tapping a clip plays it on the PC.
 function captureSheet(service) {

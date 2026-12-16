@@ -323,7 +323,7 @@ static class ClipConvert
             foreach (var f in found.Where(File.Exists))
             {
                 var list = Run(f, "-hide_banner -encoders") + Run(f, "-hide_banner -muxers");
-                var can = new HashSet<string>(new[] { "av1_nvenc", "libsvtav1", "libvpx-vp9", "libopus", "webm" }.Where(k => list.Contains(" " + k + " ")));
+                var can = new HashSet<string>(new[] { "av1_nvenc", "libsvtav1", "libvpx-vp9", "libopus", "webm", "h264_nvenc", "libx264", "aac" }.Where(k => list.Contains(" " + k + " ")));
                 if (can.Contains("webm") && can.Contains("libopus") && (can.Contains("libvpx-vp9") || can.Contains("av1_nvenc")))
                 {
                     tool = f; abilities = can;
@@ -358,7 +358,7 @@ static class ClipConvert
         string key;
         using (var sha = System.Security.Cryptography.SHA1.Create())
             key = BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(path.ToLowerInvariant() + "|" + info.Length + "|" + info.LastWriteTimeUtc.Ticks))).Replace("-", "").Substring(0, 20);
-        var output = Path.Combine(cache, key + (useAv1 ? "-av1" : "-vp9") + ".webm");
+        var output = Path.Combine(cache, key + (useAv1 ? "-av1" : "-vp9") + "-mix.webm");
         if (File.Exists(output)) { try { File.SetLastWriteTimeUtc(output, DateTime.UtcNow); } catch (Exception) { } return J.O("src", Captures.Watch(output)); }
         Job job;
         lock (gate)
@@ -414,10 +414,49 @@ static class ClipConvert
         return true;
     }
 
-    static readonly System.Text.RegularExpressions.Regex duration =new System.Text.RegularExpressions.Regex(@"Duration: (\d+):(\d+):([\d.]+)"),
+    public static readonly System.Text.RegularExpressions.Regex duration =new System.Text.RegularExpressions.Regex(@"Duration: (\d+):(\d+):([\d.]+)"),
         reached = new System.Text.RegularExpressions.Regex(@"time=(\d+):(\d+):([\d.]+)");
 
-    static double Seconds(System.Text.RegularExpressions.Match m)
+    // What ffmpeg says about a clip (its length and tracks), without converting anything.
+    public static string About(string exe, string input)
+    {
+        try
+        {
+            using (var p = Process.Start(new ProcessStartInfo(exe, "-hide_banner -i \"" + input + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true }))
+            { var text = p.StandardError.ReadToEnd(); p.WaitForExit(10000); return text; }
+        }
+        catch (Exception) { return ""; }
+    }
+
+    // The sound to keep, as audio track numbers. Moments saves Game, Chat and Mic apart: only the game and the chat
+    // are heard (the owner's rule). Clips with unnamed tracks (NVIDIA saves one, already mixed in its own settings)
+    // keep every track except one named as a microphone.
+    public static List<int> SoundTracks(string about)
+    {
+        var names = new List<string>();
+        foreach (var block in System.Text.RegularExpressions.Regex.Split(about, @"(?=\n\s*Stream #)"))
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(block, @"^\s*Stream #0:\d+[^\n]*Audio:")) continue;
+            var m = System.Text.RegularExpressions.Regex.Match(block, @"(?:handler_name|title)\s*:\s*([^\r\n]*)");
+            names.Add(m.Success ? m.Groups[1].Value.Trim() : "");
+        }
+        var wanted = Enumerable.Range(0, names.Count).Where(i => names[i].Equals("Game", StringComparison.OrdinalIgnoreCase) || names[i].Equals("Chat", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (wanted.Count > 0) return wanted;
+        return Enumerable.Range(0, names.Count).Where(i => names[i].IndexOf("mic", StringComparison.OrdinalIgnoreCase) < 0).ToList();
+    }
+
+    // ffmpeg options for that sound: one track as it is, several mixed into one (players only play the first track).
+    public static string SoundArgs(List<int> tracks, string codec)
+    {
+        if (tracks.Count == 0) return "-an";
+        if (tracks.Count == 1) return "-map 0:a:" + tracks[0] + " " + codec;
+        return "-filter_complex \"" + string.Concat(tracks.Select(n => "[0:a:" + n + "]")) + "amix=inputs=" + tracks.Count + ":normalize=0:duration=longest,alimiter=limit=0.95[mix]\" -map \"[mix]\" " + codec;
+    }
+
+    public static bool Can(string ability) { lock (gate) return abilities != null && abilities.Contains(ability); }
+    public static string Cache { get { return cache; } }
+
+    public static double Seconds(System.Text.RegularExpressions.Match m)
     {
         return int.Parse(m.Groups[1].Value) * 3600 + int.Parse(m.Groups[2].Value) * 60 + double.Parse(m.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture);
     }
@@ -426,11 +465,12 @@ static class ClipConvert
     {
         Directory.CreateDirectory(cache);
         var part = output + ".part";
-        // The first picture and sound track (Moments keeps the microphone as a second track), 1080p at most.
+        // The first picture and the game and chat sound mixed (see SoundTracks), 1080p at most.
         var video = av1
             ? "-vf \"scale=-2:'min(1080,ih)'\" -c:v av1_nvenc -preset p5 -cq 28 -b:v 0"
             : "-vf \"scale=-2:'min(720,ih)'\" -r 30 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -row-mt 1 -b:v 3M";
-        var args = "-hide_banner -nostdin -y -i \"" + input + "\" -map 0:v:0 -map 0:a:0? " + video + " -c:a libopus -b:a 128k -ac 2 -f webm \"" + part + "\"";
+        var sound = SoundArgs(SoundTracks(About(exe, input)), "-c:a libopus -b:a 128k -ac 2");
+        var args = "-hide_banner -nostdin -y -i \"" + input + "\" -map 0:v:0 " + sound + " " + video + " -f webm \"" + part + "\"";
         string tail = "";
         try
         {
@@ -588,6 +628,8 @@ class MomentsService : Service
             case "watch": return Captures.Watch(Captures.Inside(J.S(a, "path"), Folders()));
             case "panel": return Captures.ForPanel(Captures.Inside(J.S(a, "path"), Folders()), J.B(a, "av1"));
             case "browser": Captures.Browse(Captures.Inside(J.S(a, "path"), Folders())); return null;
+            case "trim": return ClipEdit.Make("trim", Captures.Inside(J.S(a, "path"), Folders()), J.N(a, "from"), J.N(a, "to"), false);
+            case "share": return ClipEdit.Make("share", Captures.Inside(J.S(a, "path"), Folders()), J.N(a, "from"), J.N(a, "to"), J.B(a, "fit"));
             case "folder": Captures.ShowFolder(Folders()[0]); return null;
             default: return base.Do(action, a);
         }
@@ -662,8 +704,140 @@ class NvidiaService : Service
             case "watch": return Captures.Watch(Captures.Inside(J.S(a, "path"), new[] { folder }));
             case "panel": return Captures.ForPanel(Captures.Inside(J.S(a, "path"), new[] { folder }), J.B(a, "av1"));
             case "browser": Captures.Browse(Captures.Inside(J.S(a, "path"), new[] { folder })); return null;
+            case "trim": return ClipEdit.Make("trim", Captures.Inside(J.S(a, "path"), new[] { folder }), J.N(a, "from"), J.N(a, "to"), false);
+            case "share": return ClipEdit.Make("share", Captures.Inside(J.S(a, "path"), new[] { folder }), J.N(a, "from"), J.N(a, "to"), J.B(a, "fit"));
             case "folder": Captures.ShowFolder(folder); return null;
             default: return base.Do(action, a);
         }
+    }
+}
+
+
+// ---------- Trimming a clip, and getting one ready to share on Discord ----------
+// Both make an H.264 MP4 (what Discord and every player show) with the full ffmpeg. A trimmed copy is saved next to the
+// clip, so it shows in the clip list too; a share copy goes to data\clip-cache and is put on the clipboard as a file,
+// ready to paste into a Discord message (Discord's own app offers no way to post a file for you). Over Discord's 10 MB
+// limit for accounts without Nitro, the share copy can be made to fit by lowering its bit rate.
+static class ClipEdit
+{
+    class Job { public double Progress; public string Error, Output; public bool Done; }
+    static readonly Dictionary<string, Job> jobs = new Dictionary<string, Job>();
+    static readonly object gate = new object();
+    const double DiscordMb = 10;
+
+    static string Time(double s) { return ((int)s / 60) + "." + ((int)s % 60).ToString("00"); }
+
+    // kind "trim": a copy of from..to beside the clip. kind "share": from..to (or all), within 10 MB when fit, on the clipboard.
+    // Called again with the same values, it says how far it has got: { progress } then { done, path, mb }.
+    public static object Make(string kind, string input, double from, double to, bool fit)
+    {
+        var exe = ClipConvert.Tool();
+        if (exe == null || !(ClipConvert.Can("h264_nvenc") || ClipConvert.Can("libx264")) || !ClipConvert.Can("aac"))
+            throw new InvalidOperationException("Trimming and sharing clips needs the converter (ffmpeg), which is not set up.");
+        if (from < 0) from = 0;
+        bool whole = to <= 0;
+        if (!whole && to - from < 1) throw new ArgumentException("Pick at least a second of the clip.");
+        var info = new FileInfo(input);
+        bool shareAsIs = kind == "share" && whole && (!fit || info.Length <= DiscordMb * 1024 * 1024 * 0.97);
+        string output;
+        if (shareAsIs) output = input;
+        else if (kind == "trim")
+        {
+            var stem = Path.Combine(info.DirectoryName, Path.GetFileNameWithoutExtension(input) + " (trim " + Time(from) + "-" + Time(to) + ")");
+            output = stem + ".mp4";
+        }
+        else
+        {
+            string key;
+            using (var sha = System.Security.Cryptography.SHA1.Create())
+                key = BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(input.ToLowerInvariant() + "|" + info.Length + "|" + info.LastWriteTimeUtc.Ticks + "|" + from + "|" + to + "|" + fit))).Replace("-", "").Substring(0, 20);
+            output = Path.Combine(ClipConvert.Cache, "share-" + key + ".mp4");
+        }
+        Job job;
+        lock (gate)
+        {
+            if (!jobs.TryGetValue(output, out job) || (job.Done && (job.Error != null || !File.Exists(output))))
+            {
+                job = new Job { Output = output };
+                jobs[output] = job;
+                if (shareAsIs || File.Exists(output)) job.Done = true;
+                else
+                {
+                    var j = job;
+                    new Thread(() => Encode(exe, input, output, from, whole ? 0 : to, kind == "share" && fit, j)) { IsBackground = true, Name = "clip " + kind }.Start();
+                }
+            }
+        }
+        if (job.Error != null) throw new InvalidOperationException(job.Error);
+        if (!job.Done) return J.O("progress", Math.Round(job.Progress, 3));
+        if (kind == "share")
+        {
+            Exception failed = null;
+            var th = new Thread(() =>
+            {
+                try { var files = new System.Collections.Specialized.StringCollection(); files.Add(output); System.Windows.Forms.Clipboard.SetFileDropList(files); }
+                catch (Exception e) { failed = e; }
+            });
+            th.SetApartmentState(ApartmentState.STA); th.Start(); th.Join(5000);
+            if (failed != null) throw new InvalidOperationException("Could not put the clip on the clipboard: " + failed.Message);
+        }
+        var mb = Math.Round(new FileInfo(output).Length / 1048576.0, 1);
+        return J.O("done", true, "name", Path.GetFileName(output), "mb", mb);
+    }
+
+    static void Encode(string exe, string input, string output, double from, double to, bool fit, Job job)
+    {
+        var part = output + ".part.mp4";
+        string tail = "";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(output));
+            double total = to > 0 ? to - from : 0;
+            // A look at the clip first: how long it is, and which sound tracks to keep (see ClipConvert.SoundTracks).
+            var about = ClipConvert.About(exe, input);
+            if (total <= 0) { var m = ClipConvert.duration.Match(about); if (m.Success) total = ClipConvert.Seconds(m) - from; }
+            if (fit && total <= 0) throw new InvalidOperationException("Could not read how long the clip is.");
+            var tracks = ClipConvert.SoundTracks(about);
+            bool nv = ClipConvert.Can("h264_nvenc");
+            string video;
+            if (fit)
+            {
+                // 10 MB less a little for the container, less 96 kb/s of sound; smaller pictures when the rate gets low.
+                int kbps = (int)Math.Max(250, DiscordMb * 0.9 * 8192 / total - 96);
+                string scale = kbps < 1500 ? "-vf \"scale=-2:'min(480,ih)'\" " : kbps < 3500 ? "-vf \"scale=-2:'min(720,ih)'\" " : "-vf \"scale=-2:'min(1080,ih)'\" ";
+                video = scale + (nv ? "-c:v h264_nvenc -preset p5 -rc cbr" : "-c:v libx264 -preset veryfast") + " -b:v " + kbps + "k -maxrate " + kbps + "k -bufsize " + kbps + "k";
+            }
+            else video = nv ? "-c:v h264_nvenc -preset p5 -rc vbr -cq 20 -b:v 0" : "-c:v libx264 -preset veryfast -crf 19";
+            // One sound track, game and chat mixed, so every player (and Discord) hears it.
+            var audio = ClipConvert.SoundArgs(tracks, fit ? "-c:a aac -b:a 96k -ac 2" : "-c:a aac -b:a 192k -ac 2");
+            var args = "-hide_banner -nostdin -y -ss " + from.ToString(System.Globalization.CultureInfo.InvariantCulture) + " -i \"" + input + "\""
+                + (to > 0 ? " -t " + (to - from).ToString(System.Globalization.CultureInfo.InvariantCulture) : "")
+                + " -map 0:v:0 " + audio + " " + video + " -movflags +faststart \"" + part + "\"";
+            using (var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true }))
+            {
+                try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (Exception) { } // a game may be running
+                string line;
+                while ((line = p.StandardError.ReadLine()) != null)
+                {
+                    tail = line;
+                    var d = ClipConvert.duration.Match(line);
+                    if (d.Success && total <= 0) total = ClipConvert.Seconds(d) - from;
+                    var r = ClipConvert.reached.Match(line);
+                    if (r.Success && total > 0) job.Progress = Math.Min(0.99, ClipConvert.Seconds(r) / total);
+                }
+                p.WaitForExit();
+                if (p.ExitCode != 0) throw new InvalidOperationException("ffmpeg stopped (" + p.ExitCode + "): " + tail);
+            }
+            if (File.Exists(output)) File.Delete(output);
+            File.Move(part, output);
+            job.Progress = 1;
+            Log.Write("clips: made " + Path.GetFileName(output) + " (" + Math.Round(new FileInfo(output).Length / 1048576.0, 1) + " MB)");
+        }
+        catch (Exception e)
+        {
+            try { File.Delete(part); } catch (Exception) { }
+            job.Error = "Could not make that copy: " + e.Message;
+        }
+        job.Done = true;
     }
 }

@@ -208,6 +208,11 @@ static class Server
                     Log.Write("panel: " + (said.Length > 400 ? said.Substring(0, 400) : said));
                     Reply(c, 200, "{}");
                     break;
+                case "typing":
+                    // The panel says a text box has the focus (or no longer has), so a tap there may keep the keyboard.
+                    Standalone.Typing(J.B(body, "on"));
+                    Reply(c, 200, "{}");
+                    break;
                 case "do":
                     Service service;
                     if (!Program.Services.TryGetValue(J.S(body, "service"), out service)) throw new ArgumentException("Unknown service.");

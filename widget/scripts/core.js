@@ -1892,3 +1892,16 @@ function matchSlot() {
   save();
   return true;
 }
+
+// On the Xeneon Edge without iCUE, a tap on the panel hands the focus straight back to the game or app in front
+// (companion\Standalone.cs), except while a text box here has it, so the touch keyboard can still type into it.
+if (standalone) (() => {
+  const isText = (e) => !!e && e.matches && e.matches('textarea, [contenteditable=""], [contenteditable="true"], input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=color]):not([type=file])');
+  let was = false;
+  const tell = (on) => { if (on === was) return; was = on; api('typing', { on }).catch(() => {}); };
+  document.addEventListener('focusin', (e) => tell(isText(e.target)));
+  document.addEventListener('focusout', () => setTimeout(() => tell(document.hasFocus() && isText(document.activeElement)), 0));
+  window.addEventListener('blur', () => tell(false));
+  // A tap back on the text box that still had the focus brings the window back without a focusin.
+  window.addEventListener('focus', () => tell(isText(document.activeElement)));
+})();

@@ -55,6 +55,72 @@ static class Standalone
     {
         KillLeftovers(); // one left over from a run that ended badly
         new Thread(Watch) { IsBackground = true, Name = "standalone" }.Start();
+        var focus = new Thread(KeepFocusAway) { IsBackground = true, Name = "standalone focus" };
+        focus.SetApartmentState(ApartmentState.STA);
+        focus.Start();
+    }
+
+    // ---------- Taps on the panel leave the focus with the game or app in front ----------
+    // Edge ignores the window's no-activate style for touch, so a tap on the panel took the focus from a game and the
+    // next key press or click went nowhere. When the panel window becomes the foreground, the window that had it before
+    // is put back a moment later, unless a text box on the panel has the focus (the panel says so: Typing), so the
+    // touch keyboard still types into it. Never for a floating panel, which is an ordinary window.
+    static volatile bool typing;
+    static IntPtr before; // the last foreground window that was not the panel
+    static WinEventProc onForeground; // kept, or the collector frees it while Windows still calls it
+    delegate void WinEventProc(IntPtr hook, uint e, IntPtr w, int obj, int child, uint thread, uint time);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventProc proc, uint pid, uint thread, uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr w);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindow(IntPtr w);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool on);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+
+    public static void Typing(bool on)
+    {
+        typing = on;
+        if (!on) GiveBack(GetForegroundWindow());
+    }
+
+    static void KeepFocusAway()
+    {
+        onForeground = (hook, e, w, obj, child, thread, time) =>
+        {
+            if (w == IntPtr.Zero) return;
+            if (!IsPanel(w)) { before = w; return; }
+            // Wait for the tap to land: a tap in a text box says Typing first and keeps the focus.
+            var timer = new System.Windows.Forms.Timer { Interval = 200 };
+            timer.Tick += (s, a) => { timer.Dispose(); GiveBack(w); };
+            timer.Start();
+        };
+        SetWinEventHook(3, 3, IntPtr.Zero, onForeground, 0, 0, 0); // EVENT_SYSTEM_FOREGROUND, out of context
+        Application.Run();
+    }
+
+    static bool IsPanel(IntPtr w)
+    {
+        int id, pid;
+        lock (gate) { if (browser == null) return false; try { id = browser.Id; } catch (Exception) { return false; } }
+        GetWindowThreadProcessId(w, out pid);
+        return pid == id;
+    }
+
+    static void GiveBack(IntPtr panel)
+    {
+        try
+        {
+            if (typing || floating || desktop || WaWeb.Covering || StreamsWeb.Covering) return;
+            if (GetForegroundWindow() != panel || !IsPanel(panel)) return; // something else took it meanwhile
+            var to = before;
+            if (to == IntPtr.Zero || !IsWindow(to) || !IsWindowVisible(to) || IsIconic(to)) return;
+            int ignore;
+            uint theirs = GetWindowThreadProcessId(panel, out ignore), mine = GetCurrentThreadId();
+            // Windows only lets the app in front hand the focus on; sharing its input state for a moment allows it.
+            bool joined = theirs != mine && AttachThreadInput(mine, theirs, true);
+            SetForegroundWindow(to);
+            if (joined) AttachThreadInput(mine, theirs, false);
+        }
+        catch (Exception e) { Log.Write("panel focus: " + e.Message); }
     }
 
     public static void Set(bool on) { Save("on", on); if (!on) { Close(); desktop = false; } wake.Set(); }
