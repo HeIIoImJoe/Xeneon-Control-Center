@@ -195,6 +195,9 @@ static class Standalone
                     Open();
                     // Edge that closes straight away again: wait longer each time rather than open windows in a loop.
                     failures = DateTime.Now - started < TimeSpan.FromSeconds(1) && browser == null ? failures + 1 : 0;
+                    // A new window starts as an ordinary one, with a taskbar button: mark it as part of the screen as soon as
+                    // it shows, rather than on the next check 3 seconds later, so the button never gets a chance to appear.
+                    for (int i = 0; i < 80 && browser != null && !Desktop; i++) { Thread.Sleep(100); NoFocus(); }
                 }
                 else { NoFocus(); if (LeftThePanel()) { Log.Write("standalone: the panel's window showed another page, so the panel was opened again"); Close(); continue; } }
             }
@@ -286,6 +289,9 @@ static class Standalone
                     SetWindowLongPtr(w, ExStyle, new IntPtr(want));
                     if ((style & ToolWindow) == 0 && !Desktop) { ShowWindow(w, 0); ShowWindow(w, 8); }
                 }
+                // Edge can put its button back without touching the style (going full screen, a title change), which the
+                // style alone never undoes: tell the taskbar itself, every check. Removing a button that isn't there does nothing.
+                Taskbar.Remove(w);
                 // Always on top, and back in front every few seconds: iCUE's own dashboard on the Edge is an on-top window too.
                 if (!covered) SetWindowPos(w, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // no size, no move, no activate
             }
@@ -472,5 +478,41 @@ static class Standalone
         menu.Items.Add(desk);
         menu.Items.Add(pick);
         menu.Items.Add(reload);
+    }
+}
+
+// The taskbar's own list of buttons (ITaskbarList): the panel's window is taken off it directly, whatever its style says.
+static class Taskbar
+{
+    [System.Runtime.InteropServices.ComImport, System.Runtime.InteropServices.Guid("56FDF342-FD6D-11d0-958A-006097C9A090"),
+     System.Runtime.InteropServices.InterfaceType(System.Runtime.InteropServices.ComInterfaceType.InterfaceIsIUnknown)]
+    interface ITaskbarList
+    {
+        void HrInit();
+        void AddTab(IntPtr w);
+        void DeleteTab(IntPtr w);
+        void ActivateTab(IntPtr w);
+        void SetActiveAlt(IntPtr w);
+    }
+    [System.Runtime.InteropServices.ComImport, System.Runtime.InteropServices.Guid("56FDF344-FD6D-11d0-958A-006097C9A090")]
+    class TaskbarListClass { }
+
+    static ITaskbarList list;
+    static bool broken;
+
+    public static void Remove(IntPtr w)
+    {
+        if (broken) return;
+        try
+        {
+            if (list == null) { list = (ITaskbarList)new TaskbarListClass(); list.HrInit(); }
+            list.DeleteTab(w);
+        }
+        catch (Exception e)
+        {
+            // Explorer restarted (the old list is gone): make a new one next time. Anything else: stop trying, and say so once.
+            list = null;
+            if (!(e is System.Runtime.InteropServices.COMException)) { broken = true; Log.Write("standalone: taskbar list unavailable: " + e.Message); }
+        }
     }
 }
