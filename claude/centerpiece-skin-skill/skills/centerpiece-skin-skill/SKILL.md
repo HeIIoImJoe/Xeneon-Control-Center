@@ -123,6 +123,43 @@ What these taught:
   arithmetic or a chain of comparisons instead, or read them from a small texture.
 - The person can check the real number with "Check fps on keyboard" in the editor. Suggest it for any medium or heavy design.
 
+### Lessons from community skins (taken apart read-only, December 2026)
+
+Two smooth pixel-art games and one beautiful scene that ran badly, all made with this skill plus extra prompting.
+
+Why the scene (a night warehouse) ran badly, and what to do instead:
+- **Every key rule is checked by every pixel, all the time**, with up to `limit` presses each. It had 11 or more rules
+  at `limit` 4 on one layer: about 300 sin/cos and 500 exp/pow per pixel even with nobody typing. Keep to **3-6
+  rules**: one calm every-key effect, plus a few strong ones on named keys. Put several keys in one rule instead of a
+  rule per key, and keep `limit` at 2.
+- **Six layers over the whole screen at full size**, two of them full-size pictures, the rest see-through. Every
+  pixel was shaded six times. Merge everything that doesn't move into **one** picture (one `image` layer with the
+  whole backdrop drawn in it), and keep at most one costly full-screen layer.
+- **Many particles with glow** cost per particle and again where they overlap. Prefer fewer, smaller ones.
+
+Why the two games ran smoothly (use this when someone asks for a game or anything with lots going on):
+- **Pixel art at a fifth of the size**: the game is drawn at 384 x 110 (one game pixel = 5 x 5 screen pixels; a key
+  row is 22 game pixels) and shown as crisp blocks. It is a style that reads well through the caps, and costs a
+  quarter of the 0.4-scale drawing.
+- **One picture holds all the art**: sprites, digits and words are drawn into a single sheet, so text costs one
+  picture lookup instead of font maths. Their game tables (wave scripts, which key hits which enemy) were stored in
+  that sheet too, never as long constant lists.
+- **Work out what moves once per frame**, then draw: each enemy's box is known before drawing, so most of the screen
+  never looks at the enemies at all. Draw the nearest thing first and stop at the first solid pixel.
+- **No sin/cos/exp in the drawing at all**: animation is flipbook frames picked by time, moods are colour mixes (red
+  edges when hit, sepia between rounds), and a scrolling backdrop is one long picture read with an offset.
+- **Show the press at once**: a puff or flash at the pressed key, drawn straight from the key event, while the game
+  logic catches up.
+- **Keep the game's memory small and self-healing** (REEL RUSH kept its whole game in 64 numbers):
+  - a marker value plus range checks; anything out of range resets to the title instead of drawing garbage;
+  - clamp the frame time (at most 0.1 s) so a stall never jumps the game ahead;
+  - read key presses from a short event list with a "handled up to" counter, so a press is used once; a key is held
+    while its last press is newer than its last release;
+  - timers count up and stop at a cap; the game clock wraps (whole seconds and fraction kept apart);
+  - store small whole numbers packed together, with an offset so nothing goes negative;
+  - cheap repeatable randomness: `(seed*7 + counter*131) mod 1021`;
+  - flipbook effects: `frame = min(floor(age * fps), last)`, with the age taken from the newest key press.
+
 ## Polish rules (what makes it look premium, not cheap)
 
 - **Smooth edges across one buffer pixel**: anything drawn should have soft, anti-aliased edges at least ~3 screen px

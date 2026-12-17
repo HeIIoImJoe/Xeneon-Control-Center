@@ -105,34 +105,73 @@ const capOpen = (service, clip) => async () => {
   }
 };
 
-// Under a playing clip: mark a start and an end while it plays, then save that part as a copy or share it on Discord.
-// With no marks, Share sends the whole clip.
+// Under a playing clip: a scrub bar with a crop on it. Drag the playhead to move through the clip; drag the two handles
+// at its ends to keep only the part between them (the video follows each handle, and plays that part on a loop). Then
+// save that part as a copy, or share it on Discord; uncropped, Share sends the whole clip.
 function capTrimBar(service, clip, pop) {
   const marks = { from: null, to: null };
-  const video = () => pop.node.querySelector('video');
+  let v = null, dur = 0, drag = null, shown = false;
   const time = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
-  const span = h('b.capSpan'), save = h('button.pill', { onclick: () => capTrim(service, clip, marks) }, icon('download'), h('span', null, 'Save trimmed copy'));
-  const show = () => {
-    const v = video(), end = marks.to !== null ? marks.to : v && isFinite(v.duration) ? v.duration : null;
-    setText(span, marks.from === null && marks.to === null ? 'Whole clip' : time(marks.from || 0) + ' to ' + (end === null ? 'the end' : time(end)));
-    save.disabled = marks.from === null && marks.to === null;
+  const sel = h('div.capSel'), head = h('div.capHead'), hFrom = h('div.capHandle.from'), hTo = h('div.capHandle.to');
+  const track = h('div.capScrub.noSwipe', { role: 'slider', 'aria-label': 'Clip position and crop' }, h('div.capRail'), sel, head, hFrom, hTo);
+  const label = h('b.capSpan'), now = h('span.capNow');
+  const save = h('button.pill', { onclick: () => capTrim(service, clip, marks) }, icon('download'), h('span', null, 'Save trimmed copy'));
+  const reset = h('button.pill.quiet', { onclick: () => { marks.from = marks.to = null; draw(); } }, icon('undo'), h('span', null, 'Whole clip'));
+  const a = () => marks.from || 0, b = () => (marks.to !== null ? marks.to : dur);
+  const pct = (s) => (dur ? Math.max(0, Math.min(100, s / dur * 100)) : 0) + '%';
+  const draw = () => {
+    const cut = marks.from !== null || marks.to !== null;
+    sel.style.left = hFrom.style.left = pct(a());
+    hTo.style.left = pct(b());
+    sel.style.width = 'calc(' + pct(b()) + ' - ' + pct(a()) + ')';
+    head.style.left = pct(v ? v.currentTime : 0);
+    track.classList.toggle('ready', dur > 0);
+    setText(label, !dur ? 'Loading the clip...' : cut ? time(a()) + ' to ' + time(b()) + ' (' + time(b() - a()) + ')' : 'Drag the ends of the bar to crop');
+    setText(now, v && dur ? time(v.currentTime) + ' / ' + time(dur) : '');
+    save.disabled = !cut; reset.disabled = !cut;
   };
-  const mark = (which) => () => {
-    const v = video();
-    if (!v) { toast('Wait for the clip to start playing'); return; }
-    marks[which] = Math.round(v.currentTime * 10) / 10;
-    if (marks.from !== null && marks.to !== null && marks.to - marks.from < 1) { toast('The end has to be after the start'); marks[which] = null; }
-    show();
+  // The player may come later (a copy being made for this screen): look for it until it is there.
+  const find = setInterval(() => {
+    // Stops once the pop-up has gone (the bar was on screen and no longer is).
+    if (track.isConnected) shown = true; else if (shown) { clearInterval(find); return; }
+    const found = pop.node.querySelector('video');
+    if (!found || found === v) return;
+    v = found;
+    const meta = () => { if (isFinite(v.duration) && v.duration > 0) { dur = v.duration; draw(); } };
+    v.addEventListener('loadedmetadata', meta); meta();
+    v.addEventListener('timeupdate', () => {
+      // Cropped: play the kept part on a loop, so what is kept can be watched before saving.
+      if (!drag && (marks.from !== null || marks.to !== null) && (v.currentTime >= b() - 0.05 || v.currentTime < a() - 0.5)) v.currentTime = a();
+      draw();
+    });
+  }, 300);
+  const at = (e) => { const r = track.getBoundingClientRect(); return Math.max(0, Math.min(dur, (e.clientX - r.left) / r.width * dur)); };
+  track.addEventListener('pointerdown', (e) => {
+    if (!dur) return;
+    const r = track.getBoundingClientRect(), x = e.clientX - r.left;
+    const near = (s) => Math.abs(x - (dur ? s / dur * r.width : 0));
+    // A handle within reach of the finger is taken first; anywhere else moves the playhead.
+    drag = near(a()) < 36 && near(a()) <= near(b()) ? 'from' : near(b()) < 36 ? 'to' : 'head';
+    try { track.setPointerCapture(e.pointerId); } catch (err) { }
+    track.classList.add('dragging');
+    move(e);
+  });
+  const move = (e) => {
+    if (!drag || !v) return;
+    const s = at(e);
+    if (drag === 'from') marks.from = Math.min(s, b() - 1) <= 0.2 ? null : Math.round(Math.min(s, b() - 1) * 10) / 10;
+    else if (drag === 'to') marks.to = Math.max(s, a() + 1) >= dur - 0.2 ? null : Math.round(Math.max(s, a() + 1) * 10) / 10;
+    v.currentTime = drag === 'from' ? a() : drag === 'to' ? b() : s;
+    draw();
   };
-  const bar = h('div.capTrim',  null,
-    h('button.pill.quiet', { onclick: mark('from') }, icon('pin'), h('span', null, 'Start here')),
-    span,
-    h('button.pill.quiet', { onclick: mark('to') }, h('span', null, 'End here'), icon('stop')),
-    h('button.pill.quiet', { onclick: () => { marks.from = marks.to = null; show(); } }, h('span', null, 'Clear')),
-    save,
-    h('button.pill', { onclick: () => capShare(service, clip, marks, video()) }, icon('upload'), h('span', null, 'Share to Discord')));
-  show();
-  return bar;
+  track.addEventListener('pointermove', move);
+  const end = () => { if (!drag) return; const was = drag; drag = null; track.classList.remove('dragging'); if (v && was !== 'head') { v.currentTime = a(); v.play().catch(() => {}); } };
+  track.addEventListener('pointerup', end);
+  track.addEventListener('pointercancel', end);
+  draw();
+  return h('div.capTrim', null, h('div.capTrimTop', null, label, now), track,
+    h('div.capTrimButtons', null, reset, save,
+      h('button.pill', { onclick: () => capShare(service, clip, marks, v) }, icon('upload'), h('span', null, 'Share to Discord'))));
 }
 
 const capRange = (marks) => ({ from: marks.from || 0, to: marks.to || 0 });

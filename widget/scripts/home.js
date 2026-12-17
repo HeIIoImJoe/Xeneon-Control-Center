@@ -195,7 +195,7 @@ TYPES.cameras = {
       // No cameras yet: what the tile is for and a button to add them, like other tiles waiting to be set up.
       node.prepend(ids.length ? cameraWall(ids, spot.w, spot.h, openCamera)
         : h('div.camEmpty', null, h('span.connMark', null, icon('video')), h('b', null, 'No cameras yet'),
-          h('span.sub', null, 'Add them in the editor on your PC, under Cameras.'),
+          h('span.sub', null, 'Add them in the editor on your PC, under Connections.'),
           typeof connSetupButton === 'function' ? connSetupButton('cameras', 'Add cameras', 'add') : null));
     };
   }
@@ -264,7 +264,7 @@ function showDoor(title, at, seconds) {
 }
 
 menus.doorbell = ['Doorbell', 'bell', () => {
-  if (!doorbellReady()) return toast('Set up the doorbell\'s video in the editor first, under Cameras.');
+  if (!doorbellReady()) return toast('Set up the doorbell\'s video in the editor first, under Connections.');
   showDoor(null, null, 90);
 }];
 CATALOG.push(['Cameras and doorbell', 'Doorbell button', 'bell', { type: 'menu', what: 'doorbell', w: 2, h: 2 }]);
@@ -285,8 +285,13 @@ function showDoorbell(at, from) {
 }
 /* ---------- Setup, in the editor on the PC ---------- */
 
-function openCameras() {
-  openDrawer('Cameras and doorbell', (body) => {
+// Camera and doorbell setup lives on its page under Connections, like every other service; this opens it there.
+function openCameras() { openConnections('cameras'); }
+
+// The setup itself: the doorbell, then the cameras. Filled into the Connections page (or a drawer of its own when
+// that page is a pop-up on the panel). body.append leaves out null and false.
+function camerasSetup(body) {
+  {
     const o = S.config.doorbell = S.config.doorbell || {};
     const refresh = () => setTimeout(() => { if (drawer) drawer(); }, 1600);
     const box = h('textarea', { placeholder: 'rtsp://...', 'aria-label': 'Camera addresses', spellcheck: false, autocomplete: 'off' });
@@ -346,5 +351,5 @@ function openCameras() {
           if (!ip || !user || !password) return toast('Fill in all three boxes.');
           if (await add(['rtsp://' + encodeURIComponent(user) + ':' + encodeURIComponent(password) + '@' + ip + ':554/stream2'])) tapo.forEach((i) => { i.value = ''; });
         } }, 'Add Tapo camera')));
-  });
+  }
 }

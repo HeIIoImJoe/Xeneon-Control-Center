@@ -4179,11 +4179,23 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .buds.short.budsBusy .budsAway .sub { display: none; }
 .buds.short.budsBusy .budsAway .pill span:not(.icon) { display: inline; }
 
-/* Clip player: trim marks and Share to Discord under the video (captures.js capTrimBar / capShare). */
-.capTrim { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 10px; padding: 10px 0 4px; }
-.capTrim .pill { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; }
-.capTrim .pill[disabled] { opacity: 0.45; }
-.capTrim .capSpan { min-width: 9em; text-align: center; font-variant-numeric: tabular-nums; }
+/* Clip player: a scrub bar with a crop, and Share to Discord, under the video (captures.js capTrimBar / capShare). */
+.capTrim { display: flex; flex-direction: column; gap: 6px; padding: 10px 6px 4px; }
+.capTrimTop { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 0 14px; }
+.capTrimTop .capNow { color: var(--muted); font-variant-numeric: tabular-nums; }
+.capTrim .capSpan { font-variant-numeric: tabular-nums; }
+.capScrub { position: relative; height: 56px; margin: 0 14px; touch-action: none; cursor: pointer; opacity: 0.5; }
+.capScrub.ready { opacity: 1; }
+.capRail { position: absolute; left: 0; right: 0; top: 50%; height: 10px; margin-top: -5px; border-radius: 5px; background: color-mix(in srgb, var(--text) 18%, transparent); }
+.capSel { position: absolute; top: 50%; height: 10px; margin-top: -5px; border-radius: 5px; background: var(--accent); }
+.capHead { position: absolute; top: 6px; bottom: 6px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--text); box-shadow: 0 0 6px rgb(0 0 0 / 50%); pointer-events: none; }
+/* The crop handles: wide enough to take with a finger (the bar also catches a touch within reach of one). */
+.capHandle { position: absolute; top: 4px; bottom: 4px; width: 22px; margin-left: -11px; border-radius: 8px; background: var(--accent); box-shadow: 0 1px 6px rgb(0 0 0 / 45%); pointer-events: none; }
+.capHandle::after { content: ''; position: absolute; left: 9px; top: 14px; bottom: 14px; width: 4px; border-radius: 2px; background: color-mix(in srgb, var(--bg) 70%, transparent); }
+.capScrub.dragging .capHandle { transform: scaleY(1.08); }
+.capTrimButtons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 10px; }
+.capTrimButtons .pill { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; }
+.capTrimButtons .pill[disabled] { opacity: 0.45; }
 .capShare { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .capShareSay { display: flex; flex-direction: column; gap: 4px; padding: 6px 2px; }
 .capShareSay > b { font-size: 1.15em; }

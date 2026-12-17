@@ -311,6 +311,10 @@ function puffcoSheet() {
       else rows.push({ title: what, sub: 'Not paired. Put it in pairing mode, then tap Pair here.', icon: 'bluetooth' });
     }
     if (!(p.devices || []).length) rows.push({ title: 'No Puffco found', sub: p.radio || 'Wake your Peak or Proxy and bring it near this PC', icon: 'bluetooth' });
+    // On (the default): the link stays open off screen, so the page is ready when you scroll to it. Off: it is let go after
+    // two minutes off screen, so Puffco's phone app can connect.
+    rows.push({ title: 'Stay connected', sub: p.stay !== false ? 'On: ready whenever you scroll to it; your phone app cannot connect meanwhile' : 'Off: let go after 2 minutes off screen, so your phone app can connect',
+      icon: 'link', stay: true, active: p.stay !== false, tap: () => puffAct('stay', { on: p.stay === false }) });
     if (p.chosen) rows.push({ title: 'Connect to any paired device', sub: 'Instead of always the one chosen above', icon: 'undo', tap: () => puffAct('use', { address: '' }) });
     if (p.pairing) rows.push({ heading: 'Last pairing', note: p.pairing });
     return rows;

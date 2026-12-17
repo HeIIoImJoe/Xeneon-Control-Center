@@ -82,11 +82,19 @@ function connRadarCard() {
     h('p', null, 'The token stays on this PC, encrypted for your Windows account. Only the Threat feeds tile\'s Radar tab uses it.'));
 }
 
-function connCamerasCard() {
+function connCamerasCard(opts) {
+  // In the editor the whole setup is on this page. As a pop-up on the panel, a summary and a button to it, so camera
+  // passwords are not typed in a small sheet.
+  if (!(opts && opts.sheet) && typeof camerasSetup === 'function') {
+    const box = h('div.camSetup');
+    box.append = (...kids) => Element.prototype.append.apply(box, kids.filter((k) => k !== false && k !== null && k !== undefined));
+    camerasSetup(box);
+    return box;
+  }
   const n = typeof cameraList === 'function' ? cameraList().length : 0;
   return h('div.card', null,
     h('p', null, n ? n + (n === 1 ? ' camera added.' : ' cameras added.') : 'RTSP cameras need VLC on this PC. The Tapo doorbell needs your Tapo account and the doorbell\'s camera account.'),
-    h('div.step', null, h('button', { onclick: () => openCameras() }, icon('video'), 'Open cameras and doorbell')));
+    h('div.step', null, h('button', { onclick: () => openDrawer('Cameras and doorbell', camerasSetup) }, icon('video'), 'Open cameras and doorbell')));
 }
 
 // streams.js draws Twitch, Kick, YouTube and the pinned list as one group; each gets its own page here.
@@ -206,7 +214,7 @@ function connPage(body, c, opts) {
     if (badge) badge.replaceWith(connBadge(opts.sheet && now.kind === 'setup' ? { ...now, word: 'Not set up yet' } : now));
   };
   const links = (typeof c.links === 'function' ? c.links() : c.links) || [];
-  const card = c.card();
+  const card = c.card(opts);
   if (card) {
     card.classList.add('connSteps');
     // The page shows the name; the card's own title (which can carry an account name) goes.

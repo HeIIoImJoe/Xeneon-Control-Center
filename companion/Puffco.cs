@@ -50,11 +50,23 @@ partial class PuffcoService : Service
     int tries; // connection attempts, so the tile knows when one it asked for has failed
     object[] profParts = new object[4];
     static readonly TimeSpan Grace = TimeSpan.FromSeconds(20);
+    // Stay connected (on unless switched off): once the device has connected, the link is kept while no screen shows
+    // Puffco, read every 30 seconds rather than every 2, so it is ready when its page comes back (reconnecting took a few
+    // seconds, and sometimes failed). Off, the device is let go after two minutes off screen, so the phone app can have it.
+    volatile bool stay = true, hadLink;
+    DateTime quietAt = DateTime.MinValue;
+    object quiet;
+    public override bool AlwaysOn { get { return stay && hadLink; } }
+
+    void SaveSettings()
+    {
+        try { File.WriteAllText(SettingsFile, J.Text(J.O("device", chosen == 0 ? "" : chosen.ToString("X12"), "stay", stay))); } catch (Exception) { }
+    }
     readonly Timer idle, fast;
 
     public PuffcoService() : base("puffco", 2000)
     {
-        try { chosen = Convert.ToUInt64(J.S(J.Parse(File.ReadAllText(SettingsFile)), "device"), 16); } catch (Exception) { }
+        try { var saved = J.Parse(File.ReadAllText(SettingsFile)); chosen = Convert.ToUInt64(J.S(saved, "device"), 16); if (J.Get(saved, "stay") is bool) stay = (bool)J.Get(saved, "stay"); } catch (Exception) { }
         LoadLibrary();
         // Off screen for two minutes: stop scanning and let go of the device, so the phone app can connect to it.
         idle = new Timer(_ => { if ((DateTime.Now - lastRead).TotalSeconds > 120) Sleep(); }, null, 30000, 30000);
@@ -63,6 +75,27 @@ partial class PuffcoService : Service
     }
 
     protected override object Read()
+    {
+        // Off screen and kept connected: a read every 30 seconds keeps the link (and the Ready alert) alive; while it
+        // heats it reads at full pace, for the pop-ups.
+        if (!Shown)
+        {
+            var v = live;
+            bool heating = v != null && v["state"] is int && (int)v["state"] >= 7 && (int)v["state"] <= 9;
+            if (!heating && quiet != null && (DateTime.Now - quietAt).TotalSeconds < 30) return quiet;
+            quietAt = DateTime.Now;
+        }
+        quiet = ReadNow();
+        lock (linkGate)
+        {
+            if (link != null) hadLink = true;
+            // Gone (out of range, switched off) for ten minutes while off screen: stop holding on, so it is not looked for all day.
+            else if (!Shown && lostAt != DateTime.MinValue && (DateTime.Now - lostAt).TotalMinutes > 10) hadLink = false;
+        }
+        return quiet;
+    }
+
+    object ReadNow()
     {
         lastRead = DateTime.Now;
         Listen();
@@ -294,7 +327,7 @@ partial class PuffcoService : Service
                     "profile", live["profile"], "stealth", live["stealth"] is int && (int)live["stealth"] == 1, "lantern", lantern, "profiles", profiles, "reconnecting", reconnecting);
             }
             var snapshot = J.O("devices", devices, "device", device, "chosen", chosen == 0 ? "" : chosen.ToString("X12"),
-                "radio", radio, "error", link == null && !reconnecting ? linkError : null, "pairing", pairing, "tries", tries);
+                "radio", radio, "stay", stay, "error", link == null && !reconnecting ? linkError : null, "pairing", pairing, "tries", tries);
             AddLibrary(snapshot, device, linkProxy, live != null ? live["profile"] : null);
             AddDabs(snapshot, device != null && link != null);
             return snapshot;
@@ -310,11 +343,17 @@ partial class PuffcoService : Service
         switch (action)
         {
             case "state": return Current();
+            case "stay":
+                stay = J.B(args, "on");
+                SaveSettings();
+                Refresh();
+                return Current();
             case "use":
             {
                 var a = J.S(args, "address");
                 lock (gate) chosen = a == "" ? 0 : Convert.ToUInt64(a, 16);
-                try { File.WriteAllText(SettingsFile, J.Text(J.O("device", a))); } catch (Exception) { }
+                hadLink = false;
+                SaveSettings();
                 lock (linkGate) { if (link != null) { link.Dispose(); link = null; live = null; } nextTry = DateTime.MinValue; }
                 Refresh();
                 return true;

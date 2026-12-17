@@ -63,6 +63,8 @@ Sprites (the app's own animated pictures, ids in `list_skin_options.sprites`):
 - `keys`: key codes (below); empty or missing = every key.
 - `trigger`: `keyDown` (default) or `keyUp` (on release: use for payoffs).
 - `strength` 0.1-4, `duration` 0.1-6 s, `size` 0.4-2.5, `colorMode` (optional) `rainbow` (by position), `random`, `cycle`.
+- Cost: every rule is checked by every pixel on every frame, pressed or not, times `limit`. Aim for 3-6 rules and `limit` 2;
+  put several keys in one rule rather than one rule per key.
 
 | effect | Look | Weight |
 |---|---|---|
@@ -110,7 +112,7 @@ Enter is at x ~1360-1600 in row 3. Useful groups: letters (KeyA-KeyZ), numbers (
 
 ## Limits
 
-48 layers and 32 reactions in all (a Studio base's own count too). Pictures up to 8 MB and 4096 px.
+48 layers and 32 reactions in all (a Studio base's own count too). Pictures up to 8 MB and 4096 px. For fps: one full-screen picture (merge still parts into it), at most one costly full-screen layer, 3-6 key rules.
 
 ## Example (a complete, light design)
 

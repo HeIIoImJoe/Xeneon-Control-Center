@@ -1366,7 +1366,7 @@ const CATALOG_GROUPS = [
   ['Discord', 'Needs the Discord app, connected under Connections'],
   ['WhatsApp', 'Needs the WhatsApp app with its Windows notifications on'],
   ['Nanoleaf', 'Needs Nanoleaf lights, added under Connections'],
-  ['Cameras and doorbell', 'RTSP cameras need VLC; cameras and the Tapo doorbell are set up under Cameras'],
+  ['Cameras and doorbell', 'RTSP cameras need VLC; cameras and the Tapo doorbell are set up under Connections'],
   ['Galaxy Buds', 'Needs Galaxy Buds connected to this PC over Bluetooth'],
   ['Bambu Lab printers', 'Any Bambu Lab 3D printer on your network, added under Connections'],
   ['Centerpiece and Finalmouse', 'The Centerpiece keyboard and Finalmouse mice plugged into this PC: skins, key actuation and mouse settings. The mouse tiles work without the keyboard'],

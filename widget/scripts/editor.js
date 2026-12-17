@@ -161,7 +161,7 @@ function drawBar() {
   $('bar').hidden = false;
   $('bar').replaceChildren(
     tool('add', 'Add', openAdd), tool('apps', 'Pages', openPages), tool('layers', 'Top bar', openTopBar), tool('palette', 'Look', openLook), tool('rule', 'Rules', openRules), tool('bell', 'Alert sounds', () => openSounds()), tool('gauge', 'Sensors', () => sensorsSheet()), tool('download', 'Backups', openBackups), tool('restart', 'Updates', () => updateSheet()),
-    tool('plug', 'Connections', () => openConnections()), tool('video', 'Cameras', openCameras),
+    tool('plug', 'Connections', () => openConnections()),
     ...(inWidget ? [] : [tool('screen', 'Panels', openPanels)]),
     tool('undo', 'Undo', undoLast, !undo.length),
     ...(inWidget ? [tool('check', 'Done', stopEditing)] : []),
