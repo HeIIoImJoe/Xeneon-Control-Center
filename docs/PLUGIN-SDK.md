@@ -401,7 +401,7 @@ The panel passes its look in `xcc.ready()` and the `theme` event, and `xcc.js` s
 | `--xcc-radius`, `--xcc-gap` | corner radius and gap, e.g. `18px` |
 | `--xcc-font` | the panel's font family, quoted |
 | `data-mode` on `<html>` | `dark` or `light` |
-| `data-style` on `<html>` | the theme pack: `classic`, `linen`, `inkwell`, `frostline`, `neondusk`, `sorbet` or `phosphor` |
+| `data-style` on `<html>` | the theme pack: `classic`, `linen`, `inkwell`, `frostline`, `neondusk`, `sorbet`, `phosphor` or `editorial` |
 | `--xcc-muted`, `--xcc-line` | dimmer text, and the colour of dividers and empty meter tracks |
 | `--xcc-edge`, `--xcc-edge-width` | the theme's tile edge: draw it on cards inside your tile to match |
 | `--xcc-shadow` | the theme's tile shadow, or `none` |

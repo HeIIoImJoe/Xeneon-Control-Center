@@ -47,6 +47,12 @@ const STYLE_PACKS = {
     card: { tints: ['#ffe4d6', '#dff3e8', '#e1ecfb', '#efe3fb', '#fff3cf'], edge: 'rgb(110 70 120 / 10%)', shadow: '0 4px 12px rgb(110 70 120 / 14%)', meter: 7,
       numbers: '"Segoe UI Variable Display", "Segoe UI", sans-serif', weight: 700 }
   },
+  editorial: {
+    name: 'Editorial', note: 'White cards on cool grey, serif titles, one calm accent',
+    look: { mode: 'light', bg: '#eceef2', tile: '#ffffff', text: '#15181f', accent: '#4f46e5', depth: 'flat', radius: 20, gap: 12, opacity: 100, font: 'Segoe UI Variable Text' },
+    card: { shadow: '0 1px 2px rgb(16 24 40 / 3%), 0 12px 32px -16px rgb(16 24 40 / 10%)', meter: 4, meterTrack: '#e7e6fc',
+      numbers: '"Segoe UI Variable Display", "Segoe UI", sans-serif', weight: 400 }
+  },
   phosphor: {
     name: 'Phosphor', note: 'A green-screen terminal in monospace',
     look: { mode: 'dark', bg: '#010702', tile: '#04130a', text: '#a4ffbe', accent: '#3dff7f', depth: 'flat', radius: 4, gap: 8, opacity: 100, font: 'Cascadia Mono' },
@@ -113,7 +119,7 @@ function styleThumb(p) {
   const l = p.look, c = p.card;
   const tint = (i) => (c.tints ? c.tints[i % c.tints.length] : c.surface || l.tile);
   const tile = (i, ...kids) => h('i.lkTile', { style: { background: tint(i), borderRadius: Math.round(l.radius / 3) + 'px', boxShadow: [c.edge ? 'inset 0 0 0 1px ' + c.edge : '', c.shadow !== 'none' ? c.shadow : ''].filter(Boolean).join(', ') || 'none' } }, ...kids);
-  const meter = h('i.lkMeter', { style: { height: c.meter + 'px', background: (l.mode === 'light' ? 'rgb(0 0 0 / 10%)' : 'rgb(255 255 255 / 14%)') } },
+  const meter = h('i.lkMeter', { style: { height: c.meter + 'px', background: c.meterTrack || (l.mode === 'light' ? 'rgb(0 0 0 / 10%)' : 'rgb(255 255 255 / 14%)') } },
     h('i', { style: { background: c.meterFill || l.accent } }));
   return h('span.lkThumb', { 'aria-hidden': 'true', style: { background: c.stage || l.bg, color: l.text, fontFamily: '"' + l.font + '", sans-serif', '--lk-accent': l.accent } },
     tile(0, h('b.lkNum', { style: { fontFamily: c.numbers, fontWeight: c.weight } }, '42', h('small', null, '%')), h('small.lkLabel', { style: { textTransform: c.upper ? 'uppercase' : 'none' } }, 'CPU'), meter),

@@ -1,0 +1,65 @@
+/* Editorial (theme pack, scripts/themes.js): calm white cards on a cool grey, in the manner of editorial product
+   dashboards. One accent hue used in steps (the highlight, a soft tint of it, a faint wash), soft floating shadows on the
+   light cards and none on dark ones, serif titles (Windows' own Sitka, nothing downloaded) with every number, label and
+   button in Segoe UI, thin meters and quiet motion. Every rule sits under :root[data-style="editorial"]. */
+
+:root[data-style="editorial"] {
+  --t-edge: rgb(16 24 40 / 7%); --t-edge-width: 0px;
+  --t-shadow: 0 1px 2px rgb(16 24 40 / 3%), 0 12px 32px -16px rgb(16 24 40 / 10%);
+  --t-numbers: "Segoe UI Variable Display", "Segoe UI", sans-serif; --t-label: inherit;
+  --t-serif: "Sitka Heading", "Sitka Text", Sitka, Georgia, serif;
+  --t-control: #f5f6f8;
+  --t-meter: 4px; --t-glow: none;
+  --ed-soft: color-mix(in srgb, var(--accent) 13%, #fff);  /* soft fills, tracks, selected rows */
+  --ed-wash: color-mix(in srgb, var(--accent) 5%, #fff);   /* very light washes */
+  --ed-shadow-2: 0 1px 2px rgb(16 24 40 / 4%), 0 24px 48px -24px rgb(16 24 40 / 16%);
+  --ed-ease: cubic-bezier(.22, 1, .36, 1);
+  --numbers: var(--t-numbers);
+  --muted: color-mix(in srgb, var(--text) 66%, transparent);
+  --line: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+/* Tiles: white, no border, a soft shadow that floats them off the grey. Colours set dark (or a tile coloured dark in its
+   own settings) stay flat: a shadow under a deep surface looks heavy. Glass, Glowing tiles and notched tiles keep their
+   own edge. */
+:root[data-style="editorial"] #stage .tile { --surface: color-mix(in srgb, var(--tile) var(--opacity), transparent); }
+:root[data-style="editorial"][data-mode="light"]:not([data-depth="glass"]):not([data-glow]) #stage .tile:not(.notched) { box-shadow: var(--t-shadow); }
+:root[data-style="editorial"][data-mode="dark"]:not([data-depth="glass"]):not([data-glow]) #stage .tile:not(.notched) { box-shadow: inset 0 1px 0 rgb(255 255 255 / 7%); }
+
+/* Type: serif for titles only (tile titles, pop-up titles, empty-state titles), never bold; Segoe for the rest. Numbers
+   are regular weight, tight and tabular, so they read as figures rather than shouting. */
+:root[data-style="editorial"] #stage .top b,
+:root[data-style="editorial"] .sheetTop > b { font-family: var(--t-serif); font-weight: 400; letter-spacing: -0.01em; color: var(--text); }
+:root[data-style="editorial"] #stage .top b { font-size: 1.4em; }
+:root[data-style="editorial"] #stage .top > .icon { color: var(--muted); }
+:root[data-style="editorial"] #stage .label { font-weight: 500; letter-spacing: -0.005em; }
+:root[data-style="editorial"] #stage :is(.value b, .clock b, .timer b) { font-weight: 400; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+:root[data-style="editorial"] #stage :is(.itEmpty, .calEmpty, .trEmpty, .gmEmpty, .foodEmpty, .spEmpty, .padEmpty, .waEmpty, .puffEmpty, .pdEmpty, .camEmpty, .lwEmpty, .clipEmpty) > b {
+  font-family: var(--t-serif); font-weight: 400; font-size: clamp(1.15em, 5.4cqh, 1.6em); letter-spacing: -0.01em; }
+
+/* Meters, rings, graphs and sliders: thin, in the highlight over its own soft tint */
+:root[data-style="editorial"] #stage :is(.bar, .cards) .reading::after { height: var(--t-meter); border-radius: 99px;
+  background: linear-gradient(to right, var(--accent) calc(var(--level) * 100%), var(--ed-soft) 0); }
+:root[data-style="editorial"] #stage .columns .reading::after { border-radius: 99px; background: linear-gradient(to top, var(--accent) calc(var(--level) * 100%), var(--ed-soft) 0); }
+:root[data-style="editorial"] #stage .ring .reading::before { background: conic-gradient(var(--accent) calc(var(--level) * 360deg), var(--ed-soft) 0);
+  mask: radial-gradient(closest-side, transparent 88%, #000 89.5%); }
+:root[data-style="editorial"] #stage .graph polyline { stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+:root[data-style="editorial"] #stage .fill { border-top-width: 2px; background: var(--ed-soft); }
+:root[data-style="editorial"] #stage .across > .fill { border-right-width: 2px; }
+:root[data-style="editorial"] #stage .cards .reading { background: var(--t-control); }
+:root[data-style="editorial"] #stage .art { background: var(--t-control); }
+
+/* Buttons: quiet grey controls that press in slightly; the main action keeps the solid highlight, flat */
+:root[data-style="editorial"] #stage .round:not(.main):not(.alert):not(.armed):not(.dcLeave) { background: var(--t-control); }
+:root[data-style="editorial"] #stage .round:not(.main):not(.alert):not(.armed):not(.dcLeave):active { background: var(--ed-soft); }
+:root[data-style="editorial"] #stage :is(.round, .pill, .chips button) { transition: transform 100ms var(--ed-ease), background-color 150ms var(--ed-ease); }
+:root[data-style="editorial"] #stage :is(.round, .pill, .chips button):active { transform: scale(0.98); }
+:root[data-style="editorial"] #stage .round.main { box-shadow: none; }
+:root[data-style="editorial"] #stage .switch:not(.on) .press .icon { background: var(--t-control); }
+:root[data-style="editorial"] :focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); outline-offset: 2px; }
+
+/* Pop-up cards, the dimmed backdrop, the top bar pill and the idle clock */
+:root[data-style="editorial"] #sheet:not(.full) { border: 0; border-radius: 28px; box-shadow: var(--ed-shadow-2), 0 48px 96px -32px rgb(16 24 40 / 18%); }
+:root[data-style="editorial"][data-mode="light"] #scrim { background: rgb(16 24 40 / 16%); }
+:root[data-style="editorial"] #stage .tpPill { box-shadow: var(--t-shadow); }
+:root[data-style="editorial"] #idle .idleTime { font-family: var(--t-numbers); font-weight: 200; letter-spacing: -0.03em; }

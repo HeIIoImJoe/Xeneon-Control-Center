@@ -16,6 +16,7 @@ opened the Look page.
 | **Neon Dusk** | A night sky with a magenta horizon: glowing edges, meters from magenta to cyan, upper-case labels |
 | **Sorbet** | Soft pastel tiles, light: five tints in turn, thick round meters, white pebble buttons |
 | **Phosphor** | A green-screen terminal: monospace, square corners, segmented meters and rings, faint scan lines |
+| **Editorial** | Calm and light: white cards with soft shadows on a cool grey, serif titles (Windows' own Sitka), one accent in soft steps, thin meters, regular-weight numbers |
 
 ## What wins
 

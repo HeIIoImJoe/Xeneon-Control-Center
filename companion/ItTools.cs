@@ -36,7 +36,7 @@ class ItService : Service
     int seenRevision = -1;
 
     // ---------- What the tiles ask for ----------
-    class StatusSource { public string Id, Name, Kind, Url, Link, Regions; }
+    class StatusSource { public string Id, Name, Kind, Url, Link, Regions, Products; }
     class Monitor_ { public string Key, Name, Kind, Target, Keyword, Expect, Type; public int Every; public bool Quiet; }
     class ThreatTile { public string[] Sources, Vendors, Keywords; public bool Alerts; public double MinScore = 8.5; public string HighAlerts = ""; }
 
@@ -78,7 +78,10 @@ class ItService : Service
         new StatusSource { Id = "azure", Name = "Azure", Kind = "azure", Url = "https://azure.status.microsoft/en-us/status/feed/", Link = "https://azure.status.microsoft/en-us/status" },
         new StatusSource { Id = "aws", Name = "AWS", Kind = "aws", Url = "https://health.aws.amazon.com/public/currentevents", Link = "https://health.aws.amazon.com/health/status" },
         new StatusSource { Id = "gcloud", Name = "Google Cloud", Kind = "google", Url = "https://status.cloud.google.com/incidents.json", Link = "https://status.cloud.google.com" },
-        new StatusSource { Id = "gworkspace", Name = "Google Workspace", Kind = "google", Url = "https://www.google.com/appsstatus/dashboard/incidents.json", Link = "https://www.google.com/appsstatus/dashboard" }
+        new StatusSource { Id = "gworkspace", Name = "Google Workspace", Kind = "google", Url = "https://www.google.com/appsstatus/dashboard/incidents.json", Link = "https://www.google.com/appsstatus/dashboard" },
+        // N-able's Services Status page (linked from status.n-able.com) is a StatusDashboard page: this reads the same
+        // data the page itself loads, with no sign-in. It is not a published API, so it may change without notice.
+        new StatusSource { Id = "nable", Name = "N-able", Kind = "statusdashboard", Url = "https://uptime.n-able.com/api/v1/private/dashboard/data/", Link = "https://uptime.n-able.com" }
     };
 
     static string Hash(string s)
@@ -122,17 +125,29 @@ class ItService : Service
                     var chosen = J.A(t, "services").OfType<string>().ToArray();
                     // The editor shows an empty list as everything ticked, so it means that here too.
                     if (chosen.Length == 0) chosen = builtIn.Select(b => b.Id).ToArray();
-                    var regions = J.S(t, "awsRegions").Trim();
                     foreach (var b in builtIn.Where(b => chosen.Contains(b.Id)))
                     {
                         var s = b;
-                        if (b.Id == "aws" && regions.Length > 0)
-                            s = new StatusSource { Id = "aws-" + Hash(regions.ToLowerInvariant()), Name = b.Name, Kind = b.Kind, Url = b.Url, Link = b.Link, Regions = regions };
+                        // AWS and N-able can be narrowed to some regions (N-able to some products too).
+                        var regions = J.S(t, b.Id + "Regions").Trim();
+                        var products = b.Id == "nable" ? J.S(t, "nableProducts").Trim() : "";
+                        if (regions.Length > 0 || products.Length > 0)
+                            s = new StatusSource { Id = b.Id + "-" + Hash((products.Length > 0 ? regions + "|" + products : regions).ToLowerInvariant()), Name = b.Name, Kind = b.Kind, Url = b.Url, Link = b.Link, Regions = regions, Products = products };
                         newSources[s.Id] = s;
                         ids.Add(s.Id);
                     }
-                    foreach (var line in Lines(J.S(t, "custom")).Take(MaxCustom))
+                    foreach (var whole in Lines(J.S(t, "custom")).Take(MaxCustom))
                     {
+                        // "Name, https://status.example.com regions=UK,EU products=..." (the options last, before the comma split).
+                        var line = whole;
+                        string pickRegions = "", pickProducts = "";
+                        var opt = Regex.Match(line, @"\s(regions|products)=.*$", RegexOptions.IgnoreCase);
+                        if (opt.Success)
+                        {
+                            line = line.Substring(0, opt.Index).Trim();
+                            foreach (Match o in Regex.Matches(opt.Value, @"(regions|products)=(.*?)(?=\s+(?:regions|products)=|$)", RegexOptions.IgnoreCase))
+                                if (o.Groups[1].Value.ToLowerInvariant() == "regions") pickRegions = o.Groups[2].Value.Trim(); else pickProducts = o.Groups[2].Value.Trim();
+                        }
                         var comma = line.IndexOf(',');
                         var name = comma > 0 && !line.Substring(0, comma).Contains("://") ? line.Substring(0, comma).Trim() : "";
                         var address = (name.Length > 0 ? line.Substring(comma + 1) : line).Trim();
@@ -140,7 +155,9 @@ class ItService : Service
                         Uri u;
                         if (!Uri.TryCreate(address, UriKind.Absolute, out u) || u.Scheme != "https") continue;
                         var origin = u.GetLeftPart(UriPartial.Authority);
-                        var s = Page("c-" + Hash(name + "|" + origin), name.Length > 0 ? name : u.Host, origin);
+                        // Which kind of page it is (Statuspage, status.io or StatusDashboard) is found on the first read.
+                        var picks = pickRegions.Length > 0 || pickProducts.Length > 0 ? "|" + pickRegions.ToLowerInvariant() + "|" + pickProducts.ToLowerInvariant() : "";
+                        var s = new StatusSource { Id = "c-" + Hash(name + "|" + origin + picks), Name = name.Length > 0 ? name : u.Host, Kind = "custom", Url = origin, Link = origin, Regions = pickRegions, Products = pickProducts };
                         newSources[s.Id] = s;
                         ids.Add(s.Id);
                     }
@@ -416,6 +433,7 @@ class ItService : Service
         string level = "ok", text = "All systems operational";
         try
         {
+            if (s.Kind == "custom") s = Resolve(s);
             switch (s.Kind)
             {
                 case "statuspage":
@@ -496,6 +514,8 @@ class ItService : Service
                     text = items.Count == 0 ? "No open incidents" : items.Count + " open incident" + (items.Count == 1 ? "" : "s");
                     break;
                 }
+                case "statusio": text = StatusIo(s, items, ref level); break;
+                case "statusdashboard": text = StatusDashboard(s, items, ref level); break;
             }
         }
         catch (Exception e)
@@ -512,6 +532,150 @@ class ItService : Service
         lock (gate) Notice(s.Id, s.Name, level, text);
         lock (gate) statuses[s.Id] = new Status_ { Good = DateTime.UtcNow, View = J.O("id", s.Id, "name", s.Name, "level", level, "text", Short(text, 80), "items", items.ToArray(), "link", s.Link) };
         return 150;
+    }
+
+    // A page added by hand: a Statuspage site answers /api/v2/summary.json; a status.io page names its id in its HTML;
+    // a StatusDashboard page loads its data from /api/v1/private/dashboard/data/ (what the page itself reads, no sign-in).
+    // Found once per page and kept.
+    readonly Dictionary<string, StatusSource> resolved = new Dictionary<string, StatusSource>();
+
+    StatusSource Resolve(StatusSource s)
+    {
+        StatusSource r;
+        lock (gate) if (resolved.TryGetValue(s.Id, out r)) return r;
+        string kind = null, url = null;
+        try
+        {
+            if (J.S(J.Parse(Get(s.Link + "/api/v2/summary.json")), "status.indicator") != "") { kind = "statuspage"; url = s.Link + "/api/v2/summary.json"; }
+        }
+        catch (Exception) { } // not a Statuspage site (or not reachable: the page itself is tried next)
+        if (kind == null)
+        {
+            var html = Get(s.Link + "/");
+            var id = Regex.Match(html, @"statuspage_id:\s*""([0-9a-f]{24})""");
+            if (id.Success) { kind = "statusio"; url = "https://api.status.io/1.0/status/" + id.Groups[1].Value; }
+            else if (html.Contains("static-assets/react/dashboards")) { kind = "statusdashboard"; url = s.Link + "/api/v1/private/dashboard/data/"; }
+            else throw new InvalidDataException("Not a status page this can read.");
+        }
+        r = new StatusSource { Id = s.Id, Name = s.Name, Kind = kind, Url = url, Link = s.Link, Regions = s.Regions, Products = s.Products };
+        lock (gate) resolved[s.Id] = r;
+        return r;
+    }
+
+    // A region or product typed in the tile's settings, matched anywhere in a name ("EU", "UK", "N-central").
+    static bool Picked(string[] words, string name)
+    {
+        return words.Length == 0 || words.Any(w => name.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0);
+    }
+
+    // Planned work starting within this many hours is listed, without changing the level.
+    const int SoonHours = 48;
+
+    // status.io: components, each in several regions ("containers"), with status codes 100 operational, 200 planned
+    // maintenance, 300 degraded performance, 400 partial disruption, 500 disruption and 600 security event.
+    static string StatusIo(StatusSource s, List<object> items, ref string level)
+    {
+        var j = J.Get(J.Parse(Get(s.Url)), "result");
+        if (J.Get(j, "status_overall") == null) throw new InvalidDataException("Not a status.io page.");
+        var regions = Words(s.Regions, 10);
+        Func<string, string> grade = c => c == "200" ? "maint" : c == "300" || c == "400" ? "minor" : c == "500" || c == "600" ? "major" : "ok";
+        var covered = new HashSet<string>(); // "component|region" an incident already names
+        foreach (var i in J.A(j, "incidents"))
+        {
+            var where = J.A(i, "containers_affected").Select(c => J.S(c, "name")).Where(x => x != "").ToList();
+            if (regions.Length > 0 && where.Count > 0 && !where.Any(w => Picked(regions, w))) continue;
+            var last = J.A(i, "messages").LastOrDefault();
+            var state = J.S(last, "state"); // 100 investigating, 200 identified, 300 monitoring
+            level = Worse(level, last == null ? "minor" : grade(J.S(last, "status")));
+            var parts = J.A(i, "components_affected").Select(c => J.S(c, "name")).Where(x => x != "").ToList();
+            foreach (var p in parts) foreach (var w in where) covered.Add(p + "|" + w);
+            var what = string.Join(", ", parts.Take(3));
+            items.Add(Item(J.S(i, "name"), string.Join(" · ", new[] { what, string.Join(", ", where.Take(4)), state == "300" ? "monitoring" : state == "200" ? "identified" : "investigating", "since " + Day(When(J.S(i, "datetime_open"))) }.Where(x => x != "")), s.Link));
+        }
+        // Components not running, region by region (an incident above may already cover them).
+        foreach (var c in J.A(j, "status"))
+            foreach (var r in J.A(c, "containers").Where(r => J.S(r, "status_code") != "100" && Picked(regions, J.S(r, "name"))))
+            {
+                var g = grade(J.S(r, "status_code"));
+                level = Worse(level, g);
+                if (items.Count < 12 && !covered.Contains(J.S(c, "name") + "|" + J.S(r, "name"))) items.Add(Item(J.S(c, "name") + " (" + J.S(r, "name") + ")", J.S(r, "status"), null));
+            }
+        // Maintenance names its regions the same way as incidents.
+        Func<object, bool> here = m => { var w = J.A(m, "containers_affected").Select(c => J.S(c, "name")).Where(x => x != "").ToList(); return regions.Length == 0 || w.Count == 0 || w.Any(x => Picked(regions, x)); };
+        foreach (var m in J.A(j, "maintenance.active").Where(here))
+        {
+            level = Worse(level, "maint");
+            items.Add(Item(J.S(m, "name"), "Maintenance under way", s.Link));
+        }
+        foreach (var m in J.A(j, "maintenance.upcoming").Where(here))
+        {
+            var start = When(J.S(m, "datetime_planned_start"));
+            var end = When(J.S(m, "datetime_planned_end"));
+            if ((start != DateTime.MinValue && (start - DateTime.UtcNow).TotalHours > SoonHours) || (end != DateTime.MinValue && end < DateTime.UtcNow)) continue;
+            items.Add(Item(J.S(m, "name"), "Planned · " + (start == DateTime.MinValue ? "soon" : start.ToLocalTime().ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture)), s.Link));
+        }
+        // The page's own words ("Partial Service Disruption") when it covers every region; they can be about other regions.
+        var overall = J.S(j, "status_overall.status");
+        return regions.Length == 0 && (level == "minor" || level == "major") && overall != "" && overall != "Operational" ? overall : Summary(level, items.Count);
+    }
+
+    // StatusDashboard (N-able): services named "Product (Region)" in region groups. Service status 0 operational,
+    // 1 maintenance, 2 incident, 3 both. Events: incident, maintenance (under way) and maintenance_planned, with times in
+    // UTC (the page's own setting).
+    static string StatusDashboard(StatusSource s, List<object> items, ref string level)
+    {
+        var root = J.A(J.Parse(Get(s.Url)), "objects").FirstOrDefault();
+        if (root == null || J.Get(root, "services") == null) throw new InvalidDataException("Not a StatusDashboard page.");
+        var regions = Words(s.Regions, 10);
+        var products = Words(s.Products, 10);
+        // Global services (sign-in, billing, support) belong to every region.
+        var mine = new HashSet<string>(J.A(root, "services")
+            .Where(x => (J.S(x, "group") == "Global" || Picked(regions, J.S(x, "group"))) && Picked(products, J.S(x, "name")))
+            .Select(x => J.S(x, "name")));
+        var events = J.Get(root, "events");
+        Func<object, bool> ours = e => J.A(e, "services").OfType<string>().Any(mine.Contains);
+        Func<object, string> title = e =>
+        {
+            // Events carry no title: the first line of the description is the heading.
+            var first = Regex.Replace(J.S(e, "description"), @"[*#_`\[\]]", "").Split('\n').Select(x => x.Trim()).FirstOrDefault(x => x != "") ?? "";
+            return first != "" ? first : string.Join(", ", J.A(e, "services").OfType<string>().Take(2));
+        };
+        Func<object, string> what = e => { var list = J.A(e, "services").OfType<string>().Where(mine.Contains).ToList(); return list.Count <= 2 ? string.Join(", ", list) : list[0] + " and " + (list.Count - 1) + " more"; };
+        foreach (var e in J.A(events, "incident").Where(ours))
+        {
+            var sev = J.S(e, "severity.sev_value");
+            level = Worse(level, Regex.IsMatch(sev, "outage|major|critical|down", RegexOptions.IgnoreCase) ? "major" : "minor");
+            items.Add(Item(title(e), string.Join(" · ", new[] { what(e), sev, J.S(e, "status"), "since " + Day(When(J.S(e, "start"))) }.Where(x => x != "")), s.Link));
+        }
+        foreach (var e in J.A(events, "maintenance").Where(ours))
+        {
+            level = Worse(level, "maint");
+            items.Add(Item(title(e), what(e) + " · maintenance under way", s.Link));
+        }
+        foreach (var e in J.A(events, "maintenance_planned").Where(ours))
+        {
+            var start = When(J.S(e, "start"));
+            var end = When(J.S(e, "end"));
+            if (start == DateTime.MinValue || (start - DateTime.UtcNow).TotalHours > SoonHours || (end != DateTime.MinValue && end < DateTime.UtcNow)) continue;
+            items.Add(Item(title(e), what(e) + " · planned " + start.ToLocalTime().ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture), s.Link));
+        }
+        // A service marked down with no event listed (the page can show either first).
+        foreach (var x in J.A(root, "services").Where(x => mine.Contains(J.S(x, "name")) && J.S(x, "status") != "0"))
+        {
+            var code = J.S(x, "status");
+            level = Worse(level, code == "1" ? "maint" : "minor");
+            if (items.Count < 12 && !items.Any(i => J.S(i, "sub").Contains(J.S(x, "name")))) items.Add(Item(J.S(x, "name"), code == "1" ? "Maintenance" : code == "3" ? "Incident and maintenance" : "Incident", null));
+        }
+        if (mine.Count == 0) return "No services match this tile's N-able settings";
+        return Summary(level, items.Count);
+    }
+
+    static string Summary(string level, int count)
+    {
+        if (level == "major") return "Outage";
+        if (level == "minor") return "Incident";
+        if (level == "maint") return "Maintenance under way";
+        return count > 0 ? "Running · maintenance planned" : "All systems operational";
     }
 
     static List<XmlNode> Rss(string text)

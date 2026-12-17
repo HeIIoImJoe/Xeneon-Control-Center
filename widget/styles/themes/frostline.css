@@ -41,8 +41,8 @@
 :root[data-style="frostline"] #stage .cards .reading { background: rgb(255 255 255 / 7%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%); }
 
 /* Buttons: frosted circles */
-:root[data-style="frostline"] #stage .round:not(.main):not(.alert) { background: var(--t-control); }
-:root[data-style="frostline"] #stage .round:not(.main):not(.alert):active { background: rgb(255 255 255 / 22%); }
+:root[data-style="frostline"] #stage .round:not(.main):not(.alert):not(.armed):not(.dcLeave) { background: var(--t-control); }
+:root[data-style="frostline"] #stage .round:not(.main):not(.alert):not(.armed):not(.dcLeave):active { background: rgb(255 255 255 / 22%); }
 :root[data-style="frostline"] #stage .switch:not(.on) .press .icon { background: var(--t-control); box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%); }
 
 /* Pop-up cards, the top bar pill and the idle clock */

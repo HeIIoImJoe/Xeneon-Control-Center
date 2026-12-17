@@ -41,8 +41,8 @@
 :root[data-style="sorbet"] #stage .art { background: rgb(255 255 255 / 60%); }
 
 /* Buttons: white pebbles */
-:root[data-style="sorbet"] #stage .round:not(.main):not(.alert) { background: var(--t-control); box-shadow: 0 2px 6px rgb(110 70 120 / 12%); }
-:root[data-style="sorbet"] #stage .round:not(.main):not(.alert):active { background: #fff; }
+:root[data-style="sorbet"] #stage .round:not(.main):not(.alert):not(.armed):not(.dcLeave) { background: var(--t-control); box-shadow: 0 2px 6px rgb(110 70 120 / 12%); }
+:root[data-style="sorbet"] #stage .round:not(.main):not(.alert):not(.armed):not(.dcLeave):active { background: #fff; }
 :root[data-style="sorbet"] #stage .switch:not(.on) .press .icon { background: var(--t-control); box-shadow: 0 2px 6px rgb(110 70 120 / 12%); }
 :root[data-style="sorbet"] #stage .switch.on { background: color-mix(in srgb, var(--accent) 22%, #fff); }
 

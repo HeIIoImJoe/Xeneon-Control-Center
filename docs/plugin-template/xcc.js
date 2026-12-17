@@ -41,7 +41,7 @@
     const root = document.documentElement;
     Object.keys(theme.vars).forEach(function (k) { if (theme.vars[k]) root.style.setProperty('--xcc-' + k, theme.vars[k]); });
     root.dataset.mode = theme.mode || 'dark';
-    root.dataset.style = theme.style || 'classic'; // the theme pack: classic, linen, inkwell, frostline, neondusk, sorbet, phosphor
+    root.dataset.style = theme.style || 'classic'; // the theme pack: classic, linen, inkwell, frostline, neondusk, sorbet, phosphor, editorial
   }
 
   window.addEventListener('message', function (e) {

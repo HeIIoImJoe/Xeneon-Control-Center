@@ -387,7 +387,7 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .clock b { font: 600 min(46cqh, 24cqw)/1 var(--numbers); font-variant-numeric: tabular-nums; }
 .clock .sub { font-size: 1em; }
 .timer { flex-direction: column; justify-content: center; padding: 8px 18px; }
-.timer b { font: 600 min(40cqh, 24cqw)/1.1 var(--numbers); }
+.timer b { font: 600 min(40cqh, 24cqw)/1.1 var(--numbers); font-variant-numeric: tabular-nums; }
 .timer.done { background: var(--accent); color: var(--ink); }
 
 /* ---------- Cameras and doorbell ---------- */
@@ -1046,7 +1046,7 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .nbNote.lifted { cursor: grabbing; transform: scale(1.04) rotate(-1deg); box-shadow: 0 24px 50px rgb(0 0 0 / 50%); transition: box-shadow .2s, transform .2s; }
 .nbNote.picked { outline: 4px solid var(--nbAccent); outline-offset: 3px; }
 .nbNote.fresh { animation: nbArrive .5s ease-out; }
-@keyframes nbArrive { from { transform: translateY(-30px) scale(1.15); opacity: 0; } }
+@keyframes nbArrive { from { transform: translateY(-12px); opacity: 0; } }
 .nbNoteTop { display: flex; align-items: center; gap: 6px; flex: none; font-size: 15px; }
 .nbNote .nbRound { width: 40px; height: 40px; color: #2a2418; background: rgb(0 0 0 / 7%); font-size: 17px; }
 .nbPin.on { color: #fff !important; background: #e5484d !important; box-shadow: 0 3px 6px rgb(0 0 0 / 30%); }
@@ -1103,8 +1103,8 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .nbShade { position: absolute; inset: 0; background: rgb(0 0 0 / 72%); animation: nbFade .25s ease-out; }
 @keyframes nbFade { from { opacity: 0; } }
 .nbEditor { position: relative; width: min(1500px, 92%); height: 88%; display: flex; flex-direction: column; gap: 12px; padding: 18px 22px; border-radius: 10px 10px 30px 10px; color: #2a2418;
-  box-shadow: 0 30px 80px rgb(0 0 0 / 60%); animation: nbGrow .3s cubic-bezier(.2, .9, .3, 1.2); --nbText: 26px; }
-@keyframes nbGrow { from { transform: scale(0.6); opacity: 0; } }
+  box-shadow: 0 30px 80px rgb(0 0 0 / 60%); animation: nbGrow .3s cubic-bezier(.22, 1, .36, 1); --nbText: 26px; }
+@keyframes nbGrow { from { transform: scale(0.94); opacity: 0; } }
 .nbBar { display: flex; align-items: center; gap: 14px; flex: none; }
 .nbSwatches, .nbSegs { display: flex; gap: 8px; padding: 6px; border-radius: 30px; background: rgb(0 0 0 / 8%); }
 .nbSwatch { width: 46px; height: 46px; border-radius: 50%; box-shadow: inset 0 0 0 2px rgb(0 0 0 / 25%); }
@@ -4203,3 +4203,10 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .capShareList > .row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 14px; text-align: left; }
 .capShareList .rowText { display: flex; flex-direction: column; min-width: 0; }
 .capShareList .rowText > b, .capShareList .rowText > .sub { white-space: normal; overflow-wrap: anywhere; }
+
+/* Empty and waiting states, one look in every tile: a title that reads first, then one calm sentence of at most about
+   44 characters a line. The title grows with the tile (cqh: the tile is a size container), so "Loading" in a big tile is
+   not a speck in the middle of it. A theme may restyle them (editorial.css sets the title in its serif). */
+#stage :is(.itEmpty, .calEmpty, .trEmpty, .gmEmpty, .foodEmpty, .spEmpty, .padEmpty, .waEmpty, .puffEmpty, .pdEmpty, .camEmpty, .lwEmpty, .clipEmpty) > b { color: var(--text); font-weight: 600; font-size: clamp(1em, 4.6cqh, 1.4em); line-height: 1.25; }
+#stage :is(.itEmpty, .calEmpty, .trEmpty, .gmEmpty, .foodEmpty, .spEmpty, .padEmpty, .waEmpty, .puffEmpty, .pdEmpty, .camEmpty, .lwEmpty, .clipEmpty) > span:not([class*="Mark"]):not(.icon) { max-width: 44ch; color: var(--muted); line-height: 1.4; text-wrap: balance; }
+#stage .noReading { color: var(--muted); }

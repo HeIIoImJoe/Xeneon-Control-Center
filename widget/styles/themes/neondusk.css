@@ -36,8 +36,8 @@
 :root[data-style="neondusk"] #stage .face12 .sec { stroke: var(--t-accent2); }
 
 /* Buttons: the main one glows; the rest are tinted circles */
-:root[data-style="neondusk"] #stage .round:not(.main):not(.alert) { background: var(--t-control); }
-:root[data-style="neondusk"] #stage .round:not(.main):not(.alert):active { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+:root[data-style="neondusk"] #stage .round:not(.main):not(.alert):not(.armed):not(.dcLeave) { background: var(--t-control); }
+:root[data-style="neondusk"] #stage .round:not(.main):not(.alert):not(.armed):not(.dcLeave):active { background: color-mix(in srgb, var(--accent) 30%, transparent); }
 :root[data-style="neondusk"] #stage :is(.round.main, .pill, .switch.on .press .icon) { box-shadow: var(--t-glow); }
 :root[data-style="neondusk"] #stage .switch:not(.on) .press .icon { background: var(--t-control); }
 

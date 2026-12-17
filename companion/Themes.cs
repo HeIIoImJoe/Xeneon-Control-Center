@@ -40,7 +40,7 @@ static class OverlayThemes
     // The packs themes.js knows; an id from a newer version is Classic, as on the panel.
     static bool IsPack(string id)
     {
-        return id == "linen" || id == "inkwell" || id == "frostline" || id == "neondusk" || id == "sorbet" || id == "phosphor";
+        return id == "linen" || id == "inkwell" || id == "frostline" || id == "neondusk" || id == "sorbet" || id == "phosphor" || id == "editorial";
     }
 
     // "#rgb" or "#rrggbb" from the Look settings, or null.

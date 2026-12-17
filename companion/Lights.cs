@@ -184,6 +184,36 @@ class LightService : Service
 
     static string RoomId(object d) { return J.S(d, "room") == "" ? J.S(d, "id") : "room:" + J.S(d, "room"); }
 
+    // One room per name, whichever way its lights are reached: a Wi-Fi light put in "Desk" here and the Thread lights in
+    // Nanoleaf Desktop's "Desk" room are one Desk, switched together. Names match without regard to capitals ("Living Room"
+    // here, "Living room" in Nanoleaf). Older ids ("nlroom:Desk") still work.
+    static bool SameRoom(string id, string room)
+    {
+        return room != "" && room != "Default Room" &&
+            (id.Equals("room:" + room, StringComparison.OrdinalIgnoreCase) || id.Equals("nlroom:" + room, StringComparison.OrdinalIgnoreCase));
+    }
+
+    volatile HashSet<string> coveredIds = new HashSet<string>();
+
+    bool Covered(object lamp, object[] app)
+    {
+        var serial = J.S(lamp, "serial");
+        if (serial == "") { var s = Saved.FirstOrDefault(x => J.S(x, "id") == J.S(lamp, "id")); if (s != null) serial = J.S(s, "serial"); }
+        var room = LampRoom(lamp);
+        return app.Any(a => serial != "" && J.S(a, "serial") == serial ||
+            J.S(a, "name").Equals(J.S(lamp, "name"), StringComparison.OrdinalIgnoreCase) && J.S(a, "room").Equals(room, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // The room a Wi-Fi light is in: its Nanoleaf Desktop room when Nanoleaf knows it (by serial number), else the one set here.
+    string LampRoom(object d)
+    {
+        var serial = J.S(d, "serial");
+        if (serial != "")
+            foreach (var x in appDevices)
+                if (J.S(x, "serial") == serial && J.S(x, "room") != "" && J.S(x, "room") != "Default Room") return J.S(x, "room");
+        return J.S(d, "room");
+    }
+
     static string Base(object d) { return "http://" + J.S(d, "ip") + ":" + Port + "/api/v1/" + J.S(d, "token") + "/"; }
 
     // One request to the lightstrip: type, two length bytes, then the data, split over 64-byte reports.
@@ -247,24 +277,39 @@ class LightService : Service
             if (d != null) ThreadPool.QueueUserWorkItem(_ => Follow(d));
         }
 
-        // A room of lights appears as one light.
-        var list = lamps.GroupBy(l => J.S(l, "group")).Select(g =>
-        {
-            if (J.S(g.First(), "room") == "") return g.First();
-            var lit = g.Where(l => J.B(l, "on")).ToArray();
-            var up = g.Where(l => !J.B(l, "offline")).ToArray();
-            return J.O("id", g.Key, "name", J.S(g.First(), "room"), "on", lit.Length > 0, "brightness", Math.Round((lit.Length > 0 ? lit : up).Select(l => J.N(l, "brightness")).DefaultIfEmpty(0).Average()),
-                "effect", J.S(up.FirstOrDefault(), "effect"), "effects", (int)J.N(up.FirstOrDefault(), "effects"), "offline", up.Length == 0, "count", g.Count());
-        }).Cast<object>().ToList();
+        // A room of lights appears as one light: its Wi-Fi lights and its Nanoleaf Desktop lights together.
         var app = ReadApp();
-        list.AddRange(app.GroupBy(l => J.S(l, "group")).Select(g => g.Count() == 1 ? With(g.First(), "id", g.Key) : Room(g.Key, J.S(g.First(), "room"), g.ToArray())));
+        // A Wi-Fi light that does not answer, when Nanoleaf Desktop reaches the same light (same serial number, or the same name
+        // in the same room), is left out: the light shows once, through Nanoleaf Desktop.
+        var covered = new HashSet<string>(lamps.Where(l => J.B(l, "offline") && Covered(l, app)).Select(l => J.S(l, "id")));
+        coveredIds = covered;
+        var allLamps = lamps; // the Wi-Fi list under Connections still shows every one, so old ones can be removed
+        lamps = lamps.Where(l => !covered.Contains(J.S(l, "id"))).ToArray();
+        var roomed = new List<Tuple<string, object, bool>>(); // room, light, is Wi-Fi
+        var list = new List<object>();
+        foreach (var l in lamps) { var r = LampRoom(l); if (r == "" || r == "Default Room") list.Add(l); else roomed.Add(Tuple.Create(r, (object)l, true)); }
+        var appSingles = new List<object>();
+        foreach (var l in app) { if (J.S(l, "group").StartsWith("nlroom:")) roomed.Add(Tuple.Create(J.S(l, "room"), (object)l, false)); else appSingles.Add(With(l, "id", J.S(l, "group"))); }
+        // Nanoleaf Desktop's spelling of a room's name wins (it is what the Nanoleaf app shows).
+        foreach (var g in roomed.GroupBy(x => x.Item1, StringComparer.OrdinalIgnoreCase))
+        {
+            var name = (g.FirstOrDefault(x => !x.Item3) ?? g.First()).Item1;
+            var members = g.Select(x => x.Item2).ToArray();
+            var lit = members.Where(l => J.B(l, "on")).ToArray();
+            var up = members.Where(l => !J.B(l, "offline")).ToArray();
+            var wifi = g.Where(x => x.Item3 && !J.B(x.Item2, "offline")).Select(x => x.Item2).FirstOrDefault();
+            list.Add(J.O("id", "room:" + name, "name", name, "on", lit.Length > 0, "brightness", Math.Round((lit.Length > 0 ? lit : up).Select(l => J.N(l, "brightness")).DefaultIfEmpty(0).Average()),
+                "effect", J.S(wifi, "effect"), "effects", wifi != null ? (int)J.N(wifi, "effects") : up.Any(l => J.N(l, "effects") > 0) ? 1 : 0,
+                "offline", up.Length == 0, "count", members.Length, "problem", up.Length == 0 ? J.S(members[0], "problem") : ""));
+        }
+        list.AddRange(appSingles);
         var on = Strip(0x06);
         var level = on == null ? null : Strip(0x08);
         usbSeen = level != null;
         var usb = level == null ? null : J.O("id", Usb, "name", "Lightstrip", "on", on[0] == 1, "brightness", Math.Round(level[0] / 2.55), "effect", "", "effects", 0);
         if (usb != null) list.Add(usb);
         var nanoleaf = ExtrasState();
-        return J.O("list", list.ToArray(), "rooms", Rooms(lamps, app, usb), "lamps", lamps, "app", app.Select(l => J.O("name", J.S(l, "name"), "room", J.S(l, "room"), "problem", J.S(l, "problem"))).ToArray(),
+        return J.O("list", list.ToArray(), "rooms", Rooms(lamps, app, usb), "lamps", allLamps, "app", app.Select(l => J.O("name", J.S(l, "name"), "room", J.S(l, "room"), "problem", J.S(l, "problem"))).ToArray(),
             "appRunning", appRunning, "mirror", mirror, "pairing", pairing == 1, "waiting", waiting,
             "nanoleaf", nanoleaf, "power", PowerState(nanoleaf), "playlists", playlists, "screenSync", ScreenSyncState());
     }
@@ -282,9 +327,14 @@ class LightService : Service
         {
             string theirs, room = J.S(l, "room");
             if (known.TryGetValue(J.S(l, "serial"), out theirs) && theirs != "" && theirs != Default) room = theirs;
-            each.Add(Tuple.Create(name(room), room != "" && room == J.S(l, "room") ? "room:" + room : null, l));
+            each.Add(Tuple.Create(name(room), room != "" && room != Default ? "room:" + room : null, l));
         }
-        foreach (var l in app) each.Add(Tuple.Create(name(J.S(l, "room")), J.S(l, "group").StartsWith("nlroom:") ? J.S(l, "group") : null, l));
+        foreach (var l in app) each.Add(Tuple.Create(name(J.S(l, "room")), J.S(l, "group").StartsWith("nlroom:") ? "room:" + J.S(l, "room") : null, l));
+        // Rooms with the same name in another case are one room, under Nanoleaf Desktop's spelling.
+        var spelling = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in appDevices) if (!spelling.ContainsKey(name(J.S(d, "room")))) spelling[name(J.S(d, "room"))] = name(J.S(d, "room"));
+        foreach (var e in each) if (!spelling.ContainsKey(e.Item1)) spelling[e.Item1] = e.Item1;
+        each = each.Select(e => Tuple.Create(spelling[e.Item1], e.Item2 == null ? null : "room:" + spelling[e.Item1], e.Item3)).ToList();
         if (usb != null) each.Add(Tuple.Create(Default, (string)null, usb));
         var order = appDevices.Select(d => name(J.S(d, "room"))).Concat(each.Select(e => e.Item1)).Distinct().ToList();
         return order.Where(n => each.Any(e => e.Item1 == n)).Select(n =>
@@ -486,7 +536,7 @@ class LightService : Service
     // The app lights an id names: one light, a room, or all of them.
     object[] AppChosen(string id)
     {
-        return Mine().Where(d => id == "" || "nl:" + J.S(d, "serial") == id || AppGroup(d) == id).ToArray();
+        return Mine().Where(d => id == "" || "nl:" + J.S(d, "serial") == id || AppGroup(d) == id || SameRoom(id, J.S(d, "room"))).ToArray();
     }
 
     // Lights that answered last time; asking one that does not answer would hold everything up for a minute.
@@ -1312,7 +1362,8 @@ class LightService : Service
     void Each(string id, Action<object> lamp, Action usb)
     {
         // All at once, so a room changes together.
-        var chosen = Saved.Where(s => id == "" || J.S(s, "id") == id || RoomId(s) == id).ToArray();
+        var skip = coveredIds;
+        var chosen = Saved.Where(s => J.S(s, "id") == id || (id == "" || RoomId(s) == id || SameRoom(id, LampRoom(s))) && !skip.Contains(J.S(s, "id"))).ToArray();
         var failed = chosen.Select(d => Task.Run(() =>
         {
             try { lamp(d); return ""; }
@@ -1412,7 +1463,7 @@ class LightService : Service
                     : J.O("power", true, "hue", (int)tint.GetHue(), "saturation", most == 0 ? 0 : 100 * (most - least) / most));
                 return null;
             case "effects":
-                var lamp1 = Saved.FirstOrDefault(s => J.S(s, "id") == id || RoomId(s) == id);
+                var lamp1 = Saved.FirstOrDefault(s => J.S(s, "id") == id || RoomId(s) == id || SameRoom(id, LampRoom(s)));
                 if (lamp1 == null)
                 {
                     var first = Reachable(AppChosen(id)).FirstOrDefault(d => J.B(d, "scenes"));

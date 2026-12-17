@@ -4,7 +4,8 @@
 
 const IT_SERVICES = [['github', 'GitHub'], ['cloudflare', 'Cloudflare'], ['discord', 'Discord'], ['atlassian', 'Atlassian'], ['openai', 'OpenAI'], ['claude', 'Claude'],
   ['dropbox', 'Dropbox'], ['zoom', 'Zoom'], ['slack', 'Slack'], ['m365', 'Microsoft 365'], ['azure', 'Azure'], ['aws', 'AWS'], ['gcloud', 'Google Cloud'], ['gworkspace', 'Google Workspace'],
-  ['figma', 'Figma'], ['reddit', 'Reddit'], ['1password', '1Password'], ['digitalocean', 'DigitalOcean'], ['vercel', 'Vercel'], ['npm', 'npm'], ['linear', 'Linear']];
+  ['figma', 'Figma'], ['reddit', 'Reddit'], ['1password', '1Password'], ['digitalocean', 'DigitalOcean'], ['vercel', 'Vercel'], ['npm', 'npm'], ['linear', 'Linear'],
+  ['nable', 'N-able']];
 const IT_DEFAULT = ['github', 'cloudflare', 'discord', 'slack', 'm365', 'azure', 'aws', 'gcloud'];
 const IT_LEVELS = { major: 0, down: 0, minor: 1, warn: 1, maint: 2, unknown: 3, wait: 4, ok: 5, up: 5 };
 const IT_FEEDS = [['kev', 'Exploited (CISA)'], ['high', 'High scores'], ['nvd', 'CVE search'], ['sonicwall', 'SonicWall'], ['radar', 'Outages (Radar)']];
@@ -109,8 +110,10 @@ function itStatusSheet(s) {
 TYPES.itstatus = {
   fields: [['label', 'Title', 'text'],
     ['services', 'Services to watch', 'checks', () => IT_SERVICES],
-    ['custom', 'Other Statuspage sites, one per line: "Name, https://status.example.com"', 'textarea'],
+    ['custom', 'Other status pages, one per line: "Name, https://status.example.com". Statuspage, status.io and StatusDashboard pages work. Add regions=UK,EU (or products=...) at the end to show only some', 'textarea'],
     ['awsRegions', 'AWS: only these regions (e.g. London, Ireland). Empty for all', 'text'],
+    ['nableRegions', 'N-able: only these regions (Americas, Europe, APAC). Global services always show. Empty for all', 'text'],
+    ['nableProducts', 'N-able: only these products (e.g. N-central, N-sight, Cove, Take Control). Empty for all', 'text'],
     ['quiet', 'No pop-ups from this tile\'s services', 'check']],
   compact: { label: 'Service status', icon: 'shield', when: (s) => s.w <= 3 && s.h <= 2, summary: (d, t) => itStatusSummary(itStatusList(d, t)) },
   build(t, node) {

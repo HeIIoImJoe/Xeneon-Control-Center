@@ -39,8 +39,8 @@
 
 /* Buttons: square-cornered keys, the same 44 px and up */
 :root[data-style="phosphor"] #stage :is(.round, .pill, .switch .press .icon) { border-radius: 3px; }
-:root[data-style="phosphor"] #stage .round:not(.main):not(.alert) { background: var(--t-control); box-shadow: inset 0 0 0 1px var(--t-edge); }
-:root[data-style="phosphor"] #stage .round:not(.main):not(.alert):active { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+:root[data-style="phosphor"] #stage .round:not(.main):not(.alert):not(.armed):not(.dcLeave) { background: var(--t-control); box-shadow: inset 0 0 0 1px var(--t-edge); }
+:root[data-style="phosphor"] #stage .round:not(.main):not(.alert):not(.armed):not(.dcLeave):active { background: color-mix(in srgb, var(--accent) 26%, transparent); }
 :root[data-style="phosphor"] #stage .switch:not(.on) .press .icon { background: var(--t-control); box-shadow: inset 0 0 0 1px var(--t-edge); }
 :root[data-style="phosphor"] #stage :is(.round.main, .switch.on .press .icon) { box-shadow: var(--t-glow); }
 

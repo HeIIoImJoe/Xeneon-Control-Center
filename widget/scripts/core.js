@@ -1646,7 +1646,9 @@ async function openSheet(title, load, layered) {
 // Sheets float as a card over the tiles; full: true covers the whole panel instead (camera walls, big tiles).
 function sheetLayer(full) {
   const sheet = $('sheet');
-  if (sheet.hidden) { sheet.replaceChildren(); sheet.classList.remove('wide'); sheet.classList.toggle('full', !!full); sheet.hidden = false; return { node: sheet, close: closeSheet }; }
+  // A fresh sheet drops every class the last one added (wide, the mouse's dark fmSheet, Discord's dcVol...), or the
+  // next pop-up opened would wear that sheet's look.
+  if (sheet.hidden) { sheet.replaceChildren(); sheet.className = ''; sheet.classList.toggle('full', !!full); sheet.hidden = false; return { node: sheet, close: closeSheet }; }
   const wasFull = sheet.classList.contains('full');
   if (full) sheet.classList.add('full');
   // In a card the layer takes the card's place, so the card fits whatever it shows.
