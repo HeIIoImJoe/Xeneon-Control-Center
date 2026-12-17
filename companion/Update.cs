@@ -310,7 +310,8 @@ class UpdateService : Service
         Go2Rtc.Stop();
         // The sensor helper (Hardware.cs) runs this program too; stop it so it comes back on the new version. The new
         // companion starts its task again.
-        HardwareService.Run("schtasks", "/end /tn \"" + HardwareService.TaskName + "\"");
+        // Only when the task still runs this program (set up before 2.54.9): the helper's own program is not replaced.
+        if (HardwareService.OldTask()) HardwareService.Run("schtasks", "/end /tn \"" + HardwareService.TaskName + "\"");
     }
 
     // ---------- Code signature ----------

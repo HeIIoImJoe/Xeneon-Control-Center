@@ -27,6 +27,14 @@ class HardwareService : Service
 
     public const string TaskName = "Xeneon Control Center sensors";
     public static readonly string Dir = Path.Combine(Store.Dir, "sensors");
+    // The program the sign-in task runs: the helper's own small program (companion\sensors\Sensors.cs), shipped in
+    // <app>\sensors and copied into data\sensors, where updates do not touch it. It is replaced only when its own version
+    // goes up, so an update does not swap the program an admin task runs (Defender took 2.54.8 for malware over that).
+    public const string HelperName = "XCC Sensors.exe";
+    public static readonly string ShippedHelper = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "sensors", HelperName);
+    public static readonly string PlacedHelper = Path.Combine(Dir, HelperName);
+    volatile bool oldTask; // set up before 2.54.9: the task runs the main program (--sensors); one tap moves it over
+    bool placed;
 
     // Pinned downloads: name in data\sensors, address, SHA-256 (from the GitHub release).
     public static readonly string[][] Files = {
@@ -45,12 +53,13 @@ class HardwareService : Service
     protected override object Read()
     {
         if (installed < 0) installed = TaskExists() ? 1 : 0;
+        if (!placed) { placed = true; oldTask = installed == 1 && OldTask(); if (installed == 1 && !oldTask) PlaceHelper(); }
         // Installed but the helper is not sending (e.g. it was stopped): start the task once.
         if (installed == 1 && !Running && !triedStart && Reads > 5) { triedStart = true; Run("schtasks", "/run /tn \"" + TaskName + "\""); }
         var list = new List<object>(Nvml.Read());
         if (Running) list.AddRange(pushed);
         return J.O("available", list.Count > 0, "list", list.ToArray(), "nvidia", Nvml.Available,
-            "extras", J.O("installed", installed == 1, "running", Running, "state", state, "problem", problem), "icueNames", SensorService.Copy());
+            "extras", J.O("installed", installed == 1, "oldTask", oldTask, "running", Running, "state", state, "problem", problem), "icueNames", SensorService.Copy());
     }
 
     public override object Do(string action, object a)
@@ -87,6 +96,7 @@ class HardwareService : Service
             if (code == 2) throw new Exception("PawnIO was not installed, so the CPU cannot be read.");
             if (code != 0) throw new Exception("Setting up the sensor helper failed (" + code + ").");
             installed = TaskExists() ? 1 : 0;
+            oldTask = installed == 1 && OldTask();
             triedStart = false;
             state = "";
         }
@@ -125,6 +135,45 @@ class HardwareService : Service
     }
 
     static bool TaskExists() { return Run("schtasks", "/query /tn \"" + TaskName + "\"") == 0; }
+
+    // The task runs the main program, as set up before 2.54.9 (its XML names the program it runs).
+    public static bool OldTask()
+    {
+        try
+        {
+            using (var p = Process.Start(new ProcessStartInfo("schtasks", "/query /tn \"" + TaskName + "\" /xml") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
+            {
+                var xml = p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd(); p.WaitForExit(30000);
+                return p.ExitCode == 0 && xml.Contains("<Command>") && !xml.Contains(HelperName);
+            }
+        }
+        catch (Exception) { return false; }
+    }
+
+    // Puts the helper's program in data\sensors when it is missing or older than the one this version ships. Stops the
+    // helper while it is swapped and starts it again. Usually does nothing: the helper rarely changes.
+    public static void PlaceHelper()
+    {
+        try
+        {
+            if (!File.Exists(ShippedHelper)) return;
+            if (File.Exists(PlacedHelper) && HelperVersion(PlacedHelper) >= HelperVersion(ShippedHelper)) return;
+            var had = File.Exists(PlacedHelper);
+            if (had) Run("schtasks", "/end /tn \"" + TaskName + "\"");
+            Directory.CreateDirectory(Dir);
+            for (int i = 0; ; i++)
+                try { File.Copy(ShippedHelper, PlacedHelper, true); break; }
+                catch (IOException) { if (i >= 20) throw; Thread.Sleep(250); } // the helper is still closing
+            Log.Write("hardware: sensor helper " + HelperVersion(PlacedHelper) + " placed in data\\sensors");
+            if (had && TaskExists()) Run("schtasks", "/run /tn \"" + TaskName + "\"");
+        }
+        catch (Exception e) { Log.Write("hardware: could not place the sensor helper: " + e.Message); }
+    }
+
+    static Version HelperVersion(string file)
+    {
+        try { return new Version(FileVersionInfo.GetVersionInfo(file).FileVersion); } catch (Exception) { return new Version(0, 0); }
+    }
 
     public static int Run(string exe, string args)
     {
@@ -234,6 +283,10 @@ static class SensorHelper
                 using (var p = Process.Start(new ProcessStartInfo(setup, "-install") { UseShellExecute = false })) p.WaitForExit();
                 if (!PawnIoInstalled()) return 2;
             }
+            HardwareService.PlaceHelper();
+            // The helper's own program when it is there (every version from 2.54.9); else this program, as before.
+            var own = File.Exists(HardwareService.PlacedHelper);
+            var command = own ? HardwareService.PlacedHelper : exe;
             var x = System.Security.SecurityElement.Escape(user);
             var xml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">" +
                 "<RegistrationInfo><Description>Reads CPU temperature, fans and FPS for Xeneon Control Center. Remove it from the Control Center editor (Sensors).</Description></RegistrationInfo>" +
@@ -241,7 +294,7 @@ static class SensorHelper
                 "<Principals><Principal id=\"Author\"><UserId>" + x + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>" +
                 "<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>" +
                 "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>7</Priority><IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings></Settings>" +
-                "<Actions Context=\"Author\"><Exec><Command>" + System.Security.SecurityElement.Escape(exe) + "</Command><Arguments>--sensors</Arguments></Exec></Actions></Task>";
+                "<Actions Context=\"Author\"><Exec><Command>" + System.Security.SecurityElement.Escape(command) + "</Command>" + (own ? "" : "<Arguments>--sensors</Arguments>") + "</Exec></Actions></Task>";
             var file = Path.Combine(Path.GetTempPath(), "xcc-sensors-task.xml");
             File.WriteAllText(file, xml, Encoding.Unicode);
             var code = HardwareService.Run("schtasks", "/create /tn \"" + HardwareService.TaskName + "\" /xml \"" + file + "\" /f");
@@ -276,7 +329,7 @@ static class SensorHelper
                 foreach (System.Management.ManagementObject p in s.Get())
                 {
                     var line = Convert.ToString(p["CommandLine"]);
-                    if ((line.Contains("--sensors") && line.Contains("Xeneon Control Center")) || line.Contains(FpsSession))
+                    if ((line.Contains("--sensors") && line.Contains("Xeneon Control Center")) || line.Contains(HardwareService.HelperName) || line.Contains(FpsSession))
                         try { Process.GetProcessById(Convert.ToInt32(p["ProcessId"])).Kill(); } catch (Exception) { }
                 }
         }

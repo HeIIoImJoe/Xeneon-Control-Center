@@ -1,5 +1,6 @@
 # Built files: publish these on the Releases page, not in the source
 /Xeneon Control Center.exe
+/sensors/
 /dist/
 *.icuewidget
 /claude/*.mcpb

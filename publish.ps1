@@ -225,6 +225,19 @@ if ($signing) {
   if ($ShipPaks) { Copy-Item "$root\skins\*.pak" "$stage\skins" -Force }
 }
 
+# ---------- Antivirus check ----------
+# Defender on this PC scans the program that will ship (with its cloud lookup). 2.54.8 was quarantined on people's PCs
+# as a machine-learning false positive; a flagged build stops here instead of going out. It cannot catch a verdict made
+# only once the program runs, but it catches a build Defender already dislikes.
+$mpcmd = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
+if (Test-Path $mpcmd) {
+  foreach ($program in "$stage\Xeneon Control Center.exe", "$stage\sensors\XCC Sensors.exe") {
+    $scan = & $mpcmd -Scan -ScanType 3 -File $program -DisableRemediation 2>&1 | Out-String
+    if ($scan -notmatch 'found no threats') { throw "Defender flagged $(Split-Path $program -Leaf), so nothing was published: $($scan.Trim())" }
+  }
+  Write-Output 'Defender scanned both programs: no threats.'
+} else { Write-Output 'Defender is not on this PC, so the program was not scanned.' }
+
 # ---------- The release files ----------
 # The zip people download (and installed copies update from), the widget, checksums, and the signed list of every file.
 $upload = Join-Path $work 'upload'

@@ -62,6 +62,9 @@ function sensorsSheet() {
     if (x.state === 'downloading') rows.push({ title: 'Downloading...', sub: 'LibreHardwareMonitor, PresentMon and the PawnIO driver from GitHub, checked before use', icon: 'download', stay: true });
     else if (x.state === 'installing') rows.push({ title: 'Waiting for you on the PC', sub: 'Choose Yes when Windows asks, then Install in the PawnIO window if it opens', icon: 'warning', stay: true });
     else if (x.installed) {
+      // Set up before 2.54.9: the task runs the main program, which every update replaces. One tap moves it to the helper's own.
+      if (x.oldTask) rows.push({ title: 'Move sensors to their own program', sub: 'So updates never replace what runs with admin rights. Windows asks for permission once', icon: 'restart', active: true, confirm: true,
+        tap: () => { act('hardware', 'setup'); toast('Choose Yes when Windows asks on the PC.'); } });
       rows.push({ title: x.running ? 'Extra sensors are on' : 'Extra sensors are set up', sub: x.running ? 'They start by themselves when you sign in to Windows' : 'Starting... they also start by themselves at sign-in', icon: 'check', stay: true },
         { title: 'Remove extra sensors', sub: 'Windows asks for permission once. PawnIO can be removed in Windows Settings, Apps', icon: 'trash', confirm: true, tap: () => { act('hardware', 'remove'); toast('Choose Yes on the PC to remove it.'); } });
     } else {
