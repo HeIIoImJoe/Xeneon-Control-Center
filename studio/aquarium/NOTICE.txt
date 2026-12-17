@@ -18,3 +18,7 @@ The other pictures are varieties made from it by recolouring each pixel while ke
   koi-yamabuki   Yamabuki Ogon: metallic gold
   koi-platinum   Platinum Ogon: metallic white
 They are shared under the same MIT licence.
+
+Pond water (added 2026-12-17):
+  pond-caustics.png   A tiling pattern of sunlight focused by ripples, drawn from scratch for this template by a
+                      small program (warped, wrapped Worley cell edges). Shared under the same MIT licence.

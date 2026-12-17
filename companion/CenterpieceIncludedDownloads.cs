@@ -90,16 +90,18 @@ partial class CenterpieceService
 
     // Downloads one file to the downloads folder: exactly the listed size, exactly the listed SHA-256, or nothing is kept.
     // Errors are ArgumentExceptions whose text is shown as it is.
-    static void DownloadIncluded(Dictionary<string, object> x, string baseUrl, Action<long, long> progress)
+    // folder: where it goes (the included skins' downloads folder unless another is given, as community skins do).
+    static void DownloadIncluded(Dictionary<string, object> x, string baseUrl, Action<long, long> progress, string folder = null)
     {
+        var into = folder ?? downloadsDir;
         var asset = IncludedAsset(x);
         if (!Regex.IsMatch(asset, AssetPattern)) throw new ArgumentException("That skin's file name is not valid.");
         long size = (long)J.N(x, "size");
         string want = J.S(x, "sha256");
         if (size <= 0 || size > MaxFile || !Regex.IsMatch(want, "^[0-9a-f]{64}$")) throw new ArgumentException("That skin's entry in the list is not valid.");
-        Directory.CreateDirectory(downloadsDir);
-        var part = Path.Combine(downloadsDir, asset + ".part");
-        var dest = Path.Combine(downloadsDir, asset);
+        Directory.CreateDirectory(into);
+        var part = Path.Combine(into, asset + ".part");
+        var dest = Path.Combine(into, asset);
         try
         {
             string got;
@@ -141,7 +143,7 @@ partial class CenterpieceService
             File.Move(part, dest);
             // An older version of the same skin is not needed any more.
             var older = new Regex("^" + Regex.Escape(J.S(x, "id")) + @"-[0-9]+(\.[0-9]+)*\.pak$");
-            foreach (var f in Directory.GetFiles(downloadsDir, "*.pak")) if (older.IsMatch(Path.GetFileName(f)) && Path.GetFileName(f) != asset) try { File.Delete(f); } catch (Exception) { }
+            foreach (var f in Directory.GetFiles(into, "*.pak")) if (older.IsMatch(Path.GetFileName(f)) && Path.GetFileName(f) != asset) try { File.Delete(f); } catch (Exception) { }
         }
         finally { try { if (File.Exists(part)) File.Delete(part); } catch (Exception) { } }
     }

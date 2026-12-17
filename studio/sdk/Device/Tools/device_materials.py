@@ -216,6 +216,7 @@ def base_code(layer):
     if kind=='image':
         if layer.get('imageMotion')=='koi':return code+xcc_effects.koi_image(layer,seed,literal)  # Xeneon Control Center: the Aquarium's swimming koi pictures
         if layer.get('imageMotion')=='sprite':return code+xcc_effects.sprite_image(layer,seed,literal,rgb,layer.get('nativeSpriteCue'))  # Xeneon Control Center: sprites
+        if layer.get('imageMotion')=='pond':return code+xcc_effects.pond_surface(layer,literal)  # Xeneon Control Center: the Aquarium's water, light and gulp rings
         if layer.get('imageMotion') in ['water','heat','swim']:
             if layer['imageMotion']=='swim':warp='float2 photoUV=uv;photoUV.y-=sin(t*5.0-uv.x*5.0)*pow(1.0-uv.x,2.0)*.12;'
             else:warp='float2 photoUV=uv;photoUV.x-=(sin(uv.y*70.0+t*1.5)+.4*sin(uv.y*133.0-t))*.0018*saturate((uv.y-'+literal(layer.get('imageMotionStart',0))+')*12.0);'
@@ -350,7 +351,7 @@ def make_material(name,layer,rules,collection,texture=None):
         sample=expression(material,unreal.MaterialExpressionFontSampleParameter,font=font,parameter_name='Font')
         rgba=expression(material,unreal.MaterialExpressionAppendVector)
         connect(sample,rgba,'A');connect(sample,rgba,'B','A');inputs['TextureColor']=rgba
-    if layer.get('imageMotion') in ['water','heat','swim','koi','sprite']:
+    if layer.get('imageMotion') in ['water','heat','swim','koi','sprite','pond']:
         inputs['PhotoSurface']=expression(material,unreal.MaterialExpressionTextureObject,texture=texture)
     if layer.get('nativeTextRaster'):
         if not texture:raise RuntimeError('Prepared text texture is missing.')
@@ -379,10 +380,16 @@ def make_material(name,layer,rules,collection,texture=None):
         for index in cue_rules:
             for field in ['Time','X','Y']:inputs['R%d_%s'%(index,field)]=parameter(material,collection,'R%d_%s'%(index,field))
         if layer.get('koiFeeder'):inputs['KoiSurface']=parameter(material,collection,'KoiSurface')
+        for field in ['KoiBeat','KoiAmp','KoiTurn','KoiGulp']:inputs[field]=parameter(material,collection,field)  # the swimming rhythm, depth and gulps its Blueprint runs
         code=cues+code
     if layer.get('fpsMeter'):  # Xeneon Control Center: a test build's frame rate meter, timed by the layer's Blueprint
         for field in ['XcFps','XcFpsLow']:inputs[field]=parameter(material,collection,field)
         code+=xcc_effects.fps_meter(layer,literal)
+    if layer.get('imageMotion')=='pond':  # Xeneon Control Center: the Aquarium's water reads the large koi's gulps
+        pond=unreal.load_asset(TARGET+'/MPC_Pond')  # made by generate_device.py before the layers, written by the koi Blueprints
+        if not pond:raise RuntimeError('The pond surface needs the pond parameters.')
+        for slot in range(int(layer.get('pondSlots',0))):
+            for field,_ in xcc_effects.POND_FIELDS:inputs['P%d_%s'%(slot,field)]=parameter(material,pond,'P%d_%s'%(slot,field))
     if layer.get('pressureProbe') or layer.get('keyPressure'):  # Xeneon Control Center: the press depth the keyboard reports (a probe, or the hard press layer)
         keyboard=unreal.load_asset(TARGET+'/MPC_Keyboard')  # the input Blueprint's parameters, not the layer's
         if not keyboard:raise RuntimeError('The press depth probe needs the keyboard parameters.')

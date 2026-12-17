@@ -17,7 +17,7 @@ using System.Threading;
 static class Scrapers
 {
     // The public half of the key sign-scrapers.ps1 signs with. The private half never leaves the owner's PC.
-    const string PublicKey = "<RSAKeyValue><Modulus>miW4OZbdZjR/vESa7cwo5prnmK//JvDt2cBP5lWwhn7YCAtF/1HfERKPKyHy8m71vBXGra1HkMydNLd5Y0/jZ7ohee73b5WBT+zfXQi/Bg7re33qBkInW/TpMnxS51jGlnFd+MX6bMdIiBa2XRT/WfyQhgG7kCKqzUCPu7VOFznwFcso2p8s1sFHORRgtHh6Oi152RuMCmwvKTYQ2tHWBBzufftxwOrL5Nl1+eqrlmzzaAJEToRVuiSR7VXDME39Sg0ppx4HI4LF+IwjE79OzTviXjyAuNeVNTUKkNyyXVKhSy9ICEYAsNX2RJkwcH4TB5xyadA1scBe5EfyJuUzVCQJB4Q3Glix1Bs1Fy+PmQSy5kYR3+ie6HEYOtzrKqwYMeka9hNYtFfR+7KnB2isDcSn4KCDp49nxr08pbnTSp2z4uEWTwZqadK6cEKM0PJShtoGqbFOvuwzyg7A6SoNk8vE6ZjjM5vLqbCS32evO2FaLwHXiUnxtlxIBCy/qodh</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
+    internal const string PublicKey = "<RSAKeyValue><Modulus>miW4OZbdZjR/vESa7cwo5prnmK//JvDt2cBP5lWwhn7YCAtF/1HfERKPKyHy8m71vBXGra1HkMydNLd5Y0/jZ7ohee73b5WBT+zfXQi/Bg7re33qBkInW/TpMnxS51jGlnFd+MX6bMdIiBa2XRT/WfyQhgG7kCKqzUCPu7VOFznwFcso2p8s1sFHORRgtHh6Oi152RuMCmwvKTYQ2tHWBBzufftxwOrL5Nl1+eqrlmzzaAJEToRVuiSR7VXDME39Sg0ppx4HI4LF+IwjE79OzTviXjyAuNeVNTUKkNyyXVKhSy9ICEYAsNX2RJkwcH4TB5xyadA1scBe5EfyJuUzVCQJB4Q3Glix1Bs1Fy+PmQSy5kYR3+ie6HEYOtzrKqwYMeka9hNYtFfR+7KnB2isDcSn4KCDp49nxr08pbnTSp2z4uEWTwZqadK6cEKM0PJShtoGqbFOvuwzyg7A6SoNk8vE6ZjjM5vLqbCS32evO2FaLwHXiUnxtlxIBCy/qodh</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
     static readonly string Raw = "https://raw.githubusercontent.com/" + UpdateService.Repo + "/main/companion/scrapers.json";
     static readonly string file = Path.Combine(Store.Dir, "scrapers.json");
 

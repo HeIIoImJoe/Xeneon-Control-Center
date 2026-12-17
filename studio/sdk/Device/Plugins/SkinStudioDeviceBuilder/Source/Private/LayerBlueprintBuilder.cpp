@@ -169,6 +169,59 @@ UBlueprint* USkinStudioDeviceBuilder::CreateLayerBlueprint(UMaterialParameterCol
  {auto* Real=B.Branch(B.Math(TEXT("BooleanAND"),Actuated,B.Unary(TEXT("Not_PreBool"),B.Get(TEXT("Bouncing")))),RuleSequence->GetThenPinGivenIndex(RecordPin));B.Set(TEXT("LastDownTime"),B.Time(),B.Set(TEXT("LastDownKey"),KeyNumber,B.Pin(Real,TEXT("then"))));}
  if(Str(Layer,TEXT("type"))==TEXT("heatmap"))HeatmapInput(B,Layer,Collection,Actuated,WorldKey,RuleSequence->GetThenPinGivenIndex(Rules.Num()));
  if(NativeGame(Layer)){GameInput(B,Layer,Actuated,KeyX,KeyY,RuleSequence->GetThenPinGivenIndex(Rules.Num()));GameTick(B,Layer,Collection,B.Pin(Tick,TEXT("DeltaSeconds")),TickSequence->GetThenPinGivenIndex(2));}
+ // Xeneon Control Center: the koi picture's swimming rhythm (device_xcc_effects.py koi_image), after the motion above has set
+ // SwimSpeed. KoiBeat is the tail beat's phase, run on here so the beat quickens with speed (lazy at a glide, fast in flight)
+ // and slows while turning; KoiAmp how wide the body wave swings; KoiTurn how hard the fish is turning (-1 to 1, signed as
+ // its yaw), which bends the body into the turn. Each fish has its own pace and glide rhythm, so no two beat in step.
+ // Rising and sinking (koiRise, in koiDepth units, at koiRiseRate radians a second from koiRisePhase): each koi drifts a
+ // little deeper and back over 40 to 65 s. Its shader works out the same from the time (no parameter to write each frame,
+ // which costs the keyboard); the actor's scale follows here (Pulse).
+ const bool Koi=Str(Layer,TEXT("imageMotion"))==TEXT("koi")&&!Text,Gulper=Koi&&Flag(Layer,TEXT("koiGulp"),false);
+ const float KoiRiseAmt=Koi?FMath::Clamp(Num(Layer,TEXT("koiRise"),0),0.f,.3f):0.f,KoiRiseRate=Num(Layer,TEXT("koiRiseRate"),.12f),KoiRisePhase=Num(Layer,TEXT("koiRisePhase"),0);
+ if(Koi)
+ {
+  const uint32 KoiSeed=uint32(Num(Layer,TEXT("seed"),1729));const float KoiDepth=FMath::Clamp(Num(Layer,TEXT("koiDepth"),0),0.f,1.f);
+  const float Own=(.88f+Rand(KoiSeed,91)*.24f)*(1.f-KoiDepth*.25f),GlidePhase=Rand(KoiSeed,92)*6.2832f,GlideRate=.35f+Rand(KoiSeed,93)*.16f;
+  B.Variable(TEXT("KoiBeatV"),Float,FString::SanitizeFloat(Rand(KoiSeed,94)*6.2832f));B.Variable(TEXT("KoiAmpV"),Float,TEXT("0.6"));B.Variable(TEXT("KoiTurnV"),Float,TEXT("0"));B.Variable(TEXT("KoiLastYaw"),Float,FString::SanitizeFloat(Rotation));
+  if(Gulper){B.Variable(TEXT("KoiGulpAt"),Float,TEXT("-1000"));B.Variable(TEXT("KoiNextGulp"),Float,FString::SanitizeFloat(5.f+Rand(KoiSeed,97)*15.f));}
+  TickSequence->AddInputPin();UEdGraphPin* At=TickSequence->GetThenPinGivenIndex(TickSequence->Pins.Num()-2);
+  V Delta=B.Clamp(B.Pin(Tick,TEXT("DeltaSeconds")),.001f,.1f);
+  auto* Facing=B.Call(UKismetMathLibrary::StaticClass(),TEXT("BreakRotator"));B.Input(Facing,TEXT("InRot"),B.Pin(B.Call(AActor::StaticClass(),TEXT("K2_GetActorRotation")),TEXT("ReturnValue")));V Yaw=B.Pin(Facing,TEXT("Yaw"));
+  auto* Wrap=B.Call(UKismetMathLibrary::StaticClass(),TEXT("NormalizeAxis"));B.Input(Wrap,TEXT("Angle"),Sub(B,Yaw,B.Get(TEXT("KoiLastYaw"))));
+  V TurnAim=B.Clamp(Div(B,Div(B,B.Pin(Wrap,TEXT("ReturnValue")),Delta),90.f),-1.f,1.f);
+  auto* TurnEase=B.Call(UKismetMathLibrary::StaticClass(),TEXT("FInterpTo"));B.Input(TurnEase,TEXT("Current"),B.Get(TEXT("KoiTurnV")));B.Input(TurnEase,TEXT("Target"),TurnAim);B.Input(TurnEase,TEXT("DeltaTime"),Delta);B.Input(TurnEase,TEXT("InterpSpeed"),3.f);
+  At=B.Set(TEXT("KoiTurnV"),B.Pin(TurnEase,TEXT("ReturnValue")),At);At=B.Set(TEXT("KoiLastYaw"),Yaw,At);
+  // Pace 1 is cruising (about 110 units a second); a fleeing fish reaches 3 to 4.
+  V Pace=B.Clamp(Div(B,B.Get(TEXT("SwimSpeed")),110.f),0.f,4.f);
+  V Glide=Add(B,.3f,Mul(B,.7f,Smooth(B,Div(B,Add(B,B.Unary(TEXT("Sin"),Add(B,Mul(B,B.Time(),GlideRate),GlidePhase)),.35f),.9f))));
+  V Turning=Sub(B,1.f,Mul(B,.45f,B.Unary(TEXT("Abs"),B.Get(TEXT("KoiTurnV")))));
+  V Rate=Mul(B,Mul(B,Mul(B,Add(B,Add(B,1.6f,Mul(B,2.6f,B.Clamp(Pace,0.f,1.3f))),Mul(B,3.4f,B.Clamp(Sub(B,Pace,1.3f),0.f,2.7f))),Add(B,.5f,Mul(B,.5f,Glide))),Turning),Own);
+  // The phase wraps every 8 pi x 40, a whole number of turns for every multiple of it the shader uses (1, 1/2, 1/4).
+  At=B.Set(TEXT("KoiBeatV"),B.Math(TEXT("Percent_FloatFloat"),Add(B,B.Get(TEXT("KoiBeatV")),Mul(B,Delta,Rate)),1005.3096f),At);
+  V AmpAim=Mul(B,Mul(B,Add(B,.35f,Mul(B,.65f,B.Clamp(Pace,0.f,1.25f))),Glide),Turning);
+  auto* AmpEase=B.Call(UKismetMathLibrary::StaticClass(),TEXT("FInterpTo"));B.Input(AmpEase,TEXT("Current"),B.Get(TEXT("KoiAmpV")));B.Input(AmpEase,TEXT("Target"),AmpAim);B.Input(AmpEase,TEXT("DeltaTime"),Delta);B.Input(AmpEase,TEXT("InterpSpeed"),2.f);
+  At=B.Set(TEXT("KoiAmpV"),B.Pin(AmpEase,TEXT("ReturnValue")),At);
+  At=B.Parameter(Collection,TEXT("KoiBeat"),B.Get(TEXT("KoiBeatV")),At);At=B.Parameter(Collection,TEXT("KoiAmp"),B.Get(TEXT("KoiAmpV")),At);At=B.Parameter(Collection,TEXT("KoiTurn"),B.Get(TEXT("KoiTurnV")),At);
+  // Gulping at the surface (koiGulp, pondSlot): now and then, 14 to 34 s apart, while in view, near the surface and calm, a
+  // large koi slows (the roam's pace reads KoiGulpAt), opens its mouth (KoiGulp) and leaves rings where its head was, drawn
+  // by the water layer (device_xcc_effects.py pond_surface) from the shared MPC_Pond (a material reads at most two
+  // collections). Written only when it gulps: a parameter written every frame costs the keyboard.
+  const int32 PondSlot=int32(Num(Layer,TEXT("pondSlot"),-1));
+  UMaterialParameterCollection* Pond=Gulper&&PondSlot>=0?LoadObject<UMaterialParameterCollection>(nullptr,TEXT("/Game/Companion/MPC_Pond.MPC_Pond")):nullptr;
+  if(Pond)
+  {
+   V KoiFed(0.f);if(Flag(Layer,TEXT("koiFeeder"),false))KoiFed=B.Clamp(B.ReadParameter(Collection,TEXT("KoiSurface"),At));
+   V Shift=Mul(B,KoiRiseAmt,B.Unary(TEXT("Sin"),Add(B,Mul(B,B.Time(),KoiRiseRate),KoiRisePhase)));
+   V Ahead=B.Unary(TEXT("GetForwardVector"),B.Pin(B.Call(AActor::StaticClass(),TEXT("K2_GetActorRotation")),TEXT("ReturnValue")),TEXT("InRot"));
+   auto* HeadAt=B.Call(UKismetMathLibrary::StaticClass(),TEXT("BreakVector"));B.Input(HeadAt,TEXT("InVec"),B.Math(TEXT("Add_VectorVector"),B.Pin(B.Call(AActor::StaticClass(),TEXT("K2_GetActorLocation")),TEXT("ReturnValue")),B.Math(TEXT("Multiply_VectorFloat"),Ahead,Width*.46f)));
+   V HX=B.Pin(HeadAt,TEXT("X")),HY=B.Pin(HeadAt,TEXT("Y"));const FString P=FString::Printf(TEXT("P%d_"),PondSlot);
+   V InView=B.Math(TEXT("BooleanAND"),B.Math(TEXT("Less_FloatFloat"),B.Unary(TEXT("Abs"),HX),860.f),B.Math(TEXT("Less_FloatFloat"),B.Unary(TEXT("Abs"),HY),230.f));
+   V Calm=B.Math(TEXT("BooleanAND"),B.Math(TEXT("BooleanAND"),B.Math(TEXT("Less_FloatFloat"),Shift,.03f),B.Math(TEXT("Less_FloatFloat"),KoiFed,.05f)),B.Math(TEXT("Less_FloatFloat"),B.Get(TEXT("SwimSpeed")),180.f));
+   auto* Due=B.Branch(B.Math(TEXT("BooleanAND"),B.Math(TEXT("Greater_FloatFloat"),B.Time(),B.Get(TEXT("KoiNextGulp"))),B.Math(TEXT("BooleanAND"),InView,Calm)),At);UEdGraphPin* G=B.Pin(Due,TEXT("then"));
+   G=B.Set(TEXT("KoiGulpAt"),B.Time(),G);G=B.Set(TEXT("KoiNextGulp"),Add(B,B.Get(TEXT("KoiGulpAt")),Add(B,14.f,Mul(B,20.f,B.Pin(B.Call(UKismetMathLibrary::StaticClass(),TEXT("RandomFloat")),TEXT("ReturnValue"))))),G);
+   G=B.Parameter(Collection,TEXT("KoiGulp"),B.Get(TEXT("KoiGulpAt")),G);G=B.Parameter(Pond,P+TEXT("G"),B.Get(TEXT("KoiGulpAt")),G);G=B.Parameter(Pond,P+TEXT("GX"),HX,G);B.Parameter(Pond,P+TEXT("GY"),HY,G);
+  }
+ }
  // Xeneon Control Center: a test build's frame rate meter (device_xcc_effects.py fps_meter). Each Tick's frame time as a rate,
  // smoothed over about half a second (XcFps), and the slowest recent frame as a rate, climbing back 3 fps a second (XcFpsLow).
  if(Flag(Layer,TEXT("fpsMeter"),false))
@@ -246,7 +299,7 @@ UBlueprint* USkinStudioDeviceBuilder::CreateLayerBlueprint(UMaterialParameterCol
  if(Type==TEXT("roam")){
   // Integrate forward motion: reactions steer a destination, never teleport the body.
   V Current=B.Pin(B.Call(AActor::StaticClass(),TEXT("K2_GetActorLocation")),TEXT("ReturnValue"));
-  V Wander=B.Vector(Add(B,Mul(B,TrackX,.35f),Mul(B,1050.f,B.Unary(TEXT("Sin"),Add(B,Mul(B,Time,.07f+Rand(Seed,86)*.10f),Rand(Seed,81)*2*PI)))),Add(B,Mul(B,TrackY,.6f),Mul(B,FMath::Clamp(Num(Layer,TEXT("roamHeight"),150),0.f,400.f),B.Unary(TEXT("Sin"),Add(B,Mul(B,Time,.11f+Rand(Seed,87)*.13f),Rand(Seed,82)*2*PI)))),Depth);
+  V Wander=B.Vector(Add(B,Mul(B,TrackX,.35f),Mul(B,FMath::Clamp(Num(Layer,TEXT("roamWidth"),1050),200.f,2400.f),B.Unary(TEXT("Sin"),Add(B,Mul(B,Time,.07f+Rand(Seed,86)*.10f),Rand(Seed,81)*2*PI)))),Add(B,Mul(B,TrackY,.6f),Mul(B,FMath::Clamp(Num(Layer,TEXT("roamHeight"),150),0.f,400.f),B.Unary(TEXT("Sin"),Add(B,Mul(B,Time,.11f+Rand(Seed,87)*.13f),Rand(Seed,82)*2*PI)))),Depth);
   V Goal=Wander,Curiosity(0.f),CuriousGap(0.f),CuriousHead=Current,CuriousPoint=Current;
   for(int32 J=0;J<Rules.Num();J++){auto Rule=Rules[J]->AsObject();if(Str(Rule,TEXT("effect"))!=TEXT("investigate"))continue;FString P=FString::Printf(TEXT("Curious%d_"),J);Curiosity=B.Get(*(P+TEXT("Blend")));auto* Toward=B.Call(UKismetMathLibrary::StaticClass(),TEXT("Normal"));B.Input(Toward,TEXT("A"),B.Math(TEXT("Subtract_VectorVector"),B.Get(*(P+TEXT("Point"))),Current));B.Input(Toward,TEXT("Tolerance"),FString(TEXT("0.0001")));
    // The body stops curiousReach short of the key on the line from the fish to it, so the head is at the key. The spot does not move as the fish turns.
@@ -264,12 +317,13 @@ UBlueprint* USkinStudioDeviceBuilder::CreateLayerBlueprint(UMaterialParameterCol
   for(int32 J=0;J<16;J++){auto* Exists=B.Branch(B.Math(TEXT("Less_IntInt"),FString::FromInt(J),B.Pin(Count,TEXT("ReturnValue"))),Separate->GetThenPinGivenIndex(J));auto* Item=B.Node<UK2Node_GetArrayItem>();Item->AllocateDefaultPins();B.Connect(B.Get(TEXT("SchoolMembers")).Pin,Item->GetTargetArrayPin());B.Input(Item,TEXT("Dimension 1"),FString::FromInt(J));auto* Other=B.Call(AActor::StaticClass(),TEXT("K2_GetActorLocation"));B.Input(Other,TEXT("self"),Item->GetResultPin());V Away=B.Math(TEXT("Subtract_VectorVector"),Current,B.Pin(Other,TEXT("ReturnValue"))),D=B.Unary(TEXT("VSizeXY"),Away);V Force=B.Math(TEXT("Multiply_VectorFloat"),Away,Div(B,Mul(B,SchoolForce,B.Clamp(Sub(B,1.f,Div(B,D,SchoolSpace)))),B.Clamp(D,1.f,10000.f)));B.Set(TEXT("SwimSeparation"),B.Math(TEXT("Add_VectorVector"),B.Get(TEXT("SwimSeparation")),Force),B.Pin(Exists,TEXT("then")));}
   Exec=Separate->GetThenPinGivenIndex(16);Goal=B.Math(TEXT("Add_VectorVector"),Goal,B.Math(TEXT("Multiply_VectorFloat"),B.Get(TEXT("SwimSeparation")),Steady));
   auto* Parts=B.Call(UKismetMathLibrary::StaticClass(),TEXT("BreakVector"));B.Input(Parts,TEXT("InVec"),Current);V CX=B.Pin(Parts,TEXT("X")),CY=B.Pin(Parts,TEXT("Y"));
-  V EdgeX=Mul(B,B.Clamp(Div(B,Sub(B,B.Unary(TEXT("Abs"),CX),1180.f),180.f)),Mul(B,CX,-2.f)),EdgeY=Mul(B,B.Clamp(Div(B,Sub(B,B.Unary(TEXT("Abs"),CY),350.f),140.f)),Mul(B,CY,-3.f));// Soft recovery outside the visible display keeps excursions brief.
+  V EdgeX=Mul(B,B.Clamp(Div(B,Sub(B,B.Unary(TEXT("Abs"),CX),FMath::Clamp(Num(Layer,TEXT("roamEdge"),1180),300.f,2600.f)),180.f)),Mul(B,CX,-2.f)),EdgeY=Mul(B,B.Clamp(Div(B,Sub(B,B.Unary(TEXT("Abs"),CY),350.f),140.f)),Mul(B,CY,-3.f));// Soft recovery outside the visible display keeps excursions brief.
   Goal=B.Math(TEXT("Add_VectorVector"),Goal,B.Math(TEXT("Multiply_VectorFloat"),B.Vector(EdgeX,EdgeY,0.f),Steady));
   auto* Aim=B.Call(UKismetMathLibrary::StaticClass(),TEXT("FindLookAtRotation"));B.Input(Aim,TEXT("Start"),Current);auto* FlatGoal=B.Call(UKismetMathLibrary::StaticClass(),TEXT("BreakVector"));B.Input(FlatGoal,TEXT("InVec"),Goal);B.Input(Aim,TEXT("Target"),B.Vector(B.Pin(FlatGoal,TEXT("X")),B.Pin(FlatGoal,TEXT("Y")),B.Pin(Parts,TEXT("Z"))));
   auto* Turn=B.Call(UKismetMathLibrary::StaticClass(),TEXT("RInterpTo_Constant"));B.Input(Turn,TEXT("Current"),B.Pin(B.Call(AActor::StaticClass(),TEXT("K2_GetActorRotation")),TEXT("ReturnValue")));B.Input(Turn,TEXT("Target"),B.Pin(Aim,TEXT("ReturnValue")));B.Input(Turn,TEXT("DeltaTime"),B.Clamp(B.Pin(Tick,TEXT("DeltaSeconds")),0.f,.05f));// RInterpTo_Constant jumps straight to the target when its speed is 0 or less, so the speed never drops below 2 degrees a second.
   B.Input(Turn,TEXT("InterpSpeed"),B.Clamp(Mul(B,Add(B,Add(B,95.f,Mul(B,Fade,200.f)),Mul(B,Mul(B,Curiosity,Num(Layer,TEXT("curiousStill"),0)*420.f),B.Clamp(Div(B,CuriousGap,60.f)))),Sub(B,1.f,Mul(B,Mul(B,Curiosity,Num(Layer,TEXT("curiousStill"),0)),Sub(B,1.f,B.Clamp(Div(B,Sub(B,CuriousGap,20.f),120.f)))))),2.f,100000.f));auto* FlatFacing=B.Call(UKismetMathLibrary::StaticClass(),TEXT("BreakRotator"));B.Input(FlatFacing,TEXT("InRot"),B.Pin(Turn,TEXT("ReturnValue")));Facing=B.Rotator(B.Pin(FlatFacing,TEXT("Yaw")));
-  auto* Pace=B.Call(UKismetMathLibrary::StaticClass(),TEXT("FInterpTo"));B.Input(Pace,TEXT("Current"),B.Get(TEXT("SwimSpeed")));B.Input(Pace,TEXT("Target"),Add(B,Mul(B,Add(B,Add(B,90.f+Rand(Seed,84)*20.f,Mul(B,Fade,330.f)),Mul(B,Curiosity,35.f)),Sub(B,1.f,Mul(B,Curiosity,Num(Layer,TEXT("curiousStill"),0)))),Mul(B,Mul(B,Curiosity,Num(Layer,TEXT("curiousStill"),0)),Mul(B,B.Clamp(Mul(B,CuriousGap,2.2f),0.f,700.f),B.Clamp(Div(B,Sub(B,CuriousGap,15.f),40.f))))));B.Input(Pace,TEXT("DeltaTime"),B.Pin(Tick,TEXT("DeltaSeconds")));B.Input(Pace,TEXT("InterpSpeed"),Add(B,Add(B,1.5f,Mul(B,Fade,8.f)),Mul(B,Arrive,12.f)));Exec=B.Set(TEXT("SwimSpeed"),B.Pin(Pace,TEXT("ReturnValue")),Exec);
+  auto* Pace=B.Call(UKismetMathLibrary::StaticClass(),TEXT("FInterpTo"));B.Input(Pace,TEXT("Current"),B.Get(TEXT("SwimSpeed")));V GulpSlow(1.f);if(Gulper){V GulpAge=Sub(B,Time,B.Get(TEXT("KoiGulpAt")));GulpSlow=Sub(B,1.f,Mul(B,.6f,Mul(B,B.Clamp(Div(B,GulpAge,.5f)),Sub(B,1.f,B.Clamp(Div(B,Sub(B,GulpAge,1.9f),.9f))))));}// Xeneon Control Center: a gulping koi eases off for about 2.5 s.
+  B.Input(Pace,TEXT("Target"),Mul(B,GulpSlow,Add(B,Mul(B,Add(B,Add(B,90.f+Rand(Seed,84)*20.f,Mul(B,Fade,330.f)),Mul(B,Curiosity,35.f)),Sub(B,1.f,Mul(B,Curiosity,Num(Layer,TEXT("curiousStill"),0)))),Mul(B,Mul(B,Curiosity,Num(Layer,TEXT("curiousStill"),0)),Mul(B,B.Clamp(Mul(B,CuriousGap,2.2f),0.f,700.f),B.Clamp(Div(B,Sub(B,CuriousGap,15.f),40.f)))))));B.Input(Pace,TEXT("DeltaTime"),B.Pin(Tick,TEXT("DeltaSeconds")));B.Input(Pace,TEXT("InterpSpeed"),Add(B,Add(B,1.5f,Mul(B,Fade,8.f)),Mul(B,Arrive,12.f)));Exec=B.Set(TEXT("SwimSpeed"),B.Pin(Pace,TEXT("ReturnValue")),Exec);
   V Forward=B.Unary(TEXT("GetForwardVector"),Facing,TEXT("InRot"));Position=B.Math(TEXT("Add_VectorVector"),Current,B.Math(TEXT("Multiply_VectorFloat"),Forward,Mul(B,Mul(B,B.Get(TEXT("SwimSpeed")),Sub(B,1.f,Arrive)),B.Clamp(B.Pin(Tick,TEXT("DeltaSeconds")),0.f,.05f))));auto* FlatPosition=B.Call(UKismetMathLibrary::StaticClass(),TEXT("BreakVector"));B.Input(FlatPosition,TEXT("InVec"),Position);Position=B.Vector(B.Pin(FlatPosition,TEXT("X")),B.Pin(FlatPosition,TEXT("Y")),Depth);
   if(Surfacing){
    // Xeneon Control Center: once a feeding fish is close, it eases onto its spot and faces the key, so it cannot drift or circle.
@@ -282,7 +336,10 @@ UBlueprint* USkinStudioDeviceBuilder::CreateLayerBlueprint(UMaterialParameterCol
   }
  }
  auto* SetTransform=B.Call(AActor::StaticClass(),TEXT("K2_SetActorLocationAndRotation"));B.Input(SetTransform,TEXT("NewLocation"),Position);B.Input(SetTransform,TEXT("NewRotation"),Facing);B.Connect(Exec,B.Pin(SetTransform,TEXT("execute")));Exec=B.Pin(SetTransform,TEXT("then"));
- V Pulse(1.f);for(int32 I=0;I<Rules.Num();I++){auto R=Rules[I]->AsObject();if(Str(R,TEXT("effect"))!=TEXT("pulse"))continue;V P=B.Clamp(Div(B,Sub(B,Time,B.ReadParameter(Collection,FString::Printf(TEXT("R%d_Time"),I),Exec)),Num(R,TEXT("duration"),1.4f)));V Curve=Mul(B,B.Unary(TEXT("Sin"),Mul(B,P,PI)),Sub(B,1.f,P));Pulse=Add(B,Pulse,Mul(B,Curve,Num(R,TEXT("strength"),1)*Num(Layer,TEXT("reactivity"),1)*.1f));}if(Surfacing)Pulse=Mul(B,Pulse,Add(B,1.f,Mul(B,Surface,FMath::Clamp(Num(Layer,TEXT("curiousGrow"),1),.5f,3.f)-1.f)));auto* SetScale=B.Call(AActor::StaticClass(),TEXT("SetActorScale3D"));B.Input(SetScale,TEXT("NewScale3D"),B.Vector(Mul(B,Pulse,Div(B,TrackW,Width)),Mul(B,Pulse,Div(B,TrackH,Height)),1.f));B.Connect(Exec,B.Pin(SetScale,TEXT("execute")));
+ V Pulse(1.f);for(int32 I=0;I<Rules.Num();I++){auto R=Rules[I]->AsObject();if(Str(R,TEXT("effect"))!=TEXT("pulse"))continue;V P=B.Clamp(Div(B,Sub(B,Time,B.ReadParameter(Collection,FString::Printf(TEXT("R%d_Time"),I),Exec)),Num(R,TEXT("duration"),1.4f)));V Curve=Mul(B,B.Unary(TEXT("Sin"),Mul(B,P,PI)),Sub(B,1.f,P));Pulse=Add(B,Pulse,Mul(B,Curve,Num(R,TEXT("strength"),1)*Num(Layer,TEXT("reactivity"),1)*.1f));}if(Surfacing)Pulse=Mul(B,Pulse,Add(B,1.f,Mul(B,Surface,FMath::Clamp(Num(Layer,TEXT("curiousGrow"),1),.5f,3.f)-1.f)));
+ // Xeneon Control Center: a koi drifting deeper (koiRise, as its shader works it out) looks a little smaller, as a deeper school does.
+ if(KoiRiseAmt>0){V Sink=Mul(B,KoiRiseAmt,B.Unary(TEXT("Sin"),Add(B,Mul(B,Time,KoiRiseRate),KoiRisePhase)));if(Surfacing)Sink=Mul(B,Sink,Sub(B,1.f,B.Clamp(Surface)));Pulse=Mul(B,Pulse,Sub(B,1.f,Mul(B,.6f,Sink)));}
+auto* SetScale=B.Call(AActor::StaticClass(),TEXT("SetActorScale3D"));B.Input(SetScale,TEXT("NewScale3D"),B.Vector(Mul(B,Pulse,Div(B,TrackW,Width)),Mul(B,Pulse,Div(B,TrackH,Height)),1.f));B.Connect(Exec,B.Pin(SetScale,TEXT("execute")));
  if(Surfacing){
   UEdGraphPin* At=B.Parameter(Collection,TEXT("KoiSurface"),Surface,B.Pin(SetScale,TEXT("then")));
   V Wanted=B.Math(TEXT("Add_IntInt"),B.Math(TEXT("Multiply_IntInt"),B.Unary(TEXT("FTrunc"),B.Clamp(Mul(B,Surface,3.f))),FString(TEXT("100"))),FString::FromInt(int32(Depth)));

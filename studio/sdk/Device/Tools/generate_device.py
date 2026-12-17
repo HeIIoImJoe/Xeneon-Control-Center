@@ -147,6 +147,14 @@ def build_native_layers(project, images, assets, calibration, plan):
         texture=unreal.EditorAssetLibrary.duplicate_asset('/Engine/EngineResources/WhiteSquareTexture',TARGET+'/CompositeDefault')
         require(texture,'The composition texture could not be prepared.')
         texture.set_editor_property('srgb',False);unreal.EditorAssetLibrary.save_loaded_asset(texture);assets.append(texture)
+    # Xeneon Control Center: the Aquarium's water (device_xcc_effects.py pond_surface) reads the large koi's gulps
+    # through one shared collection, made before any layer, as their Blueprints write to it (LayerBlueprintBuilder.cpp).
+    slots=max([int(source.get('pondSlots',0)) for source,_ in plan if source.get('imageMotion')=='pond']+[0])
+    if slots:
+        pond=TOOLS.create_asset('MPC_Pond',TARGET,unreal.MaterialParameterCollection,unreal.MaterialParameterCollectionFactoryNew())
+        require(pond,'Could not create the pond surface parameters.')
+        pond.set_editor_property('scalar_parameters',[native.structure(unreal.CollectionScalarParameter,parameter_name='P%d_%s'%(slot,field),default_value=default) for slot in range(slots) for field,default in native.xcc_effects.POND_FIELDS])
+        unreal.EditorAssetLibrary.save_loaded_asset(pond);assets.append(pond)
     for index,(source,rules) in enumerate(plan):
         layer={key:value for key,value in source.items() if key!='image'}
         layer['nativeDepth']=index
@@ -167,6 +175,7 @@ def build_native_layers(project, images, assets, calibration, plan):
         if composite:
             layer['nativeComposite']=True
             for field,default in [('X',layer.get('x',0)+layer.get('width',1920)/2),('Y',layer.get('y',0)+layer.get('height',550)/2),('W',layer.get('width',1920)),('H',layer.get('height',550)),('R',layer.get('rotation',0)),('V',1 if layer.get('visible',True) else 0)]:values.append(native.structure(unreal.CollectionScalarParameter,parameter_name='CP_'+field,default_value=default))
+        if layer.get('imageMotion')=='koi':values+=[native.structure(unreal.CollectionScalarParameter,parameter_name=n,default_value=d) for n,d in [('KoiBeat',0),('KoiAmp',.6),('KoiTurn',0),('KoiGulp',-1000)]]  # Xeneon Control Center: the koi's swimming rhythm, from its Blueprint
         if layer.get('fpsMeter'):values+=[native.structure(unreal.CollectionScalarParameter,parameter_name=n,default_value=30) for n in ['XcFps','XcFpsLow']]  # Xeneon Control Center: a test build's frame rate meter (LayerBlueprintBuilder.cpp)
         if layer.get('koiFeeder'):values.append(native.structure(unreal.CollectionScalarParameter,parameter_name='KoiSurface',default_value=0))  # Xeneon Control Center: how far a feeding koi has surfaced
         for ri,rule in enumerate(rules):

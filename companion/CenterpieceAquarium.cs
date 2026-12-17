@@ -9,7 +9,9 @@ using System.Linq;
 // depth. Above them swim three large koi near the surface. Hold a key and one koi, picked at random, swims to it, settles
 // with a tail wiggle and lunges at the key three times, mouth opening, then moves on. A tap makes a crisp small splash on the
 // surface; a slap (three or more keys at once) grows it into a
-// big splash and sends nearby fish fleeing.
+// big splash and sends nearby fish fleeing. Each koi wanders off the edges now and then (roamWidth), so about two thirds of
+// them are in view at once, and drifts a little deeper and back (koiRise). Under them the water carries faint sunlight
+// rippling over the floor and rings where the large koi gulp at the surface.
 partial class CenterpieceService
 {
     // The varieties: file name and display name. The three large koi take the first of the chosen ones.
@@ -21,9 +23,11 @@ partial class CenterpieceService
         new[] { "kohaku-b", "Kohaku" },
     };
 
-    static string KoiPicture(string kind)
+    static string KoiPicture(string kind) { return AquariumPicture("koi-" + kind + ".png"); }
+
+    static string AquariumPicture(string name)
     {
-        var file = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "studio", "aquarium", "koi-" + kind + ".png");
+        var file = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "studio", "aquarium", name);
         if (!System.IO.File.Exists(file)) throw new InvalidOperationException("The Aquarium's koi pictures (studio\\aquarium) are missing from this app's folder.");
         return "data:image/png;base64," + Convert.ToBase64String(System.IO.File.ReadAllBytes(file));
     }
@@ -41,12 +45,13 @@ partial class CenterpieceService
         var kinds = (chosen.Count > 0 ? koiKinds.Where(k => chosen.Contains(k[0])) : koiKinds).ToArray();
 
         var layers = new List<object>();
-        var water = WeScene.Layer("aq-water", "Black water", "gradient", 0, 0, 1920, 550);
-        water["color"] = "#000000"; water["color2"] = "#02090b"; water["speed"] = 0.1;
+        // The water, in one full-screen pass under the fish (each extra full-screen layer costs the keyboard a lot): black,
+        // with faint sunlight rippling over the floor and rings where the large koi gulp (pondSlot, koiGulp;
+        // device_xcc_effects.py pond_surface).
+        var water = WeScene.Layer("aq-water", "Black water", "image", 0, 0, 1920, 550);
+        water["image"] = AquariumPicture("pond-caustics.png"); water["imageMotion"] = "pond"; water["pondSlots"] = 3; // the three large koi (big, below)
+        water["color"] = "#000000"; water["color2"] = "#02090b";
         layers.Add(water);
-        var currents = WeScene.Layer("aq-currents", "Faint surface currents", "wave", 0, 0, 1920, 550);
-        currents["color"] = "#0b2a30"; currents["color2"] = "#071a1f"; currents["opacity"] = 0.1; currents["speed"] = 0.2; currents["density"] = 65; currents["size"] = 18;
-        layers.Add(currents);
         var rules = new List<object>();
 
         // Schools, deepest first so nearer fish swim over them: depth, length, beat, pace, roam, spacing.
@@ -72,6 +77,7 @@ partial class CenterpieceService
         {
             var fish = KoiLayer("aq-big-" + (f + 1), kinds[f % kinds.Length], "large, near the surface", 380 * (0.94 + random.NextDouble() * 0.12), 0, 1.05, 0.8, 420, random);
             fish["x"] = 120 + f * 560 + random.NextDouble() * 200; fish["schoolLevel"] = 9; fish["schoolSpace"] = 480; fish["schoolForce"] = 1300;
+            fish["pondSlot"] = f; fish["koiGulp"] = true;
             layers.Add(fish);
         }
         // Every koi can feed: each hold, one of them (picked at random by the press time) comes up to the key. Each has its
@@ -86,6 +92,7 @@ partial class CenterpieceService
             come["radius"] = 4000; come["distance"] = 0; come["circle"] = 0; come["delay"] = Math.Round(0.7 - curiosity * 0.6, 2); rules.Add(come);
         }
         var feed = WeScene.Rule("aq-cue-feed", "pulse", "#9fc9cf", 0.01, 0.1); feed["koiCue"] = "feed"; rules.Add(feed);
+
 
         // Splashes: a small one for every press, a big one for a hard press. They go on the key effects layer as small
         // quads around the key (CenterpieceNative.cs moves them there), so the effect cap and calm typing hold them.
@@ -109,7 +116,10 @@ partial class CenterpieceService
         fish["rotation"] = Math.Round(random.NextDouble() * 360 - 180);
         fish["image"] = KoiPicture(kind[0]);
         fish["imageMotion"] = "koi"; fish["koiDepth"] = depth; fish["speed"] = Math.Round(beat * (0.9 + random.NextDouble() * 0.2), 2); fish["seed"] = 300 + random.Next(0, 9000);
-        fish["roamHeight"] = 230;
+        fish["roamHeight"] = 230; fish["roamWidth"] = 1700; fish["roamEdge"] = 1850;
+        // Rising and sinking: how far (in koiDepth units), how fast and from where, the same for its Blueprint (scale) and shader (depth).
+        int seed = Convert.ToInt32(fish["seed"]); fish["koiRise"] = 0.14;
+        fish["koiRiseRate"] = Math.Round(0.097 + (seed * 0.6180339 % 1) * 0.06, 4); fish["koiRisePhase"] = Math.Round((seed * 0.7548777 % 1) * 6.2832, 3);
         fish["motion"] = J.O("type", "roam", "speed", Math.Round(pace * (0.85 + random.NextDouble() * 0.3), 2), "distance", roam, "turn", true);
         return fish;
     }

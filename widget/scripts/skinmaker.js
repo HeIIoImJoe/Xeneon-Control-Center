@@ -105,6 +105,8 @@ async function smOpen(mode) {
         h('button.pill', { onclick: () => { stopped = true; at.close(); kfOpen({ kind: 'skinmaker', id: d.id }, d.name); } }, 'Open in editor'),
         h('button.pill.quiet', { onclick: async () => { const r = await act('centerpiece', 'skinmakerForget', { id: d.id }); if (r) { st.designs = r; draw(); } } }, 'Forget')))))
         : h('p.sub', null, 'None yet. Ask Claude for one above.'),
+      plugin || typeof cmShareStart !== 'function' ? null : h('div.kfRow', null, h('button.pill.quiet', { onclick: () => { stopped = true; at.close(); cmShareStart(); } }, icon('people'), ' Submit Community Skins via Discord...'),
+        h('span.sub', null, 'Built one you like? Share it: the app checks it and saves a package to send to the app\'s maker on Discord.')),
       h('div.kfRow', null, inWidget || plugin ? null : h('button.pill.quiet', { onclick: () => act('centerpiece', 'skinmakerFolder') }, 'Open the folder they are kept in'),
         st.ready ? h('button.pill.quiet', { onclick: async () => { const r = await act('centerpiece', 'skinmakerRemove', { kind: plugin ? 'plugin' : 'skin' }); if (r) { st = r; told = 'Removed: the connector\'s key is deleted, so Claude can no longer reach this app (for skins and plugins alike). You can also remove ' + st.name + ' in Claude\'s Extensions settings, and its uploaded guide on Claude\'s Plugins page.'; draw(); } } }, 'Remove from Claude') : null));
   };

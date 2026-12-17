@@ -190,6 +190,7 @@ partial class CenterpieceService : Service
             case "readMouse": return MouseRead(J.S(args, "which"));
             case "setMouse": return MouseSet(J.S(args, "which"), J.S(args, "what"), J.N(args, "value"), J.S(args, "side"));
         }
+        if (action.StartsWith("community")) return CommunityDo(action, args); // community skins: browse and submit (CenterpieceCommunity.cs)
         if (action.StartsWith("included")) return IncludedDo(action, args); // the skins and games that come with the app (CenterpieceIncluded.cs)
         if (action.StartsWith("sprite")) return SpriteDo(action, args); // sprites for the key effects editor (CenterpieceSprites.cs)
         if (action.StartsWith("native")) return NativeDo(action, args); // interactive .pak skins (CenterpieceNative.cs)
@@ -545,6 +546,16 @@ partial class CenterpieceService : Service
             source = DownloadedPath(inc);
             included = J.S(inc, "id");
         }
+        else if ((id ?? "").StartsWith("com-"))
+        {
+            // A community skin (CenterpieceCommunity.cs): read and checked against the signed list when it is sent
+            var com = CommunityItem(id.Substring(4));
+            if (com == null) throw new ArgumentException("That community skin is not in the list any more.");
+            if (!ComDownloaded(com)) throw new ArgumentException("\"" + J.S(com, "name") + "\" is not downloaded yet. Tap Download first.");
+            item = J.O("name", J.S(com, "name"), "ext", "pak");
+            load = () => CommunityBytes(com);
+            source = ComPakPath(com);
+        }
         else if ((id ?? "").StartsWith("dir-"))
         {
             // Straight from a skin folder: checked (and pictures fitted) the same way as the library, without keeping a copy
@@ -762,6 +773,7 @@ partial class CenterpieceService : Service
         if (c.Request.HttpMethod == "OPTIONS") { c.Response.StatusCode = 204; return; }
         if ((c.Request.Headers["X-Key"] ?? c.Request.QueryString["key"]) != Store.Token) { c.Response.StatusCode = 401; return; }
         if (!string.IsNullOrEmpty(c.Request.QueryString["included"])) { ServeIncluded(c, c.Request.QueryString["included"]); return; }
+        if (!string.IsNullOrEmpty(c.Request.QueryString["community"])) { ServeCommunity(c, c.Request.QueryString["community"]); return; }
         string file = null, thumb = c.Request.QueryString["thumb"] ?? "", item = c.Request.QueryString["item"] ?? "", folder = c.Request.QueryString["folder"] ?? "";
         if (thumb != "" && SafeId(thumb))
         {

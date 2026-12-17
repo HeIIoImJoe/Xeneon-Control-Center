@@ -128,7 +128,7 @@ function cpSkins() {
     if (!force && key === shown) return;
     shown = key;
     // Without the keyboard, the included skins can still be looked at and added to your skins.
-    if (!c || !c.plugged) { wpFill(body, h('p.cpNote', null, 'The Centerpiece keyboard is not plugged in.'), ...cpIncludedSection(included, () => draw(true), includedShown)); return; }
+    if (!c || !c.plugged) { wpFill(body, h('p.cpNote', null, 'The Centerpiece keyboard is not plugged in.'), ...cpIncludedSection(included, () => draw(true), includedShown), ...(typeof cpCommunityPart === 'function' ? cpCommunityPart(() => draw(true)) : [])); return; }
     const slots = c.slots || [];
     body.replaceChildren(
       cpStatus(c),
@@ -139,6 +139,7 @@ function cpSkins() {
         h('button.cpCard.cpAdd', { onclick: () => { act('centerpiece', 'add'); toast('Choose skins in the window on your PC.'); } },
           h('span.cpFace', null, icon('add')), h('span.cpName', null, 'Add from PC'), h('span.sub.cpWrap', null, '.pak, MP4, MOV, AVI, PNG or JPEG'))),
       ...cpIncludedSection(included, () => draw(true), includedShown),
+      ...(typeof cpCommunityPart === 'function' ? cpCommunityPart(() => draw(true)) : []), // community skins (community.js)
       ...folderSection(),
       ...(backgrounds && backgrounds.length ? [
         h('div.rowHead', null, h('b', null, 'From your backgrounds'), h('span.sub', null, 'Copy one of the panel\'s backgrounds into your skins')),
@@ -277,6 +278,8 @@ async function cpExport(item) {
     info.design ? h('label.wpCheck', null, h('input', { type: 'checkbox', checked: true, onchange: (e) => { design = e.target.checked; } }),
       ' Also export its design, so others can change its layers and key effects in Interactive skins (beta). Nothing from this PC goes in it.') : null,
     rights, h('div.kfRow', null, go), done,
+    info.ext === 'pak' && typeof cpCommunitySubmit === 'function' ? h('div.kfRow', null, h('button.pill.quiet', { onclick: () => { at.close(); cpCommunitySubmit(item); } }, icon('people'), ' Submit Community Skins via Discord...'),
+      h('span.sub', null, 'Checks it, then saves a package to send to the app\'s maker on Discord.')) : null,
     inWidget ? h('p.sub', null, 'Saved to Documents\\Xeneon Control Center\\Exported skins on your PC.') : null);
 }
 

@@ -325,7 +325,7 @@ function kfLayerCost(l) {
   if (l.type === 'tornado') return 0.6 + 0.05 * Math.max(4, Math.min(32, n));
   // A picture (from a wallpaper, most often) costs its area, and more when it ripples, shimmers or swims.
   const area = Math.max(0.05, Math.min(1, ((l.width || 1920) * (l.height || 550)) / (1920 * 550)));
-  const moving = { water: 2.4, heat: 2, swim: 2, koi: 2.6 }[l.imageMotion] || 1; // koi: the swimming, its schooling and cues
+  const moving = { water: 2.4, heat: 2, swim: 2, koi: 2.6, pond: 1.6 }[l.imageMotion] || 1; // koi: the swimming, its schooling and cues; pond: light, wakes and rings
   return (KF_LAYER_COST[l.type] == null ? 0.5 : KF_LAYER_COST[l.type]) * (['image', 'text', 'fish'].includes(l.type) ? area * moving : 1);
 }
 function kfRuleCost(r, limit) {
@@ -351,7 +351,7 @@ function kfBudget(layers, rules, limit, cap, calm) {
 // Designs saved before Key glow was renamed keep working: its first id (4 letters, h-a-l-o) reads as keyglow.
 const kfEffectId = (id) => (id === ['h', 'a', 'l', 'o'].join('') ? 'keyglow' : id);
 // What makes one of the skin's own layers move (from a wallpaper: spinning, pulsing, water...), in words; [] when still.
-const KF_IMAGE_MOTION = { water: 'Rippling water', heat: 'Heat shimmer', swim: 'Swimming', koi: 'Koi swimming' };
+const KF_IMAGE_MOTION = { water: 'Rippling water', heat: 'Heat shimmer', swim: 'Swimming', koi: 'Koi swimming', pond: 'Pond water with light, wakes and rings' };
 function kfMoves(l) {
   const out = [], kf = l.keyframes || [];
   if (kf.some((k) => k.property === 'rotation')) out.push('Spinning');
@@ -564,7 +564,10 @@ async function kfOpen(source, title) {
     };
     window.addEventListener('keydown', onKey);
     canvas.addEventListener('pointerdown', (e) => {
-      const b = canvas.getBoundingClientRect(), x = ((e.clientX - b.left) / b.width) * 1920, y = ((e.clientY - b.top) / b.height) * 550;
+      // The picture fills the box and its edges are cropped off (object-fit: cover), so the scale is the larger of the
+      // two and the crop is shared out evenly: map through that, or a press lands off to one side of where you pressed.
+      const b = canvas.getBoundingClientRect(), k = Math.max(b.width / 1920, b.height / 550);
+      const x = (e.clientX - b.left - (b.width - 1920 * k) / 2) / k, y = (e.clientY - b.top - (b.height - 550 * k) / 2) / k;
       // The nearest key, so a key-limited effect shows when its key is tapped.
       let best = 'KeyA', dist = 1e9;
       for (const c of KF_CODES) { const [kx, ky] = kfKeyAt(c), dd = (kx - x) ** 2 + (ky - y) ** 2; if (dd < dist) { dist = dd; best = c; } }
@@ -1125,7 +1128,7 @@ function kfAquarium() {
   at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, 'Aquarium' + KF_BETA),
     h('button.pill', { onclick: () => { at.close(); kfOpen({ kind: 'template', id: 'aquarium', ...o }, 'Aquarium'); } }, 'Next')), body);
   wpFill(body,
-    h('p.sub', null, 'Koi swim in schools on black water. A tap splashes the surface; slapping several keys at once makes a big splash and sends nearby fish fleeing. Hold a key and a koi comes up to feed there.'),
+    h('p.sub', null, 'Koi swim in schools on black water, wander out of view and back, rise and sink, and now and then gulp at the surface. Faint sunlight ripples through the water. A tap splashes the surface; slapping several keys at once makes a big splash and sends nearby fish fleeing. Hold a key and a koi comes up to feed there.'),
     slider('Fish', 'fish', 6, 15, 1, (v) => v + ' koi, 3 of them large'),
     h('div.rowHead', null, h('b', null, 'Depth')), depthRow,
     h('div.rowHead', null, h('b', null, 'Varieties'), h('span.sub', null, 'The 3 large koi are the first ones chosen')), kindRow,
@@ -1199,7 +1202,9 @@ document.head.append(h('style', null, `
 .kfGroup { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--tile) 80%, transparent); }
 .kfBoard { position: relative; width: 100%; aspect-ratio: 1800 / 500; container-type: inline-size; }
 .kfBuild { display: flex; flex-direction: column; gap: 10px; }
-.kfTry { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; }
+/* Centred without a transform: the shared press style (.pill:active scale) replaces transform, which used to throw the
+   button down and to the right under the mouse, so the release missed it and a mouse click never counted. */
+.kfTry { position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content; }
 .kfRainbow { width: 44px; height: 44px; border-radius: 50%; flex: none; background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
 .kfMode { padding: 6px 8px; border-radius: 10px; border: 0; color: var(--text); background: var(--line); font: inherit; }
 .kfThumb { width: 120px; height: 40px; border-radius: 8px; flex: none; display: block; }

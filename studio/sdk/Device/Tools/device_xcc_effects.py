@@ -323,6 +323,11 @@ def koi_cues(rules):
     return code, sorted(index.values())
 
 
+# Which way KoiTurn (signed as the actor's yaw) bends the picture so the fish curves into its turn (checked in the
+# simulator 2026-12-17 with the bend made five times stronger: +1 curves the body into the turn).
+KOI_TURN_SIGN = 1
+
+
 def koi_image(layer, seed, literal):
     """Swimming for a top-down koi picture (head to the right, as the Aquarium's sprites are drawn). The body bends in a
     travelling wave that is still at the head and strongest at the tail, in bursts of beats and glides like a real koi;
@@ -332,11 +337,15 @@ def koi_image(layer, seed, literal):
     koiDepth (0 near the surface to 1 deep) makes it softer, dimmer and cooler. koi_cues sets the koi* values first."""
     depth = max(0.0, min(1.0, float(layer.get('koiDepth', 0) or 0)))
     side = 1 if int(float(layer.get("seed", 1729) or 0)) % 2 else -1
+    # The beat's phase and width come from the fish's Blueprint (LayerBlueprintBuilder.cpp: KoiBeat, KoiAmp, KoiTurn), so it
+    # beats faster the faster it swims, lazily at a glide and while turning, each fish to its own rhythm.
+    # Rising and sinking (koiRise, koiRiseRate, koiRisePhase), worked out from the time as its Blueprint does for its scale.
+    shift = '%s*sin(Time*%s+%s)' % (literal(float(layer.get('koiRise', 0) or 0)), literal(float(layer.get('koiRiseRate', .12) or .12)), literal(float(layer.get('koiRisePhase', 0) or 0)))
     code = ('float phase=%s*.0731;float sp=koiSpook*exp(-koiSpookAge*1.7);float cBend=koiSpook*smoothstep(0.0,.06,koiSpookAge)*(1.0-smoothstep(.14,.4,koiSpookAge));\n'
-            'float beat=t*%s+1.6*sin(t*.19+phase)+phase+koiSpook*12.566*(1.0-exp(-koiSpookAge*3.2));\n'
-            'float kd=%s;'
-            'float glide=.3+.7*smoothstep(-.35,.55,sin(t*.43+phase*3.1));float amp=lerp(glide,1.8,sp)*(1.0-.65*koiFeed);float2 photoUV=uv;\n') % (seed, literal(4.2 - depth * 1.2),
-        ('%s*(1.0-saturate(KoiSurface))' % literal(depth)) if layer.get('koiFeeder') else literal(depth))
+            'float beat=KoiBeat+koiSpook*12.566*(1.0-exp(-koiSpookAge*3.2));\n'
+            'float kd=%s;float gAge=Time-KoiGulp;float gA=saturate(gAge/.45)*(1.0-saturate((gAge-1.8)/.6));'
+            'float amp=lerp(KoiAmp,1.8,sp)*(1.0-.65*koiFeed)*(1.0-.5*gA);float2 photoUV=uv;\n') % (seed,
+        ('saturate(%s+%s*(1.0-saturate(KoiSurface)))*(1.0-saturate(KoiSurface))' % (literal(depth), shift)) if layer.get('koiFeeder') else 'saturate(%s+%s)' % (literal(depth), shift))
     if layer.get('koiFeeder'):
         # Surfacing under the finger: the view closes in on the head (drawn at the middle of the picture, where the key
         # is), the body shortens behind it as the fish tips up toward the viewer, and the tail sinks into darker water.
@@ -344,16 +353,19 @@ def koi_image(layer, seed, literal):
                  'photoUV=float2(.9,.5)+(uv-float2(.9,.5))*float2(zoomX,zoomY);float2 swimUV=photoUV;\n')
     else:
         code += 'float rise=0.0;float2 swimUV=uv;\n'
-    code += ('float env=pow(saturate((.86-uv.x)/.86),1.6);photoUV.y-=(sin(uv.x*6.0-beat)*.05*amp+sin(beat*.21+phase)*.028*(1.0-sp))*env*(1.0-.75*rise);\n'
-             'photoUV.y-=%s*cBend*.55*(pow(uv.x-.55,2.0)-.04);\n'
-             'float tailW=saturate((.24-uv.x)/.24);photoUV.y-=(sin(beat-1.1)*.05*amp*(1.0-rise)+koiFeed*.035*sin(t*7.0+phase))*tailW*tailW;\n'
+    # The body wave runs from head to tail (the picture's head is at the right, so the phase grows with uv.x), growing toward
+    # the tail; the head swings a little the other way. The tail fin lags the body, and the body bends into a turn.
+    code += ('float env=pow(saturate((.9-uv.x)/.9),1.5);float recoil=smoothstep(.72,1.0,uv.x);\n'
+             'photoUV.y-=(sin(uv.x*6.3+beat)*.05*amp*env-sin(5.67+beat)*.008*amp*recoil+sin(beat*.25+phase)*.02*(1.0-sp)*env)*(1.0-.75*rise);\n'
+             'photoUV.y-=%s*cBend*.55*(pow(uv.x-.55,2.0)-.04);photoUV.y-=%s*KoiTurn*.45*(1.0-sp)*(1.0-rise)*(pow(uv.x-.55,2.0)-.04);\n'
+             'float tailW=saturate((.24-uv.x)/.24);photoUV.y-=(sin(uv.x*6.3+beat-.9*tailW)*.04*amp*(1.0-rise)+koiFeed*.035*sin(t*7.0+phase))*tailW*tailW;\n'
              'float headW=smoothstep(.62,1.0,swimUV.x);photoUV.x-=koiFeed*(1.0-rise)*(swimUV.x-.62)*.16*(.5+.5*sin(t*6.3+phase))*step(.62,swimUV.x);'
-             'photoUV+=koiFeed*float2(.006*sin(t*3.3+phase),.02*sin(t*2.7+phase))*headW;\n') % literal(side)
+             'photoUV+=koiFeed*float2(.006*sin(t*3.3+phase),.02*sin(t*2.7+phase))*headW;\n') % (literal(side), literal(KOI_TURN_SIGN))
     # Fins paddle about their roots, the pair out of step; spooked they tuck back, feeding they flutter to hover.
     fins = [('.705', '.36', '.72', '.18', '.11', '.17', '.26', 1), ('.705', '.64', '.72', '.82', '.11', '.17', '.26', -1),
             ('.47', '.39', '.48', '.26', '.07', '.09', '.18', 1), ('.47', '.61', '.48', '.74', '.07', '.09', '.18', -1)]
     for n, (rx, ry, cx, cy, ex, ey, amount, sign) in enumerate(fins):
-        code += ('{float w=saturate(1.0-length((uv-float2(%s,%s))/float2(%s,%s)));float an=(sin(beat*.5+phase+%s)*%s*(1.0-sp)+%s*sp*.55+koiFeed*.3*sin(t*9.0+%s))*w*(1.0-.8*rise);'
+        code += ('{float w=saturate(1.0-length((uv-float2(%s,%s))/float2(%s,%s)));float an=(sin(beat*.5+phase+%s)*%s*(1.0-sp)*(1.15-.35*saturate(KoiAmp))+%s*sp*.55+koiFeed*.3*sin(t*9.0+%s)+KoiTurn*.12)*w*(1.0-.8*rise);'
                  'float2 d=photoUV-float2(%s,%s);photoUV=float2(%s,%s)+float2(d.x*cos(an)+d.y*sin(an),-d.x*sin(an)+d.y*cos(an));}\n') % (
             cx, cy, ex, ey, literal(n * 1.7), amount, literal(-sign), literal(n * 2.3), rx, ry, rx, ry)
     inside = 'step(0.0,photoUV.x)*step(photoUV.x,1.0)*step(0.0,photoUV.y)*step(photoUV.y,1.0)'
@@ -371,19 +383,19 @@ def koi_image(layer, seed, literal):
                  'float na=a+sh*.32*saturate((.2-kd)*5.0)*(1.0-a);c=c*a/max(na,1e-4);a=na;}\n')
     if layer.get('koiFeeder'):
         # A feeder opens its mouth as it feeds: a round dark opening at the snout, pulsing as it gulps.
-        code += ('[branch] if(koiFeed>0.0){float gulp=rise*(.35+.65*smoothstep(-.3,.8,sin(t*5.0+phase)));float2 m=(photoUV-float2(.94,.5))/float2(.032,.11);float rr=length(m);'
+        # It also gulps at the surface now and then on its own (KoiGulp, from its Blueprint): the same mouth, two or three times.
+        code += ('[branch] if(koiFeed>0.0||gA>0.0){float mo=max(rise,gA);float gulp=mo*(.35+.65*smoothstep(-.3,.8,sin(koiFeed>0.0?t*5.0+phase:gAge*7.0-1.2)));float2 m=(photoUV-float2(.94,.5))/float2(.032,.11);float rr=length(m);'
                  'float open=1.0-smoothstep(gulp*.85,gulp*.85+.22,rr);float lip=exp(-(rr-gulp*.98)*(rr-gulp*.98)/.025)*gulp;'
                  'c*=1.0-rise*.25*saturate((.8-photoUV.x)/.6);'
                  'c=lerp(c,float3(.12,.03,.04),open*.92);c+=float3(.32,.2,.18)*lip;a=max(a,open*.95);'
                  # Water drawn in: rings closing on the mouth, at the middle of the picture where the key is.
                  'float2 q=(uv-float2(.955,.5))*float2(2.0,1.0);float d=length(q);float suck=0.0;[unroll] for(int k=0;k<3;k++){float rk=frac(-t*.9+k*.333)*.42;suck+=exp(-(d-rk)*(d-rk)/.0006)*smoothstep(.0,.08,rk)*(1.0-rk/.42);}'
-                 'c+=float3(.55,.7,.72)*suck*.35*rise;a=max(a,suck*.35*rise);}\n')
+                 'c+=float3(.55,.7,.72)*suck*.35*mo;a=max(a,suck*.35*mo);}\n')
     # Feeding: specks drawn in at the mouth.
     code += ('[branch] if(koiFeed>0.0){float specks=0.0;[unroll] for(int s=0;s<4;s++){float life=frac(t*1.3+s*.25+phase);'
              'float2 at=float2(1.0-life*.045,.5+sin(s*2.4+phase)*.05*(1.0-life));specks+=exp(-dot((uv-at)*float2(1.0,.5),(uv-at)*float2(1.0,.5))/.00002)*sin(life*3.1416);}'
              'specks*=1.0-rise;c=lerp(c,float3(.85,.9,.85),saturate(specks)*koiFeed);a=max(a,saturate(specks)*koiFeed*.8);}\n')
-    # Light through the water drifting over the backs of fish near the surface.
-    code += 'c+=(1.0-kd)*(1.0-rise)*.06*pow(saturate(sin((uv.x+t*.05)*23.0+sin(uv.y*31.0+t*.7)*1.3)*.5+.5),8.0)*a;\n'
+    # The light through the water is drawn on the floor by the water layer below (pond_surface).
     code += 'c*=lerp(1.0,.45,kd);c=lerp(c,c*float3(.6,.8,.95),kd*.6);a*=lerp(1.0,.85,kd);\n'
     return code
 
@@ -525,3 +537,28 @@ def fps_meter(layer, literal):
     code += ('c=float3(.02,.02,.03);c=lerp(c,%s,fBig);c=lerp(c,%s,fSmall);c=lerp(c,%s*.8,fZone);c=lerp(c,float3(1.0,1.0,1.0),fMark);\n'
              'a=max(fPanel*.9,max(fBig,max(fSmall,max(fZone,fMark))));\n') % (_fps_colour('fN', literal), _fps_colour('fL', literal), _fps_colour('fAt', literal))
     return code
+
+
+# The values each large koi gives the water (LayerBlueprintBuilder.cpp, through MPC_Pond) when it gulps, with their defaults:
+# the time and place of its last gulp (G, GX, GY).
+POND_FIELDS = [('G', -1000), ('GX', 5000), ('GY', 5000)]
+
+
+def pond_surface(layer, literal):
+    """The Aquarium's water, the one full-screen layer under the fish: its gradient (color to color2, top to bottom) plus
+    sunlight focused by the ripples into a faint, drifting web on the floor (two copies of the layer's caustic picture,
+    kept where both are bright, in slow patches) and rings where a large koi gulped. Kept dim, so the black water still
+    meets the keyboard's black. (A separate added layer over the fish, with a sky sheen and wakes fed every frame, cost the
+    keyboard too much: 13 fps.)"""
+    light = max(0.0, min(3.0, float(layer.get('pondLight', 1) or 0)))
+    code = ('float2 W=World.xy;float T=Time;float2 cp=W/620.0;\n'
+            'float k1=Texture2DSampleLevel(PhotoSurface,PhotoSurfaceSampler,frac(cp+float2(T*.013,T*.007)),0.0).r;'
+            'float k2=Texture2DSampleLevel(PhotoSurface,PhotoSurfaceSampler,frac(cp*float2(1.31,1.23)+float2(.37-T*.009,.61+T*.011)),0.0).r;\n'
+            'float caus=(min(k1,k2)*1.2+(k1+k2)*.05)*saturate(.55+.45*sin(W.x*.0042+W.y*.0031+T*.05));float rings=0.0;\n')
+    for slot in range(int(layer.get('pondSlots', 0))):
+        code += ('{{float age=T-P{n}_G;[branch] if(age>=0.0&&age<3.4){{float r=length(W-float2(P{n}_GX,P{n}_GY));float fade=1.0-age/3.4;'
+                 '[unroll] for(int k=0;k<3;k++){{float rad=max(0.0,age*52.0-k*16.0);float w=3.0+age*5.0;rings+=exp(-(r-rad)*(r-rad)/(w*w))*fade*fade*step(.01,rad)*(1.0-k*.25);}}'
+                 'rings+=exp(-r*r/120.0)*saturate(1.0-age/.4)*.8;}}}}\n').format(n=slot)
+    code += ('c=lerp(c,c2,uv.y)+float3(.55,.86,.82)*caus*.07*%s+float3(.75,.9,.92)*saturate(rings)*.14;a=1.0;\n') % literal(light)
+    return code
+
