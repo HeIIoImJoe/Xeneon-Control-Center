@@ -1,0 +1,48 @@
+/* Swiss (theme pack, scripts/themes.js): the international typographic style. White tiles on a light grey, each one
+   headed by a heavy black rule, nearly square corners, bold tight titles and big figures, no shadows, and one red for
+   the highlight. Every rule sits under :root[data-style="swiss"]. */
+
+:root[data-style="swiss"] {
+  --t-edge: var(--text); --t-edge-width: 0px; --t-shadow: none;
+  --t-numbers: "Segoe UI Variable Display", "Segoe UI", sans-serif; --t-label: inherit;
+  --t-control: color-mix(in srgb, var(--text) 7%, transparent);
+  --t-meter: 6px; --t-glow: none;
+  --sw-rule: 4px;
+  --numbers: var(--t-numbers);
+  --muted: color-mix(in srgb, var(--text) 68%, transparent);
+  --line: color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+/* Tiles: a heavy rule along the top, nothing else. Glass, Glowing tiles and notched tiles keep their own edge. */
+:root[data-style="swiss"] #stage .tile { --surface: color-mix(in srgb, var(--tile) var(--opacity), transparent); }
+:root[data-style="swiss"]:not([data-depth="glass"]):not([data-glow]) #stage .tile:not(.notched) { box-shadow: inset 0 var(--sw-rule) 0 var(--text); }
+
+/* Type: bold and tight titles and figures, plain labels */
+:root[data-style="swiss"] #stage .top b,
+:root[data-style="swiss"] .sheetTop > b { font-weight: 800; letter-spacing: -0.02em; }
+:root[data-style="swiss"] #stage .label { font-weight: 700; letter-spacing: -0.005em; }
+:root[data-style="swiss"] #stage :is(.value b, .clock b, .timer b) { font-weight: 700; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+
+/* Meters, rings, graphs and sliders: square ends, the highlight over a light grey (colour stops only; see THEMES.md) */
+:root[data-style="swiss"] #stage :is(.bar, .cards) .reading::after { height: var(--t-meter); border-radius: 0;
+  background: linear-gradient(to right, var(--accent) calc(var(--level) * 100%), color-mix(in srgb, var(--text) 10%, transparent) 0); }
+:root[data-style="swiss"] #stage .columns .reading::after { border-radius: 0; background: linear-gradient(to top, var(--accent) calc(var(--level) * 100%), color-mix(in srgb, var(--text) 10%, transparent) 0); }
+:root[data-style="swiss"] #stage .ring .reading::before { background: conic-gradient(var(--accent) calc(var(--level) * 360deg), color-mix(in srgb, var(--text) 10%, transparent) 0);
+  mask: radial-gradient(closest-side, transparent 80%, #000 81%); }
+:root[data-style="swiss"] #stage .graph polyline { stroke-width: 2.5; stroke-linejoin: miter; }
+:root[data-style="swiss"] #stage .fader { border-radius: 2px; }
+:root[data-style="swiss"] #stage .fill { border-top-width: 4px; border-color: var(--text); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+:root[data-style="swiss"] #stage .across > .fill { border-right-width: 4px; }
+:root[data-style="swiss"] #stage .cards .reading { border-radius: 2px; background: color-mix(in srgb, var(--text) 4%, transparent); }
+:root[data-style="swiss"] #stage .art { border-radius: 2px; }
+
+/* Buttons: plain grey; the main one solid red. Sizes stay the same. */
+:root[data-style="swiss"] #stage .round:not(.main):not(.alert):not(.armed):not(.dcLeave) { background: var(--t-control); }
+:root[data-style="swiss"] #stage .round:not(.main):not(.alert):not(.armed):not(.dcLeave):active { background: color-mix(in srgb, var(--text) 16%, transparent); }
+:root[data-style="swiss"] #stage .switch:not(.on) .press .icon { background: var(--t-control); }
+
+/* Pop-up cards, the top bar pill and the idle clock */
+:root[data-style="swiss"] #sheet:not(.full) { border: 0; border-radius: 4px; box-shadow: inset 0 var(--sw-rule) 0 var(--text), 0 24px 60px rgb(0 0 0 / 22%); }
+:root[data-style="swiss"][data-mode="light"] #scrim { background: rgb(0 0 0 / 22%); }
+:root[data-style="swiss"] #stage .tpPill { box-shadow: inset 0 0 0 1px var(--line); }
+:root[data-style="swiss"] #idle .idleTime { font-family: var(--t-numbers); font-weight: 700; letter-spacing: -0.04em; }

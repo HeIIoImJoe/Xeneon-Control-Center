@@ -48,6 +48,12 @@ partial class PuffcoService : Service
     bool linkProxy;
     int profNext;
     int tries; // connection attempts, so the tile knows when one it asked for has failed
+    // Links that die within a minute, or attempts that fail, in a row. Each connect makes a Peak buzz, so a flapping link
+    // is retried less and less often (30 s, 1, 2, 4, then 5 min) rather than every few seconds; a link that lasts five
+    // minutes clears it.
+    int flaps;
+    DateTime Backoff() { return DateTime.Now.AddSeconds(flaps == 0 ? 15 : Math.Min(300, 15 << Math.Min(flaps, 5))); }
+    void Ended(Lorax l) { if (l.Age.TotalSeconds < 60) flaps++; }
     object[] profParts = new object[4];
     static readonly TimeSpan Grace = TimeSpan.FromSeconds(20);
     // Stay connected (on unless switched off): once the device has connected, the link is kept while no screen shows
@@ -82,7 +88,9 @@ partial class PuffcoService : Service
         {
             var v = live;
             bool heating = v != null && v["state"] is int && (int)v["state"] >= 7 && (int)v["state"] <= 9;
-            if (!heating && quiet != null && (DateTime.Now - quietAt).TotalSeconds < 30) return quiet;
+            // Between the 30-second reads, one cheap read of the state every 3 seconds, so a heat started on the device
+            // (or the phone) is seen within seconds: before, the whole preheat could pass as "Ready".
+            if (!heating && quiet != null && (DateTime.Now - quietAt).TotalSeconds < 30 && !HeatStarted()) return quiet;
             quietAt = DateTime.Now;
         }
         quiet = ReadNow();
@@ -93,6 +101,19 @@ partial class PuffcoService : Service
             else if (!Shown && lostAt != DateTime.MinValue && (DateTime.Now - lostAt).TotalMinutes > 10) hadLink = false;
         }
         return quiet;
+    }
+
+    DateTime stateCheckAt = DateTime.MinValue;
+    bool HeatStarted()
+    {
+        if ((DateTime.Now - stateCheckAt).TotalSeconds < 3) return false;
+        stateCheckAt = DateTime.Now;
+        lock (linkGate)
+        {
+            if (link == null || !link.Alive) return false;
+            try { var st = link.U8("/p/app/stat/id"); return st is int && (int)st >= 7 && (int)st <= 9; }
+            catch (Exception) { return false; }
+        }
     }
 
     object ReadNow()
@@ -112,6 +133,10 @@ partial class PuffcoService : Service
     {
         lock (gate)
         {
+            // No scanning while a link is up: an active scan takes radio time from the link (and from Bluetooth audio
+            // on the same adapter), which made the link drop every few minutes. It starts again once the link is gone.
+            var up = link;
+            if (up != null && up.Alive) { if (watcher != null) { try { watcher.Received -= OnAdvert; watcher.Stop(); } catch (Exception) { } watcher = null; } return; }
             if (pairingNow || watcher != null && watcher.Status == BluetoothLEAdvertisementWatcherStatus.Started) return;
             try
             {
@@ -195,12 +220,14 @@ partial class PuffcoService : Service
                     // Lost between polls (Windows or the session said so): say why, keep the last reading a while.
                     Log.Write("puffco: lost the device: " + (link.Why ?? "it stopped answering") + " (" + link.Retries + " retries on this link, connected " + (int)link.Age.TotalMinutes + " min)");
                     lostAt = DateTime.Now;
+                    Ended(link);
+                    nextTry = Backoff();
                 }
                 link.Dispose(); link = null;
             }
             if (linkAddress != target.Address) { live = null; profiles = null; lostAt = DateTime.MinValue; } // another device: nothing of the last one stays
             if (DateTime.Now < nextTry) return;
-            nextTry = DateTime.Now.AddSeconds(15);
+            nextTry = Backoff();
             tries++;
             try
             {
@@ -223,6 +250,8 @@ partial class PuffcoService : Service
                 link = null;
                 if (e.Message != linkError) Log.Write("puffco: connect: " + e.Message);
                 linkError = e.Message;
+                flaps++;
+                nextTry = Backoff();
             }
         }
     }
@@ -235,7 +264,25 @@ partial class PuffcoService : Service
             try
             {
                 var l = link;
+                if (flaps != 0 && l.Age.TotalMinutes >= 5) flaps = 0;
+                // While it heats, only what the countdown and temperature need (four reads, not ten), so each reading is
+                // fresh; the rest stays from the last full read. The heater and timer are stamped with when they were read,
+                // and the panel counts on from that moment rather than from when it noticed the change.
+                var was = live;
+                int st = was != null && was["state"] is int ? (int)was["state"] : -1;
+                if (was != null && st >= 7 && st <= 9)
+                {
+                    var hot = new Dictionary<string, object>(was);
+                    hot["state"] = l.U8("/p/app/stat/id");
+                    hot["elapsed"] = l.Num("/p/app/stat/elap", 200);
+                    hot["readAt"] = (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds;
+                    hot["heater"] = l.Num(l.Proxy ? "/p/app/htr/temp" : "/p/htr/temp", 10);
+                    hot["total"] = l.Num("/p/app/stat/tott", 200);
+                    live = hot;
+                    return;
+                }
                 var v = J.O(
+                    "readAt", (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds,
                     "state", l.U8("/p/app/stat/id"),
                     "battery", l.Num("/p/bat/soc", 100),
                     "charge", l.U8("/p/bat/chg/stat"),
@@ -273,9 +320,10 @@ partial class PuffcoService : Service
                     return;
                 }
                 Log.Write("puffco: lost the device: " + (link.Why ?? e.Message) + " (" + link.Retries + " retries on this link, connected " + (int)link.Age.TotalMinutes + " min)");
+                Ended(link);
                 link.Dispose(); link = null;
                 lostAt = DateTime.Now; // the tile keeps the last reading, marked reconnecting, for a while
-                nextTry = DateTime.Now.AddSeconds(2);
+                nextTry = flaps == 0 ? DateTime.Now.AddSeconds(2) : Backoff();
             }
         }
     }
@@ -323,7 +371,7 @@ partial class PuffcoService : Service
                 device = J.O("address", linkAddress.ToString("X12"), "name", d != null ? d.Name : "", "product", d != null ? ProductName(d) : "Puffco",
                     "state", state >= 0 && state < States.Length ? States[state] : "", "heating", state >= 7 && state <= 9, "stateId", state,
                     "battery", Finite(live["battery"]), "charging", charge >= 0 && charge <= 3, "chargeText", charge >= 0 && charge < Charge.Length ? Charge[charge] : "",
-                    "heater", Finite(live["heater"]), "elapsed", Finite(live["elapsed"]), "total", Finite(live["total"]), "dabs", Finite(live["dabs"]),
+                    "heater", Finite(live["heater"]), "elapsed", Finite(live["elapsed"]), "total", Finite(live["total"]), "readAt", live.ContainsKey("readAt") ? live["readAt"] : null, "dabs", Finite(live["dabs"]),
                     "profile", live["profile"], "stealth", live["stealth"] is int && (int)live["stealth"] == 1, "lantern", lantern, "profiles", profiles, "reconnecting", reconnecting);
             }
             var snapshot = J.O("devices", devices, "device", device, "chosen", chosen == 0 ? "" : chosen.ToString("X12"),
@@ -366,7 +414,7 @@ partial class PuffcoService : Service
                 return Current();
             case "reconnect":
                 // The tile's Reconnect button: try again now, not after the 15-second wait. Connects only.
-                lock (linkGate) { nextTry = DateTime.MinValue; }
+                lock (linkGate) { nextTry = DateTime.MinValue; flaps = 0; }
                 Want();
                 Refresh();
                 return true;
@@ -375,7 +423,12 @@ partial class PuffcoService : Service
             case "stealth": return Write("/u/app/ui/stlm", new[] { (byte)(J.B(args, "on") ? 1 : 0) });
             case "heat":
                 // Start uses the selected profile; stop aborts and returns to ready, as puffco.app does.
-                if (J.B(args, "on")) return Write("/p/app/mc", new byte[] { 7 });
+                if (J.B(args, "on"))
+                {
+                    // Heating from now: the fast reads start at once rather than on the next full read.
+                    lock (linkGate) { if (live != null) { var h = new Dictionary<string, object>(live); h["state"] = 7; live = h; } }
+                    return Write("/p/app/mc", new byte[] { 7 });
+                }
                 Write("/p/app/mc", new byte[] { 8 });
                 return Write("/p/app/mc", new byte[] { 2 });
             case "lantern":

@@ -1025,7 +1025,7 @@ function speedTile(t, node) {
   const frac = (v) => clamp(Math.log10(1 + Math.max(0, v)) / Math.log10(1 + MAX), 0, 1);
   const num = (v) => (v == null ? '-' : v >= 100 ? String(Math.round(v)) : (Math.round(v * 10) / 10).toFixed(1));
   const trace = [];
-  let shown = 0, bar = 0, spin = 0, raf = 0, prev = 0, traceAt = 0;
+  let shown = 0, bar = 0, spin = 0, raf = 0, prev = 0, traceAt = 0, drawnKey = null;
 
   function paint(running, phase) {
     const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
@@ -1147,6 +1147,8 @@ function speedTile(t, node) {
 
   const wake = () => { if (!raf) { prev = 0; raf = requestAnimationFrame(frame); } };
   new ResizeObserver(wake).observe(canvas);
+  // A theme pack's sheet arrives after the tile is built: the dial reads its colours and font when drawn.
+  onRestyle(canvas, wake);
 
   return (d) => {
     s = d.speed || {};
@@ -1163,7 +1165,10 @@ function speedTile(t, node) {
       : s.state === 'stopped' ? 'Stopped - tap to test again'
       : s.state === 'done' ? (busy.length ? 'Ping under load ' + busy.join(' / ') + ' ms - ' : '') + s.at
       : 'Tap to test with Cloudflare');
-    wake();
+    // Drawn again only when something on the dial changed (or while it runs): an idle dial was redrawn, with a style
+    // read, after every reading the panel got.
+    const key = [s.state, s.phase, s.down, s.up, s.live, s.progress, s.latency].join();
+    if (running || key !== drawnKey) { drawnKey = key; wake(); }
   };
 }
 

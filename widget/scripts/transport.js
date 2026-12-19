@@ -111,11 +111,12 @@ function trSetup(node, title, text, conn) {
 // Draws only when what is shown changed (once a minute for countdowns).
 function trDraw(body, value, make) {
   const next = JSON.stringify([value, Math.floor(Date.now() / 30000)]);
-  if (body.trKey === next) return;
+  if (body.trKey === next) return false;
   body.trKey = next;
   const at = body.scrollTop;
   body.replaceChildren(...make().filter(Boolean));
   body.scrollTop = at;
+  return true; // drawn again
 }
 
 const trMins = (ms) => { const m = Math.round((ms - Date.now()) / 60000); return m <= 0 ? 'Due' : m + ' min'; };
@@ -389,7 +390,7 @@ TYPES.tripTime = {
     return (d) => {
       const x = tfData(d), list = trTrips(d, t);
       setText(sub, x && x.provider ? trProvider[x.provider] : '');
-      trDraw(body, [x && x.provider, list, spot.h], () => {
+      const drawn = trDraw(body, [x && x.provider, list, spot.h], () => {
         if (!x) return [h('div.trEmpty', null, h('span.sub', null, 'Starting...'))];
         if (!list.length) return [trSetup(node, 'No trips yet', 'Add one, like home to work.', t)];
         if (!x.provider) return [trSetup(node, 'Needs a route service', 'Add a Google, TomTom or OpenRouteService key in Connections, under Travel.', 'traffic')];
@@ -399,7 +400,8 @@ TYPES.tripTime = {
           h('span.sub', null, r.problem || [trTripLine(r), r.leaveBy ? 'leave by ' + trClock(r.leaveBy) : ''].filter(Boolean).join(' · ')),
           one || spot.h >= 3 ? trTripButtons(r) : null));
       });
-      trFitTrips(node, body);
+      // Measured again only when the cards were drawn again: measuring after every reading laid the page out twice each time.
+      if (drawn) trFitTrips(node, body);
     };
   }
 };

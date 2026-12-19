@@ -17,6 +17,9 @@ opened the Look page.
 | **Sorbet** | Soft pastel tiles, light: five tints in turn, thick round meters, white pebble buttons |
 | **Phosphor** | A green-screen terminal: monospace, square corners, segmented meters and rings, faint scan lines |
 | **Editorial** | Calm and light: white cards with soft shadows on a cool grey, serif titles (Windows' own Sitka), one accent in soft steps, thin meters, regular-weight numbers |
+| **Blueprint** | A drafting sheet: deep blue paper under a fine grid, tiles drawn as line work, small upper-case monospace labels, one yellow highlight |
+| **Swiss** | Light and bold: white tiles each headed by a heavy black rule, nearly square corners, tight bold titles and figures, one red |
+| **Ember** | Warm charcoal lit by a low amber glow: faint warm edges, meters from deep red to amber, light figures, small-capital labels |
 
 ## What wins
 

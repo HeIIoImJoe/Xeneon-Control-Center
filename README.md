@@ -172,7 +172,7 @@ Windows SmartScreen may warn about the app because it is not code-signed. Choose
 - Clock, weather, timer, stopwatch, countdown, world clocks, notes, a checklist and a sticky-notes board
 - A speed test, using Cloudflare's servers
 - Live sports scores, fixtures and pop-ups: football, F1 (with live track maps), golf, darts, MMA, boxing and more, as a full tile or a scrolling ticker
-- Theme packs that restyle every tile (Linen, Inkwell, Frostline, Neon Dusk, Sorbet, Phosphor, Editorial), backgrounds and colour presets, several pages you swipe between (looping if you like), folders, and separate layouts for more than one screen
+- Theme packs that restyle every tile (Linen, Inkwell, Frostline, Neon Dusk, Sorbet, Phosphor, Editorial, Blueprint, Swiss, Ember), backgrounds and colour presets, several pages you swipe between (looping if you like), folders, and separate layouts for more than one screen
 - A top bar above the pages, built from parts of any app (time, weather, now playing, Discord, unread messages, parcels, who's live and more); tiles under it wrap around it
 - Screensavers for when the panel is idle: a clock, now playing, a photo slideshow from a folder on your PC, aurora, a starfield or world clocks, one at a time or in rotation, dimmed and moved a little every minute; and pages that follow the app you're using
 - Layouts for round 480x480 cooler screens (Corsair Elite LCD, Nautilus and Titan with LCD) in iCUE: CPU and GPU, the cooler's liquid, pump and fans, a clock, now playing, weather, or a carousel of them. Set them in the editor under **Panels**, **Round cooler screens**

@@ -383,7 +383,11 @@ async function stKickLookup(slug) {
   if (stKick.rooms[slug] || stKick.looking.has(slug)) return;
   stKick.looking.add(slug);
   try {
-    stKick.rooms[slug] = (await api('do', { service: 'streams', action: 'kickRoom', args: { channel: slug } })).result;
+    const room = (await api('do', { service: 'streams', action: 'kickRoom', args: { channel: slug } })).result;
+    // No room (no such channel, or Kick said nothing): a problem like any other, asked again in a minute. Before, the
+    // empty answer counted as not looked up yet and the lookup ran again at once, over and over.
+    if (!room) throw new Error('Kick has no chat room for ' + slug + '.');
+    stKick.rooms[slug] = room;
     delete stKick.problem[slug];
     stKick.looking.delete(slug);
     stKickSync();

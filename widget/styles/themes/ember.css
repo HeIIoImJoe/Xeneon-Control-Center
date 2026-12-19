@@ -1,0 +1,48 @@
+/* Ember (theme pack, scripts/themes.js): warm charcoal lit from below by a low amber glow. Tiles have a faint warm edge
+   and a lit top line, meters run from deep red to the highlight like a coal catching, figures are light and wide, and
+   labels are in small capitals. Every glow is still (no animation), so it is drawn once.
+   Every rule sits under :root[data-style="ember"]. */
+
+:root[data-style="ember"] {
+  --t-accent2: #ff5a36;
+  --t-edge: rgb(255 176 112 / 14%); --t-edge-width: 1px;
+  --t-shadow: 0 6px 18px rgb(0 0 0 / 30%);
+  --t-numbers: "Segoe UI Variable Display", "Segoe UI", sans-serif; --t-label: inherit;
+  --t-control: rgb(255 196 150 / 8%);
+  --t-meter: 5px; --t-glow: 0 0 14px color-mix(in srgb, var(--accent) 40%, transparent);
+  --numbers: var(--t-numbers);
+  --muted: color-mix(in srgb, var(--text) 66%, transparent);
+  --line: rgb(255 196 150 / 13%);
+}
+
+/* The glow: a low warm light rising from the bottom edge, faded by Background opacity. */
+:root[data-style="ember"] #stage { background-image:
+  radial-gradient(120% 70% at 50% 115%, color-mix(in srgb, var(--accent) calc(var(--bg-opacity) * 0.22), transparent), transparent 70%); }
+
+:root[data-style="ember"] #stage .tile { --surface: color-mix(in srgb, var(--tile) var(--opacity), transparent); }
+:root[data-style="ember"]:not([data-depth="glass"]):not([data-glow]) #stage .tile:not(.notched) {
+  box-shadow: inset 0 1px 0 rgb(255 214 170 / 10%), inset 0 0 0 var(--t-edge-width) var(--t-edge), var(--t-shadow); }
+:root[data-style="ember"] #stage .label { font-variant-caps: all-small-caps; letter-spacing: 0.06em; font-weight: 600; font-size: 1.08em; }
+:root[data-style="ember"] #stage :is(.value b, .clock b, .timer b) { font-weight: 300; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+
+/* Meters, rings, graphs and sliders: deep red to the highlight (colour stops only; see THEMES.md) */
+:root[data-style="ember"] #stage :is(.bar, .cards) .reading::after { height: var(--t-meter); border-radius: 99px;
+  background: linear-gradient(to right, var(--t-accent2), var(--accent) calc(var(--level) * 100%), rgb(255 196 150 / 10%) 0); }
+:root[data-style="ember"] #stage .columns .reading::after { border-radius: 99px; background: linear-gradient(to top, var(--t-accent2), var(--accent) calc(var(--level) * 100%), rgb(255 196 150 / 10%) 0); }
+:root[data-style="ember"] #stage .ring .reading::before { background: conic-gradient(var(--t-accent2), var(--accent) calc(var(--level) * 360deg), rgb(255 196 150 / 10%) 0);
+  mask: radial-gradient(closest-side, transparent 86%, #000 87.5%); }
+:root[data-style="ember"] #stage .graph polyline { stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+:root[data-style="ember"] #stage .fill { border-top-width: 2px; background: linear-gradient(to top, color-mix(in srgb, var(--t-accent2) 22%, transparent), color-mix(in srgb, var(--accent) 8%, transparent)); }
+:root[data-style="ember"] #stage .across > .fill { border-right-width: 2px; }
+:root[data-style="ember"] #stage .cards .reading { background: rgb(255 196 150 / 5%); box-shadow: inset 0 0 0 1px var(--t-edge); }
+
+/* Buttons: warm tinted circles; the main one and lit switches glow */
+:root[data-style="ember"] #stage .round:not(.main):not(.alert):not(.armed):not(.dcLeave) { background: var(--t-control); }
+:root[data-style="ember"] #stage .round:not(.main):not(.alert):not(.armed):not(.dcLeave):active { background: rgb(255 196 150 / 18%); }
+:root[data-style="ember"] #stage :is(.round.main, .switch.on .press .icon) { box-shadow: var(--t-glow); }
+:root[data-style="ember"] #stage .switch:not(.on) .press .icon { background: var(--t-control); }
+
+/* Pop-up cards, the top bar pill and the idle clock */
+:root[data-style="ember"] #sheet:not(.full) { border: 1px solid var(--t-edge); box-shadow: 0 24px 70px rgb(0 0 0 / 60%), 0 0 40px -10px color-mix(in srgb, var(--accent) 24%, transparent); }
+:root[data-style="ember"] #stage .tpPill { box-shadow: inset 0 0 0 1px var(--t-edge), var(--t-shadow); }
+:root[data-style="ember"] #idle .idleTime { font-family: var(--t-numbers); font-weight: 200; color: #ffd7b0; }

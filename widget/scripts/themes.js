@@ -57,6 +57,23 @@ const STYLE_PACKS = {
     name: 'Phosphor', note: 'A green-screen terminal in monospace',
     look: { mode: 'dark', bg: '#010702', tile: '#04130a', text: '#a4ffbe', accent: '#3dff7f', depth: 'flat', radius: 4, gap: 8, opacity: 100, font: 'Cascadia Mono' },
     card: { edge: 'rgb(61 255 127 / 35%)', shadow: 'none', meter: 6, meterFill: 'repeating-linear-gradient(to right, #3dff7f 0 5px, transparent 5px 7px)', numbers: '"Cascadia Mono", Consolas, monospace', weight: 600, upper: true, scan: true }
+  },
+  blueprint: {
+    name: 'Blueprint', note: 'Drafting blue, a fine grid and line-drawn tiles',
+    look: { mode: 'dark', bg: '#0a2747', tile: '#0d3159', text: '#eaf4ff', accent: '#ffd25e', depth: 'flat', radius: 8, gap: 10, opacity: 100, font: 'Segoe UI Variable Text' },
+    card: { stage: 'linear-gradient(to right, rgb(214 234 255 / 10%) 1px, transparent 1px) 0 0 / 12px 12px, linear-gradient(to bottom, rgb(214 234 255 / 10%) 1px, transparent 1px) 0 0 / 12px 12px, #0a2747',
+      edge: 'rgb(214 234 255 / 42%)', shadow: 'none', meter: 3, meterTrack: 'rgb(214 234 255 / 14%)', numbers: 'Bahnschrift, sans-serif', weight: 400, upper: true }
+  },
+  swiss: {
+    name: 'Swiss', note: 'White, bold black rules and one red',
+    look: { mode: 'light', bg: '#e4e4e0', tile: '#ffffff', text: '#111111', accent: '#d4261c', depth: 'flat', radius: 3, gap: 8, opacity: 100, font: 'Segoe UI Variable Text' },
+    card: { edge: '', shadow: 'inset 0 3px 0 #111111', meter: 5, meterTrack: 'rgb(17 17 17 / 10%)', numbers: '"Segoe UI Variable Display", "Segoe UI", sans-serif', weight: 800 }
+  },
+  ember: {
+    name: 'Ember', note: 'Warm charcoal lit by a low amber glow',
+    look: { mode: 'dark', bg: '#100b08', tile: '#1d1511', text: '#f7ece2', accent: '#ffa24a', depth: 'flat', radius: 16, gap: 10, opacity: 100, font: 'Segoe UI Variable Text' },
+    card: { stage: 'radial-gradient(120% 70% at 50% 115%, rgb(255 162 74 / 24%), transparent 70%), #100b08', edge: 'rgb(255 176 112 / 14%)', shadow: '0 6px 18px rgb(0 0 0 / 30%)', meter: 5,
+      meterFill: 'linear-gradient(to right, #ff5a36, #ffa24a)', numbers: '"Segoe UI Variable Display", "Segoe UI", sans-serif', weight: 300 }
   }
 };
 // No pack: main.css alone, with the Look settings the app has always started with.
@@ -93,7 +110,10 @@ function applyStyle(t) {
   document.head.append(next);
 }
 // The notch's edge (core.js shapeNotch) is drawn from the pack's edge colour: draw it again.
-function styleChanged() { if (S.config && S.config.panels && panel() && typeof shapeNotches === 'function') shapeNotches(); }
+function styleChanged() {
+  if (S.config && S.config.panels && panel() && typeof shapeNotches === 'function') shapeNotches();
+  dispatchEvent(new Event('xcc-style')); // what draws with the theme's colours and fonts itself (canvas dials, strip arrows)
+}
 
 // The pack's edge as a colour an SVG can use (core.js shapeNotch), or null for the depth's own edge.
 function styleEdge() {

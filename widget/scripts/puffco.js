@@ -173,8 +173,10 @@ let puffTarget = null; // the quick heat's temperature, while its cycle runs (pr
 function puffCycle(x, target) {
   if (x.stateId !== puffClock.state) { puffClock.state = x.stateId; puffClock.from = x.stateId === 7 && puffHas(x.heater) ? x.heater : null; }
   const timed = puffHas(x.total) && puffHas(x.elapsed) && x.total > 0;
-  if (timed && (x.elapsed !== puffClock.elapsed || x.total !== puffClock.total)) { puffClock.elapsed = x.elapsed; puffClock.total = x.total; puffClock.at = Date.now(); }
-  const run = x.stateId === 7 || x.stateId === 8 ? Math.min(3, (Date.now() - puffClock.at) / 1000) : 0; // at most 3 s past the last reading
+  // Counted on from when the device was read (readAt, the companion's clock: the same PC), not from when the panel
+  // noticed the change, which ran a second or two behind.
+  if (timed && (x.elapsed !== puffClock.elapsed || x.total !== puffClock.total)) { puffClock.elapsed = x.elapsed; puffClock.total = x.total; puffClock.at = x.readAt > 0 ? Math.min(Date.now(), x.readAt) : Date.now(); }
+  const run = x.stateId === 7 || x.stateId === 8 ? Math.max(0, Math.min(3, (Date.now() - puffClock.at) / 1000)) : 0; // at most 3 s past the last reading
   const e = timed ? Math.min(x.total, x.elapsed + run) : 0;
   if (x.stateId === 7) {
     const from = Math.min(puffHas(puffClock.from) ? puffClock.from : puffHas(x.heater) ? x.heater : 0, (target || 0) - 1);

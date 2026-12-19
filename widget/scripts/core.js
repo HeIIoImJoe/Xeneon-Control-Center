@@ -751,7 +751,12 @@ function useBackground(item) {
 
 const SLOTS = [[840, 344], [840, 696], [1688, 696], [2536, 696], [696, 416], [696, 840], [696, 1688], [696, 2536]];
 const CELL = 85;
-const view = () => [document.documentElement.clientWidth, document.documentElement.clientHeight];
+// The page's size, kept until it changes: many checks after each reading ask for it (slotIsReal), and reading it fresh
+// made the browser lay the page out again each time.
+let viewSize = null;
+const view = () => viewSize || (viewSize = [document.documentElement.clientWidth, document.documentElement.clientHeight]);
+addEventListener('resize', () => { viewSize = null; });
+new ResizeObserver(() => { viewSize = null; }).observe(document.documentElement);
 const slotIsReal = () => (!standalone || panelWindow) && (fitScreen || view()[0] >= 600); // iCUE also draws small previews
 
 function nativeSize() {
@@ -925,7 +930,19 @@ function liftTitle(node, n, shift, mid) {
     if (!ib || b.x1 > ib.x1) { icon = e; ib = b; }
   }
   if (icon) group.unshift(icon);
-  const x0 = ib ? Math.min(ib.x0, tb.x0) : tb.x0, x1 = tb.x1, room = 6;
+  // Words right after it on the same line ("Who's live 4 live") go up with it, or they would be left behind on their
+  // own; a button there keeps the title where it is.
+  let x1 = tb.x1;
+  if (block && block !== node) for (const e of block.children) {
+    if (e === title || group.includes(e) || !still(e) || !shows(e, node) || !e.textContent.trim()) continue;
+    const b = box(e);
+    if (b.y0 >= tb.y1 || b.y1 <= tb.y0 || b.x0 < x1 - 2 || b.x0 - x1 > 30) continue;
+    if (e.matches('button, input, select, [role=button], .pill, .round') || e.querySelector('button')) return;
+    group.push(e); x1 = b.x1;
+  }
+  const x0 = ib ? Math.min(ib.x0, tb.x0) : tb.x0, room = 6;
+  // Beside the pill on its left with the words or not at all: never sent off across the pill for them.
+  if (x1 > tb.x1 && tb.x1 <= n.a - room && x1 > n.a - room) return;
   let dx = 0;
   if (x1 <= n.a - room || x0 >= n.b + room) dx = 0; // already clear of the pill
   else if (n.b + room + (x1 - x0) <= n.w - Math.max(8, x0)) dx = (n.b + n.w - (x1 - x0)) / 2 - x0; // room on the right of the pill: centred in it
@@ -933,6 +950,20 @@ function liftTitle(node, n, shift, mid) {
   // Up by as much as the insides moved down, or to the height of the other titles in the row when that is close.
   let up = shift;
   if (mid != null) { const want = (tb.y0 + tb.y1) / 2 - mid; if (Math.abs(want - shift) < 30 && tb.y0 - want >= 0) up = want; }
+  // Where it would land must be clear of the tile's other words and buttons (with wide gaps the moved-down row can
+  // still reach up there, and buttons placed absolutely never move down at all): otherwise it stays in its row.
+  const to = { x0: x0 + dx - 4, x1: x1 + dx + 4, y0: Math.min(tb.y0, ib ? ib.y0 : tb.y0) - up - 3, y1: Math.max(tb.y1, ib ? ib.y1 : tb.y1) - up + 3 };
+  const k = S.scale || 1, nt = node.getBoundingClientRect();
+  for (const e of node.querySelectorAll('button, input, select, textarea, [role=button], .pill, .round, .icon, svg, img, b, strong, .label, small, span')) {
+    if (group.some((g) => g === e || g.contains(e) || e.contains(g)) || e.closest('.cover')) continue;
+    const r = e.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    // A button by its whole face, words by the words themselves.
+    const b = e.matches('button, input, select, textarea, [role=button], .pill, .round')
+      ? { x0: (r.left - nt.left) / k, x1: (r.right - nt.left) / k, y0: (r.top - nt.top) / k, y1: (r.bottom - nt.top) / k } : box(e);
+    if (b.x1 <= to.x0 || b.x0 >= to.x1 || b.y1 <= to.y0 || b.y0 >= to.y1 || !shows(e, node)) continue;
+    return;
+  }
   for (const e of group) { e.classList.add('notchLift'); e.style.top = -up + 'px'; if (dx) e.style.left = dx + 'px'; }
 }
 // Whether an element is really seen: not hidden, nor faded out by itself or what holds it.
@@ -1326,27 +1357,48 @@ function armStrips() {
       const right = h('button.stripArrow.right', { onclick: go(1), 'aria-label': 'Scroll on', hidden: true }, icon('back'));
       const show = () => {
         const more = strip.scrollWidth > strip.clientWidth + 2;
-        left.hidden = !more || strip.scrollLeft <= 2;
-        right.hidden = !more || strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 2;
+        const l = !more || strip.scrollLeft <= 2, r = !more || strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 2;
+        if (left.hidden !== l) left.hidden = l;
+        if (right.hidden !== r) right.hidden = r;
       };
+      // Measured once a frame at most, and only when the strip changed: measuring it after every reading made the
+      // browser lay the page out again five times a second (most of the main page's style work).
+      let frame = 0;
+      const check = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; show(); }); };
       // The tile may refill the strip at any time; put the arrows back at its ends straight away.
       const place = () => {
         if (strip.firstChild !== left) strip.prepend(left);
         if (strip.lastChild !== right) strip.append(right);
-        show();
+        check();
       };
-      strip.arrows = { show };
-      new MutationObserver(place).observe(strip, { childList: true });
-      strip.addEventListener('scroll', show, { passive: true });
+      strip.arrows = { show: check };
+      const own = (n) => n === left || n === right || left.contains(n) || right.contains(n);
+      new MutationObserver((list) => { if (list.some((m) => !own(m.target))) place(); })
+        .observe(strip, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+      new ResizeObserver(check).observe(strip);
+      strip.addEventListener('scroll', check, { passive: true });
+      // A theme pack's sheet or a font arriving later can change how wide the strip's insides are, with no change to it.
+      onRestyle(strip, check);
       place();
     }
-    strip.arrows.show();
   }
 }
 
 // A list that scrolls up and down: by finger (the browser's own scrolling: the panel lets fingers pan up and down only),
 // by dragging with the mouse (with a short glide after letting go), and by the wheel. A sideways drag over it stays a
 // page swipe. No scrollbar: soft fades at the top and bottom edges say there is more (main.css .vScroll).
+// What draws with the theme's colours and fonts itself (canvas dials, strip arrows) is told when a theme pack's sheet or a
+// font arrives, which can be after the tile was built. One list for all: entries for tiles since rebuilt are dropped.
+const restyleHooks = new Set();
+function onRestyle(node, fn) {
+  const now = Date.now();
+  if (restyleHooks.size > 100) for (const e of restyleHooks) if (!e.node.isConnected && now - e.at > 5000) restyleHooks.delete(e);
+  restyleHooks.add({ node, fn, at: now });
+}
+function restyled() { for (const e of restyleHooks) { if (e.node.isConnected) e.fn(); else if (Date.now() - e.at > 5000) restyleHooks.delete(e); } }
+addEventListener('xcc-style', restyled);
+if (document.fonts) document.fonts.addEventListener('loadingdone', restyled);
+
 function vScroll(node) {
   if (node.vScroll) return node;
   node.vScroll = true;

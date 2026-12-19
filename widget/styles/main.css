@@ -4210,3 +4210,33 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 #stage :is(.itEmpty, .calEmpty, .trEmpty, .gmEmpty, .foodEmpty, .spEmpty, .padEmpty, .waEmpty, .puffEmpty, .pdEmpty, .camEmpty, .lwEmpty, .clipEmpty) > b { color: var(--text); font-weight: 600; font-size: clamp(1em, 4.6cqh, 1.4em); line-height: 1.25; }
 #stage :is(.itEmpty, .calEmpty, .trEmpty, .gmEmpty, .foodEmpty, .spEmpty, .padEmpty, .waEmpty, .puffEmpty, .pdEmpty, .camEmpty, .lwEmpty, .clipEmpty) > span:not([class*="Mark"]):not(.icon) { max-width: 44ch; color: var(--muted); line-height: 1.4; text-wrap: balance; }
 #stage .noReading { color: var(--muted); }
+
+/* ---------- Polish pass (2.56) ---------- */
+/* A 2x2 switch that is not available says so under its name: a little less padding and gap so both lines fit at full
+   size (they were cut off below the name). */
+.switch.ringOnly.missing > .press { padding-block: 10px; gap: 4px; }
+.switch.ringOnly.missing .words > :is(.label, .sub) { line-height: 1.2; }
+/* A big or wide music tile with nothing playing: the art and the words centred in the tile, without the empty "Up next"
+   area and its divider line under them. */
+.media:is(.big, .side).empty { grid-template: "art info" minmax(0, 1fr) / auto minmax(0, 1fr); align-items: center; }
+.media:is(.big, .side).empty :is(.queue, .seek, .controls) { display: none; }
+.media.big.empty .art { height: min(62cqh, 36cqw); }
+/* Room from the edges: tiles with a title row kept their words and corner buttons 12-14 px from a rounded edge, tight
+   against the corner even when the tile had room to spare. Now 16 px top and bottom and 18 px at the sides, the same as
+   the readings tiles. The top stays the notch's when the tile is moved down under the top bar. */
+#grid > .tile:is(.capture, .fmTileMouse, .buds, .vpnTile, .foodTile, .parcelTile, .calTile, .itTile, .stTile, .trTile, .centerpiece, .bambu, .discord, .msiTile) { padding-inline: 18px; padding-bottom: 15px; }
+#grid > .tile:is(.capture, .fmTileMouse, .buds, .vpnTile, .foodTile, .parcelTile, .calTile, .itTile, .stTile, .trTile, .centerpiece, .bambu, .discord, .msiTile):not(.notchPush) { padding-top: 15px; }
+#grid > .tile.puffco { padding-inline: 18px; }
+#grid > .tile.puffco:not(.notchPush) { padding-top: 15px; }
+/* Sports: its tab row and options button sat 10 px from the corner. */
+.spTabs, .spBar { padding: 14px 16px 0; }
+.spBar > .spTabs { padding: 0; }
+#grid > .tile.media:not(.short):not(.tall) { padding: 16px 18px 15px 16px; }
+#grid > .tile.media.notchPush:not(.short):not(.tall) { padding-top: var(--notch-push, 0px); }
+/* Pop-up lists: a row alone under its heading ran half the width beside an empty half; it now runs the whole width,
+   level with the heading's line. */
+.rows > .rowHead + :not(.rowHead):is(:last-child, :has(+ .rowHead)), .rows > :only-child { grid-column: 1 / -1; }
+/* The Starlight mouse drawing is pale blue lines for dark tiles: on a light theme it all but vanished. */
+:root[data-mode="light"] .fmMouse { filter: none; }
+:root[data-mode="light"] .fmMouse :is(path, rect, g) { stroke: var(--text); }
+:root[data-mode="light"] .fmMouse > path:first-of-type { fill: color-mix(in srgb, var(--text) 5%, transparent); }
