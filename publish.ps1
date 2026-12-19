@@ -103,6 +103,8 @@ if (Test-Path $OwnerData) {
     elseif ($all -or $path -match '(?i)token|key|secret|pass|code|auth|cookie|serial|\bip\b|host|address|url|rtsp|user|account|id$|xuid|steam|email|name$') { Add-Secret "$from$path" $o }
   }
   if (Test-Path "$OwnerData\token.txt") { Add-Secret 'token.txt' (Get-Content "$OwnerData\token.txt" -Raw) }
+  $makerKeyFile = Join-Path $env:LOCALAPPDATA 'Xeneon Control Center\skin-maker.json'
+  foreach ($f in @($makerKeyFile) + @(Get-ChildItem "$makerKeyFile.*" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })) { if (Test-Path $f) { try { $k = $ser.DeserializeObject((Get-Content $f -Raw))['key']; if ($k) { Add-Secret 'Claude pairing key' $k } } catch { } } }
   if (Test-Path "$OwnerData\signins.bin") { Walk 'signins.bin' ($ser.DeserializeObject([Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes("$OwnerData\signins.bin"), $null, 'CurrentUser')))) '' $true }
   foreach ($f in 'config.json', 'discord-dms.json', 'doorbell.json', 'games.json', 'notes.json', 'parcels.json') { if (Test-Path "$OwnerData\$f") { try { Walk $f ($ser.DeserializeObject([IO.File]::ReadAllText("$OwnerData\$f"))) '' $false } catch { } } }
   foreach ($f in 'go2rtc.yaml', 'go2rtc-cameras.yaml') { if (Test-Path "$OwnerData\$f") { foreach ($m in [regex]::Matches([IO.File]::ReadAllText("$OwnerData\$f"), '(?:rtsp|https?)://\S+|(?<=:\s)\S{8,}')) { Add-Secret $f $m.Value } } }

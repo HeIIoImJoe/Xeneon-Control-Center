@@ -53,18 +53,20 @@ partial class CenterpieceService : Service
         // After a keyboard add-in's values or a flash (which can come twice a second), the server's refresh is skipped:
         // nothing here changed, and looking for the keyboard again each time costs a device scan.
         if (Interlocked.Exchange(ref quietRead, 0) == 1 && Snapshot != null) return Snapshot;
-        // Only asks Windows what is plugged in; the keyboard itself is not spoken to here.
-        bool plugged = Hid.Present(ScreenId);
+        // Only asks Windows what is plugged in (one listing for every check below); the keyboard itself is not spoken to here.
+        var devices = Hid.Devices();
+        Func<string, bool> has = p => Hid.Present(p, devices);
+        bool plugged = has(ScreenId);
         if (plugged) RetryThumbnails();
         object[] known;
         lock (gate) known = slots;
         var studio = StudioView(known);
         StudioStillsWanted(known, studio); // a Studio skin new to the keyboard gets its full-size picture made, in the background
         lock (gate)
-            return J.O("plugged", plugged, "keys", Hid.Present(KeysId), "doing", doing, "switching", switchingTo, "sent", sent, "size", size, "error", error, "note", note,
+            return J.O("plugged", plugged, "keys", has(KeysId), "doing", doing, "switching", switchingTo, "sent", sent, "size", size, "error", error, "note", note,
                 "active", active, "slots", slots, "readAt", slots == null ? 0 : (readAt - new DateTime(1970, 1, 1)).TotalMilliseconds,
                 "library", Library(), "folders", SkinFolders().Length, "otherApp", OtherApp(), "tuning", tuning == null ? null : TuningView(tuning),
-                "mouse", slx.Concat(ulx).Concat(ulxCable).Any(Hid.Present), "mice", new[] { slx.Any(Hid.Present) ? "slx" : null, ulx.Concat(ulxCable).Any(Hid.Present) ? "ulx" : null }.Where(x => x != null).ToArray(), "mouseNow", mouseNow, "overlay", OverlayView(), "studio", studio, "native", NativeView());
+                "mouse", slx.Concat(ulx).Concat(ulxCable).Any(has), "mice", new[] { slx.Any(has) ? "slx" : null, ulx.Concat(ulxCable).Any(has) ? "ulx" : null }.Where(x => x != null).ToArray(), "mouseNow", mouseNow, "overlay", OverlayView(), "studio", studio, "native", NativeView());
     }
 
 

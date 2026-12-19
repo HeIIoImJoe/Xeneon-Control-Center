@@ -32,12 +32,27 @@ partial class CenterpieceService
             + "|" + ovAvatarCount;
     }
 
+    // Discord's picture server sends some pictures as WebP (notification icons come as .webp), which GDI+ cannot read
+    // ("Parameter is not valid", and the circle stayed blank): it gives the same picture as PNG when asked.
+    static string AvatarUrl(string url)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(url, @"^https://(cdn\.discordapp\.com|media\.discordapp\.net)/", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return url;
+        url = System.Text.RegularExpressions.Regex.Replace(url, @"\.webp(?=$|[?#])", ".png", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return System.Text.RegularExpressions.Regex.Replace(url, @"([?&]format=)webp\b", "$1png", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+
+    // When a picture last failed: tried again after 10 minutes (it stayed "on its way" for good before).
+    readonly ConcurrentDictionary<string, DateTime> ovAvatarFailed = new ConcurrentDictionary<string, DateTime>();
+
     // Avatars come from Discord's picture server once each, in the background, and are kept small.
     Image Avatar(string url)
     {
         if (url == "") return null;
+        url = AvatarUrl(url);
         Image img;
         if (ovAvatars.TryGetValue(url, out img)) return img;
+        DateTime failed;
+        if (ovAvatarFailed.TryGetValue(url, out failed) && (DateTime.UtcNow - failed).TotalMinutes < 10) return null;
         if (!ovAvatarPending.TryAdd(url, true)) return null;
         ThreadPool.QueueUserWorkItem(_ =>
         {
@@ -63,7 +78,15 @@ partial class CenterpieceService
                 Interlocked.Increment(ref ovAvatarCount);
                 ovWake.Set();
             }
-            catch (Exception e) { Log.Write("centerpiece overlay: avatar: " + e.Message); }
+            catch (Exception e)
+            {
+                // Logged once per picture; the host and the error only (no ids from the address)
+                Uri at;
+                if (!ovAvatarFailed.ContainsKey(url)) Log.Write("centerpiece overlay: avatar from " + (Uri.TryCreate(url, UriKind.Absolute, out at) ? at.Host : "?") + ": " + e.Message);
+                if (ovAvatarFailed.Count > 200) ovAvatarFailed.Clear();
+                ovAvatarFailed[url] = DateTime.UtcNow;
+            }
+            finally { bool x; ovAvatarPending.TryRemove(url, out x); } // also after a success: the kept pictures are cleared at 200, then fetched again
         });
         return null;
     }
@@ -200,7 +223,13 @@ partial class CenterpieceService
                 g.DrawImage(pic, box);
                 g.Restore(st);
             }
-            else using (var b = new SolidBrush(Color.FromArgb(255, 88, 101, 242))) g.FillEllipse(b, box);
+            else
+            {
+                // No picture (yet): the first letter of who it is from, as the voice heads do, rather than an empty circle
+                using (var b = new SolidBrush(Color.FromArgb(255, 88, 101, 242))) g.FillEllipse(b, box);
+                var from = J.S(note, "title").Trim();
+                if (from != "") Text(g, from.Substring(0, 1).ToUpperInvariant(), box.Height * 0.42f, FontStyle.Bold, Color.White, box, StringAlignment.Center, false, StringAlignment.Center);
+            }
             float tx = box.Right + 8, tw = r.Right - tx;
             Text(g, J.S(note, "title"), 12, FontStyle.Bold, Color.White, new RectangleF(tx, y + row / 2 - 16, tw, 16), StringAlignment.Near);
             Text(g, J.S(note, "body"), 10, FontStyle.Regular, Dim, new RectangleF(tx, y + row / 2, tw, 15), StringAlignment.Near);

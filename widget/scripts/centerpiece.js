@@ -7,9 +7,9 @@ const cpPics = new Map(); // address -> blob URL, fetched once with the key
 const cpMiss = new Map(); // address -> when it last failed (the picture may not be saved yet, or the companion was still starting): tried again after a few seconds
 function cpPic(query, node) {
   const set = (url) => { node.style.backgroundImage = url ? 'url("' + url + '")' : ''; node.classList.toggle('pic', !!url); };
+  node.dataset.want = query; // also when cleared or cached: a picture still on its way for the old skin is then not put in
   if (!query) return set('');
   if (cpPics.has(query)) return set(cpPics.get(query));
-  node.dataset.want = query;
   const tryNow = () => {
     if (cpPics.has(query)) { if (node.dataset.want === query) set(cpPics.get(query)); return; }
     if (Date.now() - (cpMiss.get(query) || 0) < 4000) return;
@@ -145,8 +145,7 @@ function cpSkins() {
         h('div.rowHead', null, h('b', null, 'From your backgrounds'), h('span.sub', null, 'Copy one of the panel\'s backgrounds into your skins')),
         h('div.cpGrid', null, backgrounds.map((b) => {
           const face = h('span.cpFace', null, icon(b.slot[0] === 'v' ? 'video' : 'picture'));
-          if (b.slot[0] === 'p') fetch(API.replace(/\/api$/, '') + '/media/background?slot=' + b.slot + '&v=' + b.at, { headers: { 'X-Key': window.CC_KEY || '' } })
-            .then((r) => r.blob()).then((x) => { face.style.backgroundImage = 'url("' + URL.createObjectURL(x) + '")'; face.classList.add('pic'); }).catch(() => {});
+          if (b.slot[0] === 'p') cpBackgroundPic(b).then((url) => { if (url) { face.style.backgroundImage = 'url("' + url + '")'; face.classList.add('pic'); } });
           return h('button.cpCard', { onclick: async () => { const id = await act('centerpiece', 'fromBackground', { slot: b.slot }); if (id) toast('Added to your skins.'); } },
             face, h('span.cpName', null, b.name || (b.slot[0] === 'v' ? 'Background video' : 'Background picture')), h('span.sub', null, 'Add to your skins'));
         }))] : []));
@@ -154,6 +153,21 @@ function cpSkins() {
   const timer = setInterval(() => draw(false), 500);
   draw(true);
   if (!cpNow() || !cpNow().slots) act('centerpiece', 'refresh');
+}
+
+// A panel background's picture for the skins sheet, fetched once per version and kept. The sheet is drawn again on every
+// change (each second while a skin downloads), and each draw used to fetch every picture again into a new blob URL.
+const cpBgPics = new Map(); // slot@at -> promise of a blob URL ('' if it failed)
+function cpBackgroundPic(b) {
+  const key = b.slot + '@' + b.at;
+  if (!cpBgPics.has(key)) {
+    for (const [k, p] of cpBgPics) if (k.startsWith(b.slot + '@')) { cpBgPics.delete(k); p.then((u) => u && URL.revokeObjectURL(u)); } // an older version of it
+    const p = fetch(API.replace(/\/api$/, '') + '/media/background?slot=' + b.slot + '&v=' + b.at, { headers: { 'X-Key': window.CC_KEY || '' } })
+      .then((r) => (r.ok ? r.blob() : null)).then((x) => (x && x.size ? URL.createObjectURL(x) : '')).catch(() => '');
+    cpBgPics.set(key, p);
+    p.then((u) => { if (!u && cpBgPics.get(key) === p) cpBgPics.delete(key); }); // a failed one is tried again next time
+  }
+  return cpBgPics.get(key);
 }
 
 // ---------- Included with the app (CenterpieceIncluded.cs): skins and games shipped in the app's skins folder ----------
@@ -998,13 +1012,14 @@ TYPES.centerpiece = {
         typeof wpSetFrom === 'function' ? more(press('picture', 'Wallpaper Engine', () => wpSetFrom({ to: 'cp' }))) : null].filter(Boolean)),
       wide ? h('div.cpWideBody', null, hero, strip) : null,
       style === 'strip' || wide ? null : hero, wide ? null : strip, style === '' ? mouseRow : null, msg].filter(Boolean));
-    let shown = '', moving = '', drawing = '', stopDrawing = null;
+    let shown = '', moving = '', drawing = '', stopDrawing = null, videoHeld = false;
     return (d) => {
       const c = cpNow(d);
       cpLegendsNow = cpLegendsOn(d);
       legendsBtn.hidden = typeof cpLegendsNow !== 'boolean'; // only while the overlay is on: the Keyboard overlay button turns it on
       cpLegendsShow(legendsBtn, cpLegendsNow);
-      setText(title, t.label || (t.style === 'keyboard' ? 'Centerpiece' : 'Finalmouse'));
+      // "Finalmouse" only where the mouse shows too: the keyboard-only and skin-row tiles are the Centerpiece's
+      setText(title, t.label || (style === 'keyboard' || style === 'strip' ? 'Centerpiece' : 'Finalmouse'));
       mouseRow.hidden = !c || !c.mouse;
       setText(mouseText, c && c.mouseNow ? cpMouseLine(c.mouseNow) : 'Mouse: tap to see its settings');
       node.classList.toggle('missing', !c || !c.plugged);
@@ -1029,9 +1044,15 @@ TYPES.centerpiece = {
         if (stopDrawing) stopDrawing();
         stopDrawing = studio ? cpStudioLive(studio, hero, () => drawing) : null;
       }
-      if (video.isConnected) { if (node.offsetParent === null) video.pause(); else if (video.paused) video.play().catch(() => {}); }
-      // While the skin moves here, the panel's background video holds still (two videos at once made the page flicker)
-      holdBackdrop(video, video.isConnected && !video.paused && node.offsetParent !== null);
+      // Whether the tile is on screen is a layout read, so it is only asked while a video skin is in the tile (most of the
+      // time there is none, and this ran on every update).
+      if (video.isConnected) {
+        const seen = node.offsetParent !== null;
+        if (!seen) video.pause(); else if (video.paused) video.play().catch(() => {});
+        // While the skin moves here, the panel's background video holds still (two videos at once made the page flicker)
+        holdBackdrop(video, !video.paused && seen);
+      } else if (videoHeld) holdBackdrop(video, false);
+      videoHeld = video.isConnected && !video.paused;
       const key = JSON.stringify(c ? [c.plugged, c.slots, c.active, c.switching, c.doing, Math.round((c.sent / (c.size || 1)) * 50), c.error, c.note] : null);
       if (key === shown) return;
       shown = key;

@@ -20,7 +20,7 @@ partial class PuffcoService
 
     // A saved light: a program per family (base64) copied from a device, or a mood made here (Mode, Colors, Tempo).
     class Preset { public string Id, Name, Peach, Toad, Mode, Colors; public double Tempo; public bool Reverse; }
-    class Custom { public string Id, Name, Color, Light; public double Temp, Time; public int Pin; } // an extra profile on this PC; Pin > 0 = on the tile, in that order
+    class Custom { public string Id, Name, Color, Light; public double Temp, Time, Vapor = -1; public int Pin; } // an extra profile on this PC; Pin > 0 = on the tile, in that order; Vapor 0, 0.5, 1 or -1 (none set)
 
     readonly object libGate = new object();
     List<Preset> presets = new List<Preset>();
@@ -40,7 +40,7 @@ partial class PuffcoService
             presets = J.A(o, "lights").Select(p => new Preset { Id = J.S(p, "id"), Name = J.S(p, "name"), Peach = J.S(p, "peach"), Toad = J.S(p, "toad"),
                 Mode = J.S(p, "mode"), Colors = J.S(p, "colors"), Tempo = J.N(p, "tempo"), Reverse = J.B(p, "reverse") }).ToList();
             customs = J.A(o, "profiles").Select(p => new Custom { Id = J.S(p, "id"), Name = J.S(p, "name"), Temp = J.N(p, "temp"), Time = J.N(p, "time"),
-                Color = J.S(p, "color"), Light = J.S(p, "light"), Pin = (int)J.N(p, "pin") }).ToList();
+                Color = J.S(p, "color"), Light = J.S(p, "light"), Pin = (int)J.N(p, "pin"), Vapor = J.S(p, "vapor") == "" ? -1 : J.N(p, "vapor") }).ToList();
         }
         catch (Exception) { }
     }
@@ -50,7 +50,7 @@ partial class PuffcoService
         lock (libGate)
         {
             var o = J.O("lights", presets.Select(p => (object)J.O("id", p.Id, "name", p.Name, "peach", p.Peach, "toad", p.Toad, "mode", p.Mode, "colors", p.Colors, "tempo", p.Tempo, "reverse", p.Reverse)).ToArray(),
-                "profiles", customs.Select(c => (object)J.O("id", c.Id, "name", c.Name, "temp", c.Temp, "time", c.Time, "color", c.Color, "light", c.Light, "pin", c.Pin)).ToArray());
+                "profiles", customs.Select(c => (object)J.O("id", c.Id, "name", c.Name, "temp", c.Temp, "time", c.Time, "color", c.Color, "light", c.Light, "pin", c.Pin, "vapor", c.Vapor >= 0 ? (object)c.Vapor : null)).ToArray());
             File.WriteAllText(LibraryFile, J.Text(o));
         }
     }
@@ -162,7 +162,7 @@ partial class PuffcoService
             snapshot["presets"] = presets.Select(p => (object)J.O("id", p.Id, "name", p.Name, "peak", Made(p) || !string.IsNullOrEmpty(p.Peach), "proxy", Made(p) || !string.IsNullOrEmpty(p.Toad),
                 "mode", Made(p) ? p.Mode : null, "colors", Made(p) ? p.Colors.Split(',') : null, "tempo", p.Tempo, "reverse", p.Reverse)).ToArray();
             snapshot["custom"] = customs.Select(c => (object)J.O("id", c.Id, "name", c.Name, "temp", c.Temp, "time", c.Time,
-                "color", string.IsNullOrEmpty(c.Color) ? null : c.Color, "light", string.IsNullOrEmpty(c.Light) ? null : c.Light, "pin", c.Pin)).ToArray();
+                "color", string.IsNullOrEmpty(c.Color) ? null : c.Color, "light", string.IsNullOrEmpty(c.Light) ? null : c.Light, "pin", c.Pin, "vapor", c.Vapor >= 0 ? (object)c.Vapor : null)).ToArray();
         }
     }
 
@@ -303,6 +303,7 @@ partial class PuffcoService
                     c.Time = Math.Max(MinTime, Math.Min(MaxTime, J.N(args, "time")));
                     c.Color = J.S(args, "color");
                     c.Light = J.S(args, "light");
+                    c.Vapor = VaporArg(args);
                     if (c.Color.Length > 0) ParseColor(c.Color);
                     result = c.Id;
                 }
@@ -402,6 +403,7 @@ partial class PuffcoService
                     c.Name = l.Text("/u/app/hc/" + i + "/name");
                     var t = l.Num("/u/app/hc/" + i + "/temp", 10); c.Temp = t is double ? (double)t : 230;
                     var d = l.Num("/u/app/hc/" + i + "/time", 200); c.Time = d is double ? (double)d : 45;
+                    var vp = Vapor(l.Num("/u/app/hc/" + i + "/intn", 256)); c.Vapor = vp is double && (double)vp <= 1 ? (double)vp : -1;
                     var blob = l.ReadAll(LightPath(i.ToString()));
                     var color = SteadyColor(l.Proxy, blob);
                     if (color != null) c.Color = color;
@@ -431,6 +433,7 @@ partial class PuffcoService
                     if (state is int && (int)state >= 7 && (int)state <= 9) throw new InvalidOperationException("It is already heating.");
                     l.Write("/p/app/thc/temp", l.Encode(temp, 10));
                     l.Write("/p/app/thc/time", l.Encode(time, 200));
+                    RunVapor(l, VaporArg(args));
                     l.Write("/p/app/hcs", new byte[] { 0xFF }); // -1: the temporary one
                     l.Write("/p/app/mc", new byte[] { 7 });
                 });
@@ -450,6 +453,7 @@ partial class PuffcoService
                     if (state is int && (int)state >= 7 && (int)state <= 9) throw new InvalidOperationException("It is already heating.");
                     l.Write("/p/app/thc/temp", l.Encode(c.Temp, 10));
                     l.Write("/p/app/thc/time", l.Encode(c.Time, 200));
+                    RunVapor(l, c.Vapor);
                     var light = LightFor(l.Proxy, c.Color, c.Light);
                     if (light != null) { RequireCbor(l); l.WriteLong(LightPath("temp"), light); }
                     l.Write("/p/app/hcs", new byte[] { 0xFF }); // -1: the temporary one

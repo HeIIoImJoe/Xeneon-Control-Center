@@ -486,12 +486,18 @@ function pluginFrame(p, page, node, t, spot) {
 // plugin's own pages (xcc.keyboard), so they show "-" when none of its pages has sent any for 2 minutes.
 let pluginKeyboardSent = '', pluginKeyboardAt = 0;
 const pluginKeyboardQueue = new Map(); // add-in id -> { at, values, timer }
+// The same values again are only sent once a minute (so they don't go stale): a plugin that reports every second, with
+// nothing new, no longer costs a request each time.
 function pluginKeyboardSend(id, values) {
-  const q = pluginKeyboardQueue.get(id) || { at: 0, values: null, timer: 0 };
+  const q = pluginKeyboardQueue.get(id) || { at: 0, values: null, timer: 0, sent: '', sentAt: 0 };
   pluginKeyboardQueue.set(id, q);
+  const text = JSON.stringify(values);
+  if (!q.timer && text === q.sent && Date.now() - q.sentAt < 60000) return true;
   q.values = values;
   const go = () => { q.timer = 0; q.at = Date.now(); const v = q.values; q.values = null;
-    api('do', { service: 'centerpiece', action: 'overlayValues', args: { id, values: v } }).catch(() => {}); };
+    const t = JSON.stringify(v); if (t === q.sent && Date.now() - q.sentAt < 60000) return;
+    q.sent = t; q.sentAt = Date.now();
+    api('do', { service: 'centerpiece', action: 'overlayValues', args: { id, values: v } }).catch(() => { q.sent = ''; }); };
   if (q.timer) return true;
   const wait = 500 - (Date.now() - q.at);
   if (wait <= 0) go(); else q.timer = setTimeout(go, wait);

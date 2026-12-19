@@ -2403,7 +2403,7 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .puffButtons button { flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 10px; border-radius: 20px; background: var(--line); font: inherit; font-weight: 600; color: inherit; white-space: nowrap; overflow: hidden; transition: transform 0.12s; }
 .puffButtons button:active { transform: scale(0.95); }
 .puffButtons button.on { background: color-mix(in srgb, var(--accent) 80%, var(--line)); color: var(--ink); }
-.puffQuickBar[hidden], .puffButtons[hidden] { display: none; }
+.puffQuickBar[hidden], .puffButtons[hidden], .puffButtons button[hidden] { display: none; }
 /* Quick heat: the ring becomes a dial to drag */
 .puffKnob { fill: #fff; stroke: var(--puff-now); stroke-width: 3; filter: drop-shadow(0 0 4px var(--puff-now)); }
 .puffco:not(.quick) .puffKnob, .puffco.quickGo .puffKnob { display: none; }
@@ -3834,7 +3834,7 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .switch.oneLine .words > .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .switch.oneLine .words > .label.long { font-size: 0.8em; }
 /* The Details "..." button in the top-right corner, not floating at mid-height. */
-.pressTile > .round { align-self: flex-start; margin: 10px 10px 0 0; }
+.pressTile > .round { align-self: flex-start; margin: 16px 18px 0 0; } /* off the corner: ~16 px top, 18 px side, like the other tiles (was 10/10) */
 
 /* ---------- Buttons and menus ---------- */
 
@@ -3949,6 +3949,9 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 /* 6 and 7 wide: slightly narrower header buttons leave a clear gap after the name (the icons touched it at 6x8). */
 .centerpiece.noStatus:not(.tiny) .top .round { width: 46px; }
 .centerpiece.noStatus:not(.tiny) .top b { margin-right: 16px; }
+/* The row of skins at 3 high or more: its pictures are tall enough for the names on them (they were hidden with the
+   other short tiles' names, so the row was five unnamed pictures). */
+.centerpiece.stripOnly:not(.low):not(.tiny) .cpSlotName { display: -webkit-box; }
 
 /* ---------- MSI monitor (msi.js) ---------- */
 /* Very wide three-column tiles: each column stops at a comfortable width (so no control stretches across 660px), the three kept together in the middle,

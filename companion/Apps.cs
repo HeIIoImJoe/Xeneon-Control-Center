@@ -22,7 +22,8 @@ class YtmService : Service
     string lastFailure = "closed";
     ClientWebSocket socket;
     volatile object state;
-    DateTime stateAt;
+    DateTime stateAt, shownAt;
+    double shownSecond = -1; // the whole second of the song last put in the view (see Read)
     volatile string code = "";
 
     public YtmService() : base("ytm", 1000) { }
@@ -112,6 +113,11 @@ class YtmService : Service
         var next = J.A(q, "items").Concat(J.A(q, "automixItems")).Skip(first).Take(20)
             .Select((t, i) => J.O("index", first + i, "title", J.S(t, "title"), "artist", J.S(t, "author"), "art", Art(t, 120))).ToArray();
         double playing = J.N(p, "trackState");
+        // YouTube Music reports progress in fractions of a second several times a second. Whole seconds are all any screen
+        // shows (the time counts up once a second), and each change of this view sends every screen the whole state and
+        // redraws every tile, so the view changes at most once a second; "at" is when that second was read.
+        double second = Math.Floor(J.N(p, "videoProgress"));
+        if (second != shownSecond) { shownSecond = second; shownAt = stateAt; }
 
         // A song and its music video are two versions of one queue entry.
         var id = J.S(v, "id");
@@ -120,11 +126,11 @@ class YtmService : Service
         bool isVideo = J.S(v, "videoType") == "1";
         bool paired = J.A(entry, "counterparts").Any(x => J.S(x, "videoId") == id) || J.S(entry, "videoId") == id;
         return J.O("status", "connected", "title", J.S(v, "title"), "artist", J.S(v, "author"), "art", Art(v, 600),
-            "playing", playing == 1 || playing == 2, "position", J.N(p, "videoProgress"), "length", J.N(v, "durationSeconds"),
+            "playing", playing == 1 || playing == 2, "position", second, "length", J.N(v, "durationSeconds"),
             "liked", J.N(v, "likeStatus") == 2, "volume", J.N(p, "volume"), "muted", J.B(p, "muted"),
             "video", isVideo ? id : paired ? J.S(other, "videoId") : "", "isVideo", isVideo, "videoLength", J.S(other, "duration"),
             "other", paired ? J.S(other, "videoId") : "",
-            "at", (stateAt - new DateTime(1970, 1, 1)).TotalMilliseconds, "shuffle", J.B(q, "shuffleEnabled"), "repeat", J.N(q, "repeatMode"), "queue", next);
+            "at", (shownAt - new DateTime(1970, 1, 1)).TotalMilliseconds, "shuffle", J.B(q, "shuffleEnabled"), "repeat", J.N(q, "repeatMode"), "queue", next);
     }
 
     void Remember(object v)

@@ -27,14 +27,18 @@ static class Hid
     static extern SafeFileHandle CreateFileW(string path, uint access, int share, IntPtr security, int mode, int flags, IntPtr template);
 
     // Whether any device whose path contains this text (e.g. "vid_361d&pid_0202") is plugged in. Only lists devices; opens none.
-    public static bool Present(string product)
+    public static bool Present(string product) { return Present(product, Devices()); }
+    // With a list from Devices(), for several checks at once (one listing instead of one each).
+    public static bool Present(string product, string devices) { return devices.IndexOf(product, StringComparison.OrdinalIgnoreCase) >= 0; }
+    // Every HID device path, as one string ("" if Windows cannot say).
+    public static string Devices()
     {
         Guid id; HidD_GetHidGuid(out id);
         int length;
-        if (CM_Get_Device_Interface_List_SizeW(out length, ref id, null, 0) != 0) return false;
+        if (CM_Get_Device_Interface_List_SizeW(out length, ref id, null, 0) != 0) return "";
         var buffer = new char[length];
-        if (CM_Get_Device_Interface_ListW(ref id, null, buffer, length, 0) != 0) return false;
-        return new string(buffer).IndexOf(product, StringComparison.OrdinalIgnoreCase) >= 0;
+        if (CM_Get_Device_Interface_ListW(ref id, null, buffer, length, 0) != 0) return "";
+        return new string(buffer);
     }
 
     // Opens the control channel of the first matching device, or returns null when it is not plugged in.

@@ -219,7 +219,14 @@ partial class CenterpieceService
         OverlayAddins.Register(new OverlayAddin
         {
             Id = id, Name = name, Group = group, W = w, H = h,
-            Model = c => fill(label) + "|" + fill(value) + "|" + fill(sub) + "|" + fill(bar) + "|" + fill(tone),
+            // The bar counts in steps of 1/400 (about a pixel on the widest bar): a page sending 0.43127 then 0.43129 does not
+            // send the keyboard a new frame that looks the same.
+            Model = c =>
+            {
+                double f; var b = fill(bar);
+                if (double.TryParse(b, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out f)) b = f < 0 || double.IsNaN(f) ? "none" : Math.Round(Math.Min(1, f) * 400).ToString();
+                return fill(label) + "|" + fill(value) + "|" + fill(sub) + "|" + b + "|" + fill(tone);
+            },
             Draw = (c, g, r) =>
             {
                 double f;
@@ -298,9 +305,15 @@ partial class CenterpieceService
         var t = new Dictionary<string, object>();
         foreach (var k in new[] { "label", "value", "sub", "bar", "tone" }) t[k] = Clip(J.S(template, k), 80);
         string name = Clip(J.S(args, "name"), 60);
-        RegisterTemplate(id, name == "" ? id : name, "Plugins", J.Get(args, "w") == null ? 240 : (int)J.N(args, "w"), J.Get(args, "h") == null ? 104 : (int)J.N(args, "h"), t);
+        int w = J.Get(args, "w") == null ? 240 : (int)J.N(args, "w"), h = J.Get(args, "h") == null ? 104 : (int)J.N(args, "h");
+        // The panel sends its list again every 10 minutes (in case the companion restarted): the same add-in again changes
+        // nothing, so the frame is not redrawn and the screens are not told.
+        var sig = name + "|" + w + "|" + h + "|" + J.Text(t);
+        lock (templateSigs) { string was; if (old != null && templateSigs.TryGetValue(id, out was) && was == sig) return false; templateSigs[id] = sig; }
+        RegisterTemplate(id, name == "" ? id : name, "Plugins", w, h, t);
         return true;
     }
+    static readonly Dictionary<string, string> templateSigs = new Dictionary<string, string>();
     // "overlayAddinKeep" { ids }: drops every plugin add-in not listed (the panel sends its whole list each time; panel: ones are left).
     static object OverlayAddinKeep(object args)
     {
@@ -317,6 +330,7 @@ partial class CenterpieceService
         if (a == null || a.BuiltIn || !(id.StartsWith("plugin:") || id.StartsWith("panel:"))) return false;
         OverlayAddins.Remove(id);
         lock (templateValues) templateValues.Remove(id);
+        lock (templateSigs) templateSigs.Remove(id);
         return true;
     }
 
@@ -332,7 +346,7 @@ partial class CenterpieceService
     {
         var a = OverlayAddins.Get(item.P);
         if (a == null) return "missing";
-        if (a.BuiltIn) return PluginModel(item.P);
+        if (a.BuiltIn) return PluginModel(item.P, item);
         try { return a.Model(new AddinContext(this, item)) ?? ""; }
         catch (Exception e) { AddinFailed(item.P, e); return "error"; } // a fixed model: a changing message must not redraw every tick
     }

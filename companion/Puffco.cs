@@ -225,7 +225,7 @@ partial class PuffcoService : Service
                 }
                 link.Dispose(); link = null;
             }
-            if (linkAddress != target.Address) { live = null; profiles = null; lostAt = DateTime.MinValue; } // another device: nothing of the last one stays
+            if (linkAddress != target.Address) { live = null; profiles = null; chamber = boostTemp = boostTime = null; lostAt = DateTime.MinValue; } // another device: nothing of the last one stays
             if (DateTime.Now < nextTry) return;
             nextTry = Backoff();
             tries++;
@@ -294,6 +294,7 @@ partial class PuffcoService : Service
                     "stealth", l.U8("/u/app/ui/stlm"),
                     "lantern", l.Num("/p/app/ltrn/remt", 200));
                 live = v;
+                if (!(v["state"] is int && (int)v["state"] >= 7 && (int)v["state"] <= 9)) addedTemp = addedTime = 0; // the next session starts from nothing added
                 try { TrackDabs(l, v["state"] is int ? (int)v["state"] : -1); } // PuffcoDabs.cs: the odometer for the dab tracker
                 catch (Exception e) { Log.Write("puffco dabs: " + e.Message); }
                 // All four at once when first connected or just changed; otherwise one profile a poll every 30 seconds.
@@ -345,10 +346,119 @@ partial class PuffcoService : Service
         }
     }
 
+    // Read with profile 0: the chamber (vapour control needs a 3D or 3DXL one on the Peak) and the boost, which
+    // puffco.app keeps the same on all four profiles and reads from profile 0.
+    object chamber, boostTemp, boostTime;
+
     object ReadProfile(Lorax l, int i)
     {
-        return J.O("name", l.Text("/u/app/hc/" + i + "/name"), "temp", l.Num("/u/app/hc/" + i + "/temp", 10), "time", l.Num("/u/app/hc/" + i + "/time", 200));
+        var p = "/u/app/hc/" + i + "/";
+        if (i == 0) { chamber = l.U8("/p/htr/chmt"); boostTemp = l.Num(p + "btmp", 10); boostTime = l.Num(p + "btim", 200); }
+        return J.O("name", l.Text(p + "name"), "temp", l.Num(p + "temp", 10), "time", l.Num(p + "time", 200), "vapor", Vapor(l.Num(p + "intn", 256)));
     }
+
+    // Vapour setting (puffco.app's Vapor enum, /u/app/hc/N/intn): 0 Smooth, 0.5 Bold, 1 Intense, 1.5 Extreme (3DXL only).
+    // Older firmware without the path reads as null.
+    static object Vapor(object v)
+    {
+        if (!(v is double) || double.IsNaN((double)v) || double.IsInfinity((double)v)) return null;
+        return Math.Max(0, Math.Min(1.5, Math.Round((double)v * 2) / 2));
+    }
+
+    // puffco.app: the Peak needs a 3D (3) or 3DXL (2) chamber for vapour control; Extreme needs the 3DXL. The Proxy always has it.
+    bool VaporOk() { return profiles != null && profiles.Any(f => f is Dictionary<string, object> && ((Dictionary<string, object>)f)["vapor"] != null) && (linkProxy || chamber is int && ((int)chamber == 2 || (int)chamber == 3)); }
+    bool ExtremeOk() { return !linkProxy && chamber is int && (int)chamber == 2; }
+
+    object SetVapor(object args)
+    {
+        int i = J.S(args, "index") == "" ? -1 : (int)J.N(args, "index"); // no index: the selected profile
+        var level = J.N(args, "level");
+        // Smooth, Bold and Intense only (the owner's choice); Extreme stays something set in Puffco's app.
+        if (level != 0 && level != 0.5 && level != 1) throw new ArgumentException("No such vapour setting.");
+        object back = null;
+        WithLink(l =>
+        {
+            if (i < 0) { var sel = l.I8("/p/app/hcs"); i = sel is int ? (int)sel : -1; }
+            if (i < 0 || i > 3) throw new InvalidOperationException("Pick one of the device's four profiles first.");
+            var path = "/u/app/hc/" + i + "/intn";
+            l.Write(path, l.Encode(level, 256));
+            back = Vapor(l.Num(path, 256)); // read back: the tile shows what the device holds, not what was asked
+            profParts[i] = ReadProfile(l, i);
+            if (profiles != null) { var copy = (object[])profiles.Clone(); copy[i] = profParts[i]; profiles = copy; }
+        });
+        Log.Write("puffco: vapour on profile " + (i + 1) + " set to " + level + ", reads back " + (back ?? "nothing"));
+        Refresh();
+        if (!(back is double) || (double)back != level) throw new InvalidOperationException("The device kept a different setting.");
+        return J.O("index", i, "vapor", back);
+    }
+
+    // A vapour setting from the panel for an extra profile or quick heat: 0, 0.5 or 1, or -1 when none was given.
+    static double VaporArg(object args)
+    {
+        if (J.S(args, "vapor") == "") return -1;
+        var v = J.N(args, "vapor");
+        return v == 0 || v == 0.5 || v == 1 ? v : -1;
+    }
+
+    // Puts the vapour setting on the temporary profile before it runs (as puffco.app does for its extra profiles).
+    // Devices without vapour control (no path, or a Peak without a 3D chamber) just run without it.
+    void RunVapor(Lorax l, double v)
+    {
+        if (v < 0 || !VaporOk()) return;
+        try { l.Write("/p/app/thc/intn", l.Encode(v, 256)); } catch (Lorax.LoraxError e) { Log.Write("puffco: vapour on the temporary profile: error " + e.Code); }
+    }
+
+    // During a session (state 8), as puffco.app's two boost buttons: more heat (/p/app/tmpo) or more time (/p/app/timo).
+    // Both hold the total added this session, so each tap writes the running total plus the Boost amount.
+    double addedTemp, addedTime;
+
+    object AddToSession(bool heat)
+    {
+        double total = 0;
+        WithLink(l =>
+        {
+            var st = l.U8("/p/app/stat/id");
+            if (!(st is int) || (int)st != 8) throw new InvalidOperationException("That works once the session has started.");
+            if (heat)
+            {
+                var step = boostTemp is double && (double)boostTemp > 0 ? (double)boostTemp : 5;
+                var sel = l.I8("/p/app/hcs");
+                var baseTemp = sel is int && (int)sel >= 0 && (int)sel <= 3 ? l.Num("/u/app/hc/" + sel + "/temp", 10) : l.Num("/p/app/thc/temp", 10);
+                var room = baseTemp is double ? 340 - (double)baseTemp : 60; // puffco.app stops at its top temperature, 644 °F
+                total = Math.Min(addedTemp + step, Math.Max(0, room));
+                if (total <= addedTemp) throw new InvalidOperationException("It is already at the hottest setting.");
+                l.Write("/p/app/tmpo", l.Encode(total, 10));
+                addedTemp = total;
+            }
+            else
+            {
+                var step = boostTime is double && (double)boostTime > 0 ? (double)boostTime : 10;
+                total = Math.Min(addedTime + step, 120); // puffco.app's longest time
+                if (total <= addedTime) throw new InvalidOperationException("It is already at the longest time.");
+                l.Write("/p/app/timo", l.Encode(total, 200));
+                addedTime = total;
+            }
+        });
+        Log.Write("puffco: added " + (heat ? "heat, " + addedTemp + " C" : "time, " + addedTime + " s") + " this session");
+        Refresh();
+        return J.O("heat", addedTemp, "time", addedTime);
+    }
+
+    // Boost (a double press while heating): puffco.app writes the same extra heat and time to all four profiles and the temporary one.
+    object SetBoost(object args)
+    {
+        var temp = Math.Max(1, Math.Min(20, J.N(args, "temp"))); // °C added: puffco.app's limits, 1-20 °C and 1-60 s
+        var time = Math.Max(1, Math.Min(60, J.N(args, "time")));
+        WithLink(l =>
+        {
+            for (int i = 0; i < 4; i++) { l.Write("/u/app/hc/" + i + "/btmp", l.Encode(temp, 10)); l.Write("/u/app/hc/" + i + "/btim", l.Encode(time, 200)); }
+            try { l.Write("/p/app/thc/btmp", l.Encode(temp, 10)); l.Write("/p/app/thc/btim", l.Encode(time, 200)); } catch (Lorax.LoraxError) { }
+            boostTemp = l.Num("/u/app/hc/0/btmp", 10); boostTime = l.Num("/u/app/hc/0/btim", 200);
+        });
+        Refresh();
+        return J.O("temp", boostTemp, "time", boostTime);
+    }
+
 
     object Current()
     {
@@ -372,7 +482,8 @@ partial class PuffcoService : Service
                     "state", state >= 0 && state < States.Length ? States[state] : "", "heating", state >= 7 && state <= 9, "stateId", state,
                     "battery", Finite(live["battery"]), "charging", charge >= 0 && charge <= 3, "chargeText", charge >= 0 && charge < Charge.Length ? Charge[charge] : "",
                     "heater", Finite(live["heater"]), "elapsed", Finite(live["elapsed"]), "total", Finite(live["total"]), "readAt", live.ContainsKey("readAt") ? live["readAt"] : null, "dabs", Finite(live["dabs"]),
-                    "profile", live["profile"], "stealth", live["stealth"] is int && (int)live["stealth"] == 1, "lantern", lantern, "profiles", profiles, "reconnecting", reconnecting);
+                    "profile", live["profile"], "stealth", live["stealth"] is int && (int)live["stealth"] == 1, "lantern", lantern, "profiles", profiles, "reconnecting", reconnecting,
+                    "chamber", chamber, "vaporOk", VaporOk(), "extremeOk", ExtremeOk(), "boostTemp", Finite(boostTemp), "boostTime", Finite(boostTime), "addedHeat", addedTemp, "addedTime", addedTime);
             }
             var snapshot = J.O("devices", devices, "device", device, "chosen", chosen == 0 ? "" : chosen.ToString("X12"),
                 "radio", radio, "stay", stay, "error", link == null && !reconnecting ? linkError : null, "pairing", pairing, "tries", tries);
@@ -421,6 +532,10 @@ partial class PuffcoService : Service
             case "pair": return Pair(Convert.ToUInt64(J.S(args, "address"), 16));
             case "profile": return Write("/p/app/hcs", new[] { (byte)(sbyte)Math.Max(0, Math.Min(3, (int)J.N(args, "index"))) });
             case "stealth": return Write("/u/app/ui/stlm", new[] { (byte)(J.B(args, "on") ? 1 : 0) });
+            case "vapor": return SetVapor(args);
+            case "boost": return SetBoost(args);
+            case "addHeat": return AddToSession(true);
+            case "addTime": return AddToSession(false);
             case "heat":
                 // Start uses the selected profile; stop aborts and returns to ready, as puffco.app does.
                 if (J.B(args, "on"))

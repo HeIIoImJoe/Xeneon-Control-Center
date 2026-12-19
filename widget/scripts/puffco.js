@@ -14,6 +14,37 @@ const puffAct = (action, args) => { puffUsedAt = Date.now(); return act('puffco'
 const puffUnits = () => ({ fahrenheit: tilesOfType('puffco').some((t) => t.fahrenheit) });
 const PUFF_TEMP = [204.4, 340], PUFF_TIME = [15, 120]; // puffco.app's limits: 400-644 °F, 15-120 seconds
 
+// Vapour setting per profile, as puffco.app names them (its Vapor enum). The owner wants Smooth, Bold and Intense
+// offered; Extreme (1.5, 3DXL only) is still named when Puffco's app set it, but is not offered here.
+const PUFF_VAPOR = [[0, 'Smooth', 'For flavour'], [0.5, 'Bold', 'Denser, still flavourful'], [1, 'Intense', 'Big clouds'], [1.5, 'Extreme', 'Set in Puffco\'s app']];
+const puffVaporName = (v) => { const k = PUFF_VAPOR.find((m) => m[0] === v); return k ? k[1] : ''; };
+const puffVaporUsable = () => PUFF_VAPOR.filter((m) => m[0] < 1.5);
+
+// Picks the vapour setting for one of the device's four profiles; the companion reads it back after writing.
+function puffVaporSheet(index) {
+  puffUsedAt = Date.now();
+  return openSheet('Vapour', async () => {
+    const x = puffDevice();
+    if (!x || !x.profiles || !x.profiles[index]) return [{ heading: 'Not connected' }];
+    const f = x.profiles[index];
+    return [{ heading: f.name || 'Profile ' + (index + 1), note: 'How strong and dense the vapour feels.' }].concat(puffVaporUsable().map(([v, name, sub]) => ({
+      title: name, sub, icon: 'gauge', active: f.vapor === v,
+      tap: async () => { const r = await puffAct('vapor', { index, level: v }); if (r !== undefined) toast((f.name || 'Profile ' + (index + 1)) + ': ' + puffVaporName(r.vapor)); } })));
+  }, true);
+}
+
+function puffBoost(x) {
+  const pop = popup('Boost');
+  pop.body.classList.add('nlBody');
+  const u = puffUnits();
+  const v = { temp: puffHas(x.boostTemp) ? x.boostTemp : 5, time: puffHas(x.boostTime) ? x.boostTime : 15 };
+  pop.body.append(
+    puffStepper('Extra heat', v.temp, [1, 20], u.fahrenheit ? 1 / 1.8 : 1, (c) => '+' + (u.fahrenheit ? Math.round(c * 1.8) + '°F' : Math.round(c) + '°C'), (c) => { v.temp = c; }),
+    puffStepper('Extra time', v.time, [1, 60], 1, (s) => '+' + Math.round(s) + ' s', (s) => { v.time = Math.round(s); }),
+    h('div.nlRow', null, h('button.pill', { onclick: async () => { if (await puffAct('boost', v) !== undefined) { toast('Boost set'); pop.close(); } } }, icon('check'), 'Set'),
+      h('span.sub', null, 'What the + buttons add during a session (and a double press on the device). The same for every profile, as in Puffco\'s app.')));
+}
+
 // A button that needs a second tap within four seconds (anything that starts or stops heating).
 function puffConfirm(button, label, armedLabel, run) {
   let armed = 0;
@@ -73,15 +104,32 @@ function puffEditor(o) {
   if (o.custom) v.color = o.color || '';
   const name = h('input', { type: 'text', value: v.name, maxLength: 31, placeholder: 'Name', 'aria-label': 'Name' });
   const stepTemp = u.fahrenheit ? 5 / 1.8 : 5;
+  // Vapour: on one of the device's four (when the device has vapour control) it is sent after the rest and read back;
+  // an extra profile keeps it on this PC and puts it on the temporary profile each time it runs.
+  const x = puffDevice();
+  let vapor = null;
+  if (o.custom || (o.vapor !== undefined && o.vapor !== null && x)) {
+    v.vapor = puffHas(o.vapor) && o.vapor <= 1 ? o.vapor : 0;
+    vapor = h('div.nlField', null);
+    const draw = () => vapor.replaceChildren(h('span', null, 'Vapour'), h('div.nlRow', null, ...puffVaporUsable().map(([n, label]) =>
+      h('button.pill' + (v.vapor === n ? '' : '.quiet'), { onclick: () => { v.vapor = n; draw(); } }, label))));
+    draw();
+  }
+  // Boost is one setting for every profile on the device (as in Puffco's app): shown here so it is easy to find.
+  const boost = x && puffHas(x.boostTemp) ? h('div.nlField', null, h('span', null, 'Boost (all profiles)'), h('div.nlRow', null,
+    h('button.pill.quiet', { onclick: () => puffBoost(x) }, icon('add'), '+' + (u.fahrenheit ? Math.round(x.boostTemp * 1.8) + '°F' : Math.round(x.boostTemp) + '°C') + ' · +' + Math.round(x.boostTime || 0) + ' s'))) : null;
   pop.body.append(
     h('label.nlField', null, h('span', null, 'Name'), name),
     puffStepper('Temperature', v.temp, PUFF_TEMP, stepTemp, (c) => puffTemp(c, u), (c) => { v.temp = c; }),
     puffStepper('Time', v.time, PUFF_TIME, 5, puffTime, (s) => { v.time = Math.round(s); }),
     puffLightChoice(v, o.custom ? 'No light of its own' : 'Keep its light'),
+    vapor,
+    boost,
     h('div.nlRow', null, h('button.pill', { onclick: async () => {
       const args = { name: name.value.trim(), temp: v.temp, time: v.time, color: v.color, light: v.light };
       if (!args.name) return toast('Give it a name first.');
-      const r = o.custom ? await puffAct('saveCustom', Object.assign({ id: o.id || '' }, args)) : await puffAct('editProfile', Object.assign({ index: o.index }, args));
+      let r = o.custom ? await puffAct('saveCustom', Object.assign({ id: o.id || '', vapor: v.vapor }, args)) : await puffAct('editProfile', Object.assign({ index: o.index }, args));
+      if (r !== undefined && !o.custom && vapor && v.vapor !== o.vapor) r = await puffAct('vapor', { index: o.index, level: v.vapor });
       if (r !== undefined) { toast('Saved ' + args.name); pop.close(); }
     } }, icon('check'), 'Save'),
     o.note ? h('span.sub', null, o.note) : null));
@@ -133,7 +181,7 @@ function puffCustomSheet(c) {
         : { title: 'Pin to the tile', sub: 'Shows next to the four on the device', icon: 'pin', tap: () => puffAct('pinCustom', { id: c.id, on: true }) },
       c.pin > 1 ? { title: 'Move earlier on the tile', icon: 'layers', tap: () => puffAct('movePin', { id: c.id, dir: -1 }) } : null,
       c.pin && c.pin < puffPinned().length ? { title: 'Move later on the tile', icon: 'layers', tap: () => puffAct('movePin', { id: c.id, dir: 1 }) } : null,
-      { title: 'Edit', icon: 'edit', tap: () => puffEditor({ title: 'Edit ' + c.name, custom: true, id: c.id, name: c.name, temp: c.temp, time: c.time, color: c.color, light: c.light }) },
+      { title: 'Edit', icon: 'edit', tap: () => puffEditor({ title: 'Edit ' + c.name, custom: true, id: c.id, name: c.name, temp: c.temp, time: c.time, color: c.color, light: c.light, vapor: c.vapor }) },
       { title: 'Delete', sub: 'Only from this PC', icon: 'trash', confirm: true, tap: () => puffAct('deleteCustom', { id: c.id }) }
     ].filter(Boolean);
   }, true);
@@ -271,9 +319,11 @@ function puffcoSheet() {
     }
     if (x) {
       rows.push({ heading: 'Heat profiles on ' + (x.name || x.product), note: 'Tap one to change its name, heat, time or light.' });
-      (x.profiles || []).forEach((f, i) => rows.push({ title: f.name || 'Profile ' + (i + 1), sub: puffTemp(f.temp, u) + ' · ' + puffTime(f.time) + (f.mood ? ' · mood light' : ''),
+      (x.profiles || []).forEach((f, i) => rows.push({ title: f.name || 'Profile ' + (i + 1), sub: puffTemp(f.temp, u) + ' · ' + puffTime(f.time) + (x.vaporOk && puffVaporName(f.vapor) ? ' · ' + puffVaporName(f.vapor) : '') + (f.mood ? ' · mood light' : ''),
         color: f.color || undefined, icon: 'bolt', active: x.profile === i,
-        tap: () => puffEditor({ title: 'Profile ' + (i + 1), index: i, name: f.name, temp: f.temp, time: f.time }) }));
+        tap: () => puffEditor({ title: 'Profile ' + (i + 1), index: i, name: f.name, temp: f.temp, time: f.time, vapor: x.vaporOk ? f.vapor : undefined }) }));
+      if (puffHas(x.boostTemp)) rows.push({ title: 'Boost', sub: '+' + (u.fahrenheit ? Math.round(x.boostTemp * 1.8) + '°F' : Math.round(x.boostTemp) + '°C') + ' · +' + Math.round(x.boostTime || 0) + ' s',
+        icon: 'add', tap: () => puffBoost(x) });
     }
     rows.push({ heading: 'Extra profiles on this PC', note: 'As many as you like. They run without changing the four on the device.' });
     puffPinned(p).concat((p.custom || []).filter((c) => !(c.pin > 0))).forEach((c) => rows.push({ title: c.name,
@@ -405,10 +455,24 @@ TYPES.puffco = {
       () => { const x = puffDevice(); return puffAct('heat', { on: !(x && x.heating) }); });
     // Quick heat: drag round the ring to set the heat, OK, then the time, OK, then Go. A one-off: nothing is saved.
     const quickBtn = h('button.puffQuick', null, icon('timer'), h('span', null, 'Quick'));
-    const buttons = h('div.puffButtons', null, heat, quickBtn, stealth, lantern);
+    // Vapour: the selected profile's setting (devices and chambers that have it only); tap to change it.
+    const vaporBtn = h('button.puffVapor', { hidden: true, onclick: () => { const x = puffDevice(); if (x && x.profile >= 0) puffVaporSheet(x.profile); else toast('Pick one of the four profiles first.'); } },
+      icon('gauge'), h('span', null, 'Vapour'));
+    // Once the session starts (Ready): more heat or more time, by the Boost amounts (set under Boost), as in Puffco's app.
+    const addRun = async (action) => {
+      const r = await puffAct(action, {});
+      if (r) toast(action === 'addHeat' ? 'Heat +' + puffAdd(r.heat) + ' this session' : 'Time +' + Math.round(r.time) + ' s this session');
+    };
+    const puffAdd = (c) => (t.fahrenheit ? Math.round(c * 1.8) + '°F' : Math.round(c) + '°C'); // a difference, so no +32
+    const addHeatBtn = h('button.puffAdd', { hidden: true, onclick: () => addRun('addHeat') }, icon('add'), h('span', null, 'Heat'));
+    const addTimeBtn = h('button.puffAdd', { hidden: true, onclick: () => addRun('addTime') }, icon('add'), h('span', null, 'Time'));
+    const buttons = h('div.puffButtons', null, heat, quickBtn, addHeatBtn, addTimeBtn, vaporBtn, stealth, lantern);
     const qBack = h('button', null, icon('close'), h('span', null, 'Cancel'));
     const qNext = h('button.puffHeat', null, icon('check'), h('span', null, 'OK'));
-    const quickBar = h('div.puffButtons.puffQuickBar', { hidden: true }, qBack, qNext);
+    // At the Go step: the vapour setting for this one heat (tap to go Smooth, Bold, Intense), when the device has it.
+    const qVapor = h('button', { hidden: true }, icon('gauge'), h('span', null, 'Smooth'));
+    qVapor.onclick = () => { if (!quick) return; const all = puffVaporUsable(); const i = all.findIndex((m) => m[0] === quick.vapor); quick.vapor = all[(i + 1) % all.length][0]; puffUsedAt = Date.now(); qDraw(); };
+    const quickBar = h('div.puffButtons.puffQuickBar', { hidden: true }, qBack, qVapor, qNext);
     const knob = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
     knob.setAttribute('class', 'puffKnob'); knob.setAttribute('r', '6');
     dial.querySelector('svg').append(knob);
@@ -435,6 +499,9 @@ TYPES.puffco = {
       setText(qNext.lastChild, quick.step === 'go' ? 'Go' : 'OK');
       setText(qBack.lastChild, quick.step === 'temp' ? 'Cancel' : 'Back');
       qNext.replaceChild(icon(quick.step === 'go' ? 'bolt' : 'check'), qNext.firstChild);
+      const qx = puffDevice();
+      qVapor.hidden = quick.step !== 'go' || !(qx && qx.vaporOk);
+      setText(qVapor.lastChild, puffVaporName(quick.vapor) || 'Smooth');
     };
     const quickEnd = (redraw) => {
       quick = null;
@@ -446,7 +513,8 @@ TYPES.puffco = {
       const x = puffDevice();
       if (!x || x.heating) return;
       const now = x.profile >= 0 && x.profiles ? x.profiles[x.profile] : null;
-      quick = { step: 'temp', temp: clamp(now && puffHas(now.temp) ? now.temp : 250, PUFF_TEMP[0], PUFF_TEMP[1]), time: clamp(now && puffHas(now.time) ? Math.round(now.time / 5) * 5 : 45, PUFF_TIME[0], PUFF_TIME[1]) };
+      quick = { step: 'temp', temp: clamp(now && puffHas(now.temp) ? now.temp : 250, PUFF_TEMP[0], PUFF_TEMP[1]), time: clamp(now && puffHas(now.time) ? Math.round(now.time / 5) * 5 : 45, PUFF_TIME[0], PUFF_TIME[1]),
+        vapor: now && puffHas(now.vapor) && now.vapor <= 1 ? now.vapor : 0 };
       puffUsedAt = Date.now();
       node.classList.add('quick');
       buttons.hidden = true; quickBar.hidden = false;
@@ -457,7 +525,7 @@ TYPES.puffco = {
       puffUsedAt = Date.now();
       if (quick.step === 'temp') quick.step = 'time';
       else if (quick.step === 'time') quick.step = 'go';
-      else { const args = { temp: quick.temp, time: quick.time }; quickEnd(true); puffTarget = args.temp; puffAct('runQuick', args); return; }
+      else { const qx = puffDevice(); const args = { temp: quick.temp, time: quick.time }; if (qx && qx.vaporOk) args.vapor = quick.vapor; quickEnd(true); puffTarget = args.temp; puffAct('runQuick', args); return; }
       qDraw();
     };
     qBack.onclick = () => { if (!quick) return; if (quick.step === 'temp') return quickEnd(true); quick.step = quick.step === 'go' ? 'time' : 'temp'; qDraw(); };
@@ -575,13 +643,20 @@ TYPES.puffco = {
       if (!heat.classList.contains('armed')) setText(heat.lastChild, x.heating ? 'Stop' : 'Start');
       stealth.classList.toggle('on', !!x.stealth);
       lantern.classList.toggle('on', !!x.lantern);
+      const vName = x.vaporOk && chosen ? puffVaporName(chosen.vapor) : '';
+      vaporBtn.hidden = !vName || !!x.heating;
+      const inSession = !!x.heating && x.stateId === 8;
+      addHeatBtn.hidden = addTimeBtn.hidden = !inSession;
+      setText(addHeatBtn.lastChild, puffAdd(puffHas(x.boostTemp) ? x.boostTemp : 5));
+      setText(addTimeBtn.lastChild, Math.round(puffHas(x.boostTime) ? x.boostTime : 10) + ' s');
+      setText(vaporBtn.lastChild, vName || 'Vapour');
       // The device's four, then the pinned extra profiles (tap twice: those start heating). Never redrawn under a half-confirmed tap.
       const pinned = t.noExtras ? [] : puffPinned(p);
       const next = JSON.stringify([x.profiles, x.profile, pinned, x.running, t.fahrenheit]);
       if (next !== profKey && !profiles.querySelector('.armed')) {
         profKey = next;
         const pill = (f, cls) => h('button.puffProfile' + cls + (f.color ? '' : f.mood || f.light ? '.mood' : ''), { style: f.color ? { '--puff': f.color } : {} },
-          h('i.puffDot'), h('b', null, f.name || 'Profile'), h('span.sub', null, puffTemp(f.temp, t) + (puffHas(f.time) ? ' · ' + puffTime(f.time) : '')));
+          h('i.puffDot'), h('b', null, f.name || 'Profile'), h('span.sub', null, puffTemp(f.temp, t) + (puffHas(f.time) ? ' · ' + puffTime(f.time) : '') + (x.vaporOk && puffVaporName(f.vapor) ? ' · ' + puffVaporName(f.vapor) : '')));
         profiles.replaceChildren(...(x.profiles || []).map((f, i) => {
           const b = pill(Object.assign({}, f, { name: f.name || 'Profile ' + (i + 1) }), x.profile === i ? '.on' : '');
           b.onclick = () => puffAct('profile', { index: i });

@@ -132,7 +132,7 @@ partial class CenterpieceService
     object OverlayView()
     {
         lock (ovGate)
-            return J.O("on", ovOn, "uk", ovUk, "legends", ovLegends, "show", ovShow, "items", ItemsView(), "status", ovStatus, "frames", ovFrames,
+            return J.O("on", ovOn, "uk", ovUk, "legends", ovLegends, "show", ovShow, "items", ItemsView(), "status", ovStatus,
                 "timerEnd", ovTimerEnd, "timerLength", ovTimerLength, "hotkeys", ovHotkeys, "sleep", ovSleepMin, "asleep", ovOn && ovAsleep != null, "legendStyle", ovStyle.View(), "keyJobs", KeyJobsView(),
                 "styleChoices", J.O("fonts", LegendStyle.Fonts, "sizes", LegendStyle.Sizes, "weights", LegendStyle.Weights, "effects", LegendStyle.Effects),
                 "catalog", OverlayAddins.All().Select(a => J.O("id", a.Id, "name", a.Name, "w", a.W, "h", a.H, "x", a.X, "y", a.Y, "group", a.Group, "options", OptionsView(a.Id))).ToArray());
@@ -145,9 +145,11 @@ partial class CenterpieceService
             case "overlay": return OverlayView();
             case "overlayFlash": Interlocked.Exchange(ref quietRead, 1); return OverlayFlash(args);
             case "overlayValues": Interlocked.Exchange(ref quietRead, 1); return AddinValues(args);
-            case "overlayAddin": { var r = OverlayAddinRegister(args); ovForce = true; ovWake.Set(); Changes.Bump(); return r; }
-            case "overlayAddinRemove": { var r = OverlayAddinRemove(args); ovForce = true; ovWake.Set(); Changes.Bump(); return r; }
-            case "overlayAddinKeep": { var r = OverlayAddinKeep(args); ovForce = true; ovWake.Set(); Changes.Bump(); return r; }
+            // Only a real change redraws the frame (the panel repeats its list every 10 minutes); the panel's catalog
+            // follows through the service's own read, which bumps only if the view changed.
+            case "overlayAddin": { var r = OverlayAddinRegister(args); if ((bool)r) { ovForce = true; ovWake.Set(); } return r; }
+            case "overlayAddinRemove": { var r = OverlayAddinRemove(args); if ((bool)r) { ovForce = true; ovWake.Set(); } return r; }
+            case "overlayAddinKeep": { var r = OverlayAddinKeep(args); if ((int)r > 0) { ovForce = true; ovWake.Set(); } return r; }
             case "overlaySet":
                 {
                     bool turnOn = false, turnOff = false;
@@ -263,7 +265,9 @@ partial class CenterpieceService
                 continue;
             }
             // Shift and Caps Lock are looked at every 25 ms, so the legends change as soon as they are pressed
-            for (int w = 0; w < 10 && !ovStop; w++) { if (ovWake.WaitOne(25)) break; if (KeyState() != ovKeyState) break; }
+            // Looked at every 100 ms (Shift and Caps Lock every 25 ms), so a counter that changes each second (a song's time, a
+            // timer) is sent within 100 ms of the change and never skips a second.
+            for (int w = 0; w < 4 && !ovStop; w++) { if (ovWake.WaitOne(25)) break; if (KeyState() != ovKeyState) break; }
         }
         ovAsleep = null; // off: nothing is held back any more
         try { OverlayRestore(); }
@@ -297,9 +301,12 @@ partial class CenterpieceService
             + "|" + caps + shift + ovUk + ovLegends + "|S" + ovStyle.Key() + "|L" + ovLayer + "@" + ovKeymapAt.Ticks + "|F" + (ovFocus == null ? "" : ovFocus.P + ovFocus.X + "," + ovFocus.Y) + "|X" + FlashModel() + "|T" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(OverlayTheme.Current); // a new theme (OverlayTheme.Current replaced) redraws
         bool force = ovForce;
         if (model == ovModel && ovReady && !force) return;
-        if (!force && !keysChanged && (DateTime.UtcNow - ovSentAt).TotalMilliseconds < 1000) return; // Shift and Caps Lock show at once
+        // About one frame a second at most, counted from the start of the last send. (Counted from its end, frames came every
+        // 1.3-1.5 s once the upload's own time was added, so a song's seconds on the keyboard skipped.) Shift and Caps Lock show at once.
+        if (!force && !keysChanged && (DateTime.UtcNow - ovSentAt).TotalMilliseconds < MinFrameMs) return;
         if (doing != "") return; // a skin is being sent; wait
         if (!Monitor.TryEnter(device, 300)) return;
+        var started = DateTime.UtcNow;
         try
         {
             using (var link = Link.Open(ScreenId, 1, 3))
@@ -311,13 +318,15 @@ partial class CenterpieceService
             }
         }
         finally { Monitor.Exit(device); }
-        ovModel = model; ovSentAt = DateTime.UtcNow; ovFrames++;
+        ovModel = model; ovSentAt = started; ovFrames++;
         int n = items.Count(i => i.P != "caps" && OverlayAddins.Get(i.P) != null); // missing add-ins are not drawn
+        // No Changes.Bump per frame: nothing the panel shows changes with a frame, and each bump sent every screen the
+        // whole state again (about 150 KB) and redrew every tile on it, once per keyboard frame.
         SetStatus(n == 0 ? (show ? "On: legends only" : "On: plugins hidden (Ctrl+Alt+P)") : "On: " + n + (n == 1 ? " plugin" : " plugins"));
-        Changes.Bump();
     }
 
-    void SetStatus(string s) { lock (ovGate) { if (ovStatus == s) return; ovStatus = s; } Changes.Bump(); }
+    // A new status reaches the panel through a fresh read of this service (which bumps only if its view changed).
+    void SetStatus(string s) { lock (ovGate) { if (ovStatus == s) return; ovStatus = s; } Refresh(); }
 
     [DllImport("user32.dll")] static extern short GetKeyState(int key);
     // ---------- Talking to the keyboard ----------
@@ -578,17 +587,16 @@ partial class CenterpieceService
     }
 
     // A short text that changes only when the picture would; the frame is redrawn only when it does.
-    string PluginModel(string plugin)
+    string PluginModel(string plugin, OvItem item)
     {
         if (Readings.ContainsKey(plugin) || Groups.ContainsKey(plugin))
-            return string.Join(",", ReadingsOf(plugin).Select(k => Show(k, Reading(k)))) + (Readings.ContainsKey(plugin) ? "#" + ovSamples : "");
+            return string.Join(",", ReadingsOf(plugin).Select(k => Show(k, Reading(k)))) + (Readings.ContainsKey(plugin) && OptOf(item, "graph") != "off" ? "#" + ovSamples : ""); // the graph moves on each sample; without it only the shown value counts
         switch (plugin)
         {
             case "media":
                 {
                     var m = Svc("media") == null ? null : Svc("media").Snapshot;
-                    double len = J.N(m, "length"), pos = J.N(m, "position");
-                    return J.S(m, "title") + "|" + J.S(m, "artist") + "|" + J.B(m, "playing") + "|" + J.S(m, "art") + "|" + (int)pos;
+                    return J.S(m, "title") + "|" + J.S(m, "artist") + "|" + J.B(m, "playing") + "|" + J.S(m, "art") + "|" + (int)MediaPosition(m);
                 }
             case "clock": return DateTime.Now.ToString("yyyyMMddHHmm");
             case "timer": return ovTimerEnd == 0 ? "none" : (TimerLeft() / 1000).ToString();
@@ -597,6 +605,21 @@ partial class CenterpieceService
             case "discord": return DiscordModel();
         }
         return "";
+    }
+
+    // The playing song's position now. The media service reads it once a second, so between reads it is carried on from
+    // when that read arrived; the time on the keyboard then turns over on the second, like the panel's.
+    const int MinFrameMs = 900;
+    readonly object mediaGate = new object();
+    object mediaSeen; DateTime mediaSeenAt;
+    double MediaPosition(object m)
+    {
+        if (m == null) return 0;
+        double pos = J.N(m, "position"), len = J.N(m, "length");
+        DateTime seen;
+        lock (mediaGate) { if (!ReferenceEquals(m, mediaSeen)) { mediaSeen = m; mediaSeenAt = DateTime.UtcNow; } seen = mediaSeenAt; }
+        if (J.B(m, "playing")) pos += Math.Min(2, (DateTime.UtcNow - seen).TotalSeconds);
+        return len > 0 ? Math.Min(pos, len) : pos;
     }
 
     long TimerLeft() { return ovTimerEnd == 0 ? 0 : Math.Max(0, ovTimerEnd - NowMs()); }
@@ -1025,7 +1048,7 @@ partial class CenterpieceService
         float pad = 8;
         if (J.S(m, "title") == "") { Text(g, "Nothing playing", 12, FontStyle.Bold, Dim, r, StringAlignment.Center, true, StringAlignment.Center); return; }
         var art = Art(J.S(m, "art"));
-        double len = Opt("bar") == "off" ? 0 : J.N(m, "length"), pos = J.N(m, "position");
+        double len = Opt("bar") == "off" ? 0 : J.N(m, "length"), pos = MediaPosition(m);
         bool playing = J.B(m, "playing");
         RectangleF box, text;
         if (Opt("art") == "off") { box = RectangleF.Empty; text = new RectangleF(r.X + pad + 4, r.Y + pad, r.Width - pad * 2 - 8, r.Height - pad * 2); }

@@ -243,6 +243,15 @@ partial class CenterpieceService
     // ----- Puffco: heat state, countdown and battery -----
     static void RegisterPuffco()
     {
+        // Seconds of the dab left, counted on from when the device was last read (readAt, at most 3 s on), as the panel does:
+        // the device is read about every 1-1.4 s while it heats, so the keyboard's countdown skipped seconds. -1: no countdown.
+        Func<AddinContext, object, double> left = (c, d) =>
+        {
+            double total = J.N(d, "total");
+            if ((int)J.N(d, "stateId") != 8 || total <= 0) return -1;
+            double at = J.N(d, "readAt"), run = at > 0 ? Math.Max(0, Math.Min(3000, c.NowMs - at)) / 1000 : 0;
+            return Math.Max(0, total - Math.Min(total, J.N(d, "elapsed") + run));
+        };
         OverlayAddins.Register(new OverlayAddin
         {
             Id = "puffco", Name = "Puffco", W = 300, H = 104, Wants = new[] { "puffco" },
@@ -250,8 +259,8 @@ partial class CenterpieceService
             {
                 var d = J.Get(c.Snap("puffco"), "device");
                 if (d == null) return "none";
-                long left = (int)J.N(d, "stateId") == 8 && J.N(d, "total") > 0 ? (long)Math.Max(0, J.N(d, "total") - J.N(d, "elapsed")) : -1;
-                return J.S(d, "state") + "|" + left + "|" + (int)J.N(d, "battery") + "|" + J.B(d, "charging") + "|" + ((int)J.N(d, "stateId") == 7 ? ((int)J.N(d, "heater")).ToString() : "");
+                double l = left(c, d);
+                return J.S(d, "state") + "|" + (l < 0 ? -1 : (long)l) + "|" + (int)J.N(d, "battery") + "|" + J.B(d, "charging") + "|" + ((int)J.N(d, "stateId") == 7 ? ((int)J.N(d, "heater")).ToString() : "");
             },
             Draw = (c, g, r) =>
             {
@@ -261,7 +270,8 @@ partial class CenterpieceService
                 int id = (int)J.N(d, "stateId");
                 double total = J.N(d, "total"), elapsed = J.N(d, "elapsed");
                 string value; double share = -1; Color tone = t.Text;
-                if (id == 8 && total > 0) { value = Duration((long)Math.Max(0, total - elapsed)); share = elapsed / total; tone = t.Accent; }
+                double l = left(c, d);
+                if (l >= 0) { value = Duration((long)l); share = (total - l) / total; tone = t.Accent; }
                 else if (id == 7) { value = J.N(d, "heater") > 0 ? ((int)J.N(d, "heater")) + "°" : "Heating"; tone = t.Hot; }
                 else value = J.S(d, "state");
                 int bat = (int)J.N(d, "battery");
