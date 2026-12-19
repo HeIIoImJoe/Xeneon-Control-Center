@@ -14,7 +14,7 @@
 #   -Local      accepted and ignored: releasing from this PC is now the only way
 # Needs Git and GitHub CLI (signed in with: gh auth login).
 param([string]$Notes = '', [switch]$Local, [switch]$Unsigned, [switch]$DryRun, [switch]$ShipPaks,
-  [string]$OwnerData = (Join-Path (Split-Path $PSScriptRoot -Parent) 'Xeneon Control Center App\data'),
+  [string]$OwnerData = '',
   # For trying the steps out with -DryRun only: a program standing in for SignPath's, and a throwaway signing key.
   [string]$SignedExe = '', [string]$KeyFile = '')
 $ErrorActionPreference = 'Stop'
@@ -87,6 +87,12 @@ if (-not (Test-Path "$root\scan-paks.ps1")) { throw 'scan-paks.ps1 is missing, s
 try { & "$root\scan-paks.ps1" $stage $clone "$root\skins" } catch { throw "$($_.Exception.Message) Nothing was published." }
 
 # Every key, sign-in and account value from the owner's own copy (if it is on this PC): none may appear. Values are never printed.
+# The copy is the installed one that is running (not this folder's), else a sibling 'Xeneon Control Center App' folder.
+if (-not $OwnerData) {
+  $live = Get-Process -Name 'Xeneon Control Center' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and -not $_.Path.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
+  $OwnerData = if ($live) { Join-Path (Split-Path $live.Path -Parent) 'data' } else { Join-Path (Split-Path $root -Parent) 'Xeneon Control Center App\data' }
+}
+if (-not (Test-Path $OwnerData)) { Write-Output "No copy of your own was found to check private values against (looked in $OwnerData): start your installed app, or pass -OwnerData." }
 if (Test-Path $OwnerData) {
   $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer; $ser.MaxJsonLength = [int]::MaxValue
   $secrets = New-Object System.Collections.Generic.List[object]

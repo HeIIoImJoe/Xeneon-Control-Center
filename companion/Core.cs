@@ -402,6 +402,7 @@ static class Program
             ServicePointManager.DefaultConnectionLimit = 20;
             ServicePointManager.Expect100Continue = false;
 
+            new System.Threading.Thread(MoveStartToTask) { IsBackground = true }.Start();
             Go2Rtc.Stop(); // one left over from an earlier run
             ClipService.KillLeftovers();
             SpeedService.KillBrowsers();
@@ -547,15 +548,35 @@ static class Program
 
     static bool StartsWithWindows
     {
-        get { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue(RunName) != null; }
+        get { return RunValue() != null || StartupTask.Exists(); }
         set
         {
+            // A sign-in task starts sooner than the Run key (StartupTask.cs); the Run key stays the fallback.
+            bool task = value && StartupTask.Register(Application.ExecutablePath);
+            if (!value) StartupTask.Remove();
             using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
             {
-                if (value) k.SetValue(RunName, "\"" + Application.ExecutablePath + "\"");
+                if (value && !task) k.SetValue(RunName, "\"" + Application.ExecutablePath + "\"");
                 else k.DeleteValue(RunName, false);
             }
         }
+    }
+
+    static string RunValue() { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k == null ? null : k.GetValue(RunName) as string; }
+
+    // Moves an existing Run-key start over to the sign-in task, once, but only when it starts this very exe: a test
+    // copy run from another folder leaves the real install's start alone.
+    static void MoveStartToTask()
+    {
+        try
+        {
+            var run = RunValue();
+            if (run == null || !string.Equals(run.Trim().Trim('"'), Application.ExecutablePath, StringComparison.OrdinalIgnoreCase)) return;
+            if (!StartupTask.Register(Application.ExecutablePath)) return;
+            using (var k = Registry.CurrentUser.CreateSubKey(RunKey)) k.DeleteValue(RunName, false);
+            Log.Write("startup: now starts from a sign-in task, without Windows' startup delay");
+        }
+        catch (Exception e) { Log.Write("startup: " + e.Message); }
     }
 
     static Icon MakeIcon()
