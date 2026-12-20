@@ -98,7 +98,8 @@ static class StreamsWeb
             // A plain app window on its own profile: no sign-in to the Windows account, no sync, nothing else.
             var args = "--app=\"" + url + "\" --user-data-dir=\"" + Profile + "\" --no-first-run --no-default-browser-check" +
                 " --hide-crash-restore-bubble --disable-sync --disable-features=msImplicitSignin,msEdgeAutoSignIn" +
-                " --autoplay-policy=no-user-gesture-required --window-position=" + b.X + "," + b.Y + " --window-size=" + b.Width + "," + b.Height;
+                " --autoplay-policy=no-user-gesture-required --window-position=" + b.X + "," + b.Y + " --window-size=" + b.Width + "," + b.Height +
+                PanelGpu.SwitchFor(System.Windows.Forms.Screen.FromRectangle(b).DeviceName); // the card wired to the screen it opens on (PanelGpu.cs)
             using (Process.Start(new ProcessStartInfo(edge, args) { UseShellExecute = false })) { }
             // Edge may hand the page to the profile's running process, or start itself again: either way it is found by
             // the profile folder on its command line, and the new window is the one that was not there before.

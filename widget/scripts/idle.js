@@ -124,6 +124,7 @@ function idleEnter(why) {
   if (why !== 'manual') idle.trying = '';
   document.body.append(idle.node);
   document.documentElement.toggleAttribute('data-idle', true);
+  if (typeof applyBackdropHold === 'function') applyBackdropHold(); // nothing under the screensaver keeps moving (core.js applyQuiet)
   if (!$('sheet').hidden) closeSheet();
   idleDraw();
   const s = idleSettingsNow();
@@ -154,6 +155,7 @@ function idleWake(forPopup, why) {
   if (idle.scene) { idle.scene.stop(); idle.scene = null; }
   if (idle.node) { idle.node.replaceChildren(); idle.node.remove(); }
   document.documentElement.toggleAttribute('data-idle', false);
+  if (typeof applyBackdropHold === 'function') applyBackdropHold();
   idleUndim();
 }
 

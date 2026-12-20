@@ -17,6 +17,7 @@ static class GameGuard
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out int pid);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w, out Rect r);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr w, int index);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr w, StringBuilder text, int max);
     [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int L, T, R, B; }
@@ -57,6 +58,35 @@ static class GameGuard
             return full ? name : null;
         }
         catch (Exception) { return null; }
+    }
+
+    static readonly object gate = new object();
+    static DateTime lookedAt = DateTime.MinValue, gameAt = DateTime.MinValue;
+    static bool inFront;
+    // Whether a full-screen game is in front, looked at no more than once a second however many ask.
+    public static bool InFront()
+    {
+        lock (gate)
+        {
+            var now = DateTime.UtcNow;
+            if ((now - lookedAt).TotalSeconds >= 1) { lookedAt = now; inFront = GameInFront() != null && !Captioned(); if (inFront) gameAt = now; }
+            return inFront;
+        }
+    }
+    // For the panel's quiet mode and the food browser only (the key guard keeps its wider test): a window with a title bar
+    // filling its screen is a maximised program, not a game; on a monitor without a taskbar a maximised window reaches past
+    // every edge. Borderless games have no title bar; exclusive full-screen ones are not windows with one either.
+    static bool Captioned()
+    {
+        int state;
+        if (SHQueryUserNotificationState(out state) == 0 && state == 3) return false;
+        return (GetWindowLong(GetForegroundWindow(), -16) & 0x00C00000) == 0x00C00000; // GWL_STYLE, WS_CAPTION
+    }
+    // A game in front now or within the last few minutes: a quick look at another window is not the game ending.
+    public static bool Playing(double minutes)
+    {
+        InFront();
+        lock (gate) return (DateTime.UtcNow - gameAt).TotalMinutes < minutes;
     }
 
     // Throws the message for the panel when a full-screen game is in front.

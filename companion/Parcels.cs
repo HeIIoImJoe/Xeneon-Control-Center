@@ -41,10 +41,10 @@ class ParcelService : Service
         }
         catch (Exception) { }
         var web = FoodService.Web;
-        web.Extras.Add(new FoodWeb.Extra { Name = "parcels: Shop", Wanted = () => shop.Enabled, Run = () => { Poll(shop, PollShop); return Active ? 600 : 1800; } });
+        web.Extras.Add(new FoodWeb.Extra { Name = "parcels: Shop", Wanted = () => shop.Enabled, Busy = () => Active, Run = () => { Poll(shop, PollShop); return Active ? 600 : 1800; } });
         // Gently: parcels change a few times a day, so signed-in sites are read every 10-15 minutes at most.
-        web.Extras.Add(new FoodWeb.Extra { Name = "parcels: Amazon", Wanted = () => amazon.Enabled, Run = () => { Poll(amazon, PollAmazon); return Active ? 900 : 2700; } });
-        web.Extras.Add(new FoodWeb.Extra { Name = "parcels: carriers", Wanted = () => Numbers().Any(), Run = () => { PollCarriers(); return 60; } });
+        web.Extras.Add(new FoodWeb.Extra { Name = "parcels: Amazon", Wanted = () => amazon.Enabled, Busy = () => Active, Run = () => { Poll(amazon, PollAmazon); return Active ? 900 : 2700; } });
+        web.Extras.Add(new FoodWeb.Extra { Name = "parcels: carriers", Wanted = () => Numbers().Any(), Busy = () => Active, Run = () => { PollCarriers(); return 60; } });
     }
 
     public override bool AlwaysOn { get { return true; } }

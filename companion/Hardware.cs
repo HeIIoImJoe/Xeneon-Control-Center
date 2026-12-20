@@ -51,7 +51,7 @@ class HardwareService : Service
     DateTime pushedAt = DateTime.MinValue;
     volatile string state = "", problem = "";
     volatile int installed = -1; // -1 not checked yet
-    bool triedStart;
+    DateTime triedStart = DateTime.MinValue;
 
     bool Running { get { return (DateTime.Now - pushedAt).TotalSeconds < 10; } }
 
@@ -59,8 +59,9 @@ class HardwareService : Service
     {
         if (installed < 0) installed = TaskExists() ? 1 : 0;
         if (!placed) { placed = true; oldTask = installed == 1 && NeedsMove(); }
-        // Installed but the helper is not sending (e.g. it was stopped): start the task once.
-        if (installed == 1 && !Running && !triedStart && Reads > 5) { triedStart = true; Run("schtasks", "/run /tn \"" + TaskName + "\""); }
+        // Installed but the helper is not sending (it was stopped, or it ended while the app did not answer): start the
+        // task, again at most every 30 seconds.
+        if (installed == 1 && !Running && (DateTime.Now - triedStart).TotalSeconds > 30 && Reads > 5) { triedStart = DateTime.Now; Run("schtasks", "/run /tn \"" + TaskName + "\""); }
         var list = new List<object>(Nvml.Read());
         if (Running) list.AddRange(pushed);
         return J.O("available", list.Count > 0, "list", list.ToArray(), "nvidia", Nvml.Available,
@@ -104,7 +105,7 @@ class HardwareService : Service
             if (code != 0) throw new Exception("Setting up the sensor helper failed (" + code + ").");
             installed = TaskExists() ? 1 : 0;
             oldTask = installed == 1 && NeedsMove();
-            triedStart = false;
+            triedStart = DateTime.MinValue;
             state = "";
         }
         catch (Exception e) { state = "failed"; problem = e.Message; Log.Write("hardware setup: " + e.Message); }
@@ -371,11 +372,15 @@ static class SensorHelper
             try { token = File.ReadAllText(Path.Combine(Store.Dir, "token.txt")).Trim(); } catch (Exception) { }
 
             try { OpenLhm(); } catch (Exception e) { Log.Write("sensor helper: " + e.Message); }
+            // Only read the hardware while something shows the readings (the GPU among it: polling it kept the graphics card
+            // awake, and the NVIDIA app's tuning scan called that an interruption); otherwise just say it is still here.
+            // When the app has gone (no answer twice running, about 10 s) it ends too: the app starts it again when it opens.
+            bool lastWanted = true; int unanswered = 0;
             while (true)
             {
                 var list = new List<object>();
-                try { if (computer != null) list.AddRange(ReadLhm()); } catch (Exception e) { Log.Write("sensor helper read: " + e.Message); }
-                var fps = Fps();
+                try { if (computer != null && lastWanted) list.AddRange(ReadLhm()); } catch (Exception e) { Log.Write("sensor helper read: " + e.Message); }
+                var fps = lastWanted ? Fps() : -1; // PresentMon only while the readings are shown
                 if (fps >= 0) list.Add(J.O("id", "fps", "name", "FPS", "unit", "fps", "value", fps, "max", 0));
                 bool wanted = true;
                 try
@@ -387,8 +392,11 @@ static class SensorHelper
                     using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
                     using (var res = req.GetResponse())
                     using (var rd = new StreamReader(res.GetResponseStream())) wanted = J.B(J.Parse(rd.ReadToEnd()), "result.wanted");
+                    unanswered = 0;
                 }
-                catch (Exception) { wanted = false; } // the companion is not running
+                catch (Exception) { wanted = false; unanswered++; } // the companion is not running
+                if (unanswered >= 2) { StopFps(); Log.Write("sensor helper: the app has closed, so this ends too"); return; }
+                lastWanted = wanted;
                 if (!wanted) StopFps();
                 Thread.Sleep(wanted ? 2000 : 5000);
             }

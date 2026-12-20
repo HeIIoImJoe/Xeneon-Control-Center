@@ -47,7 +47,8 @@ class FoodWeb
     Site[] Sites { get { return new[] { uber, roo }; } }
 
     // Other trackers (parcels) share this browser and its sign-ins. Run returns the seconds until it wants to run again.
-    public class Extra { public string Name; public Func<bool> Wanted; public Func<int> Run; public DateTime Next = DateTime.MinValue; }
+    // Busy: something it follows is on its way today (a parcel out for delivery), so the browser stays open during games.
+    public class Extra { public string Name; public Func<bool> Wanted, Busy; public Func<int> Run; public DateTime Next = DateTime.MinValue; }
     public readonly List<Extra> Extras = new List<Extra>();
     readonly Dictionary<string, Devtools> tabs = new Dictionary<string, Devtools>();
     DateTime foodNext = DateTime.MinValue;
@@ -89,10 +90,24 @@ class FoodWeb
         lock (gate) { s.State = "signing"; s.Note = null; }
     }
 
+    // While a game runs and no order is on its way, the hidden browser (several hundred MB across its processes) is closed
+    // cleanly, its profile and sign-ins kept, so the game has the memory. It opens again when the game ends (no game in
+    // front for 2 minutes), or for 10 minutes after a delivery notification so a new order is found; an order on its way
+    // keeps it open. The game is only looked at from outside (GameGuard: the window in front), never its process.
+    DateTime nudgedAt = DateTime.MinValue;
+    bool GameRest()
+    {
+        bool live;
+        lock (gate) live = orders.Values.Any(o => o.Stage != "delivered" && o.Gone == DateTime.MinValue);
+        if (Extras.ToArray().Any(x => x.Wanted() && x.Busy != null && x.Busy())) live = true;
+        return !live && (DateTime.UtcNow - nudgedAt).TotalMinutes > 10 && GameGuard.Playing(2);
+    }
+
     // A delivery notification arrived: look at the sites now rather than at the next slow check.
     public void Nudge()
     {
-        if (!Sites.Any(s => s.Enabled)) return;
+        nudgedAt = DateTime.UtcNow; // also opens it during a game, for the parcel trackers too
+        if (!Sites.Any(s => s.Enabled)) { wake.Set(); return; }
         foodNext = DateTime.MinValue;
         wake.Set();
     }
@@ -164,6 +179,11 @@ class FoodWeb
                     // Close it once the panel has been off for five minutes.
                     if (browser != null && (DateTime.UtcNow - quietSince).TotalMinutes > 5) CloseHidden();
                     wait = 3000;
+                }
+                else if (GameRest())
+                {
+                    if (browser != null) { CloseHidden(); Log.Write("food websites: closed while a game runs (no order on its way)"); }
+                    wait = 10000;
                 }
                 else
                 {

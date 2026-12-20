@@ -783,7 +783,9 @@ class ForegroundService : Service
         string a, n;
         lock (gate) { a = app; n = name; }
         // Whole minutes only, so the panel hears about it once a minute rather than every second.
-        return J.O("app", a, "name", n, "locked", locked, "idleMin", idle);
+        // game: a full-screen game is in front (GameGuard); the panel holds its background video and endless animations still
+        // meanwhile, so the GPU time goes to the game. Only its yes/no is sent, never the program.
+        return J.O("app", a, "name", n, "locked", locked, "idleMin", idle, "game", GameGuard.InFront());
     }
 
     public override object Do(string action, object a)

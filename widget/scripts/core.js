@@ -649,6 +649,7 @@ function applyTheme() {
   const r = document.documentElement;
   r.style.setProperty('--blur', (t.blur || 0) + 'px');
   r.style.setProperty('--blur-scale', 1 + (t.blur || 0) / 250);
+  r.toggleAttribute('data-blur', (Number(t.blur) || 0) > 0);
   r.toggleAttribute('data-glow', !!t.glow);
   r.toggleAttribute('data-gradient', !!t.gradient);
   r.toggleAttribute('data-calm', !!t.calm);
@@ -662,10 +663,11 @@ let videoWant = '';
 async function backdropVideo(version) {
   let v = $('backdropVideo');
   videoWant = version;
-  if (!version) { if (v) { URL.revokeObjectURL(v.src); v.removeAttribute('src'); v.load(); v.remove(); } return; }
+  if (!version) { if (v) { URL.revokeObjectURL(v.dataset.frozen || v.src); v.removeAttribute('src'); v.load(); v.remove(); } return; }
   if (v && v.dataset.version === version) return;
   if (!v) {
-    v = h('video', { id: 'backdropVideo', autoplay: true, loop: true, playsInline: true, preload: 'auto', disablePictureInPicture: true, 'aria-hidden': 'true' });
+    // No autoplay: it is started below, and only when nothing holds it still.
+    v = h('video', { id: 'backdropVideo', loop: true, playsInline: true, preload: 'auto', disablePictureInPicture: true, 'aria-hidden': 'true' });
     v.muted = true;
     v.addEventListener('error', () => {
       const code = v.error && v.error.code;
@@ -689,7 +691,8 @@ async function backdropVideo(version) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const blob = await r.blob();
       if (videoWant !== version) return; // changed again while this one loaded
-      const old = v.src;
+      const old = v.dataset.frozen || v.src; // a held one keeps its address aside (freezeBackdrop)
+      delete v.dataset.frozen; delete v.dataset.frozenAt; v.removeAttribute('poster');
       v.src = URL.createObjectURL(blob);
       if (old.startsWith('blob:')) URL.revokeObjectURL(old);
       delete v.dataset.told;
@@ -706,13 +709,89 @@ async function backdropVideo(version) {
 // page flicker away on some PCs: Windows' video overlays misbehave with several monitors and other apps open. So while
 // a tile's video is on screen the background holds still on its frame, and it carries on when that video goes.
 const backdropHolders = new Set();
-const backdropHeld = () => { for (const el of backdropHolders) if (!el.isConnected || el.paused || el.offsetParent === null) backdropHolders.delete(el); return backdropHolders.size > 0; };
+const backdropHeld = () => { for (const el of backdropHolders) if (!el.isConnected || el.paused || el.offsetParent === null) backdropHolders.delete(el); return backdropHolders.size > 0 || !!panelQuiet; };
 function holdBackdrop(el, on) {
   if (on) backdropHolders.add(el); else backdropHolders.delete(el);
   applyBackdropHold();
 }
+// Quiet: nobody can see the panel (the screensaver is over it, the PC is locked) or a full-screen game is in front. A moving
+// background, or anything that animates without end, keeps the GPU drawing the whole screen 30 to 60 times a second, so
+// meanwhile the background video holds still on its frame and endless animations pause where they are: all of them when
+// nobody can see, only the decorative ones (weather skies, the ISS glow, map pulses, sports and delivery art) in a game,
+// where the panel is still used. Readings, tickers and everything else carry on, and it all moves again when that ends.
+let panelQuiet = '';
+const quietPaused = new Set();
+const QUIET_GAME = new Set(['skySpin', 'skyDrift', 'skyDriftB', 'skyDriftC', 'skyMist', 'skyRain', 'skySnow', 'skyTwinkle', 'skyFlash',
+  'iss-breathe', 'ww-pulse', 'qu-pulse', 'spBob', 'spDrift', 'spGlow', 'foodRide', 'parcelRoll']);
+// A CSS animation is held with the element's own animation-play-state rather than pause(): once script has paused or
+// played a CSS animation its stylesheet's play state (a ticker holding still on hover) would be ignored for good.
+const quietEls = new Map();
+function quietPause(a) {
+  const el = a.effect && a.effect.target;
+  if (typeof CSSAnimation !== 'undefined' && a instanceof CSSAnimation && el && el.style && !a.effect.pseudoElement) {
+    if (!quietEls.has(el)) quietEls.set(el, el.style.animationPlayState);
+    el.style.animationPlayState = 'paused';
+  } else a.pause();
+  quietPaused.add(a);
+}
+function quietResume(a) {
+  quietPaused.delete(a);
+  const el = a.effect && a.effect.target;
+  if (el && quietEls.has(el)) {
+    el.style.animationPlayState = quietEls.get(el);
+    quietEls.delete(el);
+    for (const b of [...quietPaused]) if (b.effect && b.effect.target === el) quietPaused.delete(b); // moving again too; paused again below if they should be
+  } else { try { if (a.playState === 'paused') a.play(); } catch (e) {} }
+}
+function applyQuiet() {
+  const fg = S.data && S.data.foreground;
+  const now = document.documentElement.hasAttribute('data-idle') || (fg && fg.locked) ? 'unseen' : fg && fg.game ? 'game' : '';
+  if (now !== panelQuiet) {
+    // Lifted, or eased from unseen to game: whatever should move again carries on from where it stopped.
+    for (const a of [...quietPaused]) if (!now || (now === 'game' && !QUIET_GAME.has(a.animationName))) quietResume(a);
+    panelQuiet = now;
+    document.documentElement.toggleAttribute('data-quiet', !!now);
+  }
+  if (now) for (const a of document.getAnimations()) {
+    if (a.playState !== 'running' || quietPaused.has(a)) continue;
+    const timing = a.effect && a.effect.getTiming ? a.effect.getTiming() : null, el = a.effect && a.effect.target;
+    if (!timing || timing.iterations !== Infinity || (el && el.closest && el.closest('#idle'))) continue; // the screensaver is meant to move
+    if (now === 'game' && !QUIET_GAME.has(a.animationName)) continue;
+    quietPause(a);
+  }
+  for (const a of quietPaused) if (!a.effect || !a.effect.target || !a.effect.target.isConnected) quietPaused.delete(a);
+  for (const el of quietEls.keys()) if (!el.isConnected) quietEls.delete(el);
+}
+// While quiet the background video does not just pause: the frame on show becomes its poster (drawn in the same place)
+// and the video lets go of its decoder and frame buffers, memory and graphics time a game can use. It carries on from
+// the same moment when quiet ends.
+function freezeBackdrop(v, on) {
+  if (on) {
+    if (v.dataset.frozen || !v.src || !v.videoWidth) return;
+    try {
+      const c = document.createElement('canvas');
+      c.width = v.videoWidth; c.height = v.videoHeight;
+      c.getContext('2d').drawImage(v, 0, 0);
+      v.poster = c.toDataURL('image/jpeg', 0.92);
+    } catch (e) { return; } // no still to show: it only pauses
+    v.dataset.frozen = v.src;
+    v.dataset.frozenAt = v.currentTime;
+    v.pause();
+    v.removeAttribute('src');
+    v.load();
+  } else if (v.dataset.frozen) {
+    const src = v.dataset.frozen, at = Number(v.dataset.frozenAt) || 0;
+    delete v.dataset.frozen; delete v.dataset.frozenAt;
+    v.addEventListener('playing', () => { if (!v.dataset.frozen) v.removeAttribute('poster'); }, { once: true });
+    v.src = src;
+    v.currentTime = at;
+    if (!backdropHeld()) v.play().catch(() => {}); // a tile video holding the screen keeps it still
+  }
+}
 function applyBackdropHold() {
+  applyQuiet();
   const v = $('backdropVideo');
+  if (v) freezeBackdrop(v, !!panelQuiet);
   if (!v || !v.src) return;
   if (backdropHeld()) { if (!v.paused) v.pause(); } else if (v.paused && !document.hidden) v.play().catch(() => {});
 }

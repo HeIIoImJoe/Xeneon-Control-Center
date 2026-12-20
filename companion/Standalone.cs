@@ -356,7 +356,8 @@ static class Standalone
         var args = (floats ? "--app=\"" + url + "\"" : "--kiosk \"" + url + "\" --edge-kiosk-type=fullscreen") +
             " --user-data-dir=\"" + profile + "\" --no-first-run --no-default-browser-check" +
             " --hide-crash-restore-bubble --disable-session-crashed-bubble --disable-sync --disable-features=msImplicitSignin,msEdgeAutoSignIn,Translate" +
-            " --autoplay-policy=no-user-gesture-required --window-position=" + b.X + "," + b.Y + " --window-size=" + b.Width + "," + b.Height;
+            " --autoplay-policy=no-user-gesture-required --window-position=" + b.X + "," + b.Y + " --window-size=" + b.Width + "," + b.Height +
+            PanelGpu.SwitchFor((screen ?? Screen.FromRectangle(b)).DeviceName); // drawn on the card wired to its screen (PanelGpu.cs)
         floating = floats;
         try
         {

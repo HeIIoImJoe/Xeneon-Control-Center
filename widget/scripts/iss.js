@@ -332,7 +332,7 @@ function worldHomeSheet() {
 // Tiles that move every second (the station, the quake rings' ages): one timer for all, paused while the screen is hidden.
 const WORLD_TICKS = new Set();
 setInterval(() => {
-  if (document.hidden) return;
+  if (document.hidden || (typeof panelQuiet !== 'undefined' && panelQuiet === 'unseen')) return; // nobody can see it (core.js applyQuiet)
   for (const f of WORLD_TICKS) { try { if (f() === false) WORLD_TICKS.delete(f); } catch (e) { WORLD_TICKS.delete(f); console.error(e); } }
 }, 1000);
 

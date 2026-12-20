@@ -18,7 +18,8 @@ using System.Threading;
 [assembly: AssemblyVersion("1.0.0.0")]
 // Raise this when anything in this file changes: the panel offers to replace the copy in Program Files only when it goes up.
 // 1.1.0.0 (2.57): runs from Program Files with --data "<app>\data"; keeps its log beside itself; checks PresentMon each start.
-[assembly: AssemblyFileVersion("1.1.0.0")]
+// 1.2.0.0 (2.58): ends when the app has gone; reads the hardware only while the readings are shown.
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 // ---------- The sensor helper, as its own small program ----------
 // The extra sensors need admin rights, so a sign-in task runs this with them. It used to run the main app with --sensors,
@@ -55,11 +56,15 @@ static class SensorsMain
         {
             if (!first) return;
             try { OpenLhm(); } catch (Exception e) { Log("sensor helper: " + e.Message); }
+            // Only read the hardware while something shows the readings (the GPU among it: polling it kept the graphics card
+            // awake, and the NVIDIA app's tuning scan called that an interruption); otherwise just say it is still here.
+            // When the app has gone (no answer twice running, about 10 s) it ends too: the app starts it again when it opens.
+            bool lastWanted = true; int unanswered = 0;
             while (true)
             {
                 var items = new List<string>();
-                try { if (computer != null) items.AddRange(ReadLhm()); } catch (Exception e) { Log("sensor helper read: " + e.Message); }
-                var fps = Fps();
+                try { if (computer != null && lastWanted) items.AddRange(ReadLhm()); } catch (Exception e) { Log("sensor helper read: " + e.Message); }
+                var fps = lastWanted ? Fps() : -1; // PresentMon only while the readings are shown
                 if (fps >= 0) items.Add(Item("fps", "FPS", fps, "fps", 0));
                 bool wanted;
                 try
@@ -73,8 +78,11 @@ static class SensorsMain
                     using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
                     using (var res = req.GetResponse())
                     using (var rd = new StreamReader(res.GetResponseStream())) wanted = rd.ReadToEnd().Replace(" ", "").Contains("\"wanted\":true");
+                    unanswered = 0;
                 }
-                catch (Exception) { wanted = false; } // the companion is not running
+                catch (Exception) { wanted = false; unanswered++; } // the companion is not running
+                if (unanswered >= 2) { StopFps(); Log("sensor helper: the app has closed, so this ends too"); return; }
+                lastWanted = wanted;
                 if (!wanted) StopFps();
                 Thread.Sleep(wanted ? 2000 : 5000);
             }
