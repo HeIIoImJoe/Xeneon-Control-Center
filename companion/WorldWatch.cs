@@ -267,7 +267,11 @@ class WorldWatchService : Service
             else if (J.S(g, "type") == "Polygon" && co.Length > 0 && co[0] is object[]) { var ring = ((object[])co[0]).OfType<object[]>().ToArray(); if (ring.Length == 0) continue; lon = ring.Average(x => Convert.ToDouble(x[0])); lat = ring.Average(x => Convert.ToDouble(x[1])); }
             else continue;
             var sources = J.A(e, "sources");
-            out_.Add(J.O("id", "e:" + J.S(e, "id"), "kind", kind, "lon", R(lon, 3), "lat", R(lat, 3), "t", When(J.S(g, "date")), "since", When(J.S(geo[0], "date")),
+            // A storm's points make its track (the last 40, oldest first).
+            object[] track = null;
+            if (geo.Length > 1 && geo.All(x => J.S(x, "type") == "Point" && J.A(x, "coordinates").Length >= 2))
+                track = geo.Skip(Math.Max(0, geo.Length - 40)).Select(x => (object)new object[] { R(Convert.ToDouble(J.A(x, "coordinates")[0]), 2), R(Convert.ToDouble(J.A(x, "coordinates")[1]), 2) }).ToArray();
+            out_.Add(J.O("id", "e:" + J.S(e, "id"), "track", track, "kind", kind, "lon", R(lon, 3), "lat", R(lat, 3), "t", When(J.S(g, "date")), "since", When(J.S(geo[0], "date")),
                 "name", Clean(J.S(e, "title"), 100), "cat", J.S(cats[0], "title"), "size", J.Get(g, "magnitudeValue") == null ? "" : Math.Round(J.N(g, "magnitudeValue")).ToString("N0", CultureInfo.InvariantCulture) + " " + J.S(g, "magnitudeUnit"),
                 "link", sources.Length > 0 ? J.S(sources[0], "url") : ""));
         }

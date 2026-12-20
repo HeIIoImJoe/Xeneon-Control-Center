@@ -50,13 +50,16 @@ const LOOK_TYPES = {
   sensor: { parts: [['title', 'Title', '> .label'], ['names', 'Reading names', '.reading > .sub'], ['units', 'Units', '.reading small'], ['stats', 'Low, average, high', '.graphStats']] },
   calendarNext: { parts: [['after', 'What comes after', '.calAfter']] },
   toggle: LOOK_PRESS, button: LOOK_PRESS, folder: { variants: LOOK_PRESS.variants, parts: [['count', 'Tile count', '.press > .sub']] },
-  capbutton: LOOK_PRESS, obsbutton: LOOK_PRESS, menu: { variants: LOOK_PRESS.variants }
+  capbutton: LOOK_PRESS, obsbutton: LOOK_PRESS, menu: { variants: LOOK_PRESS.variants },
+  issTracker: { parts: [['home', 'Location button', '.top > .wmHomeBtn'], ['crew', 'Crew button', '.top > .issCrew'], ['stats', 'Speed and height', '.issStats'], ['pass', 'Next pass', '.issPass'], ['zoom', 'Zoom buttons', '.wmZoom']] },
+  liveQuakes: { parts: [['home', 'Location button', '.top > .wmHomeBtn'], ['legend', 'Age key', '.quLegend'], ['zoom', 'Zoom buttons', '.wmZoom'], ['side', 'Biggest and count', '.quSide'], ['ticker', 'Ticker', '> .quTicker']] },
+  worldwatch: { parts: [['status', 'Last updated', '.top > .sub'], ['legend', 'Key', '.wwLegend'], ['zoom', 'Zoom buttons', '.wmZoom'], ['timeline', 'Timeline', '.wwTimeline'], ['side', 'Counts and top stories', '.wwSide'], ['ticker', 'Ticker', '> .wwTicker']] }
 };
 const LOOK_ADDINS = {
   media: ['media'], clock: ['clock'], worldclock: ['clock'], timer: ['timer'], stopwatch: ['timer'], countdown: ['timer'], parcels: ['parcels'], discord: ['discord'],
   controllers: ['batteries'], buds: ['batteries'], obs: ['obs'], obsscenes: ['obs'], obsstats: ['obs'], obsaudio: ['obs'], obsbutton: ['obs'], hass: ['hass'], hassroom: ['hass'],
   calendar: ['calendar'], calendarNext: ['calendar'], calendarWeek: ['calendar'], streamslive: ['streams'], streamschat: ['streams'], puffco: ['puffco'], puffcoDabs: ['puffcoDabs'],
-  whatsapp: ['whatsapp'], itstatus: ['it'], itmon: ['it'], railBoard: ['train'], tripTime: ['trip'], issTracker: ['issNow'], liveQuakes: ['quakeBig'], speed: ['network'], top: ['monitors']
+  whatsapp: ['whatsapp'], itstatus: ['it'], itmon: ['it'], railBoard: ['train'], tripTime: ['trip'], issTracker: ['issNow'], liveQuakes: ['quakeBig'], worldwatch: ['worldwatch'], speed: ['network'], top: ['monitors']
 };
 const LOOK_VARIANT_FIELDS = ['style', 'layout', 'view', 'show'];
 

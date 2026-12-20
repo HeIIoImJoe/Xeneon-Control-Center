@@ -525,6 +525,17 @@ partial class StreamsService : Service
         var logins = string.Join("&", pins.Select(p => "user_login=" + Uri.EscapeDataString(p.Name)));
         var streams = J.A(J.Parse(Helix("GET", "streams?first=100&" + logins)), "data");
         People("twitch", pins.Select(p => p.Name).ToList());
+        // Twitch's player asks for a sign-in on a stream with content labels (a mature-rated game such as Rust, among
+        // others), and the streams' is_mature flag no longer says so: the labels are on the channel, read here in one call.
+        var gated = new HashSet<string>();
+        var ids = streams.Select(x => J.S(x, "user_id")).Where(x => x != "").Distinct().Take(100).ToList();
+        if (ids.Count > 0)
+            try
+            {
+                foreach (var ch in J.A(J.Parse(Helix("GET", "channels?" + string.Join("&", ids.Select(i => "broadcaster_id=" + Uri.EscapeDataString(i))))), "data"))
+                    if (J.A(ch, "content_classification_labels").Length > 0) gated.Add(J.S(ch, "broadcaster_id"));
+            }
+            catch (Exception e) { Log.Write("twitch: content labels: " + e.Message); }
         foreach (var p in pins)
         {
             var s = streams.FirstOrDefault(x => J.S(x, "user_login").ToLowerInvariant() == p.Name);
@@ -534,7 +545,7 @@ partial class StreamsService : Service
             var since = DateTime.TryParse(J.S(s, "started_at"), null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out started) ? Ms(started) : 0;
             live.Add(J.O("p", "twitch", "name", p.Name, "display", J.S(s, "user_name") != "" ? J.S(s, "user_name") : who[0], "avatar", who[1],
                 "title", J.S(s, "title"), "game", J.S(s, "game_name"), "viewers", (long)J.N(s, "viewer_count"), "since", since,
-                "thumb", J.S(s, "thumbnail_url").Replace("{width}", "440").Replace("{height}", "248"), "mature", J.B(s, "is_mature")));
+                "thumb", J.S(s, "thumbnail_url").Replace("{width}", "440").Replace("{height}", "248"), "mature", J.B(s, "is_mature") || gated.Contains(J.S(s, "user_id"))));
             lock (gate) twitchIds[p.Name] = J.S(s, "user_id");
         }
     }

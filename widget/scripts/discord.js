@@ -556,6 +556,25 @@ function dcButtons(m, ctx) {
     b.label ? h('span', null, b.label) : null, b.url ? icon('open') : b.menu ? icon('more') : null)));
 }
 
+// A poll, read-only: the question, each answer's share of the votes, and a tick on yours.
+function dcPoll(m, ctx) {
+  const p = m.poll;
+  if (!p || !p.question) return null;
+  const total = p.answers.reduce((n, a) => n + (a.count || 0), 0);
+  const ends = p.ends ? Date.parse(p.ends) : 0;
+  const note = p.done || (ends && ends < Date.now()) ? 'Poll closed' : ends ? 'Ends ' + new Date(ends).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  return h('div.dcPoll', null, h('div.dcPollQ', null, p.question),
+    p.answers.map((a) => {
+      const share = total ? Math.round((a.count || 0) * 100 / total) : 0;
+      return h('div.dcPollA' + (a.me ? '.me' : ''), null, h('div.dcPollBar', { style: { width: share + '%' } }),
+        h('span.dcPollText', null,
+          a.emojiId ? ctx.lazy(h('img.dcEmoji', { alt: a.emoji }), dcPic(dcEmojiUrl(a.emojiId, a.animated, 48))) : a.emoji ? h('span', null, a.emoji + ' ') : null,
+          a.text || ''),
+        h('span.dcPollN', null, (a.me ? '✓ ' : '') + share + '%'));
+    }),
+    h('div.sub', null, total + (total === 1 ? ' vote' : ' votes') + (p.multi ? ' · pick several' : '') + (note ? ' · ' + note : '')));
+}
+
 // One message. same: it follows the same person within a few minutes, so no name or picture again.
 function dcMessage(m, same, ctx) {
   const jumbo = !!m.text && dcJumbo(m.text);
@@ -565,7 +584,7 @@ function dcMessage(m, same, ctx) {
   if (m.edited && blocks.length) blocks[blocks.length - 1].append(h('span.dcEdited', null, ' (edited)'));
   const text = blocks.length ? h('div.dcText' + (jumbo ? '.jumbo' : ''), null, blocks) : null;
   // A kind of message Discord added that the panel does not know, with nothing it can show (seen live: types 35 and 67).
-  if (![0, 19, 20, 23].includes(m.type || 0) && !DC_SYSTEM[m.type] && !m.text && !(m.media || []).length && !(m.embeds || []).length && !(m.buttons || []).length) {
+  if (![0, 19, 20, 23].includes(m.type || 0) && !DC_SYSTEM[m.type] && !m.text && !(m.media || []).length && !(m.embeds || []).length && !(m.buttons || []).length && !m.poll) {
     return h('div.dcMsg.dcSystem', { 'data-id': m.id }, h('div.dcRow', null, h('span.dcSysIcon', null, icon('chat')),
       h('div.dcBubble', null, h('span', null, h('b', { style: m.color ? { color: m.color } : {} }, m.author), ' sent something Discord only shows in its own app. '), h('span.sub', null, dcTime(m.at)))));
   }
@@ -583,7 +602,7 @@ function dcMessage(m, same, ctx) {
     h('div.dcRow', null, face,
       h('div.dcBubble', null,
         same ? null : h('div.dcWho', null, h('b', { style: m.color ? { color: m.color } : {} }, m.author), m.bot ? h('span.dcBot', null, 'APP') : null, h('span.sub', null, dcTime(m.at))),
-        forward, text, dcMedia(m, ctx), ...(m.embeds || []).map((e) => dcEmbed(e, m, ctx)), dcButtons(m, ctx), dcReactions(m, ctx))));
+        forward, text, dcMedia(m, ctx), ...(m.embeds || []).map((e) => dcEmbed(e, m, ctx)), dcPoll(m, ctx), dcButtons(m, ctx), dcReactions(m, ctx))));
 }
 
 /* ---------- Your own microphone and speakers in Discord ---------- */

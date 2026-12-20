@@ -26,7 +26,7 @@ class DiscordService : Service
     NamedPipeClientStream pipe;
     ManualResetEventSlim ready;
     volatile bool signedIn;
-    DateTime retryAt;
+    DateTime retryAt, droppedAt;
     string problem = "", watched = "", me = "";
     string[] granted = new string[0];
     int premium;
@@ -242,7 +242,11 @@ class DiscordService : Service
     {
         try
         {
-            var update = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Discord", "Update.exe");
+            // Discord's newer launcher (Discord.exe beside Update.exe) starts whichever client is chosen, Phoenix included;
+            // the old Update.exe would start the previous client instead.
+            var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Discord");
+            var update = Path.Combine(home, "Discord.exe");
+            if (!File.Exists(update)) update = Path.Combine(home, "Update.exe");
             if (File.Exists(update)) Process.Start(new ProcessStartInfo(update, "--processStart Discord.exe") { UseShellExecute = false, CreateNoWindow = true });
         }
         catch (Exception e) { Log.Write("discord: could not show its window: " + e.Message); }
@@ -443,6 +447,7 @@ class DiscordService : Service
             "type", J.N(m, "type"), "mentionsMe", mine, "media", media.ToArray(), "embeds", embeds.ToArray(), "reactions", Reactions(m), "reply", ReplyTo(m),
             // Seen live: a forward is message_reference.type 1, and Discord's local connection sends no copy of what was forwarded.
             "forwarded", J.Get(m, "message_reference") != null && J.N(m, "message_reference.type") == 1,
+            "poll", Poll(m),
             "buttons", Buttons(m), "names", names, "roles", roles, "channels", channels);
     }
 
@@ -465,6 +470,21 @@ class DiscordService : Service
         var list = node as object[];
         if (list != null) return string.Concat(list.Take(50).Select(n => Flat(n, depth + 1)));
         return Flat(J.Get(node, "content"), depth + 1);
+    }
+
+    // A poll, where Discord sends one (Phoenix sends the poll field; the classic client did not). Shape as in Discord's API.
+    static object Poll(object m)
+    {
+        var p = J.Get(m, "poll");
+        if (p == null || J.S(p, "question.text") == "") return null;
+        var counts = J.A(p, "results.answer_counts");
+        var answers = J.A(p, "answers").Take(10).Select(x =>
+        {
+            var id = J.S(x, "answer_id");
+            var c = counts.FirstOrDefault(k => J.S(k, "id") == id);
+            return J.O("text", J.S(x, "poll_media.text"), "emoji", J.S(x, "poll_media.emoji.name"), "emojiId", J.S(x, "poll_media.emoji.id"), "animated", J.B(x, "poll_media.emoji.animated"), "count", c == null ? 0 : J.N(c, "count"), "me", c != null && J.B(c, "me_voted"));
+        }).ToArray<object>();
+        return J.O("question", J.S(p, "question.text"), "answers", answers, "ends", J.S(p, "expiry"), "done", J.B(p, "results.is_finalized"), "multi", J.B(p, "allow_multiselect"));
     }
 
     static void Lookups(object node, Dictionary<string, object> names, Dictionary<string, object> roles, Dictionary<string, object> channels, int depth, ref int seen)
@@ -651,11 +671,25 @@ class DiscordService : Service
         {
             // Discord limits how often an app may reconnect.
             if (DateTime.Now < retryAt) return J.O("status", "closed", "problem", problem);
-            retryAt = DateTime.Now.AddSeconds(30);
+            retryAt = DateTime.Now.AddSeconds(DateTime.Now - droppedAt < TimeSpan.FromMinutes(2) ? 5 : 30); // soon after a drop, Discord is usually just restarting (an update, or a switch such as Phoenix)
             try { SignIn(); problem = ""; }
             catch (Exception e) { problem = e.Message; return J.O("status", "closed", "problem", problem); }
         }
+        try { return Connected(); }
+        catch (InvalidOperationException)
+        {
+            if (signedIn) throw;
+            // Discord went away mid-read (it restarts for updates, or when switching to or from Phoenix): try again shortly.
+            droppedAt = DateTime.Now;
+            retryAt = DateTime.Now.AddSeconds(3);
+            problem = "Discord restarted. Reconnecting…";
+            Log.Write("discord: Discord closed the connection; reconnecting");
+            return J.O("status", "closed", "problem", problem);
+        }
+    }
 
+    object Connected()
+    {
         var voice = Ask("GET_VOICE_SETTINGS", J.O());
         var c = Ask("GET_SELECTED_VOICE_CHANNEL", J.O());
         var id = J.S(c, "id");

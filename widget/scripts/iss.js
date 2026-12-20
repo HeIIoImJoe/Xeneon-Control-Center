@@ -88,6 +88,150 @@ function worldLine(points) {
   }
   return d;
 }
+// Each country's bounding box in map units, read once from its outline (for which names fit when zoomed in).
+let worldBoxCache = null;
+function worldBoxes() {
+  if (worldBoxCache) return worldBoxCache;
+  worldBoxCache = new Map();
+  const num = /[MmLlZz]|-?(?:\d+(?:\.\d*)?|\.\d+)/g;
+  for (const row of WORLD_MAP) {
+    let cmd = 'M', x = 0, y = 0, sx = 0, sy = 0, pend = null, minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+    for (const tok of row.slice(1).join('').match(num) || []) {
+      if (/[A-Za-z]/.test(tok)) { cmd = tok; if (cmd === 'z' || cmd === 'Z') { x = sx; y = sy; } continue; }
+      const n = parseFloat(tok);
+      if (pend === null) { pend = n; continue; }
+      if (cmd === 'M' || cmd === 'L') { x = pend; y = n; } else { x += pend; y += n; }
+      if (cmd === 'M' || cmd === 'm') { sx = x; sy = y; cmd = cmd === 'M' ? 'L' : 'l'; }
+      pend = null;
+      if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+    }
+    worldBoxCache.set(row[0], [minX, minY, maxX - minX, maxY - minY]);
+  }
+  return worldBoxCache;
+}
+// Country names over a zoomed-in map: only those that fit, biggest first, none on top of another.
+function worldLabels(svg, k) {
+  let g = svg.querySelector(':scope > .wmLabels');
+  if (!g) {
+    g = worldEl('g', { class: 'wmLabels' });
+    const land = svg.querySelector(':scope > .wmLand');
+    if (land) land.after(g); else svg.append(g);
+  }
+  g.replaceChildren();
+  if (k < 2.2 || typeof WW_COUNTRIES === 'undefined') return;
+  const m = svg.getScreenCTM(), vb = svg.viewBox.baseVal;
+  if (!m || !m.a) return;
+  const px = m.a, fs = 11.5 / px, boxes = worldBoxes(), placed = [];
+  const rows = WW_COUNTRIES.map((c) => ({ c, b: boxes.get(c[6]) })).filter((r) => r.b && r.b[2] * px >= 34)
+    .sort((a, b) => b.b[2] * b.b[3] - a.b[2] * a.b[3]);
+  for (const { c } of rows) {
+    const x = c[2] + 180, y = 90 - c[3];
+    if (x < vb.x || x > vb.x + vb.width || y < vb.y || y > vb.y + vb.height) continue;
+    const w = c[1].length * fs * 0.56, r = [x - w / 2 - fs * 0.3, y - fs * 0.8, w + fs * 0.6, fs * 1.2];
+    if (placed.some((p) => r[0] < p[0] + p[2] && p[0] < r[0] + r[2] && r[1] < p[1] + p[3] && p[1] < r[1] + r[3])) continue;
+    placed.push(r);
+    worldEl('text', { x, y, 'font-size': fs.toFixed(3), class: 'wmLabel' }, g).textContent = c[1];
+    if (placed.length >= 70) break;
+  }
+}
+
+// Zoom and pan for a world map. Pinch or the mouse wheel zooms; once zoomed in, a drag pans and the page no longer
+// turns under the map (at the whole-world view a sideways swipe still turns it). +, - and "whole world" sit in the
+// corner. A tap after a drag is not a tap. The view is kept per tile while the panel runs.
+// opts: { key, base: [x, y, w, h], max, onZoom(k) } with k how many times the base view is magnified.
+const WORLD_ZOOMS = new Map();
+function worldZoom(svg, box, opts) {
+  const base = opts.base, most = opts.max || 16, aspect = base[3] / base[2];
+  const kept = opts.key ? WORLD_ZOOMS.get(opts.key) : null;
+  let v = kept && kept.base === base.join() && Date.now() - kept.at < 600000 ? kept.v.slice() : base.slice();
+  const btn = (name, label, f) => h('button.round.wmZoomBtn', { 'aria-label': label, title: label, onclick: (e) => { e.stopPropagation(); f(); } }, icon(name));
+  const zin = btn('add', 'Zoom in', () => zoomAt(2)), zout = btn('remove', 'Zoom out', () => zoomAt(0.5)), whole = btn('globe', 'Whole world', () => set(base));
+  box.classList.add('wmZoomBox');
+  box.append(h('div.wmZoom.noSwipe', null, zin, zout, whole));
+  const k = () => base[2] / v[2];
+  // The drawn area of the map on screen (it does not move as the view changes).
+  const area = () => { const m = svg.getScreenCTM(); return m ? { l: m.a * v[0] + m.e, t: m.d * v[1] + m.f, w: m.a * v[2], h: m.d * v[3] } : null; };
+  let raf = 0;
+  function set(n) {
+    let w = Math.min(base[2], Math.max(base[2] / most, n[2]));
+    if (w >= base[2] - 1e-6) v = base.slice();
+    else {
+      const hh = w * aspect, cx = n[0] + n[2] / 2, cy = n[1] + n[3] / 2;
+      v = [Math.min(360 - w, Math.max(0, cx - w / 2)), Math.min(180 - hh, Math.max(0, cy - hh / 2)), w, hh];
+    }
+    svg.setAttribute('viewBox', v.map((a) => +a.toFixed(3)).join(' '));
+    const kk = k(), zoomed = kk > 1.001;
+    svg.style.setProperty('--wmK', kk.toFixed(3));
+    box.classList.toggle('zoomed', zoomed);
+    box.classList.toggle('noSwipe', zoomed);
+    zout.hidden = whole.hidden = !zoomed;
+    zin.disabled = kk >= most - 0.01;
+    if (opts.key) WORLD_ZOOMS.set(opts.key, { base: base.join(), v: v.slice(), at: Date.now() });
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (!svg.isConnected) return; worldLabels(svg, k()); if (opts.onZoom) opts.onZoom(k()); });
+  }
+  // f times closer, keeping the point under (cx, cy) on screen where it is (the middle without a point).
+  function zoomAt(f, cx, cy) {
+    const a = area();
+    if (!a) return;
+    const fx = cx == null ? 0.5 : (cx - a.l) / a.w, fy = cy == null ? 0.5 : (cy - a.t) / a.h;
+    const ax = v[0] + fx * v[2], ay = v[1] + fy * v[3], w = v[2] / f;
+    set([ax - fx * w, ay - fy * w * aspect, w, w * aspect]);
+  }
+  svg.addEventListener('wheel', (e) => {
+    if (S.editing) return;
+    e.preventDefault();
+    zoomAt(Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * 0.004), e.clientX, e.clientY);
+  }, { passive: false });
+  const pts = new Map();
+  let pinch = null, drag = null, moved = 0;
+  const startDrag = (p) => { const a = area(); drag = k() > 1.001 && a ? { x: p.x, y: p.y, v: v.slice(), a } : null; };
+  svg.addEventListener('pointerdown', (e) => {
+    if (S.editing || e.button > 0) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) { moved = 0; startDrag(pts.get(e.pointerId)); return; }
+    if (pts.size !== 2) return;
+    const [p, q] = [...pts.values()], a = area();
+    if (!a) return;
+    const mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2, fx = (mx - a.l) / a.w, fy = (my - a.t) / a.h;
+    pinch = { d: Math.max(1, Math.hypot(p.x - q.x, p.y - q.y)), v: v.slice(), ax: v[0] + fx * v[2], ay: v[1] + fy * v[3], a, first: [...pts.keys()][0] };
+    S.faderDrag = pinch.first; // a pinch does not turn the page (watchSwipes lets go of a pointer a control holds)
+    drag = null; moved = 99;
+  });
+  svg.addEventListener('pointermove', (e) => {
+    const p = pts.get(e.pointerId);
+    if (!p) return;
+    p.x = e.clientX; p.y = e.clientY;
+    if (pinch && pts.size >= 2) {
+      const [a, b] = [...pts.values()], f = Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, w = pinch.v[2] / f;
+      const fx = ((a.x + b.x) / 2 - pinch.a.l) / pinch.a.w, fy = ((a.y + b.y) / 2 - pinch.a.t) / pinch.a.h;
+      set([pinch.ax - fx * w, pinch.ay - fy * w * aspect, w, w * aspect]);
+    } else if (drag) {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      moved = Math.max(moved, Math.hypot(dx, dy));
+      if (moved > 6) {
+        if (!svg.hasPointerCapture(e.pointerId)) try { svg.setPointerCapture(e.pointerId); } catch (err) { /* already gone */ }
+        set([drag.v[0] - (dx / drag.a.w) * drag.v[2], drag.v[1] - (dy / drag.a.h) * drag.v[3], drag.v[2], drag.v[3]]);
+        if (opts.onPan) opts.onPan();
+      }
+    }
+  });
+  const up = (e) => {
+    if (!pts.delete(e.pointerId)) return;
+    if (pinch && pts.size < 2) { if (S.faderDrag === pinch.first) S.faderDrag = null; pinch = null; if (pts.size === 1) startDrag([...pts.values()][0]); }
+    if (!pts.size) drag = null;
+  };
+  svg.addEventListener('pointerup', up);
+  svg.addEventListener('pointercancel', up);
+  // A drag or pinch ends with no tap on what is under the finger.
+  svg.addEventListener('click', (e) => { if (moved > 6) { e.stopPropagation(); e.preventDefault(); } moved = 0; }, true);
+  set(v);
+  return { k, view: () => v.slice(), zoomed: () => k() > 1.001, set, reset: () => set(base),
+    // Centre on a point without changing the zoom (the ISS tile follows the station).
+    centre(x, y) { if (k() > 1.001) set([x - v[2] / 2, y - v[3] / 2, v[2], v[3]]); } };
+}
+
+// The place's short name for a header: "Near 53.5°N 2.2°W, United Kingdom" shows as "United Kingdom".
+const worldHomeShort = (x) => (x ? String(x.name).replace(/^Near /, '').replace(/^[\d.]+°[NS] [\d.]+°[EW], /, '') : '');
 const worldHome = () => { const x = S.config && S.config.home; return x && typeof x.lat === 'number' && typeof x.lon === 'number' ? x : null; };
 // Every tile of these types on this screen's panel (folders too).
 function worldHolders(types) {
@@ -127,9 +271,9 @@ function worldAlert(kind, a) {
 
 // Settings, Your location: a town looked up by the companion (Open-Meteo's place search), kept as S.config.home.
 // Used by ISS passes, earthquake alerts and World Watch. Only the place's name and position are kept.
-function worldHomeField() {
+function worldHomeField(changed) {
   const now = h('span.sub'), input = h('input', { type: 'text', placeholder: 'Town or city' }), list = h('div.wmPlaces');
-  const show = () => { const x = worldHome(); setText(now, x ? 'Now: ' + x.name : 'Not set yet'); };
+  const show = () => { const x = worldHome(); setText(now, x ? 'Now: ' + x.name : 'Not set yet'); if (changed) changed(); };
   const search = async () => {
     const q = input.value.trim();
     if (q.length < 2) return;
@@ -147,6 +291,42 @@ function worldHomeField() {
   return h('div.field.wide.wmHome', null, h('span', null, 'Your location (for ISS passes and earthquake alerts, shared by these tiles)'), now,
     h('div.wmHomeRow', null, input, h('button.pill', { onclick: search }, h('span', null, 'Find')),
       h('button.pill.quiet', { onclick: () => { delete S.config.home; save(); show(); } }, h('span', null, 'Clear'))), list);
+}
+// Your location from a tile: the place search, or a tap on a map (zoom in for a closer spot). Kept as S.config.home,
+// shared by the ISS, Earthquakes and World Watch tiles and the Settings page.
+function worldHomeSheet() {
+  const p = popup('Your location');
+  const svg = worldEl('svg', { class: 'wmMap wmPickMap', viewBox: '0 6 360 150', preserveAspectRatio: 'xMidYMid meet' });
+  worldEl('rect', { x: 0, y: 0, width: 360, height: 180, class: 'wmSea' }, svg);
+  worldDraw(svg);
+  const mark = worldEl('g', { class: 'issHome' }, svg), box = h('div.wmPickBox', null, svg);
+  const said = h('span.sub'), use = h('button.pill', { hidden: true }, icon('pin'), h('span', null, 'Use this spot'));
+  let picked = null;
+  const drawMark = (pt) => {
+    mark.replaceChildren();
+    if (!pt) return;
+    const k = zoom ? zoom.k() : 1;
+    worldEl('circle', { cx: pt.lon + 180, cy: 90 - pt.lat, r: 1.4 / k, class: 'dot' }, mark);
+    worldEl('circle', { cx: pt.lon + 180, cy: 90 - pt.lat, r: 3.2 / k, class: 'ring' }, mark);
+  };
+  const show = () => { if (!picked) drawMark(worldHome()); };
+  const zoom = worldZoom(svg, box, { base: [0, 6, 360, 150], max: 30, onZoom: () => drawMark(picked || worldHome()) });
+  svg.addEventListener('click', (ev) => {
+    const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
+    const q = pt.matrixTransform(svg.getScreenCTM().inverse()), lat = +(90 - q.y).toFixed(2), lon = +(q.x - 180).toFixed(2);
+    if (Math.abs(lat) > 85) return;
+    const iso = typeof wwCountryAt === 'function' ? wwCountryAt(lat, lon) : '', country = iso && typeof wwCountryName === 'function' ? wwCountryName(iso) : '';
+    picked = { name: country ? 'Near ' + (zoom.k() >= 6 ? Math.abs(lat).toFixed(1) + '°' + (lat >= 0 ? 'N' : 'S') + ' ' + Math.abs(lon).toFixed(1) + '°' + (lon >= 0 ? 'E' : 'W') + ', ' + country : country)
+      : Math.abs(lat).toFixed(1) + '°' + (lat >= 0 ? 'N' : 'S') + ' ' + Math.abs(lon).toFixed(1) + '°' + (lon >= 0 ? 'E' : 'W'), lat, lon };
+    drawMark(picked);
+    setText(said, picked.name + (zoom.k() < 4 ? ' · zoom in (pinch or +) for a closer spot' : ''));
+    use.hidden = false;
+  });
+  use.onclick = () => { if (!picked) return; S.config.home = picked; save(); picked = null; use.hidden = true; setText(said, ''); field.replaceWith(field = worldHomeField(show)); show(); toast('Location saved: ' + S.config.home.name); };
+  let field = worldHomeField(show);
+  p.body.append(field, h('div.wmPickHead', null, h('b', null, 'Or tap where you are on the map'), said, use), box,
+    h('p.sub', null, 'Used for ISS passes, earthquakes near you and World Watch. It stays on this PC; only the place\u2019s name and position are kept.'));
+  show();
 }
 
 // Tiles that move every second (the station, the quake rings' ages): one timer for all, paused while the screen is hidden.
@@ -239,7 +419,7 @@ function issCrewSheet() {
 function issPassSheet(t) {
   const x = issData(), home = worldHome();
   openSheet(home ? 'Passes over ' + home.name : 'ISS passes', async () => {
-    if (!home) return [{ title: 'Set your location', sub: 'In this tile\'s settings (shared with the other Space and Earth tiles)', icon: 'home' }];
+    if (!home) return [{ title: 'Set your location', sub: 'A town, or a tap on the map (shared with the other Space and Earth tiles)', icon: 'home', tap: () => worldHomeSheet() }];
     const list = ((x && x.passes) || []).filter((p) => p.end > Date.now());
     if (!list.length) return [{ title: 'No passes in the next 5 days', icon: 'globe' }];
     return list.map((p) => ({ title: issDay(p.visible ? p.visStart : p.start) + (p.visible ? ' · visible' : ''), icon: p.visible ? 'star' : 'globe',
@@ -272,15 +452,21 @@ TYPES.issTracker = {
     worldEl('path', { d: 'M-5.4 0H5.4', class: 'wings' }, station);
     const over = h('b.issOver'), speed = h('b'), height = h('b'), coords = h('span.issLabel'), light = h('b');
     const passLabel = h('span.issLabel'), passCount = h('b.issCount'), passSub = h('span.sub');
-    const pass = h('button.issPass', { onclick: () => issPassSheet(t) }, passLabel, passCount, passSub);
+    const pass = h('button.issPass', { onclick: () => (worldHome() ? issPassSheet(t) : worldHomeSheet()) }, passLabel, passCount, passSub);
+    const homeText = h('span');
+    const mapBox = h('div.issMapBox', null, svg);
     node.append(h('div.top', null, icon('globe'), h('b', null, t.label || 'ISS Tracker'), sub,
+      h('button.pill.quiet.wmHomeBtn', { onclick: () => worldHomeSheet(), 'aria-label': 'Your location' }, icon('home'), homeText),
       h('button.pill.issCrew', { onclick: issCrewSheet, 'aria-label': 'Who is on board' }, icon('people'), crew)),
-    h('div.issBody', null, h('div.issMapBox', null, svg),
+    h('div.issBody', null, mapBox,
       h('div.issSide', null, h('div', null, h('span.issLabel', null, 'Over'), over),
         h('div.issStats', null, h('div', null, h('span.issLabel', null, 'Speed'), speed), h('div', null, h('span.issLabel', null, 'Height'), height),
           h('div.wide', null, coords, light)), pass)));
 
-    let orbitAt = 0, homeKey = '';
+    let orbitAt = 0, homeKey = '', follow = true, zk = 1;
+    const zoom = worldZoom(svg, mapBox, { key: 'iss:' + t.id, base: [0, 18, 360, 144], max: 8,
+      onZoom: (k) => { if (k <= 1.001) follow = true; zk = k; homeKey = ''; frame(); }, onPan: () => { follow = false; } });
+    zk = zoom.k();
     const frame = () => {
       if (!node.isConnected) return false;
       const x = issData(), el = issEl(x), now = Date.now(), home = worldHome();
@@ -301,7 +487,8 @@ TYPES.issTracker = {
       station.style.display = pos ? '' : 'none';
       const alt = x && x.now ? x.now.alt : 420;
       if (pos) {
-        station.setAttribute('transform', 'translate(' + (pos.lon + 180).toFixed(2) + ' ' + (90 - pos.lat).toFixed(2) + ')');
+        station.setAttribute('transform', 'translate(' + (pos.lon + 180).toFixed(2) + ' ' + (90 - pos.lat).toFixed(2) + ')' + (zk > 1.001 ? ' scale(' + (1 / Math.sqrt(zk)).toFixed(3) + ')' : ''));
+        if (follow && zk > 1.001) zoom.centre(pos.lon + 180, 90 - pos.lat);
         foot.setAttribute('d', t.noFootprint ? '' : issFootprint(pos.lat, pos.lon, alt));
         setText(speed, issSpeed(t, kmh));
         setText(coords, Math.abs(pos.lat).toFixed(1) + '°' + (pos.lat >= 0 ? 'N' : 'S') + ' ' + Math.abs(pos.lon).toFixed(1) + '°' + (pos.lon >= 0 ? 'E' : 'W'));
@@ -309,31 +496,34 @@ TYPES.issTracker = {
       setText(over, x && x.now ? x.now.place : '-');
       setText(height, x && x.now ? issKm(t, alt) : '-');
       setText(light, x && x.now ? (x.now.sunlit ? 'In sunlight' : 'In Earth’s shadow') : '');
-      night.setAttribute('href', t.noNight ? '' : issNight());
+      const nUrl = t.noNight ? '' : issNight();
+      if (night.getAttribute('href') !== nUrl) night.setAttribute('href', nUrl);
+      setText(homeText, home ? worldHomeShort(home) : 'Set location');
       const hk = home ? home.lat + ',' + home.lon : '';
       if (hk !== homeKey) {
         homeKey = hk;
         homeMark.replaceChildren();
-        if (home) { worldEl('circle', { cx: home.lon + 180, cy: 90 - home.lat, r: 1.3, class: 'dot' }, homeMark); worldEl('circle', { cx: home.lon + 180, cy: 90 - home.lat, r: 3, class: 'ring' }, homeMark); }
+        if (home) { worldEl('circle', { cx: home.lon + 180, cy: 90 - home.lat, r: 1.3 / Math.sqrt(zk), class: 'dot' }, homeMark); worldEl('circle', { cx: home.lon + 180, cy: 90 - home.lat, r: 3 / Math.sqrt(zk), class: 'ring' }, homeMark); }
       }
       // The pass card: a countdown to the next visible pass, "look up now" during one.
-      pass.classList.remove('live', 'quiet');
+      let passLook = '';
       const next = issNextVisible(x);
-      if (!home) { setText(passLabel, 'Next visible pass'); setText(passCount, 'Where are you?'); setText(passSub, 'Set your location in this tile’s settings to see when you can spot it.'); pass.classList.add('quiet'); }
+      if (!home) { setText(passLabel, 'Next visible pass'); setText(passCount, 'Where are you?'); setText(passSub, 'Tap to set your location and see when you can spot it.'); passLook = 'quiet'; }
       else if (!x || !x.tle) { setText(passLabel, 'Next visible pass'); setText(passCount, '…'); setText(passSub, x && x.error ? x.error : 'Reading the orbit…'); }
       else if (next && next.visStart <= now) {
-        pass.classList.add('live');
+        passLook = 'live';
         setText(passLabel, 'Look up now'); setText(passCount, issCompass(next.visFromAz) + ' → ' + issCompass(next.visToAz));
         setText(passSub, 'Up to ' + Math.round(next.maxEl) + '° high, until ' + issClock(next.visEnd));
       } else if (next) {
-        setText(passLabel, 'Next visible pass · ' + home.name); setText(passCount, 'in ' + issCountdown(next.visStart - now));
+        setText(passLabel, 'Next visible pass · ' + worldHomeShort(home)); setText(passCount, 'in ' + issCountdown(next.visStart - now));
         setText(passSub, issDay(next.visStart) + ' · up to ' + Math.round(next.maxEl) + '° · ' + issCompass(next.visFromAz) + ' → ' + issCompass(next.visToAz) + ' · ' + Math.max(1, Math.round((next.visEnd - next.visStart) / 60000)) + '\u00a0min');
       } else {
         const any = ((x && x.passes) || []).find((p) => p.start > now);
-        setText(passLabel, 'Next visible pass · ' + home.name); setText(passCount, 'None in 5 days');
+        setText(passLabel, 'Next visible pass · ' + worldHomeShort(home)); setText(passCount, 'None in 5 days');
         setText(passSub, any ? 'It flies over ' + issDay(any.start) + ', but in daylight or Earth’s shadow.' : 'It does not come over your sky in the next 5 days.');
-        pass.classList.add('quiet');
+        passLook = 'quiet';
       }
+      if (pass.dataset.look !== passLook) { pass.dataset.look = passLook; pass.classList.toggle('live', passLook === 'live'); pass.classList.toggle('quiet', passLook === 'quiet'); }
     };
     WORLD_TICKS.add(frame);
     return (d) => {

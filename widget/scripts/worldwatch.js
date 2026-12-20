@@ -56,6 +56,25 @@ const WW_CHOKEPOINTS = [
   ['dover', 'Strait of Dover', 1.45, 51.0, 'One of the busiest shipping lanes in the world'],
   ['taiwan', 'Taiwan Strait', 119.5, 24.3, 'Between Taiwan and mainland China'],
   ['goodhope', 'Cape of Good Hope', 18.5, -34.35, 'The long route round Africa when the Red Sea is avoided']];
+// The main shipping routes, as [lon, lat] points through open water: a sketch of where most container ships and
+// tankers sail (not live ship positions, which need a paid feed). Each: [id, name, colour, points].
+const WW_LANES = [
+  ['suez', 'Asia to Europe by Suez', '#38d6c4', [[122.5, 30.8], [122, 27], [119.8, 24.4], [116, 21], [111.5, 15], [109.8, 10.5], [106.5, 6.8], [104.6, 1.15], [103.6, 1.05], [102.6, 1.6], [101, 2.6], [98.5, 5.2],
+    [95.5, 6], [86, 5.6], [80.5, 5.4], [74, 8], [65, 11.2], [55, 12.8], [47, 12], [43.4, 12.6], [41, 15.5], [38.4, 20], [35.6, 25.6], [33.7, 27.8], [32.6, 29.9],
+    [32.35, 31.3], [28, 32.8], [22, 34.3], [17, 35.5], [14.2, 36.3], [11.3, 37.4], [8, 37.8], [3, 37.3], [-1, 36.3], [-5.6, 35.95], [-9.6, 36.6], [-10, 39.5],
+    [-9.8, 43.4], [-6, 47.8], [-2, 49.9], [1.45, 51], [3.6, 51.9]]],
+  ['pacific', 'Across the Pacific', '#4cc3ff', [[122.5, 30.8], [127, 31.3], [131.5, 31], [136, 33.2], [141, 34.6], [150, 38], [165, 44], [180, 47], [-165, 48],
+    [-150, 46.5], [-135, 41.5], [-124.5, 36], [-118.3, 33.6]]],
+  ['atlantic', 'Across the Atlantic', '#7aa2ff', [[3.6, 51.9], [1.45, 51], [-5, 49.6], [-20, 48], [-40, 45], [-60, 41.5], [-73.8, 40.4]]],
+  ['panama', 'Panama Canal route', '#ffd23f', [[-73.8, 40.4], [-74, 35], [-75.5, 27], [-74, 20.3], [-76, 15.5], [-79.8, 9.5], [-79.5, 8.7], [-79.6, 7.2], [-82, 6.3], [-90, 10.5],
+    [-104, 17.5], [-112, 23.3], [-117.4, 31.5], [-118.3, 33.6]]],
+  ['cape', 'Round Africa by the Cape', '#ff9f1c', [[80.5, 5.4], [73, -2], [60, -15], [50, -28], [40, -33.5], [30, -35.8], [18.5, -35.4], [12, -30], [5, -15],
+    [-5, -1], [-12, 3.8], [-18.5, 11], [-19.5, 22], [-15, 30], [-10.5, 35.5], [-9.6, 36.6]]],
+  ['gulf', 'Gulf oil', '#ff6b6b', [[50.3, 26.8], [52.5, 26.3], [54.6, 25.9], [55.9, 26.35], [56.6, 26.55], [57.3, 25.4], [59.3, 23.5], [62, 20], [65, 11.2]]],
+  ['gulfeast', 'Gulf to East Asia', '#ff6b6b', [[62, 20], [70, 13], [77, 6.2], [80.5, 5.4]]],
+  ['blacksea', 'Black Sea', '#b388ff', [[37.8, 44.6], [33, 43.4], [29.1, 41.3], [26.4, 40.1], [25, 38.6], [24.2, 36.4], [22, 34.3]]],
+  ['brazil', 'South America to Europe', '#7bd88f', [[-46.3, -24.1], [-44, -24.6], [-40.5, -22.8], [-38.3, -18], [-37.4, -13], [-33.8, -7], [-30, 1], [-25, 11], [-19.5, 22]]],
+  ['australia', 'Asia to Australia', '#9fd8ff', [[104.6, 1.15], [107.5, -2.5], [112, -5.4], [115.85, -7.6], [115.85, -9.3], [117.5, -12], [112.5, -20], [111.8, -26], [114.8, -31.8]]]];
 const WW_CREDITS = [
   ['USGS Earthquake Hazards Program', 'earthquakes (public domain)'], ['GDACS', 'disaster alerts (European Commission JRC and UN OCHA)'],
   ['NASA EONET', 'natural events'], ['NASA FIRMS', 'fire hot spots (your own key)'], ['WMO Severe Weather Information Centre', 'warnings from national weather services'],
@@ -233,8 +252,9 @@ function wwBaseEvents(d) {
         e.tsunami ? ['Tsunami', 'A tsunami message was issued: check your local authorities'] : null, e.felt ? ['Felt reports', wwN(e.felt)] : null, e.alert ? ['USGS PAGER alert', e.alert[0].toUpperCase() + e.alert.slice(1)] : null].filter(Boolean) });
   }
   const KIND_NAMES = { storm: 'Tropical cyclone', flood: 'Flood', volcano: 'Volcano', drought: 'Drought', fire: 'Wildfire', landslide: 'Landslide', dust: 'Dust and haze', snow: 'Snow', heat: 'Extreme temperature' };
+  const trackOf = (g) => { const m = (x.eonet || []).find((e) => e.track && e.kind === g.kind && Math.abs(e.lat - g.lat) < 2 && Math.abs(e.lon - g.lon) < 2); return m ? m.track : undefined; };
   for (const e of x.gdacs || []) {
-    out.push({ id: e.id + ':' + e.alert, base: e.id, layer: e.kind === 'fire' ? 'fires' : 'natural', kind: e.kind, lat: e.lat, lon: e.lon, t: e.t, since: e.since,
+    out.push({ id: e.id + ':' + e.alert, track: e.kind === 'storm' ? trackOf(e) : undefined, base: e.id, layer: e.kind === 'fire' ? 'fires' : 'natural', kind: e.kind, lat: e.lat, lon: e.lon, t: e.t, since: e.since,
       title: (e.alert || 'Green') + ' alert: ' + (e.name || KIND_NAMES[e.kind]), sub: [KIND_NAMES[e.kind], e.country].filter(Boolean).join(' \u00b7 '),
       level: e.alert === 'Red' ? 2 : e.alert === 'Orange' ? 1 : 0, src: 'GDACS', link: e.link, alert: e.alert,
       facts: () => [['Alert level', e.alert], ['What', KIND_NAMES[e.kind]], e.severity ? ['Severity', e.severity] : null, e.country ? ['Where', e.country] : null,
@@ -243,7 +263,7 @@ function wwBaseEvents(d) {
   // EONET events that GDACS already has (the same kind within 2 degrees) are left out.
   for (const e of x.eonet || []) {
     if ((x.gdacs || []).some((g) => g.kind === e.kind && Math.abs(g.lat - e.lat) < 2 && Math.abs(g.lon - e.lon) < 2)) continue;
-    out.push({ id: e.id, layer: e.kind === 'fire' ? 'fires' : 'natural', kind: e.kind, lat: e.lat, lon: e.lon, t: e.t, since: e.since, title: e.name,
+    out.push({ id: e.id, layer: e.kind === 'fire' ? 'fires' : 'natural', kind: e.kind, lat: e.lat, lon: e.lon, t: e.t, since: e.since, title: e.name, track: e.track,
       sub: e.cat + (e.size ? ' \u00b7 ' + e.size : ''), level: 0, src: 'NASA EONET', link: e.link,
       facts: () => [['What', e.cat], e.size ? ['Size', e.size] : null, ['Since', wwClock(e.since)], ['Last update', wwAgo(e.t)]].filter(Boolean) });
   }
@@ -382,6 +402,27 @@ function wwShape(parent, shape, x, y, r, colour, cls) {
     default: return worldEl('circle', { ...a, cx: x, cy: y, r: r * 0.8 }, parent);
   }
 }
+// Lines under the marks: shipping routes (sea lanes), storm tracks (disasters) and satellite trails (sky).
+// Their width stays the same on screen at any zoom (non-scaling strokes).
+function wwDrawLines(g, view, layers, list, hot) {
+  g.replaceChildren();
+  if (layers.includes('sea')) {
+    for (const [id, , colour, pts] of WW_LANES) {
+      const d = worldLine(pts), cls = hot ? (hot === id ? ' hot' : ' dim') : '';
+      worldEl('path', { d, class: 'wwLaneGlow' + cls, style: '--c:' + colour }, g);
+      worldEl('path', { d, class: 'wwLane' + cls, style: '--c:' + colour }, g);
+    }
+  }
+  for (const e of list) if (e.track && e.track.length > 1) worldEl('path', { d: worldLine(e.track), class: 'wwTrack lv' + e.level, style: '--c:' + WW_LAYERS[e.layer][1] }, g);
+  if (view === 'sky') {
+    const now = Date.now();
+    for (const s of wwSatsParsed) {
+      const pts = [], long = /ISS|TIANGONG|CSS/.test(s.name);
+      for (let m = long ? -45 : -8; m <= 0; m += long ? 3 : 2) { const p = issPosition(s.el, now + m * 60000); pts.push([p.lon, p.lat]); }
+      worldEl('path', { d: worldLine(pts), class: 'wwSatTrail' + (long ? ' big' : '') }, g);
+    }
+  }
+}
 // Aircraft counts as soft squares, one per 2-degree square.
 function wwDrawAircraft(g, d, region) {
   g.replaceChildren();
@@ -417,6 +458,15 @@ function wwEventSheet(e, layered) {
     if (e.layer === 'sats' && e.alt) rows.push({ title: Math.round(e.alt).toLocaleString() + ' km up', sub: 'Over ' + (wwCountryName(wwCountryAt(e.lat, e.lon)) || 'the sea') + ' now', icon: 'file', stay: true });
     rows.push({ heading: 'More' });
     if (e.link) rows.push({ title: 'Open the source on your PC', sub: e.link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60), icon: 'open', tap: () => wwOpen(e.link) });
+    const holder = wwWatchTiles()[0];
+    if (holder && e.lat != null && e.layer !== 'news') {
+      const name = String(e.place || e.title).replace(/^.*\bnear /, '').replace(/[,\n].*$/, '').slice(0, 40) || 'Area';
+      const has = wwAreas(holder).some((a) => Math.abs(a.lat - e.lat) < 0.5 && Math.abs(a.lon - e.lon) < 0.5);
+      rows.push({ title: has ? 'This area is watched' : 'Watch this area', sub: has ? 'News within 300 km of it pops up' : 'A pop-up when something new happens within 300 km', icon: 'pin', stay: has, tap: has ? null : () => {
+        holder.areas = (holder.areas ? holder.areas.trim() + '\n' : '') + name + ', ' + e.lat.toFixed(2) + ', ' + e.lon.toFixed(2) + ', 300';
+        save(); toast(name + ' is a watch area now. Change or remove it in the World Watch tile\u2019s settings.');
+      } });
+    }
     if (iso) rows.push({ title: wwCountryName(iso) + ' page', sub: 'Everything happening there, its warnings, headlines and markets', icon: 'globe', tap: () => wwCountryPage(iso) });
     if (e.lat != null && !e.timeless) {
       const near = wwEvents(null, WW_OVERVIEW.concat('news'), Date.now() - 7 * 86400000, Date.now()).filter((x) => x.id !== e.id && x.layer !== 'news' && wwKm(e.lat, e.lon, x.lat, x.lon) < 400).sort(wwRank).slice(0, 8);
@@ -464,16 +514,18 @@ function wwCountryPage(iso) {
   const svg = wwMap('wwCountryMap');
   const outline = worldEl('path', { class: 'wwCountryLand', d: [c[6], ...(c[7] || [])].map((n) => (WORLD_MAP.find((m) => m[0] === n) || []).slice(1).join('')).join('') }, svg);
   const marks = worldEl('g', null, svg);
-  const cols = h('div.wwCountryCols');
+  const cols = h('div.wwCountryCols'), mapBox = h('div.wwCountryMapBox', null, svg);
   at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, c[1]), h('span.sub', null, c[5]), watch),
-    h('div.wwCountry', null, h('div.wwCountryMapBox', null, svg), cols));
+    h('div.wwCountry', null, mapBox, cols));
   requestAnimationFrame(() => {
     // Fit the map to the country (its largest part sets the box, so islands far off do not shrink it to nothing).
     let b; try { b = outline.getBBox(); } catch (e) { b = null; }
+    let base = [0, 6, 360, 144];
     if (b && b.width > 0) {
       const pad = Math.max(3, Math.max(b.width, b.height) * 0.25), w = Math.min(360, b.width + pad * 2), hh = Math.min(180, b.height + pad * 2);
-      svg.setAttribute('viewBox', [b.x + b.width / 2 - w / 2, b.y + b.height / 2 - hh / 2, w, hh].map((v) => v.toFixed(1)).join(' '));
+      base = [b.x + b.width / 2 - w / 2, b.y + b.height / 2 - hh / 2, w, hh].map((v) => +v.toFixed(1));
     }
+    worldZoom(svg, mapBox, { base, max: 8, onZoom: () => draw() });
     draw();
   });
   function draw() {
@@ -630,6 +682,7 @@ TYPES.worldwatch = {
     const countryBtn = h('button.round.wwRound', { 'aria-label': 'Countries', onclick: () => wwCountryPicker() }, icon('flag'));
     const svg = wwMap('', view === 'sky' ? wwRegionBox(wwRegion(t)) : undefined);
     const air = worldEl('g', { class: 'wwAirLayer' }, svg);
+    const lines = worldEl('g', { class: 'wwLines' }, svg);
     const marks = worldEl('g', null, svg);
     const homeMark = worldEl('g', null, svg);
     const empty = h('p.wwEmpty', { hidden: true });
@@ -641,8 +694,9 @@ TYPES.worldwatch = {
     const timeline = h('div.wwTimeline', null, play, scrub, when);
     const side = h('div.wwSide');
     const track = h('div.wwTrack');
+    const mapBox = h('div.wwMapBox', null, svg, legend, empty);
     node.append(h('div.top', null, icon('globe'), h('b', null, t.label || 'World Watch'), sub, viewBtn, countryBtn),
-      h('div.wwBody', null, h('div.wwMapCol', null, h('div.wwMapBox', null, svg, legend, empty), timeline), side),
+      h('div.wwBody', null, h('div.wwMapCol', null, mapBox, timeline), side),
       h('div.wwTicker', null, track));
     const timed = view !== 'resources' && view !== 'military' && view !== 'sea' && view !== 'sky';
     timeline.hidden = !timed;
@@ -677,7 +731,9 @@ TYPES.worldwatch = {
       if (e) wwEventSheet(e);
     });
 
-    let lastList = [], marksKey = '', sideKey = '', tickerKey = '', barsKey = '';
+    let lastList = [], marksKey = '', sideKey = '', tickerKey = '', barsKey = '', hotLane = '';
+    const base = view === 'sky' ? wwRegionBox(wwRegion(t)) : [0, 6, 360, 144];
+    const zoom = worldZoom(svg, mapBox, { key: 'ww:' + t.id + ':' + view, base, max: view === 'sky' ? 6 : 12, onZoom: () => { marksKey = ''; draw(S.data); } });
     const draw = (d) => {
       const x = wwD(d), layers = wwLayers(t);
       wwSeeTile(t);
@@ -696,21 +752,22 @@ TYPES.worldwatch = {
       if (svg.wwNight.getAttribute('href') !== nightUrl) svg.wwNight.setAttribute('href', nightUrl);
       // Marks: drawn again only when what shows changes.
       const box = svg.getBoundingClientRect();
-      const key = list.length + '|' + list.map((e) => e.id + e.level).join(',').length + '|' + (list[0] ? list[0].id : '') + '|' + Math.round(box.width) + '|' + (view === 'sky' ? Math.floor(Date.now() / 10000) : state.at ? Math.round(state.at / 60000) : '') + '|' + wwPlacesState;
+      const home = worldHome();
+      const key = list.length + '|' + list.map((e) => e.id + e.level).join(',').length + '|' + (list[0] ? list[0].id : '') + '|' + Math.round(box.width) + '|' + svg.getAttribute('viewBox') + '|' + hotLane + '|' + (home ? home.lat + ',' + home.lon : '') + '|' + (view === 'sky' ? Math.floor(Date.now() / 10000) : state.at ? Math.round(state.at / 60000) : '') + '|' + wwPlacesState;
       if (key !== marksKey) {
         marksKey = key;
         if (view === 'sky') setText(legend, ''), wwDrawAircraft(air, d, wwRegion(t));
+        wwDrawLines(lines, view, layers, list, hotLane);
         wwDrawMarks(marks, svg, list, (items) => wwClusterSheet(items));
-        const home = worldHome();
         homeMark.replaceChildren();
-        if (home) worldEl('circle', { cx: home.lon + 180, cy: 90 - home.lat, r: 1.1, class: 'wwHome' }, homeMark);
+        if (home) { const m = svg.getScreenCTM(); worldEl('circle', { cx: home.lon + 180, cy: 90 - home.lat, r: 4.5 / ((m && m.a) || 4), class: 'wwHome' }, homeMark); }
         for (const a of wwAreas(t)) worldEl('circle', { cx: a.lon + 180, cy: 90 - a.lat, r: a.km / 111, class: 'wwArea' }, homeMark);
         legend.replaceChildren(...layers.map((l) => h('span', { style: { '--c': WW_LAYERS[l][1] } }, h('i.' + WW_LAYERS[l][2]), WW_LAYERS[l][0])));
       }
       empty.hidden = list.length > 0;
       setText(empty, view === 'military' || view === 'resources' ? (wwPlacesState === 'failed' ? 'The places list could not be loaded.' : 'Loading the places\u2026')
         : view === 'sky' ? (x && st.sats && st.sats.error ? 'Satellites: ' + st.sats.error : 'Reading orbits and aircraft\u2026')
-          : !x ? 'Starting World Watch\u2026' : layers.includes('conflict') || layers.includes('protests') ? 'Nothing reported yet. Conflict and protest reports fill in over the first hour.' : 'Nothing to show in this stretch of time.');
+          : !x ? 'Starting World Watch\u2026' : errs.length && !latest ? 'The sources are not answering right now (' + errs.map((s) => s.split(':')[0]).join(', ') + '). World Watch keeps trying.' : layers.includes('conflict') || layers.includes('protests') ? 'Nothing reported yet. Conflict and protest reports fill in over the first hour.' : 'Nothing to show in this stretch of time.');
       drawBars(d, layers, from);
       drawSide(d, list, layers);
       drawTicker(list);
@@ -744,7 +801,7 @@ TYPES.worldwatch = {
       const counts = layers.map((l) => [l, l === 'aircraft' ? (air ? air.total : 0) : list.filter((e) => e.layer === l).length]);
       const top = list.filter((e) => !e.timeless).sort(wwRank).slice(0, 3);
       const timeless = list.length && list[0].timeless;
-      const k = JSON.stringify([counts, top.map((e) => e.id + e.t), view === 'news' ? (wwD(d) || {}).news && wwD(d).news.length : 0, air && air.t]);
+      const k = JSON.stringify([counts, top.map((e) => e.id + e.t), view === 'news' ? (wwD(d) || {}).news && wwD(d).news.length : 0, air && air.t, hotLane]);
       if (k === sideKey) return;
       sideKey = k;
       const kids = [h('div.wwCounts', null, ...counts.map(([l, n]) => h('button.wwCount', { style: { '--c': WW_LAYERS[l][1] }, onclick: () => (timeless ? wwClusterSheet(list.filter((e) => e.layer === l)) : wwFeedSheet(layers, l)) },
@@ -753,7 +810,14 @@ TYPES.worldwatch = {
         const news = ((wwD(d) || {}).news || []).slice(0, 12);
         kids.push(h('div.wwHeadlines', null, ...news.map((n) => h('button.wwItem', { onclick: () => wwOpen(n.link) }, h('span', null, n.title), h('span.sub', null, n.site + ' \u00b7 ' + wwAgo(n.t))))));
       } else if (view === 'sea') {
-        kids.push(h('p.wwNote.sub', null, 'The world\u2019s busiest shipping chokepoints. Tap one for what is happening near it. Live ship positions need a paid feed, so none are shown.'));
+        kids.push(h('div.wwLanes', null, ...WW_LANES.map(([id, name, colour, pts]) => h('button.wwLaneBtn' + (hotLane === id ? '.on' : ''), { style: { '--c': colour }, onclick: () => {
+          hotLane = hotLane === id ? '' : id; sideKey = ''; marksKey = '';
+          if (hotLane) { const xs = pts.map((p) => p[0] + 180), ys = pts.map((p) => 90 - p[1]), w = Math.max(...xs) - Math.min(...xs), hh = Math.max(...ys) - Math.min(...ys);
+            const W = Math.max(w + 16, (hh + 16) * 2.5), cx = (Math.max(...xs) + Math.min(...xs)) / 2, cy = (Math.max(...ys) + Math.min(...ys)) / 2;
+            if (w < 300) zoom.set([cx - W / 2, cy - W / 5, W, W / 2.5]); else zoom.reset(); } else zoom.reset();
+          draw(S.data);
+        } }, h('i'), h('span', null, name)))),
+          h('p.wwNote.sub', null, 'Main routes and their chokepoints, a sketch rather than live ships (those need a paid feed). Tap a chokepoint on the map for what is happening near it.'));
       } else if (view === 'sky') {
         const a = wwD(d) && wwD(d).aircraft && wwD(d).aircraft[wwRegion(t)];
         kids.push(h('div.wwCard', null, h('span.wwLabel', null, 'Aircraft over ' + WW_REGIONS[wwRegion(t)][0]), h('b.wwBig', null, a ? a.total.toLocaleString() : '\u2013'),
@@ -766,6 +830,7 @@ TYPES.worldwatch = {
         kids.push(h('p.wwNote.sub', null, view === 'military' ? 'Military, air and naval bases listed on Wikidata. Tap a cluster to see them.' : 'The largest power plants of each kind (WRI). Tap one for its size and fuel.'));
       }
       side.replaceChildren(...kids);
+      requestAnimationFrame(() => { const end = side.getBoundingClientRect().bottom + 1; for (const n of side.children) n.style.visibility = n.classList.contains('wwLanes') || n.getBoundingClientRect().bottom <= end ? '' : 'hidden'; });
     }
     function drawTicker(list) {
       if (node.classList.contains('noTicker')) return;
@@ -864,7 +929,7 @@ TYPES.worldfeed = {
       chips.replaceChildren(h('button.pill.quiet' + (!filter ? '.on' : ''), { onclick: () => { filter = null; draw(S.data); } }, 'All'),
         ...layers().map((l) => h('button.pill.quiet' + (filter === l ? '.on' : ''), { style: { '--c': WW_LAYERS[l][1] }, onclick: () => { filter = filter === l ? null : l; draw(S.data); } }, h('i.wwDot'), WW_LAYERS[l][0])));
       list.replaceChildren(...(rows.length ? rows.slice(0, 60).map((e) => h('button.wwItem.lv' + e.level, { 'data-id': e.id, style: { '--c': WW_LAYERS[e.layer][1] }, onclick: () => wwEventSheet(e) },
-        h('i.wwDot'), h('span', null, e.title), h('span.sub', null, h('span', null, (e.sub ? e.sub + ' \u00b7 ' : '')), h('span.wwAge', null, wwAgo(e.t))))) : [h('p.sub', null, wwD(d) ? 'Nothing in the last 24 hours yet.' : 'Starting World Watch\u2026')]));
+        h('i.wwDot'), h('span', null, e.title), h('span.sub', null, h('span', null, (e.sub ? e.sub + ' \u00b7 ' : '')), h('span.wwAge', null, wwAgo(e.t))))) : [h('p.sub', null, wwD(d) ? (Object.values(wwD(d).status || {}).some((s) => s.error) && !Object.values(wwD(d).status || {}).some((s) => s.at) ? 'The sources are not answering right now. World Watch keeps trying.' : 'Nothing in the last 24 hours yet.') : 'Starting World Watch\u2026')]));
     };
     WORLD_TICKS.add(() => { if (!node.isConnected) return false; if (Date.now() % 60000 < 1000) draw(S.data); });
     return draw;

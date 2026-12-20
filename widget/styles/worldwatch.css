@@ -130,3 +130,76 @@
 .wwCol > p { margin: 0; white-space: normal; font-size: 0.62em; }
 .sheetTop .pill.on { color: var(--ink); background: var(--accent); }
 @media (max-width: 1400px) { .wwCountryCols { grid-template-columns: repeat(2, minmax(0, 1fr)); overflow-y: auto; } }
+
+/* ---------- Shared world maps (ISS, Earthquakes, World Watch; iss.js worldZoom): zoom buttons, country names, and
+   lines and outlines that stay thin when zoomed in (--wmK is how many times the map is magnified). ---------- */
+.wmMap { --wmK: 1; }
+.wmZoomBox { position: relative; }
+.wmZoomBox > .wmMap { touch-action: none; }
+.wmZoomBox.zoomed > .wmMap { cursor: grab; }
+.wmZoomBox.zoomed > .wmMap:active { cursor: grabbing; }
+.wmZoom { position: absolute; right: 8px; top: 8px; z-index: 2; display: flex; flex-direction: column; gap: 6px; }
+.wmZoomBtn { width: 40px; height: 40px; font-size: 0.8em; color: #fff; background: rgb(10 14 22 / 70%); border: 1px solid rgb(255 255 255 / 16%); }
+.wmZoomBtn[hidden] { display: none; }
+.wmZoomBtn:disabled { opacity: 0.35; }
+@container (max-height: 230px) { .wmZoom { display: none; } }
+.wmLabel { fill: color-mix(in srgb, var(--text) 70%, transparent); stroke: color-mix(in srgb, var(--tile, #000) 75%, transparent); stroke-width: 0.22em;
+  paint-order: stroke; stroke-linejoin: round; text-anchor: middle; font-weight: 600; pointer-events: none; }
+:is(.wwMap, .quMap) .wmLabel { fill: rgb(255 255 255 / 66%); stroke: rgb(4 7 13 / 70%); }
+.wmGrid { stroke-width: calc(0.25px / var(--wmK)); }
+.wmLand, :is(.wwMap, .quMap) .wmLand { stroke-width: calc(0.25px / var(--wmK)); }
+.issFoot { stroke-width: calc(0.45px / var(--wmK)); stroke-dasharray: calc(1.2px / var(--wmK)) calc(1.2px / var(--wmK)); }
+.issOrbit.ahead { stroke-width: calc(0.7px / var(--wmK)); }
+.issOrbit.behind { stroke-width: calc(0.6px / var(--wmK)); stroke-dasharray: calc(0.6px / var(--wmK)) calc(1.2px / var(--wmK)); }
+.issHome .ring { stroke-width: calc(0.4px / var(--wmK)); }
+.quDot { stroke-width: calc(0.25px / var(--wmK)); }
+.quDot.chosen { stroke-width: calc(0.7px / var(--wmK)); }
+.quRing { stroke-width: calc(0.55px / var(--wmK)); }
+.quRing.quAge2 { stroke-width: calc(0.35px / var(--wmK)); }
+.quRing.quAge3 { stroke-width: calc(0.3px / var(--wmK)); }
+.quHome { stroke-width: calc(0.5px / var(--wmK)); stroke-dasharray: calc(0.6px / var(--wmK)) calc(0.6px / var(--wmK)); }
+.quReach { fill: rgb(255 255 255 / 3%); stroke: rgb(255 255 255 / 35%); stroke-width: 1px; vector-effect: non-scaling-stroke; stroke-dasharray: 4 4; pointer-events: none; }
+.wwMark { stroke-width: calc(0.25px / var(--wmK)); }
+.wwMark.lv2 { stroke-width: calc(0.35px / var(--wmK)); }
+.wwMark.ring .aura { stroke-width: calc(0.45px / var(--wmK)); }
+.wwCluster .wwClusterDisc { stroke-width: calc(0.3px / var(--wmK)); }
+.wwCluster.lv2 .wwClusterDisc { stroke-width: calc(0.45px / var(--wmK)); }
+.wwHome { stroke-width: calc(0.3px / var(--wmK)); }
+.wwArea { stroke-width: 1.2px; vector-effect: non-scaling-stroke; stroke-dasharray: 5 4; }
+.wwCountryLand { stroke-width: calc(0.25px / var(--wmK)); }
+
+/* Lines: shipping routes, storm tracks, satellite trails. The same width on screen at any zoom. */
+.wwLines { pointer-events: none; }
+.wwLane, .wwLaneGlow, .wwTrack, .wwSatTrail { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
+.wwLane { stroke: var(--c); stroke-width: 2px; opacity: 0.9; }
+.wwLaneGlow { stroke: var(--c); stroke-width: 8px; opacity: 0.14; }
+.wwLane.hot { stroke-width: 3px; opacity: 1; } .wwLaneGlow.hot { stroke-width: 12px; opacity: 0.28; }
+.wwLane.dim { opacity: 0.2; } .wwLaneGlow.dim { opacity: 0.03; }
+.wwTrack { stroke: var(--c); stroke-width: 1.6px; stroke-dasharray: 5 4; opacity: 0.75; }
+.wwTrack.lv2 { stroke-width: 2.2px; opacity: 0.95; }
+.wwSatTrail { stroke: rgb(216 225 255 / 30%); stroke-width: 1px; }
+.wwSatTrail.big { stroke: rgb(255 214 102 / 75%); stroke-width: 1.6px; stroke-dasharray: 4 4; }
+.wwLanes { flex: 1 1 0 !important; min-height: 0; overflow-y: auto; display: grid; grid-auto-rows: max-content; gap: 4px; scrollbar-width: none; }
+.wwLaneBtn { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 12px; border-radius: 10px; text-align: left; font-size: 0.72em;
+  color: var(--text); background: color-mix(in srgb, var(--text) 5%, transparent); }
+.wwLaneBtn i { width: 16px; height: 4px; border-radius: 2px; background: var(--c); flex: none; }
+.wwLaneBtn span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wwLaneBtn.on { background: color-mix(in srgb, var(--c) 24%, transparent); }
+
+/* Your location: a button in the ISS and Earthquakes headers, and the picker (a place search or a tap on a map). */
+.wmHomeBtn { flex: none; margin: 0 0 0 6px; align-self: center; height: 44px; max-width: 13em; padding: 0 14px; gap: 8px; display: inline-flex; align-items: center; }
+.wmHomeBtn > span:not(.icon) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.85em; }
+.wmHomeBtn + .issCrew { margin-left: 6px; }
+:is(.issTile, .quTile).narrow .wmHomeBtn { width: 44px; padding: 0; justify-content: center; }
+:is(.issTile, .quTile).narrow .wmHomeBtn > span:not(.icon) { display: none; }
+.wmPickHead { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 16px 0 8px; }
+.wmPickHead > .sub { flex: 1; min-width: 10em; }
+.wmPickHead > .pill { margin: 0; display: inline-flex; align-items: center; gap: 8px; padding: 0 18px; height: 44px; }
+.wmPickBox { position: relative; width: 100%; aspect-ratio: 360 / 150; max-height: 52vh; overflow: hidden; border-radius: calc(var(--radius) * 0.6);
+  background: color-mix(in srgb, var(--text) 4%, transparent); }
+.wmPickMap { cursor: crosshair; }
+/* A long status (an error) gives way before the title does. */
+:is(.issTile, .quTile, .wwTile) > .top > b { flex: 1 0 auto; max-width: 60%; }
+:is(.issTile, .quTile, .wwTile) > .top > .sub { flex: 0 1 auto; min-width: 0; margin-left: auto; padding-left: 8px; }
+/* Narrow tiles hide the status, so the buttons are pushed to the right by the location button itself. */
+:is(.issTile, .quTile).narrow > .top > .wmHomeBtn { margin-left: auto; }

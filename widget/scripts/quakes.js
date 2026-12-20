@@ -57,8 +57,11 @@ TYPES.liveQuakes = {
     const track = h('div.quTrack');
     let chosen = null, chosenAt = 0;
     const big = h('button.quCard', { onclick: () => quSheet(t, chosen || quBiggest(quList(null, t))) }, bigLabel, bigMag, bigPlace, bigSub);
-    node.append(h('div.top', null, icon('globe'), h('b', null, t.label || 'Live Earthquakes'), sub),
-      h('div.quBody', null, h('div.quMapBox', null, svg, legend, empty),
+    const homeText = h('span');
+    const mapBox = h('div.quMapBox', null, svg, legend, empty);
+    node.append(h('div.top', null, icon('globe'), h('b', null, t.label || 'Live Earthquakes'), sub,
+      h('button.pill.quiet.wmHomeBtn', { onclick: () => worldHomeSheet(), 'aria-label': 'Your location' }, icon('home'), homeText)),
+      h('div.quBody', null, mapBox,
         h('div.quSide', null, big, h('button.quCard', { onclick: () => quSheet(t) }, h('span.quLabel', null, 'Past 24 h'),
           h('div.quCountRow', null, count, normal), h('div.quMeter', null, fill, h('s')), compare))),
       h('div.quTicker', null, track));
@@ -66,7 +69,7 @@ TYPES.liveQuakes = {
     svg.addEventListener('click', (ev) => {
       const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
       const m = svg.getScreenCTM(), p = pt.matrixTransform(m.inverse());
-      let hit = null, best = (22 / m.a) ** 2;
+      let hit = null, best = (24 / m.a) ** 2;
       for (const q of quList(null, t)) { const dd = (q.lon + 180 - p.x) ** 2 + (90 - q.lat - p.y) ** 2; if (dd < best) { best = dd; hit = q; } }
       if (hit) { chosen = chosen && chosen.id === hit.id ? null : hit; chosenAt = Date.now(); draw(S.data); }
     });
@@ -75,24 +78,31 @@ TYPES.liveQuakes = {
       if (q) { chosen = q; chosenAt = Date.now(); draw(S.data); }
     });
 
-    let marksKey = '', tickerKey = '';
+    let marksKey = '', tickerKey = '', zk = 1;
+    const zoom = worldZoom(svg, mapBox, { key: 'qu:' + t.id, base: [0, 6, 360, 144], max: 12, onZoom: (k) => { zk = k; draw(S.data); } });
+    zk = zoom.k();
     const draw = (d) => {
       const x = quData(d), list = quList(d, t);
       if (chosen && (Date.now() - chosenAt > 60000 || !list.some((q) => q.id === chosen.id))) chosen = null;
       setText(sub, x && x.ready ? 'Updated ' + new Date(x.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' · USGS' + (x.error ? ' · ' + x.error : '') : x && x.error ? x.error : 'Reading USGS…');
       // The rings, drawn again only when the quakes, their age colours or the chosen one change, so they keep pulsing.
-      const key = list.map((q) => q.id + quAge(q.t)).join('|') + '#' + (chosen ? chosen.id : '');
+      const home = worldHome();
+      setText(homeText, home ? worldHomeShort(home) : 'Set location');
+      const key = list.map((q) => q.id + quAge(q.t)).join('|') + '#' + (chosen ? chosen.id : '') + '#' + zk.toFixed(2) + '#' + (home ? home.lat + ',' + home.lon : '');
       if (key !== marksKey) {
         marksKey = key;
         marks.replaceChildren();
         list.slice().sort((a, b) => quAge(b.t) - quAge(a.t) || b.mag - a.mag).forEach((q, i) => {
-          const r = 0.9 + Math.max(0, q.mag - 2.5) * 0.8, cx = q.lon + 180, cy = 90 - q.lat, age = quAge(q.t);
+          const r = (0.9 + Math.max(0, q.mag - 2.5) * 0.8) / Math.pow(zk, 0.75), cx = q.lon + 180, cy = 90 - q.lat, age = quAge(q.t);
           const ring = worldEl('circle', { cx, cy, r, class: 'quRing quAge' + age }, marks);
           ring.style.animationDelay = (-((i * 0.37) % 3)).toFixed(2) + 's'; // spread out, so they do not all beat together
-          worldEl('circle', { cx, cy, r: Math.max(0.6, r * 0.38), class: 'quDot quAge' + age + (chosen && chosen.id === q.id ? ' chosen' : '') }, marks);
+          worldEl('circle', { cx, cy, r: Math.max(0.6 / zk, r * 0.38), class: 'quDot quAge' + age + (chosen && chosen.id === q.id ? ' chosen' : '') }, marks);
         });
-        const home = t.alert && worldHome();
-        if (home) worldEl('circle', { cx: home.lon + 180, cy: 90 - home.lat, r: 1, class: 'quHome' }, marks);
+        if (home) {
+          worldEl('circle', { cx: home.lon + 180, cy: 90 - home.lat, r: 1.1 / Math.sqrt(zk), class: 'quHome' }, marks);
+          // The pop-up's reach, when the pop-up is on.
+          if (t.alert) worldEl('circle', { cx: home.lon + 180, cy: 90 - home.lat, r: (Number(t.alertKm) || 1000) / 111, class: 'quReach' }, marks);
+        }
       }
       empty.hidden = list.length > 0;
       setText(empty, x && x.ready ? 'No earthquakes of magnitude ' + quMin(t) + ' or more in the last 24 hours.' : x && x.error ? x.error : 'Reading the latest earthquakes…');

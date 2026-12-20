@@ -307,6 +307,13 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .dcSysIcon { flex: none; width: 36px; display: grid; place-items: center; color: #23a55a; }
 .dcForward { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; padding-left: 8px; border-left: 3px solid color-mix(in srgb, var(--text) 25%, transparent); }
 .dcButtonsRow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.dcPoll { margin-top: 6px; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,.05); max-width: 520px; }
+.dcPollQ { font-weight: 600; margin-bottom: 8px; }
+.dcPollA { position: relative; display: flex; align-items: center; gap: 8px; padding: 7px 10px; margin-bottom: 6px; border-radius: 8px; background: rgba(255,255,255,.06); overflow: hidden; }
+.dcPollA.me { box-shadow: inset 0 0 0 1px var(--accent, #5865f2); }
+.dcPollBar { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(88,101,242,.28); }
+.dcPollText { position: relative; flex: 1; min-width: 0; }
+.dcPollN { position: relative; font-variant-numeric: tabular-nums; opacity: .8; }
 .dcBtn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 4px; font-size: 0.85em; font-weight: 600; color: #fff; background: #4e5058; }
 .dcBtn.s1 { background: #5865f2; } .dcBtn.s3 { background: #248046; } .dcBtn.s4 { background: #da373c; }
 .dcBtn.link { cursor: pointer; }
