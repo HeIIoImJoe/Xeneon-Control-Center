@@ -94,6 +94,14 @@ Measured on a real keyboard (fps read off the on-screen meter; idle / typing fas
 | HD photo scenes (wet window, cracking ice, ink tank) with 14-16 effect slots and a full-size present that grades a picture | 27-29 idle |
 | A night-beach scene reading all 32 effect slots per pixel while idle plankton blooms kept them live | 24-26 idle |
 | The same, its loop visiting only the live ripples (newest first, count kept by the state) and no sine-based star hash | 28 idle |
+| A raked-gravel scene with 11 drifting petals, each working out its own random constants per pixel | 20 idle |
+| The same, the petals' constants worked out once when the skin is made (one sine per petal per pixel) | 30 idle |
+| A rainy street lit live by 16 neon signs, each sign's light worked out per pixel | 26 idle |
+| The same, how far each sign's light reaches baked into a picture (only the signs' brightness is live) | 30 idle |
+| Aurora over rendered mountains at a 0.4 draw scale with a full-size present | 22-24 idle |
+| The same at a 0.3 draw scale (the aurora is soft, so the lower scale doesn't show) | 30 idle |
+| A full-size photo relit live from a baked glow mask (a few texture reads per pixel, no loops), sparks at 0.4 draw | 29-30 idle |
+| A full-size photo with a gravel mask, key rings drawn at 0.4 and relit in the present | 29-30 idle |
 
 What these taught:
 - Cost follows the work done per pixel, not the number of pixels. Lowering the draw scale alone rarely fixes a slow skin.

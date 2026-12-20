@@ -152,3 +152,32 @@ The figures inside the included game `skins\cipher-six.pak` (Cipher Six) are mad
 ## MSI monitor control protocol
 
 The MSI monitor tile (`companion\MsiMonitor.cs`, `widget\scripts\msi.js`) is our own code. The register codes, value lists and frame format it uses come from the protocol notes of **display-control-lite** by RainbowGravity (https://github.com/RainbowGravity/display-control-lite, MIT licence) and **msi-mpg-271qr-control** by storkme (https://github.com/storkme/msi-mpg-271qr-control). No code from either project, or from MSI, is included. MSI and MPG are trademarks of Micro-Star International; this app is not made or endorsed by MSI.
+
+## Rain on Glass, Frozen Lake and Bioluminescent Bay pictures
+
+The pictures inside the included skins below are made from these photos. We cropped, retouched and graded them; the
+animation and every key reaction are our own shaders. Ink in Water uses no outside art.
+
+| Skin | Photo | Author | Licence |
+|---|---|---|---|
+| Rain on Glass (`rain-on-glass.pak`) | [Shanghai Bund](https://polyhaven.com/a/shanghai_bund) (Poly Haven HDRI, blurred into bokeh) | Greg Zaal | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| Frozen Lake (`frozen-lake.pak`) | [Slippery (174064673).jpeg](https://commons.wikimedia.org/wiki/File:Slippery_(174064673).jpeg) (cropped) | Simon Matzinger | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| Bioluminescent Bay (`bioluminescent-bay.pak`) | [Bioluminescence in San Diego.jpg](https://commons.wikimedia.org/wiki/File:Bioluminescence_in_San_Diego.jpg) (cropped, two figures removed) | Saltytog | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
+## Forge, Zen Garden and Neon Alley pictures
+
+The included keyboard skins Forge, Zen Garden and Neon Alley are built on these pictures; the animation and key
+reactions are our own shaders.
+
+- Forge: "Embers 01" by Jens Buurgaard Nielsen, public domain,
+  https://commons.wikimedia.org/wiki/File:Embers_01.JPG. Cropped, scaled and darkened at the edges.
+- Zen Garden: "Takao Komagino Garden - Jul 31, 2021 (3)" by Junpei Abe, licensed under CC BY 2.0
+  (https://creativecommons.org/licenses/by/2.0/),
+  https://commons.wikimedia.org/wiki/File:Takao_Komagino_Garden_-_Jul_31,_2021_(3).jpg. Changes: cropped, scaled,
+  toned down and warmed; the gravel is relit by the skin's shaders.
+- Neon Alley: texture colour maps from Poly Haven (https://polyhaven.com), CC0 1.0 Universal
+  (https://creativecommons.org/publicdomain/zero/1.0/), credited anyway: Brick Wall 10 (Dimitrios Savva), Concrete
+  Wall 008 (Dario Barresi, Charlotte Baglioni), Rusty Metal Shutter (Charlotte Baglioni) and Asphalt 02 (Rob Tuytel),
+  cropped, tiled and graded inside our own drawing.
+
+Aurora Peaks uses no outside art.
