@@ -58,17 +58,21 @@ function sensorsSheet() {
     const hw = (S.data && S.data.hardware) || {}, x = hw.extras || {}, rows = [];
     rows.push({ heading: 'Without iCUE', note: 'Inside iCUE the panel gets temperatures, fans and FPS from iCUE. These work without it' },
       { title: hw.nvidia ? 'NVIDIA graphics card' : 'No NVIDIA graphics card found', sub: hw.nvidia ? 'Temperature, load, fan, power and memory. Nothing to set up' : 'Other graphics cards are read by the extra sensors below', icon: 'chip', stay: true });
-    rows.push({ heading: 'Extra sensors', note: 'CPU temperature, motherboard fans and temperatures, drive temperatures and FPS. Windows only lets programs read these with admin rights' });
+    // Opt-in only: nothing here runs until the person taps Set up. PawnIO is a kernel driver from another developer, and
+    // strict anti-cheats judge drivers, so the note says so before the tap.
+    rows.push({ heading: 'Extra sensors (optional)', note: 'CPU temperature, motherboard fans and temperatures, drive temperatures and FPS. Windows only lets programs read these with admin rights' },
+      { title: 'About PawnIO', sub: 'For the CPU readings this installs PawnIO, a free, signed driver made by another developer (not this app). Strict anti-cheats (for example Vanguard or FACEIT) may object to extra drivers, so leave this off if you play games that use them', icon: 'warning', stay: true });
     if (x.state === 'downloading') rows.push({ title: 'Downloading...', sub: 'LibreHardwareMonitor, PresentMon and the PawnIO driver from GitHub, checked before use', icon: 'download', stay: true });
     else if (x.state === 'installing') rows.push({ title: 'Waiting for you on the PC', sub: 'Choose Yes when Windows asks, then Install in the PawnIO window if it opens', icon: 'warning', stay: true });
     else if (x.installed) {
-      // Set up before 2.54.9: the task runs the main program, which every update replaces. One tap moves it to the helper's own.
-      if (x.oldTask) rows.push({ title: 'Move sensors to their own program', sub: 'So updates never replace what runs with admin rights. Windows asks for permission once', icon: 'restart', active: true, confirm: true,
+      // Set up before 2.57 (the task runs the main program, or a helper in data\sensors that any program could swap), or a
+      // newer helper ships. One tap moves it into the protected folder under Program Files.
+      if (x.oldTask) rows.push({ title: 'Move sensors to a protected folder', sub: 'So no other program can change what runs with admin rights. Windows asks for permission once', icon: 'restart', active: true, confirm: true,
         tap: () => { act('hardware', 'setup'); toast('Choose Yes when Windows asks on the PC.'); } });
       rows.push({ title: x.running ? 'Extra sensors are on' : 'Extra sensors are set up', sub: x.running ? 'They start by themselves when you sign in to Windows' : 'Starting... they also start by themselves at sign-in', icon: 'check', stay: true },
         { title: 'Remove extra sensors', sub: 'Windows asks for permission once. PawnIO can be removed in Windows Settings, Apps', icon: 'trash', confirm: true, tap: () => { act('hardware', 'remove'); toast('Choose Yes on the PC to remove it.'); } });
     } else {
-      rows.push({ title: 'Set up extra sensors', sub: 'Downloads about 11 MB, then Windows asks once for permission and installs the PawnIO driver. Uses very little of your PC', icon: 'download', active: true, confirm: true,
+      rows.push({ title: 'Set up extra sensors', sub: 'Off until you tap here. Downloads about 11 MB, then Windows asks once for permission and installs the PawnIO driver. Uses very little of your PC', icon: 'download', active: true, confirm: true,
         tap: () => { act('hardware', 'setup'); toast('Downloading. Then choose Yes when Windows asks on the PC.'); } });
     }
     if (x.state === 'failed') rows.push({ title: 'That did not work', sub: x.problem || '', icon: 'warning', stay: true });

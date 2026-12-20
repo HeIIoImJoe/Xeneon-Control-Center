@@ -1,0 +1,69 @@
+/* Customise (scripts/looks.js): a tile's own look on top of the theme. Only tiles someone customised carry these
+   attributes, so nothing here applies to the rest. Backgrounds, corners and colours are set inline by tileLook;
+   this sheet draws density, icon styles and the layout variants. Edges keep 16 px top/bottom and 18 px sides. */
+
+/* ---------- Density: the space between things inside a tile (never the edges) ---------- */
+.tile[data-density="compact"] { line-height: 1.12; }
+.tile[data-density="compact"] :is(.words, .info, .controls, .readings, .reading, .forecast, .weatherNow, .weatherText, .chips, .times, .columns, .calNext, .top, .rows, .list, .face) { gap: 4px; row-gap: 4px; }
+.tile[data-density="compact"] :is(.press, button.tile) { gap: 4px; }
+.tile[data-density="compact"] .sub { font-size: 0.8em; }
+.tile[data-density="roomy"] { line-height: 1.35; }
+.tile[data-density="roomy"] :is(.words, .info, .readings, .forecast, .weatherNow, .weatherText, .times, .columns, .calNext, .rows, .list, .face) { gap: 12px; row-gap: 12px; }
+.tile[data-density="roomy"] .controls { gap: 14px; }
+.tile[data-density="roomy"] :is(.press, button.tile) { gap: 12px; padding: 20px 24px; }
+
+/* ---------- Icon styles ---------- */
+.tile[data-icons="accent"] .icon { color: var(--accent); }
+.tile[data-icons="accent"] :is(.main, .lit, button.on, .pill, .art) > .icon { color: inherit; }
+.tile[data-icons="accent"] .switch.on .press .icon, .tile.switch.on[data-icons="accent"] .press .icon { color: var(--ink); }
+.tile[data-icons="soft"] .icon { opacity: 0.62; }
+.tile[data-icons="bold"] .icon { -webkit-text-stroke: 0.045em currentColor; }
+.tile[data-icons="boxed"] :is(.press, .top, .face) > .icon { display: grid; place-items: center; width: 1.9em; height: 1.9em; border-radius: 30%; background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); font-size: 1.25em; }
+.tile[data-icons="boxed"].switch.on .press > .icon { background: var(--accent); color: var(--ink); }
+/* Hidden: icons that sit beside words. Icons that are a button's only content stay, or the button would be blank. */
+.tile[data-icons="hidden"] :is(.press, .top, .face, .label, .words, h3, b) > .icon,
+.tile[data-icons="hidden"] :is(button, .pill):has(> :is(span, b):not(.icon)) > .icon { display: none; }
+
+/* ---------- Picture and glass backgrounds keep words readable ---------- */
+.tile[data-bgs="image"] { text-shadow: 0 1px 3px rgb(0 0 0 / 55%); --muted: rgb(255 255 255 / 72%); }
+.tile[data-bgs="none"] { --line: color-mix(in srgb, var(--text) 14%, transparent); }
+
+/* ---------- Press tiles (switches, buttons, folders, capture buttons): icon and name, icon only, name only ---------- */
+.tile[data-variant="iconOnly"] .press { align-items: center; justify-content: center; }
+.tile[data-variant="iconOnly"] .press > :is(.words, .label, .sub) { display: none; }
+.tile[data-variant="iconOnly"] .press > .icon { font-size: 2.6em; }
+.tile.switch[data-variant="iconOnly"] .press > .icon { width: 72px; height: 72px; font-size: 1.9em; }
+.tile[data-variant="nameOnly"] .press > .icon { display: none; }
+.tile[data-variant="nameOnly"] .press { justify-content: center; }
+.tile[data-variant="nameOnly"] .press .label { font-size: 1.3em; }
+
+/* ---------- Media: art only, or minimal (song and buttons) ---------- */
+.tile.tile.media[data-variant="art"] { grid-template: "art" minmax(0, 1fr) / minmax(0, 1fr); padding: 16px 18px; place-items: center; }
+.tile.media[data-variant="art"] > :not(.art, .cover, .connWait) { display: none; }
+.tile.tile.media[data-variant="art"] > .art { display: grid; position: absolute; left: 18px; top: 16px; width: calc(100% - 36px); height: calc(100% - 32px); max-height: none; max-width: none; aspect-ratio: auto; }
+.tile.tile.media[data-variant="minimal"] { grid-template: "info controls" minmax(0, 1fr) / minmax(0, 1fr) auto; align-items: center; column-gap: 16px; padding: 16px 18px; }
+.tile.tile.media[data-variant="minimal"] > :is(.art, .seek, .queue, .screen) { display: none; }
+.tile.media[data-variant="minimal"] .versions { display: none; }
+.tile.tile.media[data-variant="minimal"] .controls .round { display: grid; }
+
+/* ---------- Weather: now only, or a big temperature ---------- */
+.tile.weather[data-variant="now"] > .forecast, .tile.weather[data-variant="big"] > .forecast { display: none; }
+.tile.tile.weather[data-variant="big"] .weatherText > b { font-size: min(46cqh, 30cqw); line-height: 1; }
+.tile.weather[data-variant="big"] .weatherNow { justify-content: center; }
+
+/* ---------- The Customise sheet ---------- */
+.lookPreview { position: relative; margin: 4px 0 10px; overflow: hidden; border-radius: 12px; background: repeating-conic-gradient(rgb(128 128 128 / 8%) 0 25%, transparent 0 50%) 0 0 / 20px 20px; grid-column: 1 / -1; }
+.lookPreviewTile { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+.lookCard { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 18px; text-align: center; }
+.lookCard .icon { font-size: 2em; }
+.lookHead { display: flex; flex-direction: column; gap: 2px; }
+.lookRow .chips button.on, .lookPart .chips button.on { background: var(--accent); color: var(--ink); }
+.lookRow > small.sub { white-space: normal; }
+.lookColour { display: flex; align-items: center; gap: 10px; }
+.lookPicRow { display: flex; flex-wrap: wrap; gap: 8px; }
+.lookPic { width: 96px; height: 60px; border-radius: 10px; background: var(--line) center / cover; outline: 2px solid transparent; }
+.lookPic.on { outline-color: var(--accent); }
+.lookUp { display: inline-block; transform: rotate(180deg); }
+.lookCopyList button .icon { font-size: 0.9em; margin-right: 4px; }
+.lookPart { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lookPart > .chips { flex: none; }

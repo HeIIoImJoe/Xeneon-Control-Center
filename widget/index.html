@@ -6,8 +6,10 @@
   <title>tr('Control Center')</title>
   <link rel="icon" type="image/svg+xml" href="resources/icon.svg" />
   <link rel="stylesheet" href="styles/main.css" />
+  <link rel="stylesheet" href="styles/worldwatch.css" />
+  <link rel="stylesheet" href="styles/looks.css" />
   <!-- Frames may only show the music video page and plugins from the companion: a plugin cannot navigate its frame away. -->
-  <meta http-equiv="Content-Security-Policy" content="frame-src http://localhost:47820/plugins/ http://localhost:47820/video.html http://localhost:47820/stream.html" />
+  <meta http-equiv="Content-Security-Policy" content="frame-src http://localhost:47820/plugins/ http://localhost:47820/video.html http://localhost:47831/stream.html" />
   <meta name="x-icue-property" content="panelName" data-label="tr('Panel Name')" data-type="textfield" data-default="'main'" />
   <script type="application/json" id="x-icue-groups">
   [
@@ -71,10 +73,17 @@
   <script src="scripts/idle.js"></script>
   <script src="scripts/connections.js"></script>
   <script src="scripts/transport.js"></script>
+  <script src="scripts/worldmap.js"></script>
+  <script src="scripts/iss.js"></script>
+  <script src="scripts/quakes.js"></script>
+  <script src="scripts/worldwatch-data.js"></script>
+  <script src="scripts/worldwatch.js"></script>
+  <script src="scripts/looks.js"></script>
   <script src="scripts/editor.js"></script>
+  <script src="scripts/popout.js"></script>
   <script>
     function readSettings() {
-      if (standalone) return setPanel(new URLSearchParams(location.search).get('panel') || 'main');
+      if (standalone || popout) return setPanel(new URLSearchParams(location.search).get('panel') || 'main');
       setPanel(typeof panelName === 'undefined' || !panelName ? 'main' : panelName);
     }
     icueEvents = { onICUEInitialized: readSettings, onDataUpdated: readSettings };

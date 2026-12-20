@@ -40,6 +40,46 @@ static class Server
                 ThreadPool.QueueUserWorkItem(_ => Handle(c));
             }
         }) { IsBackground = true, Name = "server" }.Start();
+        StartPlayer();
+    }
+
+    // ---------- The stream player page on its own port ----------
+    // stream.html loads Twitch's embed script. On this port it would run in the same origin as the panel, which carries
+    // the key, so it could read the key from the panel around it. On its own port it is another origin: it can still be
+    // framed by the panel (Twitch accepts "localhost" as its parent whatever the port) but can read nothing of the panel's.
+    // Apart from 47820 and the ports 47822-47830 used elsewhere. Its own listener, so a busy port leaves the panel working.
+    public const string PlayerUrl = "http://localhost:47831/";
+    static readonly HttpListener player = new HttpListener();
+
+    static void StartPlayer()
+    {
+        try
+        {
+            player.Prefixes.Add(PlayerUrl);
+            player.Start();
+        }
+        catch (Exception e) { Log.Write("stream player port: " + e.Message); return; }
+        new Thread(() =>
+        {
+            while (player.IsListening)
+            {
+                HttpListenerContext c;
+                try { c = player.GetContext(); }
+                catch (HttpListenerException) { continue; }
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try
+                    {
+                        if (!IPAddress.IsLoopback(c.Request.RemoteEndPoint.Address)) { c.Response.StatusCode = 403; return; }
+                        if (c.Request.Url.AbsolutePath == "/stream.html") Page(c, "/stream.html");
+                        else Reply(c, 404, "Not found", "text/plain"); // only the player: never the panel, its key or the API
+                    }
+                    catch (HttpListenerException) { }
+                    catch (Exception e) { Log.Write("stream player: " + e.Message); }
+                    finally { try { c.Response.Close(); } catch (Exception) { } }
+                });
+            }
+        }) { IsBackground = true, Name = "stream-player" }.Start();
     }
 
     static void Handle(HttpListenerContext c)
@@ -66,6 +106,7 @@ static class Server
             // The skin maker connector in the person's Claude app, with its own key (companion\SkinMaker.cs).
             else if (path.StartsWith("/api/skinmaker/")) CenterpieceService.ServeMaker(c, path.Substring(15));
             else if (path.StartsWith("/api/")) Api(c, path.Substring(5));
+            else if (path == "/stream.html") Reply(c, 404, "Not found", "text/plain"); // only on its own port (StartPlayer)
             else Page(c, path);
         }
         catch (HttpListenerException) { } // the dashboard closed mid-reply
@@ -80,6 +121,19 @@ static class Server
         c.Response.ContentType = type;
         c.Response.ContentLength64 = data.Length;
         c.Response.OutputStream.Write(data, 0, data.Length);
+    }
+
+    // An Origin header naming a web site (or a browser extension) other than this app's own page.
+    static bool WebPage(string origin)
+    {
+        origin = (origin ?? "").Trim();
+        if (origin == "" || origin == "null") return false;
+        Uri u;
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out u)) return true;
+        // The same rule as pairing (Pairing.Who): other schemes are this PC's own programs (iCUE's widget page among them).
+        var scheme = u.Scheme.ToLowerInvariant();
+        if (!(scheme == "http" || scheme == "https" || scheme == "ws" || scheme == "wss" || scheme.EndsWith("-extension"))) return false;
+        return !(scheme == "http" && u.Host.ToLowerInvariant() == "localhost" && u.Port == Port);
     }
 
     static void Api(HttpListenerContext c, string path)
@@ -130,6 +184,9 @@ static class Server
             }
         }
         catch (InvalidOperationException e) { Reply(c, 429, J.Text(J.O("error", e.Message))); return; }
+        // Keyed calls never come from a web page: the panel is this app's own page, the iCUE widget (a file page, Origin
+        // null or file:) or a program. So a key that leaked somewhere still cannot be used by a site the person visits.
+        if (WebPage(c.Request.Headers["Origin"])) { Reply(c, 403, "{\"error\":\"Web pages cannot use this PC's controls.\"}"); return; }
         if (c.Request.Headers["X-Key"] != Store.Token) { Reply(c, 401, "{\"error\":\"This screen is not connected to the PC yet.\"}"); return; }
         if (path == "pack") { PackService.Transfer(c); return; } // a layout pack's bytes, up or down (companion\Packs.cs)
 
@@ -355,7 +412,7 @@ static class Server
     static void Page(HttpListenerContext c, string path)
     {
         // The video page holds no key, so the widget may show it in a frame.
-        if (path != "/video.html" && path != "/stream.html") c.Response.Headers["X-Frame-Options"] = "DENY"; // stream.html: the Twitch and Kick player, no key either
+        if (path != "/video.html" && path != "/stream.html") c.Response.Headers["X-Frame-Options"] = "DENY"; // stream.html: the Twitch and Kick player, on its own port
         c.Response.Headers["Cache-Control"] = "no-store";
         if (path == "/") path = "/index.html";
         var file = Path.GetFullPath(Path.Combine(ui, path.TrimStart('/')));

@@ -13,6 +13,8 @@ partial class CenterpieceService
         RegisterObs(); RegisterHass(); RegisterCalendar(); RegisterStreams(); RegisterPuffco(); RegisterPuffcoDabs(); RegisterWhatsApp(); RegisterIt();
         RegisterCooler(); // CenterpieceAddinCooler.cs (from the pump-lcd work)
         RegisterTransport(); // CenterpieceAddinTransport.cs (next train, trip time)
+        RegisterWorld(); // CenterpieceAddinWorld.cs (where the ISS is, biggest earthquake today)
+        RegisterWorldWatch(); // CenterpieceAddinWorldWatch.cs (disaster alerts)
     }
 
     static string Duration(long seconds)

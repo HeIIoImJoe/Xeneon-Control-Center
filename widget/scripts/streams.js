@@ -12,6 +12,9 @@
 const stData = (d) => (d || S.data).streams || {};
 const ST_SITES = { twitch: 'Twitch', kick: 'Kick', youtube: 'YouTube' };
 const ST_HOME = 'http://localhost:47820';
+// The player page has its own port (companion\Server.cs StartPlayer): another origin, so Twitch's script in it cannot
+// read the panel's key. Twitch still accepts it, as its parent is on localhost too.
+const ST_PLAYER = 'http://localhost:47831';
 const stCfg = () => { if (!S.config.streams) S.config.streams = {}; return S.config.streams; };
 const stPinned = () => ((S.config && S.config.streams && S.config.streams.pinned) || []);
 const stPic = (url) => (url ? API.replace(/\/api$/, '') + '/media/streams?u=' + encodeURIComponent(url) : '');
@@ -116,7 +119,7 @@ function stPinForm(t, body) {
 /* ---------- Watching ---------- */
 
 // The player page for a channel, on the companion (it has a web address that Twitch accepts).
-const stPlayerSrc = (p, name, opts) => ST_HOME + '/stream.html?p=' + p + '&c=' + encodeURIComponent(name) + '&muted=' + (opts.muted ? 1 : 0)
+const stPlayerSrc = (p, name, opts) => ST_PLAYER + '/stream.html?p=' + p + '&c=' + encodeURIComponent(name) + '&muted=' + (opts.muted ? 1 : 0)
   + (opts.video ? '&v=' + encodeURIComponent(opts.video) : '')
   + (opts.chat ? '&chat=1' : '') + (opts.only ? '&only=chat' : '') + (opts.volume != null ? '&volume=' + opts.volume : '');
 
@@ -133,13 +136,13 @@ function stFrame(src) {
 const stPlayers = new Map(); // frame window -> callback
 window.addEventListener('message', (e) => {
   const cb = stPlayers.get(e.source);
-  if (cb && e.origin === ST_HOME && e.data && e.data.stream) cb(e.data.stream);
+  if (cb && e.origin === ST_PLAYER && e.data && e.data.stream) cb(e.data.stream);
 });
 
 // Mute, volume and quality for a player frame (Kick's player has no API: only mute, by reloading it).
 function stControls(p, frame, startMuted, onProblem) {
   const state = { muted: startMuted, volume: 0.5 };
-  const send = (cmd, value) => frame.contentWindow && frame.contentWindow.postMessage({ cmd, value }, ST_HOME);
+  const send = (cmd, value) => frame.contentWindow && frame.contentWindow.postMessage({ cmd, value }, ST_PLAYER);
   const mute = h('button.round', { 'aria-label': 'Sound', onclick: (e) => { e.stopPropagation(); state.muted = !state.muted; send('muted', state.muted); draw(); } }, icon('speaker'));
   const vol = h('input.stVol', { type: 'range', min: 0, max: 100, value: 50, 'aria-label': 'Volume', hidden: p === 'kick',
     oninput: (e) => { state.volume = Number(e.target.value) / 100; if (state.volume > 0) state.muted = false; send('volume', state.volume); draw(); } });
@@ -190,7 +193,7 @@ function stWatch(e) {
       h('div.step', null, h('button.pill', { onclick: () => { leave(); stSignedIn(p, name, video); } }, icon('person'), h('span', null, 'Sign in in the Twitch window')),
         h('button.pill.quiet', { onclick: () => stPopOut(p, name) }, icon('open'), h('span', null, 'Pop out to your browser')))));
     top.append(h('span.stGrow'), out);
-  } else if (p === 'youtube' && !video) {
+  } else if (p === 'youtube' && !video && !(e.live && /^UC[\w-]{22}$/.test(name))) {
     stage.append(h('div.stCannot', null, h('b', null, 'Nothing to play'), h('button.pill', { onclick: () => stPopOut(p, name) }, icon('open'), h('span', null, 'Open the channel'))));
     top.append(h('span.stGrow'), signed, out);
   } else if (stCanEmbed(p)) {

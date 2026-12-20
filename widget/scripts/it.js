@@ -282,7 +282,7 @@ TYPES.itthreats = {
   fields: [['label', 'Title', 'text'], ['sources', 'Feeds', 'checks', () => IT_FEEDS],
     ['vendors', 'CISA: only these vendors or products (e.g. Microsoft, Fortinet, Cisco). Empty for all', 'text'],
     ['keywords', 'CVE search: product keywords, comma separated (up to 6)', 'text'],
-    ['alerts', 'Pop up when CISA adds an exploited vulnerability', 'select', () => [['', 'Only for the vendors above'], ['on', 'Always'], ['off', 'Never']]],
+    ['alerts', 'Pop-up when CISA adds an exploited vulnerability', 'select', () => [['', 'Only for the vendors above'], ['on', 'Always'], ['off', 'Never']]],
     ['minScore', 'High scores: lowest CVSS score to pull', 'select', () => [['', '8.5'], ['7', '7.0'], ['8', '8.0'], ['9', '9.0'], ['9.5', '9.5']]],
     ['highAlerts', 'High scores: pop up', 'select', () => [['', 'When one becomes exploited'], ['new', 'Also for new ones (grouped, about 150 a day at 8.5)'], ['off', 'Never']]]],
   // The Radar token is kept by the companion, encrypted, not in the layout.

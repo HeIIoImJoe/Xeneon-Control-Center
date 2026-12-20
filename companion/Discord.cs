@@ -178,7 +178,7 @@ class DiscordService : Service
                         if (dms.TryGetValue(from, out known)) { known["at"] = Now(); if (J.S(data, "icon_url") != "" && !(bool)known["group"]) known["icon"] = J.S(data, "icon_url"); }
                         else if (!notDm.Contains(from)) dmCheck[from] = data;
                     }
-                    if (J.Get(data, "message") == null) Log.Write("discord: a notification without a message (a call?): " + J.S(data, "title") + " / " + J.S(data, "body"));
+                    if (J.Get(data, "message") == null) Log.Write("discord: a notification without a message (a call?)"); // never its title or body: they name people and quote messages
                 }
                 break;
             case "MESSAGE_CREATE":

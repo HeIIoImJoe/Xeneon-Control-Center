@@ -110,6 +110,10 @@
     // Values for one of your manifest's keyboardAddins: xcc.keyboard('cpu', { load: 42 }). At most once a second.
     keyboard: function (id, values) { return call('keyboard', { id: id, values: values || {} }); },
 
+    // A YouTube or Twitch stream in the panel's own player - needs media:stream, and works only right after a tap.
+    // xcc.playStream({ service: 'youtube' | 'twitch', id: videoId | 'UC...' channel id | twitchChannel, title })
+    playStream: function (o) { const x = o || {}; return call('playStream', { service: x.service, id: x.id, title: x.title }); },
+
     // A web request, made by the app, only to the hosts in your manifest - needs network:fetch.
     // Resolves to { status, ok, type, headers: { location }, body, base64, text(), json() }. Redirects are not followed.
     fetch: function (url, options) {

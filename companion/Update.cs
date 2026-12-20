@@ -391,8 +391,16 @@ class UpdateService : Service
     public static void Tidy()
     {
         // Not in data: browser profiles there keep their own LOG.old files.
+        // OwnFiles never follows a folder link, so a link inside the app folder cannot lead this to files elsewhere.
         var data = Path.Combine(appDir, "data") + Path.DirectorySeparatorChar;
-        try { foreach (var f in Directory.GetFiles(appDir, "*.old", SearchOption.AllDirectories)) if (!f.StartsWith(data, StringComparison.OrdinalIgnoreCase)) try { File.Delete(f); } catch (Exception) { } } catch (Exception) { }
+        try
+        {
+            var files = new List<string>(Directory.GetFiles(appDir, "*.old"));
+            foreach (var d in Directory.GetDirectories(appDir))
+                if (!(d + Path.DirectorySeparatorChar).StartsWith(data, StringComparison.OrdinalIgnoreCase)) files.AddRange(OwnFiles(d).Where(f => f.EndsWith(".old", StringComparison.OrdinalIgnoreCase)));
+            foreach (var f in files) try { if ((File.GetAttributes(f) & FileAttributes.ReparsePoint) == 0) File.Delete(f); } catch (Exception) { }
+        }
+        catch (Exception) { }
     }
 
     // ---------- Versions and fingerprints ----------

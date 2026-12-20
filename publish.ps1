@@ -14,7 +14,7 @@
 #   -Local      accepted and ignored: releasing from this PC is now the only way
 # Needs Git and GitHub CLI (signed in with: gh auth login).
 param([string]$Notes = '', [switch]$Local, [switch]$Unsigned, [switch]$DryRun, [switch]$ShipPaks,
-  [string]$OwnerData = '',
+  [string]$OwnerData = '', [switch]$NoOwnerCheck,
   # For trying the steps out with -DryRun only: a program standing in for SignPath's, and a throwaway signing key.
   [string]$SignedExe = '', [string]$KeyFile = '')
 $ErrorActionPreference = 'Stop'
@@ -87,12 +87,21 @@ if (-not (Test-Path "$root\scan-paks.ps1")) { throw 'scan-paks.ps1 is missing, s
 try { & "$root\scan-paks.ps1" $stage $clone "$root\skins" } catch { throw "$($_.Exception.Message) Nothing was published." }
 
 # Every key, sign-in and account value from the owner's own copy (if it is on this PC): none may appear. Values are never printed.
-# The copy is the installed one that is running (not this folder's), else a sibling 'Xeneon Control Center App' folder.
+# The copy is the installed one that is running (not this folder's), else the one the sign-in task or Run key starts, else a
+# sibling 'Xeneon Control Center App' folder. Not found stops the release (before, it only said so and went on unchecked):
+# pass -OwnerData, or -NoOwnerCheck on a PC with no copy of your own.
 if (-not $OwnerData) {
   $live = Get-Process -Name 'Xeneon Control Center' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and -not $_.Path.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
-  $OwnerData = if ($live) { Join-Path (Split-Path $live.Path -Parent) 'data' } else { Join-Path (Split-Path $root -Parent) 'Xeneon Control Center App\data' }
+  $installed = if ($live) { $live.Path } else { $null }
+  if (-not $installed) { try { $x = [xml](schtasks /query /tn 'Xeneon Control Center at sign-in' /xml 2>$null | Out-String); $installed = "$($x.Task.Actions.Exec.Command)".Trim('"', ' ') } catch { } }
+  if (-not $installed) { $run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue; if ($run) { foreach ($p in $run.PSObject.Properties) { if ("$($p.Value)" -match '^"?([^"]*\\Xeneon Control Center\.exe)') { $installed = $Matches[1]; break } } } }
+  if ($installed -and $installed.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { $installed = $null }
+  $OwnerData = if ($installed) { Join-Path (Split-Path $installed -Parent) 'data' } else { Join-Path (Split-Path $root -Parent) 'Xeneon Control Center App\data' }
 }
-if (-not (Test-Path $OwnerData)) { Write-Output "No copy of your own was found to check private values against (looked in $OwnerData): start your installed app, or pass -OwnerData." }
+if (-not (Test-Path $OwnerData)) {
+  if (-not $NoOwnerCheck) { throw "No copy of your own was found to check private values against (looked in $OwnerData): start your installed app, pass -OwnerData, or -NoOwnerCheck if this PC has none. Nothing was published." }
+  Write-Output "No copy of your own to check private values against (-NoOwnerCheck)."
+}
 if (Test-Path $OwnerData) {
   $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer; $ser.MaxJsonLength = [int]::MaxValue
   $secrets = New-Object System.Collections.Generic.List[object]

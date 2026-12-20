@@ -17,7 +17,8 @@ const PLUGIN_PERMS = {
   'audio:control': ['speaker', 'Change volume and mute'],
   'actions:run': ['bolt', 'Press the custom buttons you made'],
   storage: ['file', 'Save its own settings in your layout'],
-  'network:fetch': ['globe', 'Reach these websites, through the app:']
+  'network:fetch': ['globe', 'Reach these websites, through the app:'],
+  'media:stream': ['play', 'Play YouTube and Twitch live streams in the panel\'s player when you tap one']
 };
 const pluginList = () => (S.data.plugins && S.data.plugins.list) || [];
 const pluginInfo = (id) => pluginList().find((p) => p.id === id);
@@ -272,6 +273,14 @@ function pluginTheme(rec) {
   const classic = { edge: 'rgb(255 255 255 / 6%)', 'edge-width': '0px', shadow: '0 2px 6px rgb(0 0 0 / 18%)', numbers: 'Bahnschrift, "Segoe UI Variable Display", sans-serif', control: 'transparent', meter: '5px', glow: 'none' };
   for (const k of Object.keys(classic)) vars[k] = style.getPropertyValue('--t-' + k).trim() || classic[k];
   for (const k of ['muted', 'line']) vars[k] = style.getPropertyValue('--' + k).trim();
+  // The tile's own Customise look (looks.js): density, text size and background style, for the plugin to follow.
+  const tl = rec.tile.custom || {};
+  vars.density = tl.density || 'normal';
+  vars['text-scale'] = String(TEXT_SIZES[rec.tile.textSize] || 1);
+  vars['gap-inner'] = { compact: '6px', roomy: '16px' }[tl.density] || '10px';
+  vars.pad = tl.density === 'roomy' ? '22px 26px' : '16px 18px';
+  vars['bg-style'] = tl.bg || (rec.tile.bg ? 'solid' : 'theme');
+  vars.icons = tl.icons || 'theme';
   return { mode: document.documentElement.dataset.mode || 'dark', style: document.documentElement.dataset.style || 'classic', vars };
 }
 // The manifest's "secret" settings live in the PC's protected store (companion\Plugins.cs), never in the layout.
@@ -305,6 +314,33 @@ async function pluginMoveSecrets(t, p) {
   setTimeout(() => saving.then(() => save()), 1200);
 }
 const buttonTiles = () => Object.values(S.config.panels || {}).flatMap((p) => p.tiles || []).filter((t) => t.type === 'button' && (t.steps || []).length);
+
+// playStream's arguments, checked: a YouTube video id (11 characters) or channel id (UC + 22), or a Twitch channel name.
+// Never a web address. A channel id plays the channel's current live stream; the title is only text for the player's bar.
+function pluginStream(a) {
+  const service = a.service === 'youtube' || a.service === 'twitch' ? a.service : '';
+  if (!service) throw new Error('playStream takes service "youtube" or "twitch".');
+  const id = typeof a.id === 'string' ? a.id.trim() : '';
+  const title = typeof a.title === 'string' ? a.title.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80) : '';
+  if (service === 'twitch') {
+    if (!/^[A-Za-z0-9_]{3,25}$/.test(id)) throw new Error('A Twitch stream is its channel name: 3 to 25 letters, digits or _.');
+    const name = id.toLowerCase();
+    return { p: 'twitch', name, display: title || name };
+  }
+  if (/^UC[A-Za-z0-9_-]{22}$/.test(id)) return { p: 'youtube', name: id, display: title || 'YouTube live', title: title || undefined, live: true };
+  if (/^[A-Za-z0-9_-]{11}$/.test(id)) return { p: 'youtube', name: id, video: id, display: title || 'YouTube', title: title || undefined };
+  throw new Error('A YouTube stream is an 11-character video id or a channel id (UC and 22 more characters).');
+}
+// Only for an engine that cannot tell whether the user tapped: the panel asks, naming the plugin and the stream.
+function pluginStreamAsk(p, s) {
+  return new Promise((done) => {
+    const at = sheetLayer();
+    const end = (yes) => { at.close(); done(yes); };
+    at.node.replaceChildren(h('div.sheetTop', null, h('b', null, p.name + ' wants to play a stream')),
+      h('div.field.wide', null, h('span', null, (s.display || s.name) + ' on ' + (s.p === 'twitch' ? 'Twitch' : 'YouTube'))),
+      h('div.step', null, h('button.pill', { onclick: () => end(true) }, icon('play'), h('span', null, 'Play')), h('button.pill.quiet', { onclick: () => end(false) }, h('span', null, 'Cancel'))));
+  });
+}
 
 // Every request a plugin can make. Anything else is refused.
 async function pluginCall(rec, call, args) {
@@ -396,6 +432,21 @@ async function pluginCall(rec, call, args) {
       // A home device's certificate this PC does not trust yet: the tile offers the approval sheet (only the user approves).
       if (r.result && /^cert_/.test(r.result.error || '') && !t.bar) pluginCertOffer(rec, p, r.result.cert);
       return r.result;
+    }
+    case 'playStream': { // a YouTube or Twitch stream in the panel's own player (streams.js stWatch), only right after a tap
+      need('media:stream');
+      if (t.bar) throw new Error('A bar part cannot open the player. Play streams from the plugin\'s tile.');
+      const s = pluginStream(a);
+      if (Date.now() - (rec.streamAt || 0) < 2000) throw new Error('A stream was opened a moment ago.');
+      // A tap in the plugin's frame also counts for this page (Chromium passes a frame's user activation to the pages
+      // around it) and leaves that frame focused, so both together mean the user tapped in this tile just now: a plugin
+      // cannot start playback by itself or ride on a tap elsewhere on the panel. An engine without that check asks first.
+      const tapped = navigator.userActivation ? navigator.userActivation.isActive && document.activeElement === rec.frame : await pluginStreamAsk(p, s);
+      if (!tapped) throw new Error('A stream plays only when the user taps to play it.');
+      if (typeof stWatch !== 'function') throw new Error('The panel\'s player is not available here.');
+      rec.streamAt = Date.now();
+      stWatch(s);
+      return true;
     }
     case 'cert.ask': { // shows the approval sheet for a certificate this PC was refused; the plugin cannot approve it
       need('network:fetch');

@@ -494,12 +494,27 @@ class PackService : Service
             "theme", pack.Theme.Count > 0, "pictures", pack.Pictures.Count, "rules", pack.Rules.Length, "commands", commands.Take(200).ToArray());
     }
 
+    // The parts of a step that ActionService.Run acts on (companion\Windows.cs), shown first and in full, so nothing that
+    // runs can hide behind a long harmless field. Other fields come after, each cut short (they do nothing when run).
+    static readonly string[] RunKeys = { "text", "args", "method", "body", "seconds" };
     static string Describe(object step)
     {
         var d = step as Dictionary<string, object>;
         if (d == null) return "";
-        var text = string.Join(" ", d.Where(kv => kv.Key != "kind").Select(kv => kv.Key + ": " + J.Text(kv.Value)));
-        return text.Length > 400 ? text.Substring(0, 400) + "..." : text;
+        var runs = RunKeys.Where(d.ContainsKey).Select(k => k + ": " + J.Text(d[k]));
+        var rest = d.Where(kv => kv.Key != "kind" && !RunKeys.Contains(kv.Key)).Select(kv => { var v = J.Text(kv.Value); return kv.Key + ": " + (v.Length > 120 ? v.Substring(0, 120) + "..." : v); });
+        return string.Join("\n", runs.Concat(rest).ToArray());
+    }
+
+    // Every command step in the pack: the import screen lists at most 200, so a pack with more cannot keep them.
+    static int CommandCount(Pack pack)
+    {
+        var n = 0;
+        foreach (var kv in (Dictionary<string, object>)pack.Layout["panels"])
+            foreach (var t in J.A(kv.Value, "tiles").OfType<Dictionary<string, object>>())
+                foreach (var k in CommandKeys) n += J.A(t, k).Length;
+        foreach (var r in pack.Rules.OfType<Dictionary<string, object>>()) n += J.A(r, "steps").Length;
+        return n;
     }
 
     // ---------- Import ----------
@@ -514,6 +529,7 @@ class PackService : Service
         if (p != null) foreach (var kv in p) pluginKeys[kv.Key] = new HashSet<string>((kv.Value as object[] ?? new object[0]).OfType<string>());
         // A plugin tile keeps the settings its pack gave it only when that plugin is installed here.
         bool keep = J.B(a, "keepCommands"), replace = J.S(a, "mode") == "replace";
+        if (keep && CommandCount(pack) > 200) throw new ArgumentException("This pack has more commands than can be shown here, so it can only be added without them.");
         var panels = (Dictionary<string, object>)pack.Layout["panels"];
         var from = J.S(a, "panel");
         if (!panels.ContainsKey(from)) from = panels.Keys.First();

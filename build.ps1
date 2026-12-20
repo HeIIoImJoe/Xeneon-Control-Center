@@ -115,7 +115,7 @@ New-WidgetPackage "$stage\Control Center.icuewidget" "window.CC_KEY='';"
 
 # Refuse to ship anything personal, whatever else ends up in the folder.
 $token = if (Test-Path "$root\data\token.txt") { (Get-Content "$root\data\token.txt" -Raw).Trim() } else { $null }
-$bad = Get-ChildItem $stage -Recurse -Force | Where-Object { $_.Name -in 'data', 'token.txt', 'config.json', 'signins.bin', 'companion.log', 'key.js' }
+$bad = Get-ChildItem $stage -Recurse -Force | Where-Object { $_.Name -in 'data', 'token.txt', 'config.json', 'signins.bin', 'companion.log', 'helper.log', 'key.js', 'skin-maker.json', 'scrapers-signing.key', 'private-words.txt' -or $_.Name -like 'skin-maker.json.*' }
 if ($bad) { throw "Personal files ended up in the release: $($bad.FullName -join ', ')" }
 if ($token) {
   foreach ($f in Get-ChildItem $stage -Recurse -File | Where-Object { $_.Extension -in '.js', '.html', '.json', '.md', '.icuewidget' }) {

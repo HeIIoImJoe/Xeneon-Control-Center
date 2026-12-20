@@ -151,6 +151,7 @@ tile's settings, where your fields are, on the PC and on the Edge alike. Your pa
 | `actions:run` | List and press the custom buttons the user made in the editor. It cannot make or change commands | `xcc.buttons()`, `xcc.press(id)` |
 | `storage` | Save values in its tile's settings | `xcc.settings.set()` |
 | `network:fetch` | Web requests to the hosts in `hosts`, made by the app | `xcc.fetch()` |
+| `media:stream` | Open a YouTube or Twitch stream in the panel's own player, only when the user taps | `xcc.playStream()` |
 
 Reading its own settings (`xcc.settings.get()`) and the theme needs no permission.
 
@@ -246,6 +247,30 @@ Nothing else can be called. In particular a plugin cannot run commands, open pro
 const buttons = await xcc.buttons();   // [{ id: 'k3j9x0aa', label: 'Stream mode' }]
 await xcc.press(buttons[0].id);        // runs the steps the user gave that button
 ```
+
+### Live streams
+
+```js
+// Call it from a tap handler: the panel plays a stream only right after the user taps in your tile.
+button.onclick = () => xcc.playStream({ service: 'youtube', id: 'UCxxxxxxxxxxxxxxxxxxxxxx', title: 'News channel' });
+await xcc.playStream({ service: 'youtube', id: 'dQw4w9WgXcQ' });   // a video or live stream by its video id
+await xcc.playStream({ service: 'twitch', id: 'nasa' });          // a Twitch channel by its name
+```
+
+Needs `media:stream`. The stream opens in the panel's own full-screen player, the same one the Streaming tiles use, with
+its mute, volume and Pop out buttons. Your page cannot embed players itself: the sandbox blocks frames.
+
+- `service`: `'youtube'` or `'twitch'`. Nothing else, and never a web address.
+- `id`: a YouTube video id (11 characters), a YouTube channel id (`UC` and 22 more characters; plays the channel's
+  current live stream, or YouTube's "not live" card), or a Twitch channel name (3 to 25 letters, digits or `_`).
+- `title`: optional text for the player's top bar, up to 80 characters.
+- It works only from a tile, not a top-bar part, and only within a few seconds of a tap or click in your tile. A call
+  without one is refused ("A stream plays only when the user taps to play it."), so never call it on a timer or at start.
+  Where the panel's browser cannot tell, it asks the user first, naming your plugin and the stream.
+- It plays with sound unless the user turned on Start muted for the Streaming tiles. Ask for a tap that clearly says Play.
+- Twitch's player accepts only web pages, so inside iCUE (where the panel is a local file) the player offers Pop out to
+  the PC's browser instead. YouTube plays everywhere.
+- At most one stream every 2 seconds.
 
 ### Settings
 
@@ -383,6 +408,7 @@ Event, panel to plugin (after `subscribe`):
 | `buttons` / `press` | - / `{ id }` | `actions:run` |
 | `settings.get` / `settings.set` | - / `{ key: value }` | - / `storage` |
 | `fetch` | `{ url, method, headers, body }` | `network:fetch` |
+| `playStream` | `{ service, id, title }` | `media:stream`, right after a tap |
 
 Only take the port from a message whose `event.source` is `window.parent`. The panel accepts at most 40 requests a second
 per tile, each under 300 KB. Do not reload or navigate your page: the tile stops if its frame loads a second page.
@@ -409,10 +435,20 @@ The panel passes its look in `xcc.ready()` and the `theme` event, and `xcc.js` s
 | `--xcc-control` | the background of the theme's round buttons that are not lit |
 | `--xcc-meter` | the theme's meter thickness, e.g. `4px` |
 | `--xcc-glow` | the glow on the theme's lit buttons, or `none` |
+| `--xcc-density` | the tile's density from Customise: `compact`, `normal` or `roomy` |
+| `--xcc-pad` | padding that matches that density and keeps clear of the tile's edges: `16px 18px`, or `22px 26px` when roomy |
+| `--xcc-gap-inner` | space between things inside the tile: `6px` compact, `10px` normal, `16px` roomy |
+| `--xcc-text-scale` | the tile's text size from Customise as a number (`0.85`, `1`, `1.2` or `1.45`): multiply your font sizes by it |
+| `--xcc-bg-style` | the tile's background from Customise: `theme`, `solid`, `gradient`, `glass`, `image` or `none` |
+| `--xcc-icons` | the tile's icon style from Customise: `theme`, `accent`, `soft`, `bold`, `boxed` or `hidden` |
 
 The theme variables come with every theme pack (docs\THEMES.md); with Classic they hold the Classic look's values,
 so a plugin can use them without checking which theme is on. Plugins with an older copy of `xcc.js` get the variables
 too, since it sets every variable it is sent (only `data-style` needs the new copy).
+
+Each tile can be customised (its accent, background, corners, density, text size and icons): the panel applies the
+accent, background and corners around your frame by itself, and sends the rest as the variables above, so a plugin that
+uses them looks like the built-in tiles next to it. A tile nobody customised gets the theme's values (`normal`, `1`, `theme`).
 
 The panel draws the tile's background and rounded corners; keep your page's background transparent and use these
 variables so the plugin follows every theme:
@@ -420,6 +456,8 @@ variables so the plugin follows every theme:
 ```css
 html, body { margin: 0; height: 100%; background: transparent; color: var(--xcc-text); font-family: var(--xcc-font), sans-serif; }
 button { background: var(--xcc-accent); color: var(--xcc-ink); border-radius: var(--xcc-radius); }
+body { box-sizing: border-box; padding: var(--xcc-pad, 16px 18px); font-size: calc(16px * var(--xcc-text-scale, 1)); }
+.list { display: flex; flex-direction: column; gap: var(--xcc-gap-inner, 10px); }
 ```
 
 ## Sizes on the Xeneon Edge

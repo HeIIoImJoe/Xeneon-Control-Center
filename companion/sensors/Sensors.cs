@@ -16,15 +16,17 @@ using System.Threading;
 [assembly: AssemblyProduct("Xeneon Control Center")]
 [assembly: AssemblyDescription("Reads CPU temperature, fans and FPS for Xeneon Control Center")]
 [assembly: AssemblyVersion("1.0.0.0")]
-// Raise this when anything in this file changes: the companion replaces the copy in data\sensors only when it goes up.
-[assembly: AssemblyFileVersion("1.0.0.0")]
+// Raise this when anything in this file changes: the panel offers to replace the copy in Program Files only when it goes up.
+// 1.1.0.0 (2.57): runs from Program Files with --data "<app>\data"; keeps its log beside itself; checks PresentMon each start.
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 // ---------- The sensor helper, as its own small program ----------
 // The extra sensors need admin rights, so a sign-in task runs this with them. It used to run the main app with --sensors,
 // but the main app changes at every update, and an admin task whose program keeps being swapped for a new unsigned one
 // looks like malware to antivirus (Defender quarantined 2.54.8 that way). This program is built on its own, with the same
 // bytes every time (csc /deterministic), and only from this file: it changes only when the sensor code does, so updates
-// leave the program the task runs alone. The companion copies it into data\sensors (HardwareService.PlaceHelper).
+// leave the program the task runs alone. The elevated setup copies it, with the two tools, into a folder under Program
+// Files that only admins can change (HardwareService.SafeDir), and the task passes it the app's data folder.
 // It reads LibreHardwareMonitor (loaded from the checked zip, never from loose files) and PresentMon, and sends the
 // readings to the companion on localhost. It needs nothing else from the app.
 static class SensorsMain
@@ -35,17 +37,19 @@ static class SensorsMain
     const string Url = "http://localhost:47820/api/do";
     const string FpsSession = "XeneonControlCenterFps";
 
-    // This program sits in <app>\data\sensors.
+    // This program sits in Program Files\Xeneon Control Center Sensors (from 2.57; in <app>\data\sensors before), with the
+    // two tools. Data: the app's data folder (the key), from --data; the folder above this one for the old place.
     static readonly string Here = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
-    static readonly string Data = Path.GetDirectoryName(Here);
+    static string Data = Path.GetDirectoryName(Here);
 
     static ZipArchive zip;
     static Type iHardware, iSensor;
     static object computer;
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
+        if (args.Length >= 2 && args[0] == "--data" && Directory.Exists(args[1])) Data = args[1];
         bool first;
         using (new Mutex(true, "XeneonControlCenterSensors", out first))
         {
@@ -78,10 +82,17 @@ static class SensorsMain
     }
 
     static readonly object logGate = new object();
+    // Its own log beside itself: as admin it never writes into the person's data folder, where a link could send the
+    // write to another file. Kept under 256 KB.
     static void Log(string text)
     {
         lock (logGate)
-            try { File.AppendAllText(Path.Combine(Data, "companion.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + text + Environment.NewLine); }
+            try
+            {
+                var file = Path.Combine(Here, "helper.log");
+                if (File.Exists(file) && new FileInfo(file).Length > 262144) File.Delete(file);
+                File.AppendAllText(file, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + text + Environment.NewLine);
+            }
             catch (Exception) { }
     }
 
@@ -189,7 +200,6 @@ static class SensorsMain
     static Process presentMon;
     static int fpsPid, frames;
     static DateTime countedAt;
-    static bool presentMonChecked;
 
     static double Fps()
     {
@@ -212,7 +222,7 @@ static class SensorsMain
         if (pid != fpsPid || presentMon == null || presentMon.HasExited)
         {
             StopFps();
-            if (!presentMonChecked) { if (Sha(File.ReadAllBytes(pm)) != PresentMonHash) return -1; presentMonChecked = true; }
+            if (Sha(File.ReadAllBytes(pm)) != PresentMonHash) return -1; // checked before every start, not only the first
             var p = new Process { StartInfo = new ProcessStartInfo(pm, "--process_id " + pid + " --output_stdout --no_console_stats --stop_existing_session --session_name " + FpsSession + " --terminate_on_proc_exit")
                 { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true } };
             p.OutputDataReceived += (o, e) => { if (e.Data != null) Interlocked.Increment(ref frames); };

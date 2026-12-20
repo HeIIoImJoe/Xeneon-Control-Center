@@ -119,6 +119,9 @@ static class Diagnostics
                 if (colon >= 0 && rest.Substring(colon + 2) != "(hidden)") return m.Groups[1].Value + "discord: " + rest.Substring(0, colon) + ": (hidden)";
             }
         }
+        // A line without a time is the rest of a log entry that ran onto more lines (a message or panel text with a line
+        // break in it). Only a stack trace's own lines are kept: anything else could be what someone wrote.
+        else if (line.Trim() != "" && !Regex.IsMatch(line, @"^\s+(at |--- )|^\(log unreadable: \w+\)$") && line != "(more lines hidden)") return "(more lines hidden)";
         line = quoted.Replace(line, q => q.Groups[1].Value + "[hidden]" + q.Groups[1].Value);
         return exception.Replace(line, "$1: (message hidden)");
     }
@@ -158,6 +161,7 @@ static class Diagnostics
         try { list.AddRange(CalendarService.PrivateWords()); } catch (Exception) { } // meeting titles and places (companion\Calendar.cs)
         try { list.AddRange(StreamsService.PrivateWords()); } catch (Exception) { } // Twitch and Kick sign-in names (companion\Streams.cs)
         try { list.AddRange(TrafficService.PrivateWords()); } catch (Exception) { } // trip addresses and postcodes (companion\TransportTraffic.cs)
+        try { list.AddRange(IssService.PrivateWords()); } catch (Exception) { } // the home place (companion\Iss.cs)
         return list.Select(n => n.Trim()).Where(n => n.Length >= 3).Distinct().ToList();
     }
 
@@ -194,6 +198,8 @@ static class Diagnostics
         try { var pf = Path.Combine(Store.Dir, "parcels.json"); if (File.Exists(pf)) walk("parcels.json", J.Parse(File.ReadAllText(pf)), "", true); } catch (Exception) { }
         foreach (var f in new[] { "config.json", "discord-dms.json", "doorbell.json", "games.json", "notes.json", "photos.json" })
             try { var file = Path.Combine(Store.Dir, f); if (File.Exists(file)) walk(f, J.Parse(File.ReadAllText(file)), "", false); } catch (Exception) { }
+        // The home place's position (Settings, Your location: companion\Iss.cs); numbers, so the path rule above skips them.
+        try { var hm = IssService.Home(); if (hm != null) { add("config.json home", J.Num(J.N(hm, "lat"))); add("config.json home", J.Num(J.N(hm, "lon"))); } } catch (Exception) { }
         foreach (var f in new[] { "go2rtc.yaml", "go2rtc-cameras.yaml" })
             try
             {

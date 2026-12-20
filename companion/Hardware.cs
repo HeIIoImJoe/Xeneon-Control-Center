@@ -28,12 +28,17 @@ class HardwareService : Service
     public const string TaskName = "Xeneon Control Center sensors";
     public static readonly string Dir = Path.Combine(Store.Dir, "sensors");
     // The program the sign-in task runs: the helper's own small program (companion\sensors\Sensors.cs), shipped in
-    // <app>\sensors and copied into data\sensors, where updates do not touch it. It is replaced only when its own version
-    // goes up, so an update does not swap the program an admin task runs (Defender took 2.54.8 for malware over that).
+    // <app>\sensors and copied by the elevated setup into a folder under Program Files (SafeDir), with the two tools it
+    // runs. Only admins can change that folder, so nothing running as the person can swap what the admin task runs (in
+    // data\sensors, before 2.57, any program could, and get admin rights without a prompt). Updates leave it alone, so an
+    // update does not swap the program an admin task runs either (Defender took 2.54.8 for malware over that).
     public const string HelperName = "XCC Sensors.exe";
     public static readonly string ShippedHelper = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "sensors", HelperName);
-    public static readonly string PlacedHelper = Path.Combine(Dir, HelperName);
-    volatile bool oldTask; // set up before 2.54.9: the task runs the main program (--sensors); one tap moves it over
+    public static readonly string SafeDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Xeneon Control Center Sensors");
+    public static readonly string SafeHelper = Path.Combine(SafeDir, HelperName);
+    // The task runs the main program (before 2.54.9), a helper outside SafeDir (2.54.9-2.56) or an older helper than this
+    // version ships: one tap (and one Windows prompt) moves it over.
+    volatile bool oldTask;
     bool placed;
 
     // Pinned downloads: name in data\sensors, address, SHA-256 (from the GitHub release).
@@ -53,7 +58,7 @@ class HardwareService : Service
     protected override object Read()
     {
         if (installed < 0) installed = TaskExists() ? 1 : 0;
-        if (!placed) { placed = true; oldTask = installed == 1 && OldTask(); if (installed == 1 && !oldTask) PlaceHelper(); }
+        if (!placed) { placed = true; oldTask = installed == 1 && NeedsMove(); }
         // Installed but the helper is not sending (e.g. it was stopped): start the task once.
         if (installed == 1 && !Running && !triedStart && Reads > 5) { triedStart = true; Run("schtasks", "/run /tn \"" + TaskName + "\""); }
         var list = new List<object>(Nvml.Read());
@@ -94,9 +99,11 @@ class HardwareService : Service
             state = "installing"; Refresh();
             var code = Elevated("--sensor-setup \"" + System.Security.Principal.WindowsIdentity.GetCurrent().Name + "\"");
             if (code == 2) throw new Exception("PawnIO was not installed, so the CPU cannot be read.");
+            if (code == 3) throw new Exception("A downloaded file changed before it was set up, so nothing was installed. Try again.");
+            if (code == 5) throw new Exception("The sensor helper is missing from the app's folder. Reinstall the app, then try again.");
             if (code != 0) throw new Exception("Setting up the sensor helper failed (" + code + ").");
             installed = TaskExists() ? 1 : 0;
-            oldTask = installed == 1 && OldTask();
+            oldTask = installed == 1 && NeedsMove();
             triedStart = false;
             state = "";
         }
@@ -136,38 +143,34 @@ class HardwareService : Service
 
     static bool TaskExists() { return Run("schtasks", "/query /tn \"" + TaskName + "\"") == 0; }
 
-    // The task runs the main program, as set up before 2.54.9 (its XML names the program it runs).
-    public static bool OldTask()
+    // The task's XML (it names the program it runs), or "" when there is no task.
+    static string TaskXml()
     {
         try
         {
             using (var p = Process.Start(new ProcessStartInfo("schtasks", "/query /tn \"" + TaskName + "\" /xml") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
             {
                 var xml = p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd(); p.WaitForExit(30000);
-                return p.ExitCode == 0 && xml.Contains("<Command>") && !xml.Contains(HelperName);
+                return p.ExitCode == 0 ? xml : "";
             }
         }
-        catch (Exception) { return false; }
+        catch (Exception) { return ""; }
     }
 
-    // Puts the helper's program in data\sensors when it is missing or older than the one this version ships. Stops the
-    // helper while it is swapped and starts it again. Usually does nothing: the helper rarely changes.
-    public static void PlaceHelper()
+    // The task runs the main program, as set up before 2.54.9 (updates replace that program, so they stop the task first).
+    public static bool OldTask()
     {
-        try
-        {
-            if (!File.Exists(ShippedHelper)) return;
-            if (File.Exists(PlacedHelper) && HelperVersion(PlacedHelper) >= HelperVersion(ShippedHelper)) return;
-            var had = File.Exists(PlacedHelper);
-            if (had) Run("schtasks", "/end /tn \"" + TaskName + "\"");
-            Directory.CreateDirectory(Dir);
-            for (int i = 0; ; i++)
-                try { File.Copy(ShippedHelper, PlacedHelper, true); break; }
-                catch (IOException) { if (i >= 20) throw; Thread.Sleep(250); } // the helper is still closing
-            Log.Write("hardware: sensor helper " + HelperVersion(PlacedHelper) + " placed in data\\sensors");
-            if (had && TaskExists()) Run("schtasks", "/run /tn \"" + TaskName + "\"");
-        }
-        catch (Exception e) { Log.Write("hardware: could not place the sensor helper: " + e.Message); }
+        var xml = TaskXml();
+        return xml.Contains("<Command>") && !xml.Contains(HelperName);
+    }
+
+    // The task does not run the helper in SafeDir, or that helper is older than the one this version ships.
+    static bool NeedsMove()
+    {
+        var xml = TaskXml();
+        if (!xml.Contains("<Command>")) return false;
+        if (xml.IndexOf(SafeHelper, StringComparison.OrdinalIgnoreCase) < 0) return true;
+        return File.Exists(ShippedHelper) && HelperVersion(SafeHelper) < HelperVersion(ShippedHelper);
     }
 
     static Version HelperVersion(string file)
@@ -271,22 +274,30 @@ static class SensorHelper
 {
     static readonly string exe = Process.GetCurrentProcess().MainModule.FileName;
 
-    // --sensor-setup "<user>": runs elevated. Installs PawnIO if missing, adds the sign-in task and starts it.
+    // --sensor-setup "<user>": runs elevated. Copies the helper and its tools into a folder under Program Files (only admins
+    // can change it, so nothing running as the person can swap what the admin task runs), checks them there, installs
+    // PawnIO if missing, adds the sign-in task and starts it.
     public static int Setup(string user)
     {
         try
         {
+            if (!File.Exists(HardwareService.ShippedHelper)) return 5;
+            StopHelpers(); // the helper's own program is about to be replaced
+            Directory.CreateDirectory(HardwareService.SafeDir);
+            foreach (var f in HardwareService.Files)
+            {
+                var copy = Path.Combine(HardwareService.SafeDir, f[0]);
+                File.Copy(HardwareService.File_(f[0]), copy, true);
+                if (HardwareService.Sha(copy) != f[2]) { File.Delete(copy); return 3; }
+            }
+            for (int i = 0; ; i++)
+                try { File.Copy(HardwareService.ShippedHelper, HardwareService.SafeHelper, true); break; }
+                catch (IOException) { if (i >= 20) throw; Thread.Sleep(250); } // the helper is still closing
             if (!PawnIoInstalled())
             {
-                var setup = HardwareService.File_("PawnIO_setup.exe");
-                if (HardwareService.Sha(setup) != HardwareService.Hash("PawnIO_setup.exe")) return 3;
-                using (var p = Process.Start(new ProcessStartInfo(setup, "-install") { UseShellExecute = false })) p.WaitForExit();
+                using (var p = Process.Start(new ProcessStartInfo(Path.Combine(HardwareService.SafeDir, "PawnIO_setup.exe"), "-install") { UseShellExecute = false })) p.WaitForExit();
                 if (!PawnIoInstalled()) return 2;
             }
-            HardwareService.PlaceHelper();
-            // The helper's own program when it is there (every version from 2.54.9); else this program, as before.
-            var own = File.Exists(HardwareService.PlacedHelper);
-            var command = own ? HardwareService.PlacedHelper : exe;
             var x = System.Security.SecurityElement.Escape(user);
             var xml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">" +
                 "<RegistrationInfo><Description>Reads CPU temperature, fans and FPS for Xeneon Control Center. Remove it from the Control Center editor (Sensors).</Description></RegistrationInfo>" +
@@ -294,25 +305,31 @@ static class SensorHelper
                 "<Principals><Principal id=\"Author\"><UserId>" + x + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>" +
                 "<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>" +
                 "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>7</Priority><IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings></Settings>" +
-                "<Actions Context=\"Author\"><Exec><Command>" + System.Security.SecurityElement.Escape(command) + "</Command>" + (own ? "" : "<Arguments>--sensors</Arguments>") + "</Exec></Actions></Task>";
-            var file = Path.Combine(Path.GetTempPath(), "xcc-sensors-task.xml");
+                "<Actions Context=\"Author\"><Exec><Command>" + System.Security.SecurityElement.Escape(HardwareService.SafeHelper) + "</Command>" +
+                "<Arguments>" + System.Security.SecurityElement.Escape("--data \"" + Store.Dir + "\"") + "</Arguments></Exec></Actions></Task>";
+            // Written inside the protected folder under a new name, so nothing can change it before schtasks reads it.
+            var file = Path.Combine(HardwareService.SafeDir, "task-" + Guid.NewGuid().ToString("N") + ".xml");
             File.WriteAllText(file, xml, Encoding.Unicode);
             var code = HardwareService.Run("schtasks", "/create /tn \"" + HardwareService.TaskName + "\" /xml \"" + file + "\" /f");
             File.Delete(file);
             if (code != 0) return 4;
-            StopHelpers();
+            // The copy in data\sensors from 2.54.9-2.56 is no longer run by anything.
+            try { File.Delete(Path.Combine(HardwareService.Dir, HardwareService.HelperName)); } catch (Exception) { }
             HardwareService.Run("schtasks", "/run /tn \"" + HardwareService.TaskName + "\"");
             return 0;
         }
         catch (Exception e) { Log.Write("sensor setup: " + e.Message); return 1; }
     }
 
-    // --sensor-remove: runs elevated. PawnIO stays (other tools use it too); Windows' installed apps list removes it.
+    // --sensor-remove: runs elevated. Takes the task and the protected folder away. PawnIO stays (other tools use it too);
+    // Windows' installed apps list removes it.
     public static int Remove()
     {
         HardwareService.Run("schtasks", "/end /tn \"" + HardwareService.TaskName + "\"");
         HardwareService.Run("schtasks", "/delete /tn \"" + HardwareService.TaskName + "\" /f");
         StopHelpers();
+        for (int i = 0; i < 20 && Directory.Exists(HardwareService.SafeDir); i++)
+            try { Directory.Delete(HardwareService.SafeDir, true); } catch (Exception) { Thread.Sleep(250); }
         return 0;
     }
 

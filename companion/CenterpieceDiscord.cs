@@ -49,6 +49,7 @@ partial class CenterpieceService
     {
         if (url == "") return null;
         url = AvatarUrl(url);
+        if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return null; // pictures from the web only: never a file or share path
         Image img;
         if (ovAvatars.TryGetValue(url, out img)) return img;
         DateTime failed;

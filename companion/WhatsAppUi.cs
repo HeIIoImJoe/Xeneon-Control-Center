@@ -230,6 +230,8 @@ static class WaUi
     // otherwise why it stopped (WhatsApp is then just left open).
     public static string FindChat(string chat)
     {
+        // It takes the front from whatever is there and presses keys: held while a full-screen game is in front (GameGuard).
+        if (GameGuard.GameInFront() != null) return GameGuard.Message;
         if (!BringToFront()) return "WhatsApp did not come to the front, so nothing was typed.";
         var doc = Wait(6000, () => InFront() ? Page() : null);
         if (doc == null) return "WhatsApp did not come to the front, so nothing was typed.";

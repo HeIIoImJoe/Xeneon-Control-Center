@@ -20,7 +20,7 @@ using System.Text.RegularExpressions;
 class PluginService : Service
 {
     public static readonly string Dir = Path.Combine(Store.Dir, "plugins");
-    public static readonly string[] Known = { "metrics:read", "media:read", "media:control", "audio:read", "audio:control", "actions:run", "storage", "network:fetch" };
+    public static readonly string[] Known = { "metrics:read", "media:read", "media:control", "audio:read", "audio:control", "actions:run", "storage", "network:fetch", "media:stream" };
     static readonly string[] SettingTypes = { "text", "number", "check", "select", "secret" };
     static readonly Regex IdRx = new Regex(@"^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$");
     static readonly Regex FileRx = new Regex(@"^[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)*(?:/[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)*)*$");

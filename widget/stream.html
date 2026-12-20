@@ -24,7 +24,9 @@
 const q = new URLSearchParams(location.search);
 // YouTube: &v=<video id> (a video or a live stream), with YouTube's own embed and its live chat beside it.
 const site = q.get('p') === 'kick' ? 'kick' : q.get('p') === 'youtube' ? 'youtube' : 'twitch';
-const channel = site === 'youtube' ? (q.get('v') || '').replace(/[^\w\-]/g, '').slice(0, 11) : (q.get('c') || '').toLowerCase().replace(/[^a-z0-9_\-]/g, '').slice(0, 25);
+// YouTube: &c=<channel id UC...> and no &v plays the channel's current live stream (no live chat: that needs the video id).
+const ytChannel = site === 'youtube' && !q.get('v') && /^UC[\w-]{22}$/.test(q.get('c') || '') ? q.get('c') : '';
+const channel = site === 'youtube' ? ytChannel || (q.get('v') || '').replace(/[^\w\-]/g, '').slice(0, 11) : (q.get('c') || '').toLowerCase().replace(/[^a-z0-9_\-]/g, '').slice(0, 25);
 let yt = null;
 const ytTell = (func, ...args) => yt && yt.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), 'https://www.youtube.com');
 const chatOn = q.get('chat') === '1', only = q.get('only') === 'chat';
@@ -43,7 +45,7 @@ function kickPlayer() {
 function start() {
   if (!channel) return say('No channel chosen.');
   if (only) document.body.classList.add('chatOnly');
-  if (chatOn || only) {
+  if ((chatOn || only) && !ytChannel) {
     chat.hidden = false;
     chat.append(site === 'twitch'
       ? frame('https://www.twitch.tv/embed/' + encodeURIComponent(channel) + '/chat?darkpopout&parent=' + encodeURIComponent(location.hostname))
@@ -53,7 +55,7 @@ function start() {
   if (only) return tell({ ready: true });
   if (site === 'kick') { kickPlayer(); return tell({ ready: true, qualities: [] }); }
   if (site === 'youtube') {
-    yt = frame('https://www.youtube.com/embed/' + channel + '?enablejsapi=1&autoplay=1&playsinline=1&rel=0&mute=' + (muted ? 1 : 0) + '&origin=' + encodeURIComponent(location.origin));
+    yt = frame('https://www.youtube.com/embed/' + (ytChannel ? 'live_stream?channel=' + ytChannel + '&' : channel + '?') + 'enablejsapi=1&autoplay=1&playsinline=1&rel=0&mute=' + (muted ? 1 : 0) + '&origin=' + encodeURIComponent(location.origin));
     yt.addEventListener('load', () => { ytTell('setVolume', Math.round(volume * 100)); tell({ ready: true, qualities: [] }); });
     video.replaceChildren(yt);
     return;

@@ -4243,3 +4243,158 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 :root[data-mode="light"] .fmMouse { filter: none; }
 :root[data-mode="light"] .fmMouse :is(path, rect, g) { stroke: var(--text); }
 :root[data-mode="light"] .fmMouse > path:first-of-type { fill: color-mix(in srgb, var(--text) 5%, transparent); }
+
+/* ---------- Space and Earth: ISS Tracker and Live Earthquakes (iss.js, quakes.js) ---------- */
+/* Both keep their words and buttons 16 px from the top and bottom and 18 px from the sides. The station uses the theme's
+   highlight; the earthquake map is always dark so its rings glow, and the four age colours are its only fixed colours. */
+#grid > .tile:is(.issTile, .quTile) { padding: 16px 18px; }
+#grid > .tile:is(.issTile, .quTile).notchPush { padding-top: var(--notch-push, 16px); }
+.issTile, .quTile { flex-direction: column; gap: 10px; --qu-age0: #ff3b4f; --qu-age1: #ff8a3c; --qu-age2: #ffd23f; --qu-age3: #8fb4d9; }
+:is(.issTile, .quTile) > .top > .icon { font-size: 1.3em; }
+:is(.issTile, .quTile) > .top > .sub { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.issCrew { flex: none; height: 44px; padding: 0 14px; gap: 8px; }
+.wmMap { width: 100%; height: 100%; display: block; overflow: hidden; }
+.wmGrid { fill: none; stroke: color-mix(in srgb, var(--text) 6%, transparent); stroke-width: 0.25; }
+.wmLand { fill: color-mix(in srgb, var(--text) 12%, transparent); stroke: color-mix(in srgb, var(--text) 22%, transparent); stroke-width: 0.25; stroke-linejoin: round; }
+.wmSea { fill: color-mix(in srgb, var(--text) 4%, transparent); }
+.wmPlaces { display: flex; flex-wrap: wrap; gap: 6px; }
+.wmHomeRow { display: flex; gap: 6px; align-items: center; }
+.wmHomeRow input { flex: 1; min-width: 0; }
+
+/* ISS: the map beside a column of readings and the next pass. */
+.issBody { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 13em; gap: 14px; }
+.issMapBox { min-height: 0; min-width: 0; display: flex; align-items: center; justify-content: center; }
+.issMap { border-radius: calc(var(--radius) * 0.5); }
+.issNight { pointer-events: none; }
+.issFoot { fill: none; stroke: color-mix(in srgb, var(--accent) 55%, transparent); stroke-width: 0.45; stroke-dasharray: 1.2 1.2; }
+.issOrbit { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.issOrbit.ahead { stroke: var(--accent); stroke-width: 0.7; }
+.issOrbit.behind { stroke: color-mix(in srgb, var(--accent) 55%, transparent); stroke-width: 0.6; stroke-dasharray: 0.6 1.2; }
+.issStation .aura { fill: color-mix(in srgb, var(--accent) 22%, transparent); animation: iss-breathe 3s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.issStation .dot { fill: var(--accent); stroke: var(--tile); stroke-width: 0.5; }
+.issStation .wings { stroke: var(--accent); stroke-width: 0.9; stroke-linecap: round; }
+.issHome .dot { fill: #4cc3ff; }
+.issHome .ring { fill: none; stroke: #4cc3ff; stroke-width: 0.4; opacity: 0.7; }
+:root[data-mode="light"] .issHome .dot { fill: #0a76b8; } :root[data-mode="light"] .issHome .ring { stroke: #0a76b8; }
+@keyframes iss-breathe { 0%, 100% { transform: scale(0.85); opacity: 0.9; } 50% { transform: scale(1.25); opacity: 0.5; } }
+.issSide { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto auto 1fr; gap: 8px; }
+.issLabel, .quLabel { display: block; color: var(--muted); font-size: 0.62em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.issOver { display: block; font-size: 1.15em; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.issStats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+.issStats b { display: block; font-size: 0.8em; font-family: var(--numbers); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.issStats .wide { grid-column: 1 / -1; }
+.issPass { align-self: end; display: grid; gap: 2px; text-align: left; padding: 10px 12px; border-radius: calc(var(--radius) * 0.6); min-width: 0;
+  background: color-mix(in srgb, var(--text) 6%, transparent); }
+.issCount { font-size: 1.15em; line-height: 1.2; font-family: var(--numbers); font-variant-numeric: tabular-nums; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.issPass .sub { font-size: 0.62em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; line-height: 1.3; }
+.issPass.quiet .issCount { color: var(--text); font-size: 0.9em; }
+.issPass.live { background: var(--accent); color: var(--ink, #111); }
+.issPass.live :is(.issCount, .issLabel, .sub) { color: inherit; }
+.issTile.narrow .issBody { grid-template-columns: minmax(0, 1fr) 10em; gap: 10px; }
+.issTile.narrow .issStats .wide, .issTile.narrow > .top > .sub, .issTile.narrow .issCrew > span:not(.icon) { display: none; }
+.issTile.narrow .issCrew { width: 44px; padding: 0; justify-content: center; }
+@container (max-height: 280px) { .issStats { display: none; } .issPass .sub { -webkit-line-clamp: 1; } }
+
+/* Earthquakes: the dark map, the biggest and the count beside it, the ticker below. */
+.quBody { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 13em; gap: 14px; }
+.quMapBox { position: relative; min-height: 0; min-width: 0; display: flex; align-items: center; justify-content: center; overflow: hidden;
+  background: color-mix(in srgb, var(--bg) 45%, #04070d); border-radius: calc(var(--radius) * 0.6); }
+:root[data-mode="light"] .quMapBox { background: #141b26; }
+.quMap .wmGrid { stroke: rgb(255 255 255 / 5%); }
+.quMap .wmLand { fill: rgb(255 255 255 / 11%); stroke: rgb(255 255 255 / 20%); }
+.quAge0 { --c: var(--qu-age0); } .quAge1 { --c: var(--qu-age1); } .quAge2 { --c: var(--qu-age2); } .quAge3 { --c: var(--qu-age3); }
+.quDot { fill: var(--c); stroke: rgb(0 0 0 / 50%); stroke-width: 0.25; }
+.quDot.chosen { stroke: #fff; stroke-width: 0.7; }
+.quRing { fill: none; stroke: var(--c); stroke-width: 0.55; transform-box: fill-box; transform-origin: center; animation: qu-pulse 3s ease-out infinite; }
+.quRing.quAge2 { animation-duration: 4s; stroke-width: 0.35; }
+.quRing.quAge3 { animation-duration: 5s; stroke-width: 0.3; opacity: 0.6; }
+.quHome { fill: none; stroke: #fff; stroke-width: 0.5; stroke-dasharray: 0.6 0.6; }
+@keyframes qu-pulse { 0% { transform: scale(0.4); opacity: 1; } 100% { transform: scale(2.4); opacity: 0; } }
+.quLegend { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 10px; font-size: 0.55em; color: rgb(255 255 255 / 62%); pointer-events: none; }
+.quLegend span { display: inline-flex; align-items: center; gap: 4px; }
+.quLegend i, .quItem i { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--c); }
+.quEmpty { position: absolute; margin: 0; padding: 0 24px; text-align: center; color: rgb(255 255 255 / 70%); font-size: 0.7em; }
+.quSide { min-width: 0; min-height: 0; display: grid; grid-template-rows: 1fr auto; gap: 10px; }
+.quCard { display: grid; align-content: start; gap: 2px; text-align: left; padding: 10px 12px; border-radius: calc(var(--radius) * 0.6); min-width: 0; min-height: 0; overflow: hidden;
+  background: color-mix(in srgb, var(--text) 6%, transparent); }
+.quCard.chosen { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.quCard .sub { font-size: 0.62em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.quBig { font-size: 1.6em; line-height: 1.1; font-family: var(--numbers); font-variant-numeric: tabular-nums; color: var(--c, var(--text)); }
+:root[data-mode="light"] .quBig.quAge2 { color: #b38600; } :root[data-mode="light"] .quBig.quAge3 { color: #3d6a96; }
+.quPlace { font-size: 0.75em; font-weight: 600; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.quCountRow { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.quCount { font-size: 1.4em; line-height: 1.1; font-family: var(--numbers); font-variant-numeric: tabular-nums; }
+.quCount.busy { color: var(--accent); }
+.quMeter { position: relative; height: 4px; border-radius: 4px; background: var(--line); margin: 6px 0 4px; }
+.quMeter i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--accent); transition: width 0.6s; }
+.quMeter s { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); opacity: 0.7; }
+.quTicker { flex: none; height: 28px; overflow: hidden; position: relative; font-size: 0.68em;
+  mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent); }
+.quTrack { position: absolute; left: 0; top: 0; display: flex; white-space: nowrap; animation: qu-scroll var(--dur, 60s) linear infinite; }
+.quTrack.still { animation: none; }
+.quItem { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 22px 0 0; }
+.quItem b { font-variant-numeric: tabular-nums; }
+@keyframes qu-scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+.quTile.noTicker .quTicker { display: none; }
+.quTile.narrow .quBody { grid-template-columns: minmax(0, 1fr) 10em; gap: 10px; }
+.quTile.narrow > .top > .sub, .quTile.narrow .quLegend { display: none; }
+@container (max-height: 280px) { .quCard > .sub { display: none; } .quPlace { -webkit-line-clamp: 1; } .quBig { font-size: 1.2em; } .quCount { font-size: 1.15em; } }
+
+.quMapBox { align-self: center; aspect-ratio: 360 / 144; max-height: 100%; }
+/* Tall tiles: the map on top, the readings below. Very short tiles (2 rows): only the place and the next pass, or the biggest quake. */
+@container (max-aspect-ratio: 5 / 4) {
+  .tile:is(.issTile, .quTile) :is(.issBody, .quBody) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .issMapBox { align-self: start; aspect-ratio: 360 / 144; }
+  .issSide { grid-template-rows: auto auto 1fr; }
+  .quSide { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+}
+@container (max-height: 200px) {
+  .issSide { gap: 4px; grid-template-rows: auto 1fr; }
+  .issSide > div > .issLabel, .issPass :is(.issLabel, .sub) { display: none; }
+  .issPass { padding: 6px 10px; }
+  .quSide { grid-template-rows: minmax(0, 1fr); gap: 0; }
+  .quSide > .quCard + .quCard, .quCard > .quLabel { display: none; }
+  .quCard { align-content: center; padding: 6px 10px; }
+}
+
+/* ---------- Pop-outs: a tile in a window of its own on a PC screen (popout.js, companion\PopOut.cs) ---------- */
+/* In the pop-out window the tile fills it edge to edge on its own colour, which the window's grip and edge share. */
+html[data-popout] #stage { background: var(--tile); }
+html[data-popout] #backdrop { display: none; }
+html[data-popout] #grid { inset: 0; }
+html[data-popout] #grid > .tile { border-radius: 0; box-shadow: none; }
+/* On the panel, in a popped-out tile's place: where it went, and Put back. */
+.tile.popAway { display: flex; container-type: size; }
+.popAwayBox { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 16px 18px; }
+.popAwayIcon { flex: none; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; font-size: 1.2em; color: var(--accent); background: var(--line); }
+.popAwayWords { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.popAwayWords b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pill.popBack { flex: none; display: inline-flex; align-items: center; gap: 8px; align-self: center; margin: 0; padding: 10px 20px; }
+.popAway.small .popAwayWords, .popAway.small .popAwayIcon { display: none; }
+.popAway.small .popAwayBox { justify-content: center; }
+/* Narrower cards stack: icon, words, then Put back, centred. */
+@container (max-width: 560px) { .popAwayBox { flex-direction: column; justify-content: center; gap: 10px; text-align: center; } .popAwayWords { flex: none; max-width: 100%; } }
+@container (max-height: 230px) { .popAwayIcon { display: none; } }
+@container (max-height: 150px) { .popAwayWords .sub { display: none; } }
+/* While arranging tiles, the card is moved like any tile: its Put back waits (the tile menu has it). */
+[data-editing] .popAway .popBack { visibility: hidden; }
+/* Pop out: in a window or pinned on top, and on which screen. */
+.popChoose { display: flex; flex-direction: column; gap: 18px; }
+.popModes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.popMode { display: flex; align-items: flex-start; gap: 14px; padding: 16px 18px; border-radius: calc(var(--radius) * 0.8); text-align: left; background: var(--tile); box-shadow: inset 0 0 0 2px transparent; }
+.popMode.on { box-shadow: inset 0 0 0 2px var(--accent); }
+.popModeIcon { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; font-size: 1.15em; background: var(--line); }
+.popMode.on .popModeIcon { color: var(--ink); background: var(--accent); }
+.popModeWords { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.popModeWords .sub, .popNote { white-space: normal; }
+.popScreens { display: flex; flex-direction: column; gap: 10px; }
+.popLabel { font-size: 0.92em; }
+.popGo { display: flex; flex-wrap: wrap; gap: 10px; }
+.popGo .pill { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
+/* Holding a tile (editing): Pop out at its top right, clear of the corner, beside the resize grip's opposite end. */
+.coverPop { position: absolute; top: 16px; right: 18px; z-index: 1; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; font-size: 1.05em; color: var(--ink); background: var(--accent); cursor: pointer; }
+/* Under the top bar the tile top belongs to the bar: the button goes to the bottom left instead. */
+.tile:is(.notched, .underBar, .notchPush) > .cover > .coverPop { top: auto; right: auto; bottom: 16px; left: 18px; }
+/* Level meters in a pop-out step with each reading (8 a second) instead of easing between them: the easing kept the
+   window redrawing all the time, measured at 57% of a core for one Windows mixer pop-out against 5% without it. */
+html[data-popout] .meter::after, html[data-popout] .obsMeter { transition: none; }

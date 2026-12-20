@@ -210,7 +210,7 @@ static class Store
 class HttpFail : Exception
 {
     public int Status; public string Body;
-    public HttpFail(int status, string body) : base("HTTP " + status + " " + body) { Status = status; Body = body; }
+    public HttpFail(int status, string body) : base("HTTP " + status + " " + (body != null && body.Length > 300 ? body.Substring(0, 300) + "..." : body)) { Status = status; Body = body; }
 }
 
 static class Web
@@ -407,7 +407,7 @@ static class Program
             ClipService.KillLeftovers();
             SpeedService.KillBrowsers();
             foreach (var s in new Service[] { new AudioService(), new MediaService(), new SonarService(), new SystemService(),
-                new NetworkService(), new DisplayService(), new MsiMonitorService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService(), new CenterpieceService(), new SoundService(), new HardwareService(), new UpdateService(), new PluginService(), new PackService(), new ItService(), new ForegroundService(), new AppsService(), new ScrapersService(), new ControllersService(), new WhatsAppService(), new PuffcoService(), new CalendarService(), new ObsService(), new ObsMetersService(), new HassService(), new StreamsService(), new WallpaperService(), new PhotoService(), new TransportService(), new TrafficService(), new DiagnosticsService() })
+                new NetworkService(), new DisplayService(), new MsiMonitorService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService(), new CenterpieceService(), new SoundService(), new HardwareService(), new UpdateService(), new PluginService(), new PackService(), new ItService(), new ForegroundService(), new AppsService(), new ScrapersService(), new ControllersService(), new WhatsAppService(), new PuffcoService(), new CalendarService(), new ObsService(), new ObsMetersService(), new HassService(), new StreamsService(), new WallpaperService(), new PhotoService(), new TransportService(), new TrafficService(), new QuakeService(), new IssService(), new WorldWatchService(), new DiagnosticsService(), new PopOutService() })
             {
                 Services[s.Name] = s;
                 s.Start();
@@ -422,6 +422,7 @@ static class Program
             }
 
             Standalone.Start();
+            PopOuts.Start(); // tiles popped out last time open again (PopOut.cs)
             Application.EnableVisualStyles();
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open editor", null, (s, e) => System.Diagnostics.Process.Start(Server.Url));
@@ -448,6 +449,7 @@ static class Program
             menu.Items.Add("Choose how to use it...", null, (s, e) => Welcome.Show());
             menu.Items.Add("Let screens connect again", null, (s, e) => Pairing.Reset()); // after too many wrong codes (companion\Pairing.cs)
             Standalone.AddMenu(menu);
+            PopOuts.AddMenu(menu);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit", null, (s, e) => { exitReason = "Exit in the tray menu"; Application.Exit(); });
             using (var icon = new NotifyIcon { Text = "Xeneon Control Center", Icon = MakeIcon(), ContextMenuStrip = menu, Visible = true })
@@ -462,6 +464,7 @@ static class Program
                 Application.Run();
                 Log.Write("closing: " + exitReason);
                 icon.Visible = false;
+                PopOuts.Close();
                 Standalone.Close();
                 Go2Rtc.Stop();
                 ClipService.KillLeftovers();

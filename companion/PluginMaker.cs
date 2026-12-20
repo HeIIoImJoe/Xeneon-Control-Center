@@ -147,7 +147,8 @@ static class PluginMaker
         { "metrics:read", new Regex(@"xcc\.metrics\b|on\(\s*['""]metrics") }, { "media:read", new Regex(@"xcc\.media\b|on\(\s*['""]media") },
         { "media:control", new Regex(@"act\(\s*['""]media") }, { "audio:read", new Regex(@"xcc\.audio\b|on\(\s*['""]audio") },
         { "audio:control", new Regex(@"act\(\s*['""]audio") }, { "actions:run", new Regex(@"xcc\.(buttons|press)\b") },
-        { "storage", new Regex(@"settings\.set\b") }, { "network:fetch", new Regex(@"xcc\.fetch\b") } };
+        { "storage", new Regex(@"settings\.set\b") }, { "network:fetch", new Regex(@"xcc\.fetch\b") },
+        { "media:stream", new Regex(@"xcc\.playStream\b") } };
 
     static Dictionary<string, object> CheckReport(string id)
     {

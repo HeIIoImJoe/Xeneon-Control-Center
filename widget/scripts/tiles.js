@@ -649,8 +649,9 @@ const TYPES = {
         for (const [id, f] of Object.entries(columns)) {
           if (!apps.some((a) => a.id === id)) { f.node.remove(); delete columns[id]; } else f.update(d);
         }
-        if (Object.keys(columns).join() !== had) refitMixerNames(list);
         list.classList.toggle('none', !apps.length);
+        // After the list has its final shape: the first apps arrive while "No app is making sound" still takes the room.
+        if (Object.keys(columns).join() !== had) refitMixerNames(list);
       };
     }
   },
@@ -714,10 +715,13 @@ const TYPES = {
           if (!id.startsWith('app:')) { c.f.update(d); continue; }
           if (!running.some((a) => 'app:' + a.id === id)) { c.node.remove(); delete columns[id]; } else c.f.update(d);
         }
-        if (Object.keys(columns).join() !== had) refitMixerNames(list);
         apps.classList.toggle('none', !running.length);
         // The apps' share of the width, so every column is as wide as the speakers' and the mixer fills a wide tile.
         apps.style.setProperty('--apps', Math.max(1, running.length));
+        // Names are fitted once the columns have their final widths. Fitted before (the first apps arriving while
+        // "No app is making sound" and a one-column share still held the room, as at app start), they were blanked and
+        // nothing measured them again, since the mixer itself kept its size.
+        if (Object.keys(columns).join() !== had) refitMixerNames(list);
       };
     }
   },

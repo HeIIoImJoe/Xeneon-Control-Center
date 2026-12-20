@@ -627,6 +627,8 @@ class ActionService : Service
         }
     }
 
+    // Media and volume keys (0xAD-0xB7) are for Windows, not the window in front, so they work in games too. Any other key
+    // goes to the window in front, so it is held while that is a full-screen game (GameGuard: anti-cheats can object).
     static void Press(string combo)
     {
         var codes = combo.ToLowerInvariant().Split('+').Select(k => k.Trim()).Where(k => k != "").Select(k =>
@@ -637,6 +639,7 @@ class ActionService : Service
             if (k[0] == 'f' && int.TryParse(k.Substring(1), out f) && f >= 1 && f <= 24) return (byte)(0x6F + f);
             throw new ArgumentException("Unknown key: " + k);
         }).ToArray();
+        if (codes.Any(c => c < 0xAD || c > 0xB7)) GameGuard.Check();
         foreach (var c in codes) keybd_event(c, 0, Extended(c), IntPtr.Zero);
         foreach (var c in codes.Reverse()) keybd_event(c, 0, Extended(c) | 2, IntPtr.Zero);
     }

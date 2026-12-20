@@ -5,7 +5,7 @@ let undo = [];
 
 function startEditing() {
   S.editing = !inWidget;
-  if (!inWidget) return;
+  if (!inWidget || popout) return; // a pop-out window is not edited: its tile is arranged on the panel
   // Hold a finger on any tile that is not a slider to start editing.
   let timer = 0, from = null;
   $('stage').addEventListener('pointerdown', (e) => {
@@ -94,7 +94,11 @@ function settle(first) {
 function editTile(node, t, spot, area) {
   node.classList.toggle('selected', S.selected === t.id);
   const grip = h('div.grip', { 'aria-label': 'Resize' });
-  const cover = h('div.cover', null, grip);
+  // Hold a tile, then tap this to pop it out onto a PC screen (popout.js). Its own press, never the start of a drag.
+  const pop = area !== 'bar' && typeof canPopOut === 'function' && canPopOut(t)
+    ? h('button.coverPop', { 'aria-label': 'Pop out', title: 'Pop out onto a PC screen', onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); popoutSheet(t); } }, icon('open'))
+    : null;
+  const cover = h('div.cover', null, grip, pop);
   node.append(cover);
   const inBar = area === 'bar';
 
@@ -512,6 +516,8 @@ function openTile(tile) {
         panel().tiles.push(Object.assign(copy, spot));
         commit();
       } }, icon('copy'), 'Duplicate'),
+      // Onto a PC screen, in a window or pinned on top (popout.js); or back again.
+      typeof canPopOut === 'function' && canPopOut(t) && !t.bar && h('button', { onclick: () => popoutSheet(t) }, icon('open'), poppedOut(t) ? 'Popped out: move or put back' : 'Pop out'),
       t.type === 'folder' && h('button', { onclick: () => { S.folder = t.id; closeDrawer(); layout(); } }, icon('folder'), 'Open'),
       t.parent && h('button', { onclick: () => { leaveFolder(t); commit(); closeDrawer(); } }, icon('upload'), 'Move out of folder'),
       h('button', { onclick: () => {
@@ -545,12 +551,9 @@ function openTile(tile) {
     if (TYPES[t.type].form) TYPES[t.type].form(t, body, commit); // a plugin's own settings (plugins.js)
     for (const f of TYPES[t.type].fields) body.append(...[field(t, f, commit)].filter(Boolean));
     if (sounds) body.append(h('div.field.wide', null, h('div.chips', null, h('button', { onclick: () => openSounds(app) }, icon('bell'), 'Alert sounds for ' + app))));
-    body.append(section('Look'));
-    for (const f of [
-      ['textSize', 'Text size', 'select', () => [['', 'Normal'], ['small', 'Smaller'], ['large', 'Larger'], ['huge', 'Largest']]],
-      ['color', 'Highlight colour', 'color'], ['bg', 'Tile colour', 'color'],
-      ...(TYPES[t.type].extras ? [['simple', 'Keep it simple when big (no extra detail)', 'check']] : [])
-    ]) body.append(...[field(t, f, commit)].filter(Boolean));
+    // Its look and behaviour: colours, background, layout, what shows, taps, refresh (looks.js).
+    body.append(section('Look and behaviour', lookIsSet(t) ? 'Customised' : 'Follows the theme'));
+    body.append(h('div.field.wide', null, h('div.chips', null, h('button', { onclick: () => openCustomise(t) }, icon('palette'), 'Customise'))));
   });
 }
 
@@ -598,6 +601,7 @@ function openLook() {
       ['calm', 'Less movement (turns off animations)', 'check']
     ]);
     idleSettings(body);
+    if (typeof worldHomeField === 'function') body.append(section('Your location', 'For ISS passes and nearby earthquakes. Stays on this PC.'), worldHomeField()); // iss.js
   });
 }
 

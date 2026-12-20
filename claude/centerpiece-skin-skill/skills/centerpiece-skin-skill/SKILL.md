@@ -91,6 +91,9 @@ Measured on a real keyboard (fps read off the on-screen meter; idle / typing fas
 | The same, skipping the effect loops when nothing is live, and a cheaper reflection lookup (accepted) | 30 / 26 at worst |
 | Shooter test: 2 full-size parallax pictures, 8 figures from lit colour and normal atlases (0.4 draw, full-size present) | 23-24 steady (accepted as the floor) |
 | The same shooter with its whole game loop (waves, cover, boss, continue codes), no text layer, no constant tables | 30 steady |
+| HD photo scenes (wet window, cracking ice, ink tank) with 14-16 effect slots and a full-size present that grades a picture | 27-29 idle |
+| A night-beach scene reading all 32 effect slots per pixel while idle plankton blooms kept them live | 24-26 idle |
+| The same, its loop visiting only the live ripples (newest first, count kept by the state) and no sine-based star hash | 28 idle |
 
 What these taught:
 - Cost follows the work done per pixel, not the number of pixels. Lowering the draw scale alone rarely fixes a slow skin.

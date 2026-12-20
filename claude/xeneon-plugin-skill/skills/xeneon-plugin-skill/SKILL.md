@@ -47,8 +47,9 @@ actually enforces (companion\Plugins.cs and the panel):
   the `secret` settings the person types in for that plugin (kept in Windows' protected store, never in layouts or packs).
 - **A plugin cannot** run commands, open programs, change Windows settings, read files, or reach the keyboard or other
   devices. The only device-facing things are: media and volume controls (with their permissions), the person's own
-  custom buttons (`actions:run`, which can press them but never create or change them), and keyboard add-ins, which only
-  show text the plugin sends.
+  custom buttons (`actions:run`, which can press them but never create or change them), keyboard add-ins, which only
+  show text the plugin sends, and `media:stream`, which hands a YouTube or Twitch id (never a web address) to the panel's
+  own player, only right after the person taps.
 
 ## Rules for every plugin you write
 

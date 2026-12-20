@@ -2,8 +2,11 @@
 const API = 'http://localhost:47820/api';
 // ?panel=<name> on the companion's own address: the full-screen window the companion opens on the Xeneon Edge
 // when iCUE is not used (companion\Standalone.cs). It behaves exactly like the widget in iCUE.
-const standalone = location.port === '47820' && new URLSearchParams(location.search).has('panel');
-const inWidget = location.port !== '47820' || standalone; // otherwise this is the editor page in a browser
+// ?popout=<tile id>: one tile in a window of its own on a PC screen (companion\PopOut.cs, scripts\popout.js). It reads
+// and draws like a panel, but leaves alerts, rules, pages and editing to the panel itself.
+const popout = location.port === '47820' && new URLSearchParams(location.search).get('popout') || null;
+const standalone = location.port === '47820' && new URLSearchParams(location.search).has('panel') && !popout;
+const inWidget = location.port !== '47820' || standalone || !!popout; // otherwise this is the editor page in a browser
 // On a screen other than the Xeneon Edge (or in a floating window) the panel takes the window's own shape, in whole cells.
 const fitScreen = standalone && new URLSearchParams(location.search).has('fit');
 // The panel window the app opens itself (Standalone.cs adds screen=1). The same address opened by hand in a browser
@@ -286,7 +289,7 @@ async function poll() {
     SEEN.clear();
     const data = await api(S.online && S.data.version !== undefined ? 'state?after=' + S.data.version + (want ? '&' + want : '') : 'state' + (want ? '?' + want : ''));
     S.data = watched(data);
-    if ((!inWidget || standalone) && S.pages && S.pages !== data.pages && !saveTimer) return location.reload();    S.pages = data.pages;
+    if ((!inWidget || standalone || popout) && S.pages && S.pages !== data.pages && !saveTimer) return location.reload();    S.pages = data.pages;
     const wasOffline = !S.online;
     S.online = true;
     if (!S.config) await loadConfig();
@@ -295,15 +298,18 @@ async function poll() {
     // Graphs keep one reading per second however often changes arrive.
     if (Date.now() - recordedAt >= 950) { recordedAt = Date.now(); recordHistory(); }
     update();
-    watch(runRules); // rules watch readings whatever page is showing
-    checkDoorbell();
-    checkDiscordNotes();
-    checkDiscordCalls();
-    checkNoteAlarms();
-    checkTimers();
-    if (typeof checkFood === 'function') checkFood();
-    if (typeof checkParcels === 'function') checkParcels();
-    if (typeof checkUpdate === 'function') checkUpdate();
+    if (typeof checkPopouts === 'function') checkPopouts(); // a tile popped out or put back (popout.js)
+    if (!popout) { // a pop-out window leaves these to the panel, so nothing shows or sounds twice
+      watch(runRules); // rules watch readings whatever page is showing
+      checkDoorbell();
+      checkDiscordNotes();
+      checkDiscordCalls();
+      checkNoteAlarms();
+      checkTimers();
+      if (typeof checkFood === 'function') checkFood();
+      if (typeof checkParcels === 'function') checkParcels();
+      if (typeof checkUpdate === 'function') checkUpdate();
+    }
   } catch (e) {
     const unpaired = e.status === 401 && inWidget;
     if (unpaired) {
@@ -633,7 +639,8 @@ function applyTheme() {
   // A picture from the library (fetched with the key, like the video), or one kept in the layout by earlier versions.
   // A Wallpaper Engine wallpaper (wallpapers.js) takes the place of the library's picture or video.
   const wallVideo = typeof backdropWall === 'function' ? backdropWall(t.wall || null) : '';
-  if (t.wall) { backdropPicture(''); $('backdrop').style.backgroundImage = ''; backdropVideo(wallVideo); }
+  if (popout) { backdropPicture(''); backdropVideo(''); } // a pop-out shows its tile only: no wallpaper to draw
+  else if (t.wall) { backdropPicture(''); $('backdrop').style.backgroundImage = ''; backdropVideo(wallVideo); }
   else {
     if (t.picSlot) backdropPicture(t.picSlot + '-' + (t.picAt || 1));
     else { backdropPicture(''); $('backdrop').style.backgroundImage = t.image ? 'url("' + t.image + '")' : ''; }
@@ -757,7 +764,7 @@ let viewSize = null;
 const view = () => viewSize || (viewSize = [document.documentElement.clientWidth, document.documentElement.clientHeight]);
 addEventListener('resize', () => { viewSize = null; });
 new ResizeObserver(() => { viewSize = null; }).observe(document.documentElement);
-const slotIsReal = () => (!standalone || panelWindow) && (fitScreen || view()[0] >= 600); // iCUE also draws small previews
+const slotIsReal = () => !popout && (!standalone || panelWindow) && (fitScreen || view()[0] >= 600); // iCUE also draws small previews
 
 function nativeSize() {
   const [w, h] = view();
@@ -1119,6 +1126,7 @@ function layout() {
     else if (inWidget || S.online === false) grid.replaceChildren(h('div.offline', null, h('b', null, S.online === null ? 'Connecting' : 'Companion not connected'), h('span', null, S.problem)));
     return;
   }
+  if (popout) return popoutLayout(); // just the one tile (popout.js)
   fitStage();
   const size = gridSize();
   grid.style.gridTemplateColumns = 'repeat(' + size.cols + ', 1fr)';
@@ -1161,7 +1169,7 @@ function tileNode(t, spot, area) {
   // Under the top bar, it starts just below it and lays out its insides for the shorter height.
   // Under a wrapping pill it keeps its height, notched round the pill (shapeNotches), and only its insides move down,
   // when they would sit in the notch; under the other shapes the whole tile starts below the bar.
-  const under = area !== 'bar' && underBar(spot), wraps = barWraps();
+  const under = area !== 'bar' && !popout && underBar(spot), wraps = barWraps();
   const pushed = under && wraps && !!S.barPush && S.barPush.of === S.panel && S.barPush.ids.has(t.id);
   node.dataset.spot = JSON.stringify(spot);
   if (under) node.classList.add(wraps ? 'notched' : 'underBar');
@@ -1175,10 +1183,13 @@ function tileNode(t, spot, area) {
   if (inside.h < 0.75) node.classList.add('slimBar');
   if (t.color) { node.style.setProperty('--accent', t.color); node.style.setProperty('--ink', inkOn(t.color)); }
   if (t.bg) { node.style.setProperty('--tile', t.bg); node.style.setProperty('--text', inkOn(t.bg)); }
+  // A Customised tile (looks.js); the rest pay nothing. A popped-out tile's Put back card keeps its own taps.
+  if (t.custom || t.act) tileLook(t, node, typeof poppedOut === 'function' && poppedOut(t) ? { noAct: true } : null);
   const type = TYPES[t.type];
-  if (type) {
+  if (type && typeof poppedOut === 'function' && poppedOut(t)) popoutCard(t, node, inside); // on a PC screen for now (popout.js)
+  else if (type) {
     const run = watch(() => buildTile(t, node, inside));
-    if (run) updaters.push(run);
+    if (run) updaters.push(t.act && t.act.refresh ? lookRun(t, node, run) : run);
     // A tile waiting for its service to be connected shows a Set up button (connections.js).
     const wait = typeof connTileWatch === 'function' && connTileWatch(t, node);
     if (wait) updaters.push(wait);
@@ -1244,6 +1255,8 @@ function openTileSheet(t, title) {
   const type = TYPES[t.type], g = gridSize();
   const at = sheetLayer(true);
   const body = h('div.tile.sheetTile');
+  if (t.color) { body.style.setProperty('--accent', t.color); body.style.setProperty('--ink', inkOn(t.color)); }
+  if (t.custom && typeof tileLook === 'function') tileLook(t, body, { noAct: true }); // its Customise look (looks.js)
   at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, t.label || title || type.compact.label)), body);
   const spot = { x: 0, y: 0, w: g.cols, h: Math.max(2, g.rows - 1) };
   body.dataset.w = spot.w;
@@ -1928,7 +1941,7 @@ function start() {
     layout();
   });
   startEditing();
-  watchSwipes();
+  if (!popout) watchSwipes(); // a pop-out has no pages to swipe
   // Tapping beside a pop-up card closes it.
   $('scrim').addEventListener('click', () => { closeSheet(); });
   // Clicks are ignored for a moment after a gesture opens something (see quietClicks).

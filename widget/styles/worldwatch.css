@@ -1,0 +1,132 @@
+/* World Watch (scripts\worldwatch.js): the map with its timeline beside a column of counts and top stories, a ticker
+   below; country pages; the feed, markets and live channel tiles. Colours of the layers are fixed so they read the same
+   in every theme; everything else uses the theme. 16 px from the top and bottom edges, 18 px from the sides. */
+#grid > .tile.wwTile { padding: 16px 18px; }
+#grid > .tile.wwTile.notchPush { padding-top: var(--notch-push, 16px); }
+.wwTile { flex-direction: column; gap: 10px; }
+.wwTile > .top > .icon { font-size: 1.3em; }
+.wwTile > .top > .sub { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wwTile > .top > .wwViewBtn { margin: 0 0 0 auto; padding: 0 16px; height: 44px; gap: 8px; display: inline-flex; align-items: center; flex: none; }
+.wwRound { width: 44px; height: 44px; flex: none; }
+.wwTile > .top > .wwViewBtn + .wwRound { margin-left: 6px; }
+.wwPlain > .top > .wwRound { margin-left: auto; }
+
+.wwBody { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 15em; gap: 14px; }
+.wwTile.narrow .wwBody { grid-template-columns: minmax(0, 1fr) 11em; gap: 10px; }
+.wwTile.noSide .wwBody { grid-template-columns: minmax(0, 1fr); }
+.wwTile.noSide .wwSide, .wwTile.narrow > .top > .sub, .wwTile.narrow .wwLegend, .wwTile.narrow .wwViewBtn > span:not(.icon) { display: none; }
+.wwTile.narrow .wwViewBtn { width: 44px; padding: 0; justify-content: center; }
+.wwMapCol { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.wwMapBox { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden;
+  background: color-mix(in srgb, var(--bg) 45%, #04070d); border-radius: calc(var(--radius) * 0.6); }
+:root[data-mode="light"] .wwMapBox, :root[data-mode="light"] .wwCountryMapBox { background: #141b26; }
+.wwMap .wmGrid { stroke: rgb(255 255 255 / 5%); }
+.wwMap .wmLand { fill: rgb(255 255 255 / 11%); stroke: rgb(255 255 255 / 20%); }
+.wwMap .issNight { pointer-events: none; }
+
+/* Marks: a shape per layer; brighter and bigger as they get more serious. */
+.wwMark { fill: color-mix(in srgb, var(--c) 80%, transparent); stroke: rgb(0 0 0 / 55%); stroke-width: 0.25; }
+.wwMark.lv2 { fill: var(--c); stroke: #fff; stroke-width: 0.35; }
+.wwMark.lv0 { opacity: 0.75; }
+.wwMark.ring .core { fill: var(--c); stroke: none; }
+.wwMark.ring .aura { fill: none; stroke: var(--c); stroke-width: 0.45; }
+.wwMark.pulse .aura { transform-box: fill-box; transform-origin: center; animation: ww-pulse 3s ease-out infinite; }
+.wwMark.ring.lv0 .aura { animation: none; opacity: 0.6; }
+@keyframes ww-pulse { 0% { transform: scale(0.5); opacity: 1; } 100% { transform: scale(2.1); opacity: 0; } }
+.wwCluster .wwClusterDisc { fill: color-mix(in srgb, var(--c) 72%, #0b0f16); stroke: color-mix(in srgb, var(--c) 40%, #fff); stroke-width: 0.3; }
+.wwCluster.lv2 .wwClusterDisc { fill: var(--c); stroke: #fff; stroke-width: 0.45; }
+.wwClusterNum { fill: #fff; text-anchor: middle; font-family: var(--numbers); font-weight: 700; pointer-events: none; }
+.wwCluster.lv2 .wwClusterNum { fill: #111; }
+.wwAir { fill: #4cc3ff; }
+.wwHome { fill: #4cc3ff; stroke: #fff; stroke-width: 0.3; }
+.wwArea { fill: rgb(76 195 255 / 8%); stroke: #4cc3ff; stroke-width: 0.35; stroke-dasharray: 1 0.8; }
+.wwCountryLand { fill: rgb(255 255 255 / 20%); stroke: rgb(255 255 255 / 55%); stroke-width: 0.25; }
+.wwLegend { position: absolute; left: 12px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 0.55em; color: rgb(255 255 255 / 70%); pointer-events: none; }
+.wwLegend span { display: inline-flex; align-items: center; gap: 5px; }
+.wwLegend i { width: 8px; height: 8px; background: var(--c); flex: none; }
+.wwLegend i.ring, .wwLegend i.circle { border-radius: 50%; }
+.wwLegend i.triangle { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.wwLegend i.diamond { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.wwLegend i.cross { clip-path: polygon(33% 0, 67% 0, 67% 33%, 100% 33%, 100% 67%, 67% 67%, 67% 100%, 33% 100%, 33% 67%, 0 67%, 0 33%, 33% 33%); }
+.wwLegend i.bar { width: 5px; border-radius: 2px; }
+.wwEmpty { position: absolute; margin: 0; padding: 0 24px; text-align: center; color: rgb(255 255 255 / 72%); font-size: 0.7em; }
+
+/* The timeline: Play, a bar per hour (or 6 hours) with the severe ones marked, and a handle to go back. */
+.wwTimeline { flex: none; display: flex; align-items: center; gap: 10px; height: 44px; }
+.wwPlay { width: 44px; height: 44px; flex: none; }
+.wwScrub { --cut: 100%; position: relative; flex: 1; height: 44px; display: flex; align-items: flex-end; touch-action: none; cursor: pointer; }
+.wwBars { position: absolute; inset: 6px 0 6px; display: flex; align-items: flex-end; gap: 2px; pointer-events: none;
+  mask-image: linear-gradient(90deg, #000 var(--cut), rgb(0 0 0 / 30%) var(--cut)); }
+.wwBars i { flex: 1; min-height: 4px; border-radius: 2px 2px 0 0; background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.wwBars i.sev { background: #ff5a4f; }
+.wwHandle { position: absolute; top: 2px; bottom: 2px; width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--text); opacity: 0; pointer-events: none; }
+.wwScrub.back .wwHandle { opacity: 0.9; }
+.wwWhen { flex: none; min-width: 5.5em; text-align: right; font-size: 0.62em; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* The side: counts per layer, then the top stories or the view's own card. */
+.wwSide { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.wwSide > * { flex: none; }
+.wwCounts { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.6em, 1fr)); gap: 6px; flex: none; }
+.wwCount { display: grid; gap: 1px; min-height: 44px; padding: 6px 8px; text-align: left; border-radius: calc(var(--radius) * 0.5); min-width: 0;
+  background: color-mix(in srgb, var(--text) 6%, transparent); box-shadow: inset 3px 0 0 var(--c); }
+.wwCount b { font-size: 1em; line-height: 1.1; font-family: var(--numbers); font-variant-numeric: tabular-nums; }
+.wwCount span { font-size: 0.55em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wwCard { display: grid; align-content: start; gap: 2px; text-align: left; padding: 9px 12px; border-radius: calc(var(--radius) * 0.6); min-width: 0; min-height: 44px; overflow: hidden;
+  background: color-mix(in srgb, var(--text) 6%, transparent); box-shadow: inset 3px 0 0 var(--c, var(--accent)); }
+.wwCard.lv2 { background: color-mix(in srgb, var(--c) 18%, transparent); }
+.wwCard .sub { font-size: 0.6em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wwLabel { display: block; color: var(--muted); font-size: 0.58em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wwTitle { font-size: 0.72em; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wwBig { font-size: 1.6em; line-height: 1.1; font-family: var(--numbers); font-variant-numeric: tabular-nums; color: var(--accent); }
+.wwNote { margin: 0; font-size: 0.62em; line-height: 1.4; white-space: normal; }
+.wwHeadlines { display: grid; grid-auto-rows: max-content; gap: 4px; overflow: hidden; min-height: 0; flex: 1 1 0 !important; }
+
+/* Lists: the feed tile, the news side, country pages. */
+.wwItem { display: grid; gap: 1px; text-align: left; padding: 8px 10px 8px 12px; min-height: 44px; border-radius: calc(var(--radius) * 0.5); min-width: 0;
+  background: color-mix(in srgb, var(--text) 5%, transparent); }
+.wwItem > span:first-of-type { font-size: 0.7em; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wwItem .sub { font-size: 0.58em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wwItem.lv2 { box-shadow: inset 3px 0 0 #ff5a4f; } .wwItem.lv1 { box-shadow: inset 3px 0 0 #ff9f1c; }
+.wwFeed .wwItem { grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; align-items: center; }
+.wwFeed .wwItem > .sub { grid-column: 2; }
+.wwDot { width: 9px; height: 9px; border-radius: 50%; background: var(--c, var(--accent)); flex: none; grid-row: span 2; }
+.wwFeed { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-auto-rows: max-content; align-content: start; gap: 6px; padding-bottom: 2px; }
+.wwChips { flex: none; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.wwChips .pill { margin: 0; padding: 0 14px; height: 44px; display: inline-flex; align-items: center; gap: 7px; flex: none; font-size: 0.7em; }
+.wwChips .pill.on { color: var(--ink); background: var(--accent); }
+
+/* The ticker. */
+.wwTicker { flex: none; height: 32px; overflow: hidden; position: relative; font-size: 0.66em;
+  mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent); }
+.wwTrack { position: absolute; left: 0; top: 0; display: flex; white-space: nowrap; animation: ww-scroll var(--dur, 60s) linear infinite; }
+.wwTrack.still { animation: none; }
+.wwTick { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 24px 0 0; }
+.wwTick i { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--c); }
+.wwTick.lv2 > span:first-of-type { font-weight: 700; }
+@keyframes ww-scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+.wwTile.noTicker .wwTicker { display: none; }
+
+/* Markets and live channels. */
+.wwPlainBody { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.wwQuotes { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5em, 1fr)); grid-auto-rows: max-content; gap: 8px; align-content: start; overflow-y: auto; min-height: 0; }
+.wwQuote { display: grid; gap: 1px; text-align: left; padding: 9px 12px; min-height: 44px; border-radius: calc(var(--radius) * 0.5); background: color-mix(in srgb, var(--text) 6%, transparent); min-width: 0; }
+.wwQLabel { font-size: 0.58em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wwQValue { font-size: 1em; font-family: var(--numbers); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wwQChange { font-size: 0.62em; font-variant-numeric: tabular-nums; color: var(--muted); }
+.wwQuote.up .wwQChange { color: #30a46c; } .wwQuote.down .wwQChange { color: #e5484d; }
+:root[data-mode="light"] .wwQuote.up .wwQChange { color: #18794e; } :root[data-mode="light"] .wwQuote.down .wwQChange { color: #cd2b31; }
+.wwLive { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-auto-rows: max-content; grid-template-columns: repeat(auto-fill, minmax(9em, 1fr)); gap: 8px; align-content: start; }
+.wwChannel { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 14px; text-align: left; border-radius: calc(var(--radius) * 0.5);
+  background: color-mix(in srgb, var(--text) 6%, transparent); font-size: 0.72em; font-weight: 600; min-width: 0; }
+.wwChannel > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* A country page: its map beside four columns. */
+.wwCountry { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 2.1fr); gap: 16px; padding: 4px 18px 16px; }
+.wwCountryMapBox { min-height: 0; border-radius: calc(var(--radius) * 0.6); overflow: hidden; display: flex; background: color-mix(in srgb, var(--bg) 45%, #04070d); }
+.wwCountryCols { min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.wwCol { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.wwColHead { font-size: 0.72em; }
+.wwColList { min-height: 0; overflow-y: auto; display: grid; grid-auto-rows: max-content; align-content: start; gap: 6px; }
+.wwCol > p { margin: 0; white-space: normal; font-size: 0.62em; }
+.sheetTop .pill.on { color: var(--ink); background: var(--accent); }
+@media (max-width: 1400px) { .wwCountryCols { grid-template-columns: repeat(2, minmax(0, 1fr)); overflow-y: auto; } }
