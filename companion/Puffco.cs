@@ -48,12 +48,12 @@ partial class PuffcoService : Service
     bool linkProxy;
     int profNext;
     int tries; // connection attempts, so the tile knows when one it asked for has failed
-    // Links that die within a minute, or attempts that fail, in a row. Each connect makes a Peak buzz, so a flapping link
+    // Links that die within five minutes, or attempts that fail, in a row. Each connect makes a Peak buzz, so a flapping link
     // is retried less and less often (30 s, 1, 2, 4, then 5 min) rather than every few seconds; a link that lasts five
     // minutes clears it.
     int flaps;
     DateTime Backoff() { return DateTime.Now.AddSeconds(flaps == 0 ? 15 : Math.Min(300, 15 << Math.Min(flaps, 5))); }
-    void Ended(Lorax l) { if (l.Age.TotalSeconds < 60) flaps++; }
+    void Ended(Lorax l) { if (l.Age.TotalMinutes < 5) flaps++; } // a Peak that drops every few minutes buzzes each reconnect: back off
     object[] profParts = new object[4];
     static readonly TimeSpan Grace = TimeSpan.FromSeconds(20);
     // Stay connected (on unless switched off): once the device has connected, the link is kept while no screen shows
@@ -218,7 +218,7 @@ partial class PuffcoService : Service
                 if (linkAddress == target.Address)
                 {
                     // Lost between polls (Windows or the session said so): say why, keep the last reading a while.
-                    Log.Write("puffco: lost the device: " + (link.Why ?? "it stopped answering") + " (" + link.Retries + " retries on this link, connected " + (int)link.Age.TotalMinutes + " min)");
+                    Log.Write("puffco: lost the device: " + (link.Why ?? "it stopped answering") + " (" + link.Retries + " retries on this link, connected " + (int)link.Age.TotalMinutes + " min, " + (Shown ? "on screen" : "off screen") + ")");
                     lostAt = DateTime.Now;
                     Ended(link);
                     nextTry = Backoff();
@@ -320,11 +320,11 @@ partial class PuffcoService : Service
                     if ((DateTime.Now - missLogAt).TotalMinutes >= 1) { Log.Write("puffco: a read went unanswered (" + e.Message + "); kept the link, " + link.Retries + " retries so far"); missLogAt = DateTime.Now; }
                     return;
                 }
-                Log.Write("puffco: lost the device: " + (link.Why ?? e.Message) + " (" + link.Retries + " retries on this link, connected " + (int)link.Age.TotalMinutes + " min)");
+                Log.Write("puffco: lost the device: " + (link.Why ?? e.Message) + " (" + link.Retries + " retries on this link, connected " + (int)link.Age.TotalMinutes + " min, " + (Shown ? "on screen" : "off screen") + ")");
                 Ended(link);
                 link.Dispose(); link = null;
                 lostAt = DateTime.Now; // the tile keeps the last reading, marked reconnecting, for a while
-                nextTry = flaps == 0 ? DateTime.Now.AddSeconds(2) : Backoff();
+                nextTry = Backoff();
             }
         }
     }
