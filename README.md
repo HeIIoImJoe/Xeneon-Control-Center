@@ -1,6 +1,6 @@
 # Xeneon Control Center
 
-A touch control panel that works on any screen, and is made for small touchscreens: the Corsair Xeneon Edge, the HYTE Y70 Touch and Y70 Touch Infinite, and USB-C touch bars (1920x480, 1280x400 and similar). Control Windows audio, media, Spotify, YouTube Music, SteelSeries Sonar, Discord, Galaxy Buds, Bambu Lab 3D printers, SteelSeries Moments and NVIDIA game capture, Nanoleaf lights, the Finalmouse Centerpiece keyboard and Finalmouse mice, OBS Studio, Home Assistant, Twitch and Kick, WhatsApp, your Outlook calendar, Wallpaper Engine, Puffco Peak and Proxy, controllers, cameras, your game library, live sports scores, IT and security status, a VPN, food deliveries, parcels and more. Add your own tiles with plugins, play games on the Centerpiece keyboard's screen, and have your own Claude design skins and plugins for you. Use it as a widget in iCUE, on the Xeneon Edge without iCUE, full screen on a Y70 Touch, a touch bar or any other monitor, or as a floating window. You lay the panel out yourself, in an editor in your browser.
+A touch control panel that works on any screen, and is made for small touchscreens: the Corsair Xeneon Edge, the HYTE Y70 Touch and Y70 Touch Infinite, and USB-C touch bars (1920x480, 1280x400 and similar). Control Windows audio, media, Spotify, YouTube Music, SteelSeries Sonar, Discord, Galaxy Buds, Bambu Lab 3D printers, SteelSeries Moments and NVIDIA game capture, Nanoleaf lights, the Finalmouse Centerpiece keyboard and Finalmouse mice, OBS Studio, Home Assistant, Twitch and Kick, WhatsApp, your Outlook calendar, Wallpaper Engine, Puffco Peak and Proxy, controllers, cameras, your game library, live sports scores, a live world map with news and markets, the space station, earthquakes, IT and security status, a VPN, food deliveries, parcels and more. Pop any tile out onto your desktop, add your own tiles with plugins, play games on the Centerpiece keyboard's screen, and have your own Claude design skins and plugins for you. Use it as a widget in iCUE, on the Xeneon Edge without iCUE, full screen on a Y70 Touch, a touch bar or any other monitor, or as a floating window. You lay the panel out yourself, in an editor in your browser.
 
 Free to use, change and share under the MIT licence (see `LICENSE`). Download the ready-to-run zip from the **[Releases page](https://github.com/HeIIoImJoe/Xeneon-Control-Center/releases/latest)**, or build it yourself from this source (see *Building from source*).
 
@@ -34,9 +34,38 @@ One layout has one shape. If you use the Edge in iCUE and another screen as well
 
 **PC readings without iCUE.** CPU load, memory, disks and network work everywhere. NVIDIA graphics cards report their temperature, load, fans, power, clock and memory by themselves. For CPU temperature, fans, other graphics cards and FPS, open **Sensors** in the editor (or hold a tile on the panel) and choose **Set up extra sensors**: it downloads LibreHardwareMonitor, PresentMon and the PawnIO driver from their official releases, checks them, and asks Windows once for permission. It runs quietly in the background, using about 1% of one CPU core. Readings you picked from iCUE before are matched to the new ones by themselves.
 
+## World Watch, the space station and earthquakes
+
+![World Watch: the overview map and the sea lanes](docs/screenshots/world-watch.jpg)
+*World Watch, with made-up events. Left: the overview, with a time slider and ticker. Right: the main sea lanes.*
+
+**World Watch** is a live map of what is happening in the world. Zoom and pan it, tap a mark or a country for details, and play the last day back on the slider. Pick a view, and it reads only the sources that view needs:
+
+- **Overview:** earthquakes, disasters, storms with their tracks, wildfires, severe weather warnings and reported conflict on one map
+- **Conflict** and **Protests:** where the world's news reports them, from the GDELT Project
+- **News** headlines from the outlets' own feeds, and **Live** news channels playing on the tile
+- **Markets:** currencies and crypto, plus indexes, oil and funds with your own free keys
+- **Resources** (power plants), **Military** sites, **Sky** (aircraft and satellites) and **Sea** (the main shipping routes and their chokepoints; a sketch, not live ships)
+
+![ISS Tracker and Live Earthquakes](docs/screenshots/iss-quakes.jpg)
+
+**ISS Tracker** shows where the space station is, who is aboard and when you can next see it pass over. **Live Earthquakes** shows the last day's earthquakes and how it compares with a normal day. Set your location on the tile itself. None of this needs a sign-in.
+
+## Pop tiles out, and make each one yours
+
+![Popping the weather tile out](docs/screenshots/pop-out.jpg)
+
+**Pop out** any tile onto your desktop: **in a window** you can move, resize and minimise, or **pinned on top** with no title bar. Pinned tiles hide while a full-screen game is in front, and **Put back** on the panel returns them.
+
+![Customising one tile](docs/screenshots/customise.jpg)
+
+**Customise** changes one tile on top of your theme: its colour, background (solid, gradient, glass or your own picture), corners, spacing, text size and layout, what a tap or a long press does, and how often it refreshes. You can copy a tile's style to others.
+
+**While you play.** The panel keeps working in games, so you can change the volume or check Discord. Its animations pause while a game or the screensaver is on, and it draws on the graphics chip its screen is plugged into.
+
 ## Keyboard skins and games for the Centerpiece
 
-The app comes with interactive skins and games for the Finalmouse Centerpiece keyboard's screen. They react to the keys you press, and the games are played on the keys themselves. Open **Keyboard skins**, look under **Included with the app**, and install one to a slot in one tap. New ones arrive with app updates.
+The app comes with 36 interactive skins and games for the Finalmouse Centerpiece keyboard's screen. They react to the keys you press, and the games are played on the keys themselves. Open **Keyboard skins**, look under **Included with the app**, and install one to a slot in one tap. New ones arrive with app updates.
 
 ![The keyboard skins sheet with the included skins and games](docs/screenshots/keyboard-skins.jpg)
 
@@ -47,6 +76,18 @@ The app comes with interactive skins and games for the Finalmouse Centerpiece ke
 | Lumen Siege | Game | A rhythm defence game. Lights drift onto your keys: tap each one as its ring closes, and the closer the timing, the bigger the score and combo. Leave the red bombs alone, slap the keys to fire a flare that clears the board, and hold the line through 20 faster waves and the Warden. |
 | Cipher Six | Game | A 60s spy on-rails shooter across four stages: a Riviera casino, a dam in the rain, a snowbound polar base and a night express train. Bosses have weak points, civilians must be spared, and there are things to shoot, like a sluice valve that floods the lower catwalk. Press the key under a target to shoot, hold Space for cover and reload, and slap the keys for each stage's gadget. Continue codes let you pick up from a later stage. |
 | Timber Tilt | Game | A wooden tilt maze with four mazes. Tilt the maple board with the arrow keys to roll an agate marble to the brass cup, and steer clear of the holes in the dead ends. Tap any other key to knock the board at that spot, hold Space to restart, and slap to jolt the whole board. Your falls and time are kept on the plaque. There's a hidden secret. |
+| Koi Pond | Interactive skin | Photoreal koi, cut from real footage, glide through dark water at three depths. Tap for a ripple that scares off the koi nearby, hold a key to feed them one at a time, let go of Space for a big ring, and slap to make them bolt. |
+| Night In | Interactive skin | A cosy gaming room at night where nearly everything reacts. Switch the light panels, screens, tree and fridge on and off with the keys over them, use Play/Pause as the light switch, pat the dog, and bubble the bong. For adults. |
+| Four Twenty | Interactive skin | A purple dusk framed by glowing leaves, with fireflies and drifting haze. Keys leave wisps of smoke, hold Space and let go to exhale a cloud, Enter blows smoke rings, and typing 4, 2, 0 sets off a firework. For adults. |
+| Rain on Glass | Interactive skin | City lights through a wet window. Tap for a drop that runs down, hold to swell it, and type fast for heavier rain. Let go of Space for a sheet of water, press Backspace for a squeegee, and slap for lightning. |
+| Frozen Lake | Interactive skin | Deep, clear ice that cracks under your keys in a flash of blue. Hold for creeping hairlines, let go of Space for one long crack across the lake, press Backspace for a gust that clears it, and slap to shatter it. |
+| Bioluminescent Bay | Interactive skin | Waves on a night beach full of glowing plankton. Tap to light the water, hold to stir up a swirl, let go of Space to light the whole wave, and press Enter to send a shoal of fish darting off. |
+| Ink in Water | Interactive skin | Drops of ink sink and bloom in clear water, with a colour for each row that mixes where they meet. Hold to pour, let go of Space to stir, and press Backspace to flush the tank. |
+| Forge | Interactive skin | A bed of glowing coals. Taps throw sparks, typing works the bellows until it is nearly white-hot, and a slap splashes water on for steam. |
+| Zen Garden | Interactive skin | A raked gravel garden. Taps draw rings that slowly smooth away, letting go of Space sends one long sweep across it, and a slap scatters petals. |
+| Aurora Peaks | Interactive skin | Northern lights over snowy mountains, fed by your typing. Tap for a ray, hold to bend the curtain down to you, and slap for a red and violet storm with a meteor. |
+| Neon Alley | Interactive skin | A rainy back street of neon signs. Tap to make a sign flicker, hold to cycle its colour, let go of Space for a power surge, and slap for a blackout. |
+| Molten Prism | Interactive skin | Iridescent colour flowing slowly from hot orange to deep blue, like oil on water. Keys glow softly, and holding then letting go of Space or Enter rolls a wave of colour across the board. |
 | Fireside | Interactive skin | A log fire burning across the whole keyboard. Typing feeds the flames where you type and taps send sparks up the chimney. Hold a key to work the bellows, let go of Space or Enter to drop a log on, and slap for a gust down the chimney. Left alone, it burns down to glowing coals. There's a hidden secret. |
 | Rock Pool | Interactive skin | A sunny rock pool from above, with fish, anemones, a crab and shimmering light on the sand. Taps send out ripples that scatter the fish and close the anemones, holding a key brings the crab to your finger, letting go of Space sends in a wave, and a slap makes a big splash that sends everything hiding. There's a hidden secret. |
 | Orbital Table | Interactive skin | A holographic star chart on a starship deck, with a turning planet above the keys. Tap to launch satellites into orbit, hold to charge a targeting beam that fires when you let go, let go of Space to flare the planet's shield, and slap to make the hologram glitch and re-form. There's a hidden secret. |
@@ -71,6 +112,10 @@ The app comes with interactive skins and games for the Finalmouse Centerpiece ke
 
 ![All the included skins and games](docs/screenshots/keyboard-skins-gallery.jpg)
 
+### Community skins
+
+Skins made by people who use the app have their own **Community** list, each with its maker's name. The first two are **Molten Prism Ultra** by ff - jojoyare and **Reel Rush Western** by JensFoghable. To send in yours, choose **Submit Community Skins via Discord**: it opens the folder with your skin and a Discord message to the app's author, who checks each one before adding it.
+
 ### Make your own
 
 - **Interactive skins (beta):** turn a picture, a Wallpaper Engine wallpaper or a design of your own into a skin that reacts to your keys. The editor has key effects such as ripples, sparks and trails, ready-made looks and presets, moving photo sprites, and **Check fps on keyboard**, which puts a test build in a slot and shows its real frame rate in green, orange or red. Building skins needs Unreal Engine 4.27 and Microsoft's build tools, which the app guides you to install only when you choose to.
@@ -94,8 +139,8 @@ Tap **Remove from Claude** in the app to take the key away again. Each add-on's 
 
 All screenshots use made-up sample data.
 
-![Six theme packs: Linen, Inkwell, Frostline, Neon Dusk, Sorbet and Phosphor](docs/screenshots/themes.jpg)
-*Theme packs restyle every tile: Linen, Inkwell, Frostline, Neon Dusk, Sorbet and Phosphor.*
+![The ten theme packs](docs/screenshots/themes.jpg)
+*Theme packs restyle every tile: Linen, Inkwell, Frostline, Neon Dusk, Sorbet, Phosphor, Editorial, Blueprint, Swiss and Ember.*
 
 ![Who's live and the mod chat](docs/screenshots/whos-live-mod-chat.jpg)
 *Who's live on Twitch, Kick and YouTube, beside a chat with moderation filters.*
@@ -170,6 +215,8 @@ Windows SmartScreen may warn about the app because it is not code-signed. Choose
 - Lock, sleep, restart, shut down and keep awake
 - Custom buttons and sliders that press keys, open apps or websites, or run PowerShell, plus rules that run them when a reading crosses a value
 - Clock, weather, timer, stopwatch, countdown, world clocks, notes, a checklist and a sticky-notes board
+- World Watch, the ISS Tracker and Live Earthquakes (some World Watch markets and fire data need a free key)
+- Any tile popped out onto your desktop, and each tile's own look and behaviour
 - A speed test, using Cloudflare's servers
 - Live sports scores, fixtures and pop-ups: football, F1 (with live track maps), golf, darts, MMA, boxing and more, as a full tile or a scrolling ticker
 - Theme packs that restyle every tile (Linen, Inkwell, Frostline, Neon Dusk, Sorbet, Phosphor, Editorial, Blueprint, Swiss, Ember), backgrounds and colour presets, several pages you swipe between (looping if you like), folders, and separate layouts for more than one screen
@@ -206,12 +253,13 @@ Windows SmartScreen may warn about the app because it is not code-signed. Choose
 | WhatsApp | WhatsApp Desktop with its Windows notifications on. Unread messages per chat, call alerts, and quick replies: link a chat to its number to open it straight away, or let the app find it by name. Sending stays with you unless you turn on **Send for me**. **Open WhatsApp Web** shows the official WhatsApp Web in its own touch window on the panel: link it once with your phone and use it with your own fingers; the app never reads or types in it. |
 | Discord messages | The same Discord connection as voice. Channels and DMs show pictures, GIFs, video, emoji, stickers, link previews, replies and reactions, as in Discord. |
 | Wallpaper Engine | Wallpaper Engine installed through Steam. Crop any of your wallpapers separately for the panel and the Centerpiece keyboard. Browse the Steam Workshop with your own free Steam Web API key; **Get in Steam** opens the item so Steam downloads it. Scene wallpapers with moving parts can be turned into a real moving loop with **Record from Wallpaper Engine**, which plays them in a window of their own for a few seconds; your desktop wallpaper and Wallpaper Engine's settings are never changed. |
-| Puffco | A Puffco Peak or Proxy paired with Windows over Bluetooth. Battery, heat cycles with a live countdown, profiles (pin your own), lantern colours and moods. A **dab tracker** counts dabs today, this week and per day from the device's own counter, with a cleaning reminder every so many dabs or days (a pop-up, a sound, a top bar part and a keyboard add-in); marking it cleaned changes nothing on the device. Heat and lights change only when you tap. |
+| Puffco | A Puffco Peak or Proxy paired with Windows over Bluetooth. Battery, heat cycles with a live countdown, profiles (pin your own), lantern colours and moods. A **dab tracker** counts dabs today, this week and per day from the device's own counter, with a cleaning reminder every so many dabs or days (a pop-up, a sound, a top bar part and a keyboard add-in); marking it cleaned changes nothing on the device. Heat and lights change only when you tap. **Stay connected** keeps the link up for instant use. |
 | MSI monitor | An MSI OLED monitor with its USB upstream cable plugged into this PC (no MSI software needed). Picture profiles, brightness, pixel shift, panel refresh and the OLED care settings (still image, logo, taskbar and black bar dimming), plus colour temperature, detail enhancement and input. Changes are on for the MPG271QX QD-OLED; other MSI models show their settings read-only. |
 | Controllers | Xbox controllers on Bluetooth, USB or the Xbox adapter, including Elite and SCUF: battery levels and a low-battery alert. |
 | IT and security | Service status pages you pin (GitHub, Cloudflare, Microsoft 365, N-able and many more, plus any Statuspage, status.io or StatusDashboard page you add, narrowed to your regions), your own monitors (ping, ports, websites, DNS, certificate expiry), CISA and NVD vulnerability feeds (including a High scores tab that pulls every new CVE scored 8.5 or more and pops up when one becomes exploited), Cloudflare Radar (free API token, template **Read Cloudflare Radar data**), SonicWall Capture Labs threat metrics, and network tools. |
 | Parcels | Follows parcels from Shop (which finds orders in your e-mail), Amazon (UK), and tracking numbers you add (Royal Mail, Parcelforce, DPD, Evri, UPS, Yodel, DHL, InPost, FedEx). Sign in to Shop and Amazon once from the tile. Shows a list or a scrolling ticker, with pop-ups for each tracking update. Only the status is kept, never your address. |
 | UK travel | Set up under **Connections**, **Travel**. **TfL** line status and arrivals work without a key (a free TfL key is optional). **National Rail** departures need a free key from the Rail Data Marketplace (Live Departure Board); pin your trains to get a pop-up when one is late or cancelled. **Buses** outside London use the Bus Open Data Service: timetables need no key, live positions need a free BODS key, and stops are found in NaPTAN. **Trip time** needs one of: Google's Routes API (your own key, with billing on; the app stops at 4,500 calls a month by default, under Google's free allowance), TomTom (free key) for live traffic, or OpenRouteService (free key) for a time without traffic. Your trip addresses are encrypted with the sign-ins and never leave your PC except to the route service you pick. **Open in Waze** and **Open in Google Maps** open the route on the PC, or on your phone through a QR code. Top bar parts: Next train, Line status and Trip time. |
+| World Watch | Nothing for most of it. Free keys of your own add more: FRED (indexes, oil and yields), Finnhub (fund quotes) and NASA FIRMS (fire hot spots). |
 | Screensavers | The photo slideshow shows pictures from a file or folder you choose on this PC; nothing is uploaded. The other screensavers need nothing. |
 
 Tiles for apps you don't use simply say what they need. Nothing else is affected.
@@ -220,8 +268,8 @@ Tiles for apps you don't use simply say what they need. Nothing else is affected
 
 - Everything runs on your PC. The tray app only answers requests from this PC, and every request needs a private key that is created on first run.
 - A new screen connects by typing the 8-digit code the PC shows. The download itself contains no key, and web pages can never ask to connect.
-- Sign-ins and keys (Discord, Twitch, Kick, OBS, Home Assistant, Steam, Cloudflare, camera addresses, printer access codes, web clip, the TfL, National Rail, BODS, Google, TomTom and OpenRouteService keys, and your trip addresses) are encrypted with your Windows account and never leave your PC.
-- The only internet requests are the ones you would expect: weather (open-meteo.com), the speed test (Cloudflare), album art and avatars (YouTube, Discord), sports scores (ESPN, OpenF1, TheSportsDB, MultiViewer), game details (Steam, Microsoft, Epic), the streaming, status and threat services you add (Twitch, Kick, Discord's media servers, status pages, CISA, NVD, Cloudflare Radar, SonicWall, ipinfo.io and ipify for your public IP), the UK travel services you set up (TfL's api.tfl.gov.uk, National Rail through the Rail Data Marketplace, the Bus Open Data Service and NaPTAN, and Google Routes, TomTom or OpenRouteService for trip times), updates and the optional extra sensors (GitHub), and the sites you choose to sign in to (Discord, Xbox, Uber Eats, Deliveroo, Shop, Amazon, carriers' tracking pages, your web clips).
+- Sign-ins and keys (Discord, Twitch, Kick, OBS, Home Assistant, Steam, Cloudflare, FRED, Finnhub, NASA FIRMS, camera addresses, printer access codes, web clip, the TfL, National Rail, BODS, Google, TomTom and OpenRouteService keys, and your trip addresses) are encrypted with your Windows account and never leave your PC.
+- The only internet requests are the ones you would expect: weather (open-meteo.com), the speed test (Cloudflare), album art and avatars (YouTube, Discord), sports scores (ESPN, OpenF1, TheSportsDB, MultiViewer), game details (Steam, Microsoft, Epic), the streaming, status and threat services you add (Twitch, Kick, Discord's media servers, status pages, CISA, NVD, Cloudflare Radar, SonicWall, ipinfo.io and ipify for your public IP), the UK travel services you set up (TfL's api.tfl.gov.uk, National Rail through the Rail Data Marketplace, the Bus Open Data Service and NaPTAN, and Google Routes, TomTom or OpenRouteService for trip times), the world and space tiles while you use them (USGS, GDACS, NASA EONET and FIRMS, the WMO, the GDELT Project, the news outlets' own feeds, YouTube for live channels, the European Central Bank, Kraken, FRED, Finnhub, OpenSky, CelesTrak, wheretheiss.at and a crew list on GitHub), updates, included skins and the optional extra sensors (GitHub), and the sites you choose to sign in to (Discord, Xbox, Uber Eats, Deliveroo, Shop, Amazon, carriers' tracking pages, your web clips).
 - Delivery and parcel sites are read in a separate, hidden Edge profile that lives in the `data` folder. Its sign-ins are yours alone, and deleting the folder signs it out. The panel without iCUE uses its own Edge profile there too, with no sign-in or sync.
 - WhatsApp Web opens only when you tap it, as the official site in a plain Edge window with its own profile (`data\whatsapp-web`). You use it yourself: the app never reads, clicks or types anything in it, injects no scripts and never reads its cookies or storage. Its sign-in stays in that folder, which diagnostics, layout packs and updates never include; **Log out and forget** in the WhatsApp tile's settings deletes it, and your phone lists it under Linked devices.
 - The extra sensors helper only runs if you set it up. It reads hardware sensors with Windows' permission and sends the readings to the tray app on the same PC, nowhere else. **Remove extra sensors** on the Sensors page takes the helper away again; the PawnIO driver is removed like any app, in Windows Settings, Apps.
