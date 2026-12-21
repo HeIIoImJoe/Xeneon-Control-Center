@@ -98,7 +98,8 @@ partial class PuffcoService : Service
         {
             if (link != null) hadLink = true;
             // Gone (out of range, switched off) for ten minutes while off screen: stop holding on, so it is not looked for all day.
-            else if (!Shown && lostAt != DateTime.MinValue && (DateTime.Now - lostAt).TotalMinutes > 10) hadLink = false;
+            // With Stay connected on, the app is how the device is used: keep looking (quietly, see Listen) until it is back.
+            else if (!stay && !Shown && lostAt != DateTime.MinValue && (DateTime.Now - lostAt).TotalMinutes > 10) hadLink = false;
         }
         return quiet;
     }
@@ -137,10 +138,14 @@ partial class PuffcoService : Service
             // on the same adapter), which made the link drop every few minutes. It starts again once the link is gone.
             var up = link;
             if (up != null && up.Alive) { if (watcher != null) { try { watcher.Received -= OnAdvert; watcher.Stop(); } catch (Exception) { } watcher = null; } return; }
+            // Off screen the scan is passive (it only listens, never asks): a search that can run for hours while the device is
+            // away takes almost no radio time from Bluetooth audio. On screen it asks for names too, for the device list.
+            var mode = Shown ? BluetoothLEScanningMode.Active : BluetoothLEScanningMode.Passive;
+            if (watcher != null && watcher.ScanningMode != mode) { try { watcher.Received -= OnAdvert; watcher.Stop(); } catch (Exception) { } watcher = null; }
             if (pairingNow || watcher != null && watcher.Status == BluetoothLEAdvertisementWatcherStatus.Started) return;
             try
             {
-                var w = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
+                var w = new BluetoothLEAdvertisementWatcher { ScanningMode = mode };
                 w.Received += OnAdvert;
                 w.Start();
                 watcher = w;
@@ -232,6 +237,7 @@ partial class PuffcoService : Service
             try
             {
                 link = Lorax.Open(target.Address, IsProxy(target));
+                Log.Write("puffco: connected to " + ProductName(target) + " (signal " + target.Rssi + " dBm" + link.LinkInfo() + ")");
                 linkAddress = target.Address;
                 linkProxy = link.Proxy;
                 linkError = null;
@@ -651,6 +657,15 @@ partial class PuffcoService : Service
         public int Retries; // reads asked again after a missed reply, on this link
         public string Why; // why the link counts as lost
         public TimeSpan Age { get { return DateTime.Now - opened; } }
+        // The link's timing as Windows set it up (Windows 11 only), for the log: a short link timeout with a busy radio
+        // (Bluetooth audio on the same adapter) is what makes a link drop every few minutes.
+        public string LinkInfo() { try { return Timing(); } catch (Exception) { return ""; } }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        string Timing()
+        {
+            var p = dev.GetConnectionParameters();
+            return ", every " + (p.ConnectionInterval * 1.25).ToString("0.#") + " ms, latency " + p.ConnectionLatency + ", gives up after " + (p.LinkTimeout * 10) + " ms";
+        }
 
         void Break(string why) { if (!broken) Why = why; broken = true; }
         int maxPayload = 64;
