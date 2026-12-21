@@ -137,7 +137,7 @@ Tap **Remove from Claude** in the app to take the key away again. Each add-on's 
 
 ## Screenshots
 
-All screenshots use made-up sample data.
+Most screenshots use made-up sample data, and the camera views are drawn.
 
 ![The ten theme packs](docs/screenshots/themes.jpg)
 *Theme packs restyle every tile: Linen, Inkwell, Frostline, Neon Dusk, Sorbet, Phosphor, Editorial, Blueprint, Swiss and Ember.*
