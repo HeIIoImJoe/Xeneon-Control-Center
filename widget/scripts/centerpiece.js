@@ -491,7 +491,9 @@ const CP_MOUSE_SVG = '<svg viewBox="0 0 200 320" class="fmMouse" aria-hidden="tr
   + '<g stroke="#cfe9ff" stroke-opacity=".18" fill="none">' + [150, 180, 210, 240, 270].map((y) => '<path d="M40 ' + y + 'h120"/>').join('') + '</g></svg>';
 const CP_TABS = [['dpi', 'DPI'], ['clicks', 'TMR-DS™ Actuation', (m) => !!m.clicks], ['lod', 'LOD'], ['polling', 'Polling Rate', (m) => !!m.polling],
   ['motion', 'Motion Sync', (m) => m.motionSync !== null && m.motionSync !== undefined], ['bhop', 'Bhop Mode', (m) => m.bhop !== null && m.bhop !== undefined], ['profiles', 'Profiles', (m) => m.profiles && m.profiles.length], ['led', 'Dongle LED', (m) => !!m.led]];
-const CP_LED_MODES = [[0, 'OFF'], [1, 'BATTERY LEVEL'], [2, 'CUSTOM COLOR'], [4, 'TMR-DS']];
+const CP_LED_MODES = [[0, 'OFF'], [1, 'BATTERY LEVEL'], [2, 'CUSTOM COLOR'], ['levels', 'COLOR PER LEVEL'], [4, 'TMR-DS']];
+const CP_LED_HINTS = { 1: 'A battery bar in the dongle’s own colors.', 2: 'The same battery bar, in one color you choose.', levels: 'The battery bar changes to your color as the battery drops. The app does this, so it works while the app is running.' };
+const CP_LED_LEVELS = ['1–20%', '21–40%', '41–60%', '61–80%', '81–100%'];
 const CP_LED_COLORS = [0xffffff, 0xff2a2a, 0xff8a00, 0xffe000, 0x2ed12e, 0x00d0ff, 0x0050ff, 0x8a2be2, 0xff3fbf];
 
 // Each setting changes when tapped, then shows what the mouse kept. Styled after Finalmouse's XPANEL.
@@ -501,7 +503,7 @@ function cpMouse() {
   const body = h('div.fmBody', null, h('p.fmNote', null, 'Reading the mouse...'));
   const title = h('b', null, 'Mouse');
   const mice = (cpNow() && cpNow().mice) || [];
-  let which = mice[0] || '', m = null, tab = 'dpi', busy = false, custom = false, dpi = 800;
+  let which = mice[0] || '', m = null, tab = 'dpi', level = 4, busy = false, custom = false, dpi = 800;
   const head = h('div.sheetTop.fmTop');
   const drawHead = () => head.replaceChildren(press('back', 'Back', at.close), title,
     ...(mice.length > 1 ? mice.map((x) => h('button.fmBox.small' + (x === which ? '.on' : ''), { onclick: () => { if (x !== which) { which = x; load(); } } }, x === 'slx' ? 'Starlight X' : 'ULX')) : []),
@@ -522,7 +524,7 @@ function cpMouse() {
   const set = async (what, value, side) => {
     if (busy) return;
     busy = true; body.classList.add('busy');
-    const r = await act('centerpiece', 'setMouse', { which, what, value, side });
+    const r = what === 'levels' ? await act('centerpiece', 'mouseLevels', { on: true, colors: value }) : await act('centerpiece', 'setMouse', { which, what, value, side });
     busy = false; body.classList.remove('busy');
     if (!body.isConnected) return;
     if (r) { m = r; dpi = m.dpi || dpi; }
@@ -537,6 +539,10 @@ function cpMouse() {
   const box = (label, on, tap, cls) => h('button.fmBox' + (cls || '') + (on ? '.on' : ''), { onclick: tap }, label);
   const seg = (list, now, tap, disabled) => h('div.fmSeg', null, list.map(([v, label]) => h('button' + (now === v ? '.on' : ''), { disabled: !!disabled, onclick: () => { if (now !== v) tap(v); } }, label)));
   const battery = () => (m.battery == null ? h('div') : h('div.fmBattery', null, h('span', null, m.battery + '%'), h('div.fmCell', null, h('i', { style: { height: m.battery + '%' } }))));
+  const hex = (c) => '#' + c.toString(16).padStart(6, '0');
+  // The nine usual colours and any other
+  const colors = (now, choose) => h('div.fmSwatches', null, CP_LED_COLORS.map((c) => h('button' + (now === c ? '.on' : ''), { style: { background: hex(c) }, 'aria-label': 'Color ' + hex(c), onclick: () => { if (now !== c) choose(c); } })),
+    h('label.fmAny' + (CP_LED_COLORS.includes(now) ? '' : '.on'), null, h('input', { type: 'color', value: hex(now), 'aria-label': 'Any color', onchange: (e) => choose(parseInt(e.target.value.slice(1), 16)) }), 'Any'));
   const stage = (left, right) => h('div.fmStage', null, h('div.fmSide', null, left), h('div.fmMouseBox', { innerHTML: CP_MOUSE_SVG }), h('div.fmSide.right', null, right));
 
   // One click's TMR-DS panel: mode, a depth gauge (tap or drag), intent trigger, rapid trigger sensitivity and release point.
@@ -603,9 +609,16 @@ function cpMouse() {
     else if (tab === 'motion') content = stage(h('div.fmList', null, [[1, 'ON'], [0, 'OFF']].map(([v, l]) => box(l, m.motionSync === v, () => { if (m.motionSync !== v) set('motionSync', v); }))), battery());
     else if (tab === 'bhop') content = stage(h('div.fmList', null, CP_BHOP.map((l, v) => box(l.toUpperCase(), m.bhop === v, () => { if (m.bhop !== v) set('bhop', v); })),
       m.bhop ? h('div.fmSub', null, h('b.fmLabel', null, 'TIMEOUT'), seg([[100, '100 ms'], [500, '500 ms'], [1000, '1000 ms'], [1500, '1500 ms']], m.bhopMs, (v) => set('bhopMs', v))) : null), battery());
-    else if (tab === 'led') content = stage(h('div.fmList', null, CP_LED_MODES.map(([v, l]) => box(l, m.led.mode === v, () => { if (m.led.mode !== v) set('ledMode', v); })),
-      h('div.fmSub', null, h('b.fmLabel', null, 'BRIGHTNESS'), seg([[10, '10%'], [25, '25%'], [50, '50%'], [75, '75%'], [100, '100%']], m.led.brightness, (v) => set('ledBrightness', v))),
-      m.led.mode === 2 ? h('div.fmSub', null, h('b.fmLabel', null, 'COLOR'), h('div.fmSwatches', null, CP_LED_COLORS.map((c) => h('button' + (m.led.color === c ? '.on' : ''), { style: { background: '#' + c.toString(16).padStart(6, '0') }, 'aria-label': 'Colour', onclick: () => set('ledColor', c) })))) : null), battery());
+    else if (tab === 'led') {
+      const lv = m.led.levels, now = lv && lv.on ? 'levels' : m.led.mode;
+      content = stage(h('div.fmList', null, CP_LED_MODES.filter(([v]) => v !== 'levels' || lv).map(([v, l]) => box(l, now === v, () => { if (now === v) return; if (v === 'levels') set('levels', lv.colors); else set('ledMode', v); })),
+      h('div.fmSub', null, h('b.fmLabel', null, 'BRIGHTNESS'), seg([[10, '10%'], [25, '25%'], [50, '50%'], [75, '75%'], [100, '100%']], m.led.brightness, (v) => set('ledBrightness', v)))),
+      h('div.fmLed', null, battery(), h('div.fmLedSide', null,
+        CP_LED_HINTS[now] ? h('p.fmHint', null, CP_LED_HINTS[now]) : null,
+        now === 'levels' ? h('div.fmLevels', null, CP_LED_LEVELS.map((l, i) => h('button' + (level === i ? '.on' : ''), { onclick: () => { level = i; draw(); } }, h('i', { style: { background: hex(lv.colors[i]) } }), l)).reverse()) : null,
+        now === 'levels' ? colors(lv.colors[level], (c) => set('levels', lv.colors.map((x, i) => (i === level ? c : x)))) : now === 2 ? colors(m.led.color, (c) => set('ledColor', c)) : null,
+        now === 'levels' && lv.pending ? h('p.fmHint.fmWait', null, 'The mouse is asleep. Its light changes soon after you next move it.') : null)));
+    }
     else content = stage(h('div.fmList.wide', null, m.profiles.map((p) => box(p.name, p.active, () => { if (!p.active) set('profile', p.index); }, '.profile')),
       h('p.fmHint', null, 'All mouse settings are stored in the active profile. Add or rename profiles in XPANEL.')), battery());
     body.replaceChildren(tabs, content);

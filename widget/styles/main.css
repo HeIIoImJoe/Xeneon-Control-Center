@@ -2021,6 +2021,17 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .fmSwatches { display: flex; flex-wrap: wrap; gap: 8px; }
 .fmSwatches button { width: 40px; height: 40px; border-radius: 6px; border: 2px solid transparent; }
 .fmSwatches button.on { border-color: #fff; box-shadow: 0 0 0 2px var(--fm-bg) inset; }
+.fmAny { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px 0 4px; border: 1px solid var(--fm-line); border-radius: 6px; font-size: 0.72em; }
+.fmAny.on { border-color: #fff; }
+.fmAny input { width: 34px; height: 30px; padding: 0; border: 0; border-radius: 4px; background: none; }
+.fmList .fmSeg button { padding: 0 6px; }
+.fmLed { display: flex; align-items: center; gap: 36px; }
+.fmLedSide { width: 340px; display: flex; flex-direction: column; gap: 14px; }
+.fmLevels { display: flex; flex-direction: column; gap: 6px; }
+.fmLevels button { display: flex; align-items: center; gap: 14px; min-height: 46px; padding: 0 12px; border: 1px solid var(--fm-line); border-radius: 6px; font-size: 0.85em; color: #e9eef4; background: transparent; font-variant-numeric: tabular-nums; }
+.fmLevels button.on { border-color: #fff; background: rgba(255, 255, 255, 0.1); }
+.fmLevels i { width: 64px; height: 24px; border-radius: 5px; }
+.fmWait { color: #ffb347; }
 /* TMR-DS: each click spreads sideways, its gauge on the outer edge and its options beside the mouse, so nothing needs scrolling */
 .fmStage.clicks { grid-template-columns: 1fr minmax(120px, 190px) 1fr; align-items: center; justify-content: stretch; gap: 20px; min-height: 0; }
 .fmClick { flex-direction: row; align-items: center; justify-content: space-between; gap: 22px; }

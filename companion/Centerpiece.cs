@@ -46,7 +46,7 @@ partial class CenterpieceService : Service
 
     class Tables { public string Serial; public int Profile; public string Name; public int[][] T; public string[] Profiles; }
 
-    public CenterpieceService() : base("centerpiece", 3000) { Instance = this; OverlayInit(); }
+    public CenterpieceService() : base("centerpiece", 3000) { Instance = this; OverlayInit(); LedInit(); }
 
     protected override object Read()
     {
@@ -191,6 +191,7 @@ partial class CenterpieceService : Service
             case "preview": return Preview(J.B(args, "mp4"), J.B(args, "av1"));
             case "readMouse": return MouseRead(J.S(args, "which"));
             case "setMouse": return MouseSet(J.S(args, "which"), J.S(args, "what"), J.N(args, "value"), J.S(args, "side"));
+            case "mouseLevels": return MouseLevels(J.B(args, "on"), J.A(args, "colors"));
         }
         if (action.StartsWith("community")) return CommunityDo(action, args); // community skins: browse and submit (CenterpieceCommunity.cs)
         if (action.StartsWith("included")) return IncludedDo(action, args); // the skins and games that come with the app (CenterpieceIncluded.cs)
@@ -1253,7 +1254,7 @@ partial class CenterpieceService : Service
     }
 
     // The dongle's light for the active profile: 61 [profile] -> [profile, mode, brightness, red, green, blue];
-    // mode 0 off, 1 battery level, 2 custom colour, 4 TMR-DS. Set with the same six bytes.
+    // mode 0 off, 1 battery level, 2 custom colour (the same battery bar in one colour), 4 TMR-DS. Set with the same six bytes.
     static byte[] LedRaw(Mouse m)
     {
         var p = MouseAsk(m, 57);
@@ -1265,7 +1266,7 @@ partial class CenterpieceService : Service
     static object Led(Mouse m)
     {
         var d = LedRaw(m);
-        return d == null ? null : J.O("mode", d[1], "brightness", d[2], "color", (d[3] << 16) | (d[4] << 8) | d[5]);
+        return d == null ? null : J.O("mode", d[1], "brightness", d[2], "color", (d[3] << 16) | (d[4] << 8) | d[5], "levels", LedLevelsView(d[0]));
     }
 
     // TMR-DS (Starlight X): each click's mode, depth, release point, intent trigger and rapid-trigger sensitivity.
@@ -1421,6 +1422,7 @@ partial class CenterpieceService : Service
                 MouseAsk(m, command, payload);
                 for (int w = 0; w < 3 && !ok; w++) { Thread.Sleep(200); ok = took(); }
             }
+            if (ok && (what == "ledMode" || what == "ledColor")) LedLevelsOff(payload[0]);
             mouseNow = MouseView(m);
             if (ok && command == 57)
             {
