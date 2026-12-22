@@ -14,11 +14,11 @@ const puffAct = (action, args) => { puffUsedAt = Date.now(); return act('puffco'
 const puffUnits = () => ({ fahrenheit: tilesOfType('puffco').some((t) => t.fahrenheit) });
 const PUFF_TEMP = [204.4, 340], PUFF_TIME = [15, 120]; // puffco.app's limits: 400-644 °F, 15-120 seconds
 
-// Vapour setting per profile, as puffco.app names them (its Vapor enum). The owner wants Smooth, Bold and Intense
-// offered; Extreme (1.5, 3DXL only) is still named when Puffco's app set it, but is not offered here.
-const PUFF_VAPOR = [[0, 'Smooth', 'For flavour'], [0.5, 'Bold', 'Denser, still flavourful'], [1, 'Intense', 'Big clouds'], [1.5, 'Extreme', 'Set in Puffco\'s app']];
+// Vapour setting per profile, as puffco.app names them (its Vapor enum). Extreme needs the Peak's 3DXL
+// chamber: it is offered with that chamber on, or when it is the setting already saved (so an edit keeps it).
+const PUFF_VAPOR = [[0, 'Smooth', 'For flavour'], [0.5, 'Bold', 'Denser, still flavourful'], [1, 'Intense', 'Big clouds'], [1.5, 'Extreme', 'The most vapour, 3DXL chamber only']];
 const puffVaporName = (v) => { const k = PUFF_VAPOR.find((m) => m[0] === v); return k ? k[1] : ''; };
-const puffVaporUsable = () => PUFF_VAPOR.filter((m) => m[0] < 1.5);
+const puffVaporUsable = (x, saved) => PUFF_VAPOR.filter((m) => m[0] < 1.5 || !!(x && x.extremeOk) || saved === m[0]);
 
 // Picks the vapour setting for one of the device's four profiles; the companion reads it back after writing.
 function puffVaporSheet(index) {
@@ -27,7 +27,7 @@ function puffVaporSheet(index) {
     const x = puffDevice();
     if (!x || !x.profiles || !x.profiles[index]) return [{ heading: 'Not connected' }];
     const f = x.profiles[index];
-    return [{ heading: f.name || 'Profile ' + (index + 1), note: 'How strong and dense the vapour feels.' }].concat(puffVaporUsable().map(([v, name, sub]) => ({
+    return [{ heading: f.name || 'Profile ' + (index + 1), note: 'How strong and dense the vapour feels.' }].concat(puffVaporUsable(x, f.vapor).map(([v, name, sub]) => ({
       title: name, sub, icon: 'gauge', active: f.vapor === v,
       tap: async () => { const r = await puffAct('vapor', { index, level: v }); if (r !== undefined) toast((f.name || 'Profile ' + (index + 1)) + ': ' + puffVaporName(r.vapor)); } })));
   }, true);
@@ -109,9 +109,9 @@ function puffEditor(o) {
   const x = puffDevice();
   let vapor = null;
   if (o.custom || (o.vapor !== undefined && o.vapor !== null && x)) {
-    v.vapor = puffHas(o.vapor) && o.vapor <= 1 ? o.vapor : 0;
+    v.vapor = puffHas(o.vapor) ? o.vapor : 0;
     vapor = h('div.nlField', null);
-    const draw = () => vapor.replaceChildren(h('span', null, 'Vapour'), h('div.nlRow', null, ...puffVaporUsable().map(([n, label]) =>
+    const draw = () => vapor.replaceChildren(h('span', null, 'Vapour'), h('div.nlRow', null, ...puffVaporUsable(x, o.vapor).map(([n, label]) =>
       h('button.pill' + (v.vapor === n ? '' : '.quiet'), { onclick: () => { v.vapor = n; draw(); } }, label))));
     draw();
   }
@@ -471,7 +471,7 @@ TYPES.puffco = {
     const qNext = h('button.puffHeat', null, icon('check'), h('span', null, 'OK'));
     // At the Go step: the vapour setting for this one heat (tap to go Smooth, Bold, Intense), when the device has it.
     const qVapor = h('button', { hidden: true }, icon('gauge'), h('span', null, 'Smooth'));
-    qVapor.onclick = () => { if (!quick) return; const all = puffVaporUsable(); const i = all.findIndex((m) => m[0] === quick.vapor); quick.vapor = all[(i + 1) % all.length][0]; puffUsedAt = Date.now(); qDraw(); };
+    qVapor.onclick = () => { if (!quick) return; const all = puffVaporUsable(puffDevice()); const i = all.findIndex((m) => m[0] === quick.vapor); quick.vapor = all[(i + 1) % all.length][0]; puffUsedAt = Date.now(); qDraw(); };
     const quickBar = h('div.puffButtons.puffQuickBar', { hidden: true }, qBack, qVapor, qNext);
     const knob = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
     knob.setAttribute('class', 'puffKnob'); knob.setAttribute('r', '6');
@@ -514,7 +514,7 @@ TYPES.puffco = {
       if (!x || x.heating) return;
       const now = x.profile >= 0 && x.profiles ? x.profiles[x.profile] : null;
       quick = { step: 'temp', temp: clamp(now && puffHas(now.temp) ? now.temp : 250, PUFF_TEMP[0], PUFF_TEMP[1]), time: clamp(now && puffHas(now.time) ? Math.round(now.time / 5) * 5 : 45, PUFF_TIME[0], PUFF_TIME[1]),
-        vapor: now && puffHas(now.vapor) && now.vapor <= 1 ? now.vapor : 0 };
+        vapor: now && puffHas(now.vapor) ? (x && x.extremeOk ? now.vapor : Math.min(1, now.vapor)) : 0 };
       puffUsedAt = Date.now();
       node.classList.add('quick');
       buttons.hidden = true; quickBar.hidden = false;

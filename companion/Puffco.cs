@@ -379,13 +379,14 @@ partial class PuffcoService : Service
     {
         int i = J.S(args, "index") == "" ? -1 : (int)J.N(args, "index"); // no index: the selected profile
         var level = J.N(args, "level");
-        // Smooth, Bold and Intense only (the owner's choice); Extreme stays something set in Puffco's app.
-        if (level != 0 && level != 0.5 && level != 1) throw new ArgumentException("No such vapour setting.");
+        if (level != 0 && level != 0.5 && level != 1 && level != 1.5) throw new ArgumentException("No such vapour setting.");
         object back = null;
         WithLink(l =>
         {
             if (i < 0) { var sel = l.I8("/p/app/hcs"); i = sel is int ? (int)sel : -1; }
             if (i < 0 || i > 3) throw new InvalidOperationException("Pick one of the device's four profiles first.");
+            // Extreme is for the 3DXL chamber only: read the chamber again, since it can be swapped at any time.
+            if (level > 1) { chamber = l.U8("/p/htr/chmt"); if (!ExtremeOk()) throw new InvalidOperationException("Extreme needs the 3DXL chamber."); }
             var path = "/u/app/hc/" + i + "/intn";
             l.Write(path, l.Encode(level, 256));
             back = Vapor(l.Num(path, 256)); // read back: the tile shows what the device holds, not what was asked
@@ -398,19 +399,20 @@ partial class PuffcoService : Service
         return J.O("index", i, "vapor", back);
     }
 
-    // A vapour setting from the panel for an extra profile or quick heat: 0, 0.5 or 1, or -1 when none was given.
+    // A vapour setting from the panel for an extra profile or quick heat: 0, 0.5, 1 or 1.5, or -1 when none was given.
     static double VaporArg(object args)
     {
         if (J.S(args, "vapor") == "") return -1;
         var v = J.N(args, "vapor");
-        return v == 0 || v == 0.5 || v == 1 ? v : -1;
+        return v == 0 || v == 0.5 || v == 1 || v == 1.5 ? v : -1;
     }
 
     // Puts the vapour setting on the temporary profile before it runs (as puffco.app does for its extra profiles).
-    // Devices without vapour control (no path, or a Peak without a 3D chamber) just run without it.
+    // Devices without vapour control (no path, or a Peak without a 3D chamber) just run without it; Extreme runs as Intense unless the 3DXL chamber is on.
     void RunVapor(Lorax l, double v)
     {
         if (v < 0 || !VaporOk()) return;
+        if (v > 1) { chamber = l.U8("/p/htr/chmt"); if (!ExtremeOk()) v = 1; }
         try { l.Write("/p/app/thc/intn", l.Encode(v, 256)); } catch (Lorax.LoraxError e) { Log.Write("puffco: vapour on the temporary profile: error " + e.Code); }
     }
 

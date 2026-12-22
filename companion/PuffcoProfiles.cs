@@ -20,7 +20,7 @@ partial class PuffcoService
 
     // A saved light: a program per family (base64) copied from a device, or a mood made here (Mode, Colors, Tempo).
     class Preset { public string Id, Name, Peach, Toad, Mode, Colors; public double Tempo; public bool Reverse; }
-    class Custom { public string Id, Name, Color, Light; public double Temp, Time, Vapor = -1; public int Pin; } // an extra profile on this PC; Pin > 0 = on the tile, in that order; Vapor 0, 0.5, 1 or -1 (none set)
+    class Custom { public string Id, Name, Color, Light; public double Temp, Time, Vapor = -1; public int Pin; } // an extra profile on this PC; Pin > 0 = on the tile, in that order; Vapor 0, 0.5, 1, 1.5 or -1 (none set)
 
     readonly object libGate = new object();
     List<Preset> presets = new List<Preset>();
@@ -403,7 +403,7 @@ partial class PuffcoService
                     c.Name = l.Text("/u/app/hc/" + i + "/name");
                     var t = l.Num("/u/app/hc/" + i + "/temp", 10); c.Temp = t is double ? (double)t : 230;
                     var d = l.Num("/u/app/hc/" + i + "/time", 200); c.Time = d is double ? (double)d : 45;
-                    var vp = Vapor(l.Num("/u/app/hc/" + i + "/intn", 256)); c.Vapor = vp is double && (double)vp <= 1 ? (double)vp : -1;
+                    var vp = Vapor(l.Num("/u/app/hc/" + i + "/intn", 256)); c.Vapor = vp is double ? (double)vp : -1;
                     var blob = l.ReadAll(LightPath(i.ToString()));
                     var color = SteadyColor(l.Proxy, blob);
                     if (color != null) c.Color = color;
