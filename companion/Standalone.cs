@@ -207,9 +207,10 @@ static class Standalone
 
     // The kiosk shows one page in one window, and a kiosk opens any pop-up in that same window. Had something in the panel
     // (a site's sign-in, say) taken it over, there would be no way back on a touchscreen: when none of its windows has
-    // shown the panel's title (core.js sets "Control Center panel") for about 12 seconds, it is opened again. Only the
+    // shown the panel's title (core.js sets "TileDock panel") for about 12 seconds, it is opened again. Only the
     // window's title is looked at, never the page.
     static int away;
+    static DateTime openedAt;
     static bool LeftThePanel()
     {
         int id;
@@ -224,7 +225,7 @@ static class Standalone
             if (GetWindowText(w, title, title.Capacity) == 0) return true;
             any = true;
             var t = title.ToString(); // Edge titles its "can't reach" page with the host: that is still the panel's own address
-            if (t.IndexOf("Control Center", StringComparison.OrdinalIgnoreCase) >= 0 || t.StartsWith("localhost", StringComparison.OrdinalIgnoreCase) || t.StartsWith("127.0.0.1")) ours = true;
+            if (t.IndexOf("TileDock", StringComparison.OrdinalIgnoreCase) >= 0 || t.IndexOf("Control Center", StringComparison.OrdinalIgnoreCase) >= 0 || t.StartsWith("localhost", StringComparison.OrdinalIgnoreCase) || t.StartsWith("127.0.0.1")) ours = true;
             return true;
         }, IntPtr.Zero);
         away = any && !ours ? away + 1 : 0; // no titled window yet (still opening): not counted
@@ -287,7 +288,12 @@ static class Standalone
                 if (style != want)
                 {
                     SetWindowLongPtr(w, ExStyle, new IntPtr(want));
-                    if ((style & ToolWindow) == 0 && !Desktop) { ShowWindow(w, 0); ShowWindow(w, 8); }
+                    if ((style & ToolWindow) == 0 && !Desktop)
+                    {
+                        // Seen as a blink of the whole panel, so it is told when it happens to a panel already open.
+                        if ((DateTime.Now - openedAt).TotalSeconds > 20) Log.Write("standalone: Edge made the panel an ordinary window again; hidden and shown once to take it off the taskbar");
+                        ShowWindow(w, 0); ShowWindow(w, 8);
+                    }
                 }
                 // Edge can put its button back without touching the style (going full screen, a title change), which the
                 // style alone never undoes: tell the taskbar itself, every check. Removing a button that isn't there does nothing.
@@ -343,6 +349,12 @@ static class Standalone
         lastProblem = text;
     }
 
+    // Edge hands a playing video (the moving background) to Windows as a layer of its own, on the graphics card's video
+    // overlays. With several monitors, or a video playing in another app, those layers make parts of the page blink away
+    // for a moment, which nothing in the page can see or undo. So the panel's Edge draws the video into the page itself.
+    // One of Chromium's own switches, for this window only: nothing in Windows or in the person's own Edge changes.
+    const string NoVideoOverlays = " --disable_direct_composition_video_overlays";
+
     static void Open()
     {
         if (edge == null) { Problem("Microsoft Edge is not installed."); return; }
@@ -356,7 +368,7 @@ static class Standalone
         var args = (floats ? "--app=\"" + url + "\"" : "--kiosk \"" + url + "\" --edge-kiosk-type=fullscreen") +
             " --user-data-dir=\"" + profile + "\" --no-first-run --no-default-browser-check" +
             " --hide-crash-restore-bubble --disable-session-crashed-bubble --disable-sync --disable-features=msImplicitSignin,msEdgeAutoSignIn,Translate" +
-            " --autoplay-policy=no-user-gesture-required --window-position=" + b.X + "," + b.Y + " --window-size=" + b.Width + "," + b.Height +
+            " --autoplay-policy=no-user-gesture-required" + NoVideoOverlays + " --window-position=" + b.X + "," + b.Y + " --window-size=" + b.Width + "," + b.Height +
             PanelGpu.SwitchFor((screen ?? Screen.FromRectangle(b)).DeviceName); // drawn on the card wired to its screen (PanelGpu.cs)
         floating = floats;
         try
@@ -364,6 +376,7 @@ static class Standalone
             var p = Process.Start(new ProcessStartInfo(edge, args) { UseShellExecute = false });
             p = Relaunched(p);
             lock (gate) browser = p;
+            openedAt = DateTime.Now;
             lastProblem = null;
             Log.Write("standalone: panel '" + Panel + "' opened " + (floats ? "floating" : "on " + screen.DeviceName) + " " + b);
         }

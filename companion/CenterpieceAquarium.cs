@@ -106,7 +106,7 @@ partial class CenterpieceService
         // "AI Koi" is the showcase build: the template with its default choices, under its own name.
         var project = NewProject(J.S(options, "preset") == "ai-koi" ? "AI Koi" : "Aquarium · koi", layers.ToArray());
         project["rules"] = rules.ToArray();
-        project["description"] = "Koi on black water. Made with Xeneon Control Center's Aquarium template; koi art from Living Koi Sanctuary (MIT).";
+        project["description"] = "Koi on black water. Made with TileDock's Aquarium template; koi art from Living Koi Sanctuary (MIT).";
         return project;
     }
 

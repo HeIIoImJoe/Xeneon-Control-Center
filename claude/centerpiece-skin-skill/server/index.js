@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-/* Centerpiece Skin Skill and Xeneon Control Center Plugin Skill: one small local MCP server (stdio), started with --skins or
+/* Centerpiece Skin Skill and TileDock Plugin Skill: one small local MCP server (stdio), started with --skins or
    --plugins, that lets the person's own Claude design interactive skins for the
-   Finalmouse Centerpiece keyboard through Xeneon Control Center on this PC.
+   Finalmouse Centerpiece keyboard through TileDock on this PC.
 
-   - No dependencies and no network except http://localhost:47820 (Xeneon Control Center on this PC).
+   - No dependencies and no network except http://localhost:47820 (TileDock on this PC).
    - Its key is made by the app when the person taps "Add to Claude", kept in
      %LOCALAPPDATA%\Xeneon Control Center\skin-maker.json, read here at each call and never printed or logged.
    - Designs, previews and built skins stay on this PC. Only what a tool returns reaches the person's Claude conversation.
@@ -18,13 +18,13 @@ const VERSION = '1.0.0';
 const HOST = '127.0.0.1';
 const KEY_FILE = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Xeneon Control Center', 'skin-maker.json');
 const skillDir = (name) => [path.join(__dirname, '..', 'skills', name), path.join(__dirname, 'skills', name)].find((d) => fs.existsSync(d));
-// One server for two add-ons: started with --skins (Centerpiece Skin Skill) or --plugins (Xeneon Control Center Plugin Skill).
+// One server for two add-ons: started with --skins (Centerpiece Skin Skill) or --plugins (TileDock Plugin Skill).
 const MODE = process.argv.includes('--plugins') ? 'plugins' : process.argv.includes('--skins') ? 'skins' : 'all';
-const NAME = MODE === 'plugins' ? 'Xeneon Control Center Plugin Skill' : MODE === 'skins' ? 'Centerpiece Skin Skill' : 'Centerpiece Skin Skill and Xeneon Control Center Plugin Skill';
-const NOT_ADDED = NAME + ' is not connected to Xeneon Control Center yet. In the app, open '
+const NAME = MODE === 'plugins' ? 'TileDock Plugin Skill' : MODE === 'skins' ? 'Centerpiece Skin Skill' : 'Centerpiece Skin Skill and TileDock Plugin Skill';
+const NOT_ADDED = NAME + ' is not connected to TileDock yet. In the app, open '
   + (MODE === 'plugins' ? 'the editor\'s Add screen, tap "Create plugin with AI"' : 'Keyboard skins, Interactive, "Add to Claude · Create skin with AI"') + ', then tap "Add to Claude". Then try again.';
-const NOT_RUNNING = 'Xeneon Control Center is not running on this PC. ' + NAME + ' needs it: start it, then try again.';
-const TOO_OLD = 'This copy of Xeneon Control Center doesn\'t have Claude skills yet. Update Xeneon Control Center to the latest version '
+const NOT_RUNNING = 'TileDock is not running on this PC. ' + NAME + ' needs it: start it, then try again.';
+const TOO_OLD = 'This copy of TileDock doesn\'t have Claude skills yet. Update TileDock to the latest version '
   + '(the app offers updates from its tray icon, or download it from github.com/HeIIoImJoe/Xeneon-Control-Center/releases), then tap "Add to Claude" in it and try again.';
 
 // With no key, ask the app (without one) whether it has Claude skills at all: apps that do answer with an X-Claude-Skills header.
@@ -63,10 +63,10 @@ function call(name, body, timeoutMs) {
         try { j = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) { /* not JSON */ }
         if (res.statusCode === 200 && j) resolve(j.result);
         else if (!res.headers['x-claude-skills']) reject(new Error(TOO_OLD)); // an app without Claude skills (or an older copy) is running
-        else reject(new Error((j && j.error) || ('Xeneon Control Center answered ' + res.statusCode + '.')));
+        else reject(new Error((j && j.error) || ('TileDock answered ' + res.statusCode + '.')));
       });
     });
-    req.setTimeout(timeoutMs || 120000, () => req.destroy(new Error('Xeneon Control Center took too long to answer.')));
+    req.setTimeout(timeoutMs || 120000, () => req.destroy(new Error('TileDock took too long to answer.')));
     req.on('error', (e) => reject(new Error(e.code === 'ECONNREFUSED' ? NOT_RUNNING : e.message)));
     if (data) req.write(data);
     req.end();
@@ -89,7 +89,7 @@ function inlineFiles(design) {
 
 function guideText(name) {
   const dir = skillDir(name || 'centerpiece-skin-skill');
-  if (!dir) return 'This guide is missing from the connector. Reinstall it from Xeneon Control Center.';
+  if (!dir) return 'This guide is missing from the connector. Reinstall it from TileDock.';
   const parts = [];
   for (const f of ['SKILL.md', 'REFERENCE.md']) {
     try { parts.push(fs.readFileSync(path.join(dir, f), 'utf8').replace(/^---[\s\S]*?---\s*/, '')); } catch (e) { /* optional */ }
@@ -155,7 +155,7 @@ const TOOLS = [
       return text(r);
     } },
   // ---------- Plugins for the app (companion\PluginMaker.cs) ----------
-  { name: 'get_plugin_guide', description: 'START HERE for app plugins. The guide to writing Xeneon Control Center plugin tiles: the SDK, every permission, the sandbox and its security rules, and the full SDK reference. Read it before writing any plugin (unless the xeneon-plugin-maker skill is loaded).',
+  { name: 'get_plugin_guide', description: 'START HERE for app plugins. The guide to writing TileDock plugin tiles: the SDK, every permission, the sandbox and its security rules, and the full SDK reference. Read it before writing any plugin (unless the xeneon-plugin-maker skill is loaded).',
     inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true }, run: async () => text(guideText('xeneon-plugin-skill')) },
   { name: 'get_plugin_sdk', description: 'The starter plugin\'s files from the app on this PC (manifest.json, index.html, main.js, style.css, bar.html/js, and xcc.js, the SDK helper to copy unchanged) and the permission names the app accepts.',
     inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true }, run: async () => text(await call('pluginSdk')) },
@@ -194,7 +194,7 @@ for (const t of TOOLS) {
   // Saving with an id that exists replaces that design or draft, so those count as changes that can't be taken back.
   if (t.name === 'save_design' || t.name === 'save_plugin_draft') a.destructiveHint = true;
   if (a.readOnlyHint !== true) { a.readOnlyHint = false; if (a.destructiveHint === undefined) a.destructiveHint = false; }
-  a.openWorldHint = false; // it only talks to Xeneon Control Center on this PC
+  a.openWorldHint = false; // it only talks to TileDock on this PC
   t.title = a.title; t.annotations = a;
 }
 // Keep only this add-on's tools.
@@ -221,7 +221,7 @@ async function handle(msg) {
         protocolVersion: (params && params.protocolVersion) || '2025-06-18',
         capabilities: { tools: {}, prompts: {} },
         serverInfo: { name: MODE === 'plugins' ? 'xeneon-plugin-skill' : 'centerpiece-skin-skill', title: NAME, version: VERSION },
-        instructions: NAME + ' works with the Xeneon Control Center app on this PC. '
+        instructions: NAME + ' works with the TileDock app on this PC. '
           + (MODE !== 'plugins' ? 'It designs interactive skins for the Finalmouse Centerpiece keyboard (1920x550 screen). '
             + 'Call get_design_guide first, then list_skin_options; save_design, preview_skin (look at the picture and improve), build_skin, build_status. '
             + 'Only call install_to_slot when the person asked for that skin in that slot; they confirm on their PC. ' : '')

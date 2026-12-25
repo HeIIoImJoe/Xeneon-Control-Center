@@ -14,7 +14,7 @@ function updateSheet() {
     if (widgetStale()) {
       rows.push({ heading: 'Import the new widget', note: 'The app was updated, and the panel needs its new widget too' },
         { title: '1. Show the file on your PC', sub: 'Opens the app folder with Control Center.icuewidget selected', icon: 'folder', stay: true, tap: () => { act('update', 'showWidget'); toast('The folder is open on your PC.'); } },
-        { title: '2. In iCUE, open this Xeneon Edge', sub: 'Remove the Control Center widget (your layout is kept on the PC)', icon: 'screen', stay: true },
+        { title: '2. In iCUE, open this Xeneon Edge', sub: 'Remove the TileDock widget (your layout is kept on the PC)', icon: 'screen', stay: true },
         { title: '3. Add the new widget', sub: 'Drag Control Center.icuewidget into iCUE\'s widgets, place it, then choose Allow on the PC if it asks', icon: 'add', stay: true });
     }
     rows.push({ heading: 'This app', note: 'Version ' + (u.current || '?') + (u.checked ? ' · checked ' + new Date(u.checked).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '') });

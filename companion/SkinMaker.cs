@@ -86,7 +86,7 @@ partial class CenterpieceService
         if (origin != "" && origin != "null") { MakerReply(c, 403, J.O("error", "Only the skin maker connector on this PC can use this.")); return; }
         var key = MakerKey();
         var given = c.Request.Headers["X-Skin-Key"] ?? "";
-        if (key == null || !SameText(given, key)) { MakerReply(c, 401, J.O("error", "The skin maker is not added to Claude on this PC. In Xeneon Control Center, open Keyboard skins, Interactive, \"Add to Claude \u00b7 Create skin with AI\" (or for plugins, the editor's Add screen, \"Create plugin with AI\"), then tap Add to Claude.")); return; }
+        if (key == null || !SameText(given, key)) { MakerReply(c, 401, J.O("error", "The skin maker is not added to Claude on this PC. In TileDock, open Keyboard skins, Interactive, \"Add to Claude \u00b7 Create skin with AI\" (or for plugins, the editor's Add screen, \"Create plugin with AI\"), then tap Add to Claude.")); return; }
         object body = null;
         if (c.Request.HasEntityBody)
             using (var r = new StreamReader(c.Request.InputStream, Encoding.UTF8))
@@ -133,7 +133,7 @@ partial class CenterpieceService
         if (call.StartsWith("plugin")) return PluginMaker.Call(call, args); // plugins written with Claude (PluginMaker.cs)
         switch (call)
         {
-            case "hello": return J.O("app", "Xeneon Control Center", "screen", J.O("width", 1920, "height", 550), "local", true);
+            case "hello": return J.O("app", "TileDock", "screen", J.O("width", 1920, "height", 550), "local", true);
             case "catalog": return MakerCatalog();
             case "designs": return MakerDesigns();
             case "design": return MakerOpen(J.S(args, "id"));
@@ -290,7 +290,7 @@ partial class CenterpieceService
         File.WriteAllText(Path.Combine(makerDesigns, id + ".json"), J.Text(kept), new UTF8Encoding(false));
         try { File.Delete(Path.Combine(makerPreviews, id + ".jpg")); } catch (Exception) { }
         Changes.Bump();
-        return J.O("id", id, "name", name, "layers", J.A(whole, "layers").Length, "rules", J.A(whole, "rules").Length, "savedIn", "this PC only (Xeneon Control Center's data folder)",
+        return J.O("id", id, "name", name, "layers", J.A(whole, "layers").Length, "rules", J.A(whole, "rules").Length, "savedIn", "this PC only (TileDock's data folder)",
             "next", "Call preview_skin to see it, then build_skin when it looks right.");
     }
 
@@ -441,7 +441,7 @@ partial class CenterpieceService
         Color back = Color.FromArgb(24, 26, 31), dim = Color.FromArgb(160, 166, 178);
         var f = new Form
         {
-            Text = "Put a skin on the keyboard - Xeneon Control Center", FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, TopMost = true,
+            Text = "Put a skin on the keyboard - TileDock", FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, TopMost = true,
             StartPosition = FormStartPosition.CenterScreen, BackColor = back, ForeColor = Color.White, Font = new Font("Segoe UI", 10f), AutoScaleMode = AutoScaleMode.Dpi,
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath), Padding = new Padding(24, 20, 24, 16), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink
         };
@@ -525,7 +525,7 @@ partial class CenterpieceService
     // Two add-ons for Claude, each with its own name, guide and connector (the same server, started for skins or for plugins).
     static string MakerKind(string kind) { return kind == "plugin" ? "plugin" : "skin"; }
     static string MakerSlug(string kind) { return MakerKind(kind) == "plugin" ? "xeneon-plugin-skill" : "centerpiece-skin-skill"; }
-    static string MakerName(string kind) { return MakerKind(kind) == "plugin" ? "Xeneon Control Center Plugin Skill" : "Centerpiece Skin Skill"; }
+    static string MakerName(string kind) { return MakerKind(kind) == "plugin" ? "TileDock Plugin Skill" : "Centerpiece Skin Skill"; }
     static string BundleFile(string kind) { return Path.Combine(AppRoot(), @"claude\" + MakerSlug(kind) + ".mcpb"); }
 
     string codeState = "", codeNote = "", desktopHow = "";
@@ -646,7 +646,7 @@ partial class CenterpieceService
         if (text.Length > 2000) text = text.Substring(0, 2000);
         if (MakerKeyNoCache() == null) throw new ArgumentException("Tap Add to Claude first.");
         var prompt = plugin
-            ? "Use the xeneon-plugin-skill skill (Xeneon Control Center Plugin Skill) and its tools (call get_plugin_guide first if you don't have the skill) to write a plugin tile for Xeneon Control Center. "
+            ? "Use the xeneon-plugin-skill skill (TileDock Plugin Skill) and its tools (call get_plugin_guide first if you don't have the skill) to write a plugin tile for TileDock. "
               + "Follow its security rules and ask only for the permissions it needs. Save it as a draft, run the check, and ask me before installing it. My idea: " + text
             : "Use the centerpiece-skin-skill skill (Centerpiece Skin Skill) and its tools (call get_design_guide first if you don't have the skill) to design an interactive skin for my Centerpiece keyboard's 1920x550 screen. "
               + "Save it, show me the preview, and build it when I'm happy. Ask me before putting it on the keyboard. My idea: " + text;

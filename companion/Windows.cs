@@ -773,7 +773,7 @@ class ForegroundService : Service
         var text = new StringBuilder(256);
         GetWindowText(w, text, text.Capacity);
         var title = text.ToString();
-        return title.StartsWith("Control Center panel", StringComparison.Ordinal) || title.StartsWith("Control Center editor", StringComparison.Ordinal);
+        return title.StartsWith("TileDock panel", StringComparison.Ordinal) || title.StartsWith("TileDock editor", StringComparison.Ordinal) || title.StartsWith("Control Center panel", StringComparison.Ordinal) || title.StartsWith("Control Center editor", StringComparison.Ordinal);
     }
 
     protected override object Read()

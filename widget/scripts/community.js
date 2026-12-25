@@ -207,7 +207,7 @@ async function cpCommunitySubmit(item) {
       field('Controls (keys and what they do)', h('div', null, controls, h('button.pill.quiet', { onclick: () => addControl() }, icon('add'), ' Add a control')))),
     h('div.cmField', null, h('span', null, 'Where its art comes from'), licences),
     field('Credits', credits, 'Name any CC0 or CC-BY art and its creator, and the AI tool if you used one.'),
-    h('label.wpCheck.cmConfirm', null, confirm, ' I made this skin. Its art is my own, made with AI tools, or CC0 or CC-BY with the credits above. It uses no one else\'s art, characters, logos, music or game assets, and I agree to it being shared for free in Xeneon Control Center.'),
+    h('label.wpCheck.cmConfirm', null, confirm, ' I made this skin. Its art is my own, made with AI tools, or CC0 or CC-BY with the credits above. It uses no one else\'s art, characters, logos, music or game assets, and I agree to it being shared for free in TileDock.'),
     h('div.kfRow', null, go), result);
 }
 

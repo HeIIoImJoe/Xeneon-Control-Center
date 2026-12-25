@@ -82,7 +82,7 @@ SOFTWARE.
 
 ## Sprites for the key effects editor
 
-The sprites in `studio\sprites\` are cut out of the photos below and animated for Xeneon Control Center (wing beats, tail sway, breathing). The changes are ours; the photos stay their authors' and keep their licences. The firefly was drawn in code for Xeneon Control Center and are covered by its own licence. The Koi sprite is the Living Koi Sanctuary art below, with its tail animated. Sprites people import, and 3D models they draw into sprites, stay on their own PC (`data\keyboard\sprites\`) and are never shipped.
+The sprites in `studio\sprites\` are cut out of the photos below and animated for TileDock (wing beats, tail sway, breathing). The changes are ours; the photos stay their authors' and keep their licences. The firefly was drawn in code for TileDock and are covered by its own licence. The Koi sprite is the Living Koi Sanctuary art below, with its tail animated. Sprites people import, and 3D models they draw into sprites, stay on their own PC (`data\keyboard\sprites\`) and are never shipped.
 
 | Sprite | Photo | Author | Licence |
 |---|---|---|---|

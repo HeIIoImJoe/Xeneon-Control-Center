@@ -20,7 +20,7 @@ static class Diagnostics
     public static string Build()
     {
         var b = new StringBuilder();
-        b.AppendLine("Xeneon Control Center diagnostic report, " + DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
+        b.AppendLine("TileDock diagnostic report, " + DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
         b.AppendLine();
         b.AppendLine("== Versions");
         b.AppendLine("App: " + UpdateService.Current);

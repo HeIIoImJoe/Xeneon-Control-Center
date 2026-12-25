@@ -1,6 +1,6 @@
 # Plugin SDK
 
-Plugins add your own tiles to Xeneon Control Center without touching the app. A plugin is a folder of HTML, CSS and
+Plugins add your own tiles to TileDock without touching the app. A plugin is a folder of HTML, CSS and
 JavaScript with a `manifest.json`. It shows in the editor's **Add** screen like any built-in tile.
 
 The quickest start: open **Add** in the editor and choose **Add the starter plugin** (under *Your plugins*). That copies

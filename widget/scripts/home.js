@@ -324,7 +324,7 @@ function camerasSetup(body) {
       h('div.card', null, h('b', null, 'Tapo doorbell'),
         h('p', null, S.data.doorbell && S.data.doorbell.problem ? 'Not listening: ' + S.data.doorbell.problem
           : S.data.doorbell && S.data.doorbell.at ? 'Last ring: ' + new Date(S.data.doorbell.at).toLocaleString() : 'Listening. No ring heard yet.'),
-        h('p', null, 'If Windows asks about network access for Xeneon Control Center, allow it on private networks or rings cannot arrive.'),
+        h('p', null, 'If Windows asks about network access for TileDock, allow it on private networks or rings cannot arrive.'),
         S.data.doorbell && S.data.doorbell.found ? h('p', null, 'Found: ' + (S.data.doorbell.found.model || 'doorbell') + ' at ' + S.data.doorbell.found.ip + ', open connections ' + S.data.doorbell.found.ports) : null,
         h('button', { onclick: () => act('doorbell', 'ring') }, 'Test the pop-up')),
       ...(cameraList().length ? [h('div.field.wide', null, h('span', null, 'Show these cameras when the doorbell rings'), h('div.chips', null, cameraList().map((c) => {

@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "entry": "index.html",
   "description": "A starter plugin: what is playing, with play, pause and skip, and one reading from this PC.",
-  "author": "Xeneon Control Center",
+  "author": "TileDock",
   "icon": "music",
   "size": { "w": 5, "h": 2, "min": [3, 2] },
   "permissions": ["metrics:read", "media:read", "media:control", "storage"],

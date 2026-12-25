@@ -691,7 +691,7 @@ static class WeScene
 
         var bg = string.Format("#{0:x2}{1:x2}{2:x2}", s.Clear.R, s.Clear.G, s.Clear.B);
         return J.O("format", "centerpiece-skin-studio", "version", 1, "id", "we-" + Guid.NewGuid().ToString("N").Substring(0, 12),
-            "name", title.Length > 110 ? title.Substring(0, 110) : title, "description", "Made from a Wallpaper Engine scene by Xeneon Control Center.",
+            "name", title.Length > 110 ? title.Substring(0, 110) : title, "description", "Made from a Wallpaper Engine scene by TileDock.",
             "canvas", J.O("width", 1920, "height", 550, "background", bg), "duration", 12, "fps", 30, "engineTarget", "4.27",
             "layers", layers.ToArray(), "rules", rules.ToArray());
     }

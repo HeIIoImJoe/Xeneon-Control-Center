@@ -402,7 +402,7 @@ function hassCard() {
   return h('div.card', null, h('b', null, 'Home Assistant' + (hassUp() ? ': connected' : '')),
     h('ol', null,
       h('li', null, 'In Home Assistant, open your profile (your name, bottom left), then the Security tab.'),
-      h('li', null, 'Under Long-lived access tokens, choose Create token, name it Control Center, and copy it.'),
+      h('li', null, 'Under Long-lived access tokens, choose Create token, name it TileDock, and copy it.'),
       h('li', null, 'Type Home Assistant\'s address below (the one you open it at), paste the token and press Connect.')),
     h('div.step', null, url, token, connect, forget || null),
     hassUp() ? h('p', null, (x.count || 0) + ' entities' + (x.version ? ', Home Assistant ' + x.version : '') + (x.rest ? '. Connected over REST: changes show within a few seconds.' : '.'))

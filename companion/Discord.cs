@@ -910,7 +910,7 @@ class DiscordService : Service
                 return pid > 0 ? "picker" : null;
             // Apps with a window open, to choose what to share from the panel.
             case "windows":
-                var skip = new[] { "discord", "xeneon control center", "icue", "textinputhost", "applicationframehost", "systemsettings", "nvidia overlay", "steelseriesgg" };
+                var skip = new[] { "discord", "xeneon control center", "tiledock", "icue", "textinputhost", "applicationframehost", "systemsettings", "nvidia overlay", "steelseriesgg" };
                 return Process.GetProcesses().Where(p => { try { return p.MainWindowHandle != IntPtr.Zero && p.MainWindowTitle != "" && !skip.Contains(p.ProcessName.ToLowerInvariant()); } catch (Exception) { return false; } })
                     .Select(p =>
                     {

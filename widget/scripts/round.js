@@ -428,8 +428,8 @@
       } catch (e) {
         // A moment without the companion (a restart, an update) keeps the last face; only a lasting one shows why.
         if (e.status !== 401 && ++failures < 5 && R.config) { busy = false; return; }
-        R.problem = e.status === 401 ? 'This screen is not paired. Add the widget file from the Control Center folder on your PC in iCUE.'
-          : e instanceof TypeError ? 'Start Xeneon Control Center on your PC. This screen reconnects by itself.' : e.message;
+        R.problem = e.status === 401 ? 'This screen is not paired. Add the widget file from the TileDock folder on your PC in iCUE.'
+          : e instanceof TypeError ? 'Start TileDock on your PC. This screen reconnects by itself.' : e.message;
       }
       busy = false;
     }
@@ -521,7 +521,7 @@
     const rounds = S.config.rounds = S.config.rounds || {};
     const names = Object.keys(rounds);
     if (!S.roundName || !rounds[S.roundName]) S.roundName = names[0] || '';
-    const out = [section('Round cooler screens', 'For the round LCD on a Corsair cooler (Elite LCD, Nautilus, Titan with LCD). These screens show pictures only, so choose what they show here. In iCUE, add the Control Center widget to the cooler\'s screen and set its Panel Name to the name below.')];
+    const out = [section('Round cooler screens', 'For the round LCD on a Corsair cooler (Elite LCD, Nautilus, Titan with LCD). These screens show pictures only, so choose what they show here. In iCUE, add the TileDock widget to the cooler\'s screen and set its Panel Name to the name below.')];
     out.push(h('div.field.wide', null, h('span', null, 'Screens'), h('div.chips', null,
       names.map((n) => h('button' + (n === S.roundName ? '.on' : ''), { onclick: () => { S.roundName = n; drawer(); } }, n)),
       h('button', { onclick: () => {

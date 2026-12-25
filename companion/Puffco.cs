@@ -262,6 +262,57 @@ partial class PuffcoService : Service
         }
     }
 
+    // The temperature Puffco's own app shows ("userHeaterTemp"). The Peak also has the bare heater sensor, which reads
+    // tens of degrees lower during a session (seen live 2026-12-25: 174-190 on a 229 profile); it only stands in when
+    // the device gives no user temperature, and never part-way through a heat, where it would make the ring jump.
+    static object HeaterTemp(Lorax l, bool heating, object last)
+    {
+        var t = Finite(l.Num("/p/app/htr/temp", 10));
+        if (t is double && (double)t > 0) return t;
+        if (heating && Finite(last) is double) return last;
+        return l.Proxy ? t : l.Num("/p/htr/temp", 10);
+    }
+
+    // How far the preheat has come, 0 to 1, from the device's own numbers as Puffco's app does it: the climb from the
+    // first temperature of this preheat to the heat being run. Never goes back; null when it is not preheating.
+    double warmFrom = -1, warmTarget = -1, warmShare;
+    int warmState = -1;
+
+    void Warmth(Lorax l, Dictionary<string, object> v)
+    {
+        int st = v["state"] is int ? (int)v["state"] : -1;
+        if (st < 0) return; // unanswered: nothing new to say
+        var h = Finite(v["heater"]);
+        // Also when it is first seen already part-way through a session (the app started or reconnected during one).
+        if (st == 7 && warmState != 7 || st >= 7 && st <= 9 && !(warmState >= 7 && warmState <= 9))
+        {
+            warmFrom = -1; warmShare = 0; warmTarget = -1;
+            var p = l.I8("/p/app/hcs");
+            if (p is int)
+            {
+                // The heat being run: the chosen profile's, or the temporary one's (-1) for quick heats and extra profiles.
+                var t = Finite(l.Num((int)p >= 0 ? "/u/app/hc/" + (int)p + "/temp" : "/p/app/thc/temp", 10));
+                if (t is double && (double)t > 0) warmTarget = (double)t;
+            }
+        }
+        // The heat the device is aiming for right now: a boost, an added heat or a vapour setting can move it part-way, and
+        // each model does it its own way, so it is asked every time. Below the profile's heat it is only a step on the way up.
+        object command = st >= 7 && st <= 9 ? Finite(l.Num("/p/app/htr/tcmd", 10)) : null;
+        double target = command is double ? Math.Max(warmTarget, (double)command) : warmTarget;
+        if (st != warmState && (st >= 7 && st <= 9 || warmState >= 7 && warmState <= 9))
+            Log.Write("puffco heat: state " + st + ", shown " + v["heater"] + ", sensor " + (l.Proxy ? "-" : "" + l.Num("/p/htr/temp", 10)) + ", target " + warmTarget +
+                ", command " + command + ", time " + v["elapsed"] + " of " + v["total"]);
+        warmState = st;
+        if (st == 7 && h is double)
+        {
+            if (warmFrom < 0) warmFrom = (double)h;
+            if (target > 0) warmShare = Math.Max(warmShare, target <= warmFrom ? 1 : Math.Min(1, ((double)h - warmFrom) / (target - warmFrom)));
+        }
+        v["warm"] = st == 7 && target > 0 && warmFrom >= 0 ? (object)warmShare : null;
+        v["base"] = st >= 7 && st <= 9 && warmTarget > 0 ? (object)warmTarget : null; // the heat before any boost
+        v["target"] = st >= 7 && st <= 9 && target > 0 ? (object)target : null;
+    }
+
     void Poll()
     {
         lock (linkGate)
@@ -282,8 +333,9 @@ partial class PuffcoService : Service
                     hot["state"] = l.U8("/p/app/stat/id");
                     hot["elapsed"] = l.Num("/p/app/stat/elap", 200);
                     hot["readAt"] = (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds;
-                    hot["heater"] = l.Num(l.Proxy ? "/p/app/htr/temp" : "/p/htr/temp", 10);
+                    hot["heater"] = HeaterTemp(l, true, was["heater"]);
                     hot["total"] = l.Num("/p/app/stat/tott", 200);
+                    Warmth(l, hot);
                     live = hot;
                     return;
                 }
@@ -292,13 +344,14 @@ partial class PuffcoService : Service
                     "state", l.U8("/p/app/stat/id"),
                     "battery", l.Num("/p/bat/soc", 100),
                     "charge", l.U8("/p/bat/chg/stat"),
-                    "heater", l.Num(l.Proxy ? "/p/app/htr/temp" : "/p/htr/temp", 10),
+                    "heater", HeaterTemp(l, false, null),
                     "elapsed", l.Num("/p/app/stat/elap", 200),
                     "total", l.Num("/p/app/stat/tott", 200),
                     "dabs", l.Num("/p/app/info/drem", 256),
                     "profile", l.I8("/p/app/hcs"),
                     "stealth", l.U8("/u/app/ui/stlm"),
                     "lantern", l.Num("/p/app/ltrn/remt", 200));
+                Warmth(l, v);
                 live = v;
                 if (!(v["state"] is int && (int)v["state"] >= 7 && (int)v["state"] <= 9)) addedTemp = addedTime = 0; // the next session starts from nothing added
                 try { TrackDabs(l, v["state"] is int ? (int)v["state"] : -1); } // PuffcoDabs.cs: the odometer for the dab tracker
@@ -490,6 +543,7 @@ partial class PuffcoService : Service
                     "state", state >= 0 && state < States.Length ? States[state] : "", "heating", state >= 7 && state <= 9, "stateId", state,
                     "battery", Finite(live["battery"]), "charging", charge >= 0 && charge <= 3, "chargeText", charge >= 0 && charge < Charge.Length ? Charge[charge] : "",
                     "heater", Finite(live["heater"]), "elapsed", Finite(live["elapsed"]), "total", Finite(live["total"]), "readAt", live.ContainsKey("readAt") ? live["readAt"] : null, "dabs", Finite(live["dabs"]),
+                    "warm", live.ContainsKey("warm") ? live["warm"] : null, "target", live.ContainsKey("target") ? live["target"] : null, "base", live.ContainsKey("base") ? live["base"] : null,
                     "profile", live["profile"], "stealth", live["stealth"] is int && (int)live["stealth"] == 1, "lantern", lantern, "profiles", profiles, "reconnecting", reconnecting,
                     "chamber", chamber, "vaporOk", VaporOk(), "extremeOk", ExtremeOk(), "boostTemp", Finite(boostTemp), "boostTime", Finite(boostTime), "addedHeat", addedTemp, "addedTime", addedTime);
             }

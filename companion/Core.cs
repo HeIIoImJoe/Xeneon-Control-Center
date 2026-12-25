@@ -15,9 +15,9 @@ using Microsoft.Win32;
 using Windows.Foundation;
 
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
-[assembly: System.Reflection.AssemblyTitle("Xeneon Control Center")]
+[assembly: System.Reflection.AssemblyTitle("TileDock")]
 [assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyProduct("Xeneon Control Center")]
+[assembly: System.Reflection.AssemblyProduct("TileDock")]
 
 // ---------- JSON helpers (objects are Dictionary<string, object>, arrays are object[]) ----------
 
@@ -155,7 +155,7 @@ static class Store
     public static void Restore(object value)
     {
         var d = value as Dictionary<string, object>;
-        if (d == null || !(d.ContainsKey("panels") && d["panels"] is Dictionary<string, object>)) throw new ArgumentException("That is not a Control Center layout.");
+        if (d == null || !(d.ContainsKey("panels") && d["panels"] is Dictionary<string, object>)) throw new ArgumentException("That is not a TileDock layout.");
         Backup("before restore");
         SaveConfig(value);
     }
@@ -417,7 +417,7 @@ static class Program
             catch (Exception e)
             {
                 Log.Write("Server: " + e);
-                MessageBox.Show("Control Center could not start its local server on port " + Server.Port + ".\n\n" + e.Message, "Xeneon Control Center");
+                MessageBox.Show("TileDock could not start its local server on port " + Server.Port + ".\n\n" + e.Message, "TileDock");
                 return;
             }
 
@@ -452,7 +452,7 @@ static class Program
             PopOuts.AddMenu(menu);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit", null, (s, e) => { exitReason = "Exit in the tray menu"; Application.Exit(); });
-            using (var icon = new NotifyIcon { Text = "Xeneon Control Center", Icon = MakeIcon(), ContextMenuStrip = menu, Visible = true })
+            using (var icon = new NotifyIcon { Text = "TileDock", Icon = MakeIcon(), ContextMenuStrip = menu, Visible = true })
             {
                 tray = icon;
                 ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();

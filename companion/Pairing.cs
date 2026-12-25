@@ -99,7 +99,7 @@ static class Pairing
             Expire();
             starts.RemoveAll(t => (DateTime.Now - t).TotalSeconds > 60);
             wrong.RemoveAll(t => (DateTime.Now - t).TotalHours > 1);
-            if (wrong.Count >= WrongPerHour) throw new InvalidOperationException("Too many wrong codes. Try again in an hour, or on your PC right-click the Control Center tray icon and choose Let screens connect again.");
+            if (wrong.Count >= WrongPerHour) throw new InvalidOperationException("Too many wrong codes. Try again in an hour, or on your PC right-click the TileDock tray icon and choose Let screens connect again.");
             if (starts.Count >= 5) throw new InvalidOperationException("Too many requests to connect. Try again in a minute.");
             // A second request from the same caller waits; one from another caller replaces it, so nothing that keeps a
             // request open (a page polling it) can stop a real screen from asking. The window always shows the newest.
@@ -132,7 +132,7 @@ static class Pairing
         if (tell)
         {
             Log.Write("pairing: an older widget asked to connect; it has to be replaced");
-            Program.Notify("Update the Control Center widget", "An older widget on a screen cannot connect to this version. In iCUE, import Control Center.icuewidget from the app's folder and choose Replace. It connects by itself.");
+            Program.Notify("Update the TileDock widget", "An older widget on a screen cannot connect to this version. In iCUE, import Control Center.icuewidget from the app's folder and choose Replace. It connects by itself.");
         }
         return J.O("id", OldId, "code", "Get new widget");
     }
@@ -272,7 +272,7 @@ static class PairWindow
         Color back = Color.FromArgb(24, 26, 31), dim = Color.FromArgb(160, 166, 178), accent = Color.FromArgb(255, 122, 69);
         var f = new QuietForm
         {
-            Text = "Connect a screen - Xeneon Control Center",
+            Text = "Connect a screen - TileDock",
             FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, TopMost = true,
             StartPosition = FormStartPosition.Manual, BackColor = back, ForeColor = Color.White,
             Font = new Font("Segoe UI", 10f), AutoScaleMode = AutoScaleMode.Dpi, ShowInTaskbar = true,

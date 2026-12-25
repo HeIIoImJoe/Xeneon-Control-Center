@@ -374,7 +374,7 @@ partial class CenterpieceService
 
     void OverlayPrepare(Link link)
     {
-        ovSlots = OwnedSlots();
+        ovSlots = OwnedSlots(); ovShownSlot = 0;
         try { ovKeys = LegendPositions(link); } catch (Exception e) { ovKeys = null; Log.Write("centerpiece overlay: legend positions: " + e.Message); }
         int active = OverlaySlot(link);
         ovNative = LegendsShown(link); ovNativeAt = DateTime.UtcNow;
@@ -391,17 +391,43 @@ partial class CenterpieceService
     // Our own legends are drawn for UK, or when plugins sit under keys (so a key's label is hidden where a plugin covers it).
     bool OwnLegends() { lock (ovGate) if (!ovLegends) return false; else if (ovUk || ovShow && ovItems.Any(i => i.P != "caps" && CoveredKeys(i).Any())) return true; return LayerRemapped(ovLayer); }
 
+    // Waits for the keyboard to show a slot by itself: looked at after 100 ms, then every 50 ms up to the limit.
+    internal static bool SwitchedTo(Func<int> showing, int target, int limitMs, Action<int> sleep)
+    {
+        sleep(100);
+        for (int waited = 100; ; waited += 50)
+        {
+            if (showing() == target) return true;
+            if (waited >= limitMs) return false;
+            sleep(50);
+        }
+    }
+
+    // Something that may be seen as a blink on the keyboard, told at most once a minute.
+    int ovShownSlot; DateTime ovOddAt = DateTime.MinValue;
+    void OverlayOdd(string what)
+    {
+        if ((DateTime.UtcNow - ovOddAt).TotalMinutes < 1) return;
+        ovOddAt = DateTime.UtcNow;
+        Log.Write("centerpiece overlay: the keyboard " + what);
+    }
+
     void OverlayShow(Link link, byte[] png)
     {
         int active = OverlaySlot(link);
+        if (ovShownSlot > 0 && active != ovShownSlot) OverlayOdd("was showing slot " + active + " instead of the last picture (slot " + ovShownSlot + ")");
+        ovShownSlot = 0;
         int target = active == ovSlots[0] ? ovSlots[1] : ovSlots[0];
         var manifest = J.O("slot", target, "fileName", "Control Center overlay", "fileExtension", "png", "fileSize", png.Length, "fileID", Guid.NewGuid().ToString());
         Transfer(link, 1, Encoding.UTF8.GetBytes(J.Text(manifest)), false);
         Transfer(link, 4, png, false);
         // The keyboard shows a finished overlay upload by itself; choosing the slot already showing would turn it off,
-        // so only choose it if the keyboard did not switch to it.
-        Thread.Sleep(100);
-        if (OverlaySlot(link) != target) SelectOverlay(link, target);
+        // so only choose it if the keyboard did not switch to it. It normally has within 100-150 ms, but a busy one can take
+        // longer: choosing the slot just as it got there by itself turned the whole picture off until the next one (every
+        // plugin blinking away for a second), so it gets a full second first.
+        bool there = SwitchedTo(() => OverlaySlot(link), target, 1000, Thread.Sleep);
+        if (!there) { OverlayOdd("did not switch to the new picture by itself; chosen for it"); SelectOverlay(link, target); }
+        ovShownSlot = target;
         // Native legends go off only once our own are on screen, and come back if ours are turned off.
         bool legends; lock (ovGate) legends = ovLegends;
         bool native = legends && !OwnLegends();

@@ -1,4 +1,4 @@
-// xcc.js: the Xeneon Control Center plugin SDK. Copy it into your plugin's folder and load it before your own script.
+// xcc.js: the TileDock plugin SDK. Copy it into your plugin's folder and load it before your own script.
 // Your plugin runs in a sealed frame: everything it asks for goes to the panel by postMessage, and the panel answers
 // only what your manifest's permissions (and the user) allow. See docs/PLUGIN-SDK.md for every call.
 (function () {

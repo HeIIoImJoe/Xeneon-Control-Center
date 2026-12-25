@@ -317,7 +317,7 @@ async function poll() {
       await pairStep();
     }
     const problem = unpaired ? 'pair' // the connect card shows why, when the PC refused (companion\Pairing.cs)
-      : e instanceof TypeError ? 'Start Xeneon Control Center on your PC. This panel reconnects by itself.' : e.message;
+      : e instanceof TypeError ? 'Start TileDock on your PC. This panel reconnects by itself.' : e.message;
     if (S.online !== false || S.problem !== problem) {
       S.online = false;
       S.problem = problem;
@@ -2002,9 +2002,9 @@ function alertLater(box, close, ms) {
 
 function start() {
   document.documentElement.dataset.place = inWidget ? 'widget' : 'editor';
-  if (!inWidget) document.title = 'Control Center editor';
+  if (!inWidget) document.title = 'TileDock editor';
   if (standalone) {
-    document.title = 'Control Center panel';
+    document.title = 'TileDock panel';
     // Said on this screen's first start only (the companion cannot tell whether iCUE's own dashboard is on); the
     // Panels page in the editor keeps the reminder.
     if (!localStorage.getItem('icueNoticeShown')) {

@@ -12,7 +12,7 @@ using System.Threading;
 // so several tiles asking for the same scoreboard cost one request.
 static class WebFeed
 {
-    static readonly string[] hosts = { "espn.com", "thesportsdb.com", "multiviewer.app", "openf1.org" };
+    static readonly string[] hosts = { "espn.com", "thesportsdb.com", "multiviewer.app", "openf1.org", "en.wikipedia.org" };
     const int MaxBytes = 4 * 1024 * 1024; // the largest ESPN scoreboards are well under 1 MB
     static readonly ConcurrentDictionary<string, Tuple<DateTime, int, byte[]>> recent = new ConcurrentDictionary<string, Tuple<DateTime, int, byte[]>>();
 

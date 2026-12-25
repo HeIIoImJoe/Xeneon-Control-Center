@@ -1,6 +1,6 @@
-# Packs the two Claude add-ons for Xeneon Control Center, one per folder here:
+# Packs the two Claude add-ons for TileDock, one per folder here:
 #   centerpiece-skin-skill   "Centerpiece Skin Skill"              keyboard skins   (server started with --skins)
-#   xeneon-plugin-skill      "Xeneon Control Center Plugin Skill"  app plugins      (server started with --plugins)
+#   xeneon-plugin-skill      "TileDock Plugin Skill"  app plugins      (server started with --plugins)
 # For each: <slug>.mcpb, the Claude Desktop extension, and <slug>.zip, its guide as a skill for Claude's
 # Customize > Skills upload (optional). The Claude Code plugins are the folders themselves, listed in
 # .claude-plugin\marketplace.json at the repo root.

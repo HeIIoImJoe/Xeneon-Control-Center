@@ -48,7 +48,7 @@ jobs:
           }
           $manifest = Get-Content widget\manifest.json -Raw | ConvertFrom-Json
           if ("v$($manifest.version)" -ne $env:TAG) { throw "The tag is $env:TAG but widget\manifest.json says $($manifest.version)." }
-          if ($manifest.author -ne 'Xeneon Control Center') { throw 'widget\manifest.json is not the public one (wrong author).' }
+          if ($manifest.author -ne 'TileDock') { throw 'widget\manifest.json is not the public one (wrong author).' }
           "build=true" | Out-File $env:GITHUB_OUTPUT -Append -Encoding ascii
           "VERSION=$($manifest.version)" | Out-File $env:GITHUB_ENV -Append -Encoding ascii
 

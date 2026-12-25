@@ -269,7 +269,7 @@ class YtmService : Service
         {
             case "pair":
                 var app = "xeneon-control-center";
-                try { code = J.S(Call("POST", "/auth/requestcode", J.O("appId", app, "appName", "Xeneon Control Center", "appVersion", "1.0.0")), "code"); }
+                try { code = J.S(Call("POST", "/auth/requestcode", J.O("appId", app, "appName", "TileDock", "appVersion", "1.0.0")), "code"); }
                 catch (HttpFail e)
                 {
                     if (e.Body.Contains("AUTHORIZATION_DISABLED")) throw new InvalidOperationException("In YouTube Music, open Settings > Integrations and turn on \"Enable companion authorization\", then try again.");

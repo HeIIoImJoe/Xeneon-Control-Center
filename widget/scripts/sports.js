@@ -130,6 +130,11 @@ async function loadFeed(f) {
   // TheSportsDB (boxing, darts) is a free service updated by hand: asked far less often.
   const slow = f.path === 'boxing' || f.path === 'darts';
   f.next = Date.now() + (f.error ? 90000 : slow ? (live ? 3 * 60000 : 30 * 60000) : live ? 15000 : soon ? 30000 : 180000);
+  // Wikipedia's darts: once a minute while a session is on, and again as the next one starts.
+  if (!f.error && f.wiki) {
+    const start = Math.min(...all.filter((e) => e.wiki && e.state === 'pre').map((e) => +e.when));
+    f.next = all.some((e) => e.wiki && e.state === 'in') ? Date.now() + 60000 : Math.max(Date.now() + 60000, Math.min(f.next, start + 5000));
+  }
   sportsRev++;
   try { sportsCheck(f); } catch (e) { console.error(e); }
 }
@@ -356,7 +361,142 @@ function dartsMatches(text) {
   return rounds.filter((r) => r.matches.length);
 }
 
+// The PDC World Championship from its Wikipedia page (text CC BY-SA 4.0), where volunteers add each set as it is won.
+// One event per session. Everything read here is only ever shown as text.
+const WIKI_API = 'https://en.wikipedia.org/w/api.php?action=query&prop=revisions&rvslots=main&redirects=1&format=json&formatversion=2';
+const DARTS_ROUNDS = { 1: 'First round', 2: 'Second round', 3: 'Third round', 4: 'Fourth round', QF: 'Quarter-finals', SF: 'Semi-finals', F: 'Final' };
+
+// The page is named after the year of the final: played from December to early January, looked at from December to mid January.
+function wikiDartsYear(now) {
+  const m = now.getMonth();
+  return m === 11 ? now.getFullYear() + 1 : m === 0 && now.getDate() <= 15 ? now.getFullYear() : 0;
+}
+
+function wikiPlayer(cell) {
+  let s = cell.replace(/'{2,}/g, '');
+  const avg = s.match(/\|\s*avg\s*=\s*(\d{2,3}(?:\.\d+)?)/) || s.match(/\s(\d{2,3}\.\d+)\s*$/);
+  const t = s.match(/\{\{\s*(?:PDCFlag|flagathlete|nowrap|flagicon)\s*\|\s*([^|{}]*)/i);
+  s = (t ? t[1] : s.replace(/\{\{[^{}]*\}\}/g, '')).replace(/\s\d{2,3}\.\d+\s*$/, '').replace(/\s+/g, ' ').trim();
+  return { name: s.slice(0, 40), avg: avg ? avg[1] : '' };
+}
+
+// The schedule tables as sessions: { when, name, matches }.
+function wikiDarts(text, year) {
+  const src = String(text || '').replace(/\r/g, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<ref[^>]*\/>|<ref[\s\S]*?<\/ref>/gi, '').replace(/<br\s*\/?>|&nbsp;/gi, ' ')
+    .replace(/\[\[(?:[^\[\]|]*\|)?([^\[\]|]*)\]\]/g, '$1')
+    // A stray "||" inside a template would split the row in the wrong place.
+    .replace(/\{\{[^{}]*\}\}/g, (t) => t.replace(/\|{2,}/g, '|'));
+  const at = src.search(/^==\s*Schedule\s*==/m);
+  if (at < 0) return [];
+  const rest = src.slice(at + 5), end = rest.search(/^==[^=]/m), part = end < 0 ? rest : rest.slice(0, end);
+  const score = (c) => { const m = String(c || '').match(/\{\{\s*dart score\s*\|\s*(\d{1,2})\s*\|\s*(\d{1,2})/i); return m ? [Number(m[1]), Number(m[2])] : null; };
+  const sessions = [];
+  for (const day of part.split(/\{\{\s*hidden begin/i).slice(1)) {
+    const d = day.match(/title\s*=\s*(?:[A-Za-z]+,\s*)?(\d{1,2})\s+(December|January)/);
+    if (!d) continue;
+    const jan = d[2] === 'January';
+    for (const table of day.split(/^\{\|/m).slice(1)) {
+      const head = table.match(/^\|\+(.*)$/m), clock = head && head[1].match(/(\d{1,2}):(\d{2})/);
+      if (!clock) continue;
+      // Times are UK winter time, the same as UTC.
+      const when = new Date(Date.UTC(jan ? year : year - 1, jan ? 0 : 11, Number(d[1]), Number(clock[1]), Number(clock[2])));
+      const need = Math.ceil((table.match(/\|\s*Set \d+\s*$/gm) || []).length / 2) || 3;
+      let round = '';
+      const matches = [];
+      for (const row of table.split(/^\|-.*$/m).slice(1)) {
+        const cells = row.replace(/^\|\}[\s\S]*$/m, '').trim().replace(/\n\s*\|/g, '||').replace(/^\|/, '').split('||')
+          .map((c) => c.replace(/^\s*(?:[a-z]+\s*=\s*(?:"[^"]*"|[^\s|"]+)\s*)+\|(?!\|)/i, '').trim());
+        if (!/^'*\d{1,3}'*$/.test(cells[0] || '')) continue;
+        cells.shift();
+        const r = String(cells[0] || '').replace(/'/g, '').toUpperCase();
+        if (DARTS_ROUNDS[r]) { round = DARTS_ROUNDS[r]; cells.shift(); }
+        const a = wikiPlayer(cells[0] || ''), b = wikiPlayer(cells[2] || ''), total = score(cells[1]);
+        const sets = cells.slice(3).map(score).filter(Boolean);
+        // The score is only filled in at the end, so count the sets won. The last set can need a two-leg lead.
+        let as = 0, bs = 0;
+        for (const [x, y] of sets) {
+          const top = Math.max(x, y), decider = as === need - 1 && bs === need - 1;
+          if (x === y || top < 3 || (decider && Math.abs(x - y) < 2 && top < 6)) continue;
+          if (x > y) as++; else bs++;
+        }
+        if (total && (Math.max(...total) >= need || total[0] + total[1] > as + bs)) [as, bs] = total;
+        // A walkover has no score, only its winner in bold.
+        const won = (c) => /'''|\|\s*b\s*=\s*1/.test(c || ''), walk = /\bw\/o\b|walkover/i.test(cells[1] || '') && won(cells[0]) !== won(cells[2]);
+        if (walk) { as = won(cells[0]) ? 'w/o' : ''; bs = as ? '' : 'w/o'; }
+        const played = walk || Math.max(as, bs) >= need;
+        matches.push({ a: a.name, b: b.name, as, bs, played, live: !played && (sets.length > 0 || as + bs > 0), winner: !played ? '' : walk ? (as ? 'a' : 'b') : as > bs ? 'a' : 'b', walk,
+          sets: sets.map((x) => x.join('-')), avgA: a.avg, avgB: b.avg, round });
+      }
+      if (matches.length) sessions.push({ when, name: (head[1].match(/(Morning|Afternoon|Evening)/i) || ['Session'])[0], matches });
+    }
+  }
+  return sessions.sort((x, y) => x.when - y.when);
+}
+
+// Sessions as the tile's events: the last few, the one being played and the next few.
+function wikiDartsEvents(sessions, updated, now) {
+  const out = [];
+  for (const s of sessions) {
+    const done = s.matches.every((m) => m.played), age = now - s.when;
+    const state = done || age > 7 * 3600000 ? 'post' : age >= 0 || s.matches.some((m) => m.live) ? 'in' : 'pre';
+    const rounds = [];
+    for (const m of s.matches) {
+      if (!m.a || !m.b) continue;
+      let r = rounds.find((x) => x.name === m.round);
+      if (!r) rounds.push(r = { name: m.round, matches: [] });
+      r.matches.push(m);
+    }
+    const id = 'wdc-' + s.when.toISOString().slice(0, 13), names = [...new Set(s.matches.map((m) => m.round))].filter(Boolean).join(' and ');
+    out.push({ uid: 'darts:' + id, id, sport: 'darts', kind: 'darts', path: 'darts', league: 'PDC Darts', wiki: true,
+      name: 'World Darts Championship' + (names ? ', ' + names.toLowerCase() : ''), title: 'World Championship' + (names ? ', ' + names.toLowerCase() : ''),
+      when: s.when, timed: true, state, status: state === 'pre' ? spWhen(s.when) : state === 'in' ? 'Set by set' : dayLabel(s.when) + ' ' + s.name.toLowerCase(),
+      source: 'from Wikipedia, updated ' + (updated.toDateString() === now.toDateString() ? updated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : dayLabel(updated)),
+      venue: 'Alexandra Palace, London', rounds, poster: '', about: '' });
+  }
+  return [...out.filter((e) => e.state === 'post').slice(-4), ...out.filter((e) => e.state === 'in'), ...out.filter((e) => e.state === 'pre').slice(0, 3)];
+}
+
+// Asks first whether the page has changed, and only then for the page itself.
+async function loadWikiDarts(f, now) {
+  const year = wikiDartsYear(now);
+  if (!year) { f.wiki = null; return; }
+  if (now < (f.wikiNext || 0)) return;
+  const url = WIKI_API + '&titles=' + year + '_PDC_World_Darts_Championship&rvprop=ids%7Ctimestamp';
+  const rev = (r) => { const p = ((r.query || {}).pages || [])[0] || {}; return (p.revisions || [])[0]; };
+  try {
+    const last = rev(await spGet(url));
+    if (!last) throw new Error('no page');
+    if (!f.wiki || f.wiki.id !== last.revid || f.wiki.year !== year) {
+      const got = rev(await spGet(url + '%7Ccontent', 20000)), sessions = wikiDarts(got && got.slots && got.slots.main && got.slots.main.content, year);
+      // A half-saved or rearranged page: keep what was there before.
+      if (!sessions.length) throw new Error('no schedule');
+      f.wiki = { id: got.revid, year, sessions, updated: new Date(got.timestamp) };
+    }
+    f.wikiNext = 0;
+  } catch (e) {
+    f.wikiNext = +now + 5 * 60000;
+    panelLog('darts, Wikipedia: ' + (e && e.message));
+  }
+}
+
 async function loadDarts(f) {
+  const now = new Date();
+  await loadWikiDarts(f, now);
+  // TheSportsDB is updated by hand and rarely, so it is asked far less often than Wikipedia.
+  if (now >= (f.handNext || 0)) {
+    try { await loadHandDarts(f); f.handNext = +now + ([...f.events.values()].some((e) => !e.wiki && e.state === 'in') ? 3 : 30) * 60000; }
+    catch (e) { if (!f.wiki) throw e; f.handNext = +now + 10 * 60000; }
+  }
+  for (const [id, e] of f.events) if (e.wiki) f.events.delete(id);
+  if (!f.wiki) return;
+  f.label = 'PDC';
+  // Wikipedia's sessions stand in for TheSportsDB's days of the same tournament.
+  const s = f.wiki.sessions, from = s[0].when - 86400000, to = +s[s.length - 1].when + 86400000;
+  for (const [id, e] of f.events) if (/world (darts )?championship/i.test(e.name) && !/women|youth|junior|senior|wdf/i.test(e.name) && e.when > from && e.when < to) f.events.delete(id);
+  for (const e of wikiDartsEvents(s, f.wiki.updated, now)) f.events.set(e.id, e);
+}
+
+async function loadHandDarts(f) {
   const site = 'https://www.thesportsdb.com/api/v1/json/123/';
   const [next, past] = await Promise.all([spGet(site + 'eventsnextleague.php?id=4554').catch(() => ({})), spGet(site + 'eventspastleague.php?id=4554').catch(() => ({}))]);
   const list = [...((next && next.events) || []), ...((past && past.events) || [])];
@@ -368,13 +508,15 @@ async function loadDarts(f) {
     const when = new Date(timed ? (e.strTimestamp || e.dateEvent + 'T' + e.strTime) + (/[zZ]|[+-]\d\d:?\d\d$/.test(e.strTimestamp || '') ? '' : 'Z') : e.dateEvent + 'T12:00:00Z');
     const rounds = dartsMatches(e.strResult);
     const all = rounds.flatMap((r) => r.matches);
-    const done = /^(FT|AOT|Finished|Match Finished)$/i.test(e.strStatus || '') || (all.length > 0 && all.every((m) => m.played));
     const today = new Date().toDateString() === new Date(e.dateEvent + 'T12:00:00').toDateString();
+    // A day often has two sessions, added one at a time: all matches played does not mean the day is over.
+    const played = all.length > 0 && all.every((m) => m.played);
+    const done = /^(FT|AOT|Finished|Match Finished)$/i.test(e.strStatus || '') || (played && !today);
     const on = !done && (all.some((m) => m.played) || (timed ? Date.now() > when && Date.now() - when < 8 * 3600000 : today && new Date().getHours() >= 12));
     const name = String(e.strEvent || '').replace(/\s+/g, ' ').trim();
     f.events.set(e.idEvent, { uid: 'darts:' + e.idEvent, id: e.idEvent, sport: 'darts', kind: 'darts', path: 'darts', league: e.strLeague || 'PDC Darts',
       name, title: name.replace(/^(Paddy Power|Ladbrokes|Betfair|Cazoo|BetMGM|Mr Vegas|Bet365|Unibet|TOTO|Grand Slam of Darts by)\s+/i, ''),
-      when, timed, state: done ? 'post' : on ? 'in' : 'pre', status: done ? 'Results' : on ? 'On now' : timed ? spWhen(when) : dayLabel(when),
+      when, timed, state: done ? 'post' : on ? 'in' : 'pre', status: done ? 'Results' : on ? (all.some((m) => m.played) ? 'Results so far' : 'Today') : timed ? spWhen(when) : dayLabel(when),
       venue: [e.strVenue, e.strCity, e.strCountry].filter(Boolean).join(', '), rounds, poster: e.strThumb || e.strPoster || e.strBanner || '', about: e.strDescriptionEN || '' });
   }
 }
@@ -627,7 +769,7 @@ function gameLine(ev, mine) {
   } else if (ev.kind === 'boxing') sub = ev.state === 'post' ? ev.result || 'Result' : spWhen(ev.when);
   else if (ev.kind === 'darts') {
     title = ev.title;
-    const all = (ev.rounds || []).flatMap((r) => r.matches), last = all.filter((m) => m.played).pop();
+    const all = (ev.rounds || []).flatMap((r) => r.matches), last = all.find((m) => m.live) || all.filter((m) => m.played).pop();
     sub = last ? dartsLine(last) : all[0] ? all[0].a + ' v ' + all[0].b + ', ' + ev.status : ev.status;
   }
   return h('button.spLine' + (ev.state === 'in' ? '.live' : ''), { onclick: open }, mark,
@@ -983,14 +1125,19 @@ function boxingBoard(events, t, spot, mine) {
 
 /* ---------- Darts ---------- */
 
-const dartsLine = (m) => m.played ? m.a + ' ' + m.as + '-' + m.bs + ' ' + m.b : m.a + ' v ' + m.b;
+const dartsLine = (m) => m.walk ? (m.winner === 'a' ? m.a + ' w/o ' + m.b : m.b + ' w/o ' + m.a) : m.played || m.live ? m.a + ' ' + m.as + '-' + m.bs + ' ' + m.b : m.a + ' v ' + m.b;
 
-// One match: both players, the sets or legs, the winner lit.
-function dartsMatch(m, mine) {
+// Where the scores come from and how fresh they are.
+const dartsStatus = (e) => e.status + (e.wiki ? (e.state === 'pre' ? '' : ' ' + e.source) : e.state === 'in' ? ' (added by hand, not live)' : '') + (e.venue ? ', ' + e.venue : '');
+
+// One match: both players, the sets or legs, the winner lit. "full" adds the legs in each set and the averages.
+function dartsMatch(m, mine, full) {
   const me = (n) => mine.some((x) => n.toLowerCase().includes(x));
   const side = (who, name, score) => h('span.spDartsP' + (m.winner === who ? '.won' : m.winner ? '.lost' : '') + (me(name) ? '.mine' : ''), null,
-    h('span.spName', null, name), m.played ? h('b.spDartsS', null, String(score)) : null);
-  return h('div.spDartsM' + (m.played ? '' : '.next'), null, side('a', m.a, m.as), h('i.spVs', null, m.played ? '' : 'v'), side('b', m.b, m.bs));
+    h('span.spName', null, name), (m.played || m.live) && score !== '' ? h('b.spDartsS', null, String(score)) : null);
+  const sets = m.sets && m.sets.length && (m.live || full);
+  return h('div.spDartsM' + (m.live ? '.on' : m.played ? '' : '.next'), null, side('a', m.a, m.as), h('i.spVs', null, m.live ? h('i.spDot') : m.played ? '' : 'v'), side('b', m.b, m.bs),
+    sets ? h('div.spDartsSets', null, full && m.avgA ? h('small', null, 'avg ' + m.avgA) : null, m.sets.map((s) => h('span', null, s)), full && m.avgB ? h('small', null, 'avg ' + m.avgB) : null) : null);
 }
 
 function dartsBoard(events, t, spot, mine) {
@@ -998,14 +1145,14 @@ function dartsBoard(events, t, spot, mine) {
   const room = spot.w >= 10 ? 8 : 5;
   const card = (e) => {
     const all = e.rounds.flatMap((r) => r.matches.map((m) => Object.assign({ round: r.name }, m)));
-    // Played matches newest first (the end of the list), then what is next.
-    const shown = all.some((m) => m.played) ? all.filter((m) => m.played).reverse() : all;
+    // The match being played, then results newest first (the end of the list), then what is next.
+    const shown = [...all.filter((m) => m.live), ...all.filter((m) => m.played).reverse(), ...all.filter((m) => !m.live && !m.played)];
     return h('button.spDarts' + (e.state === 'in' ? '.live' : ''), { onclick: () => openGame(e) },
-      h('div.spDartsTop', null, h('span.spMark', null, '🎯'), h('div', null, h('b', null, e.title), h('span.sub', null, (e.state === 'in' ? '● ' : '') + e.status + (e.venue ? ', ' + e.venue : '')))),
+      h('div.spDartsTop', null, h('span.spMark', null, '🎯'), h('div', null, h('b', null, e.title), h('span.sub', null, dartsStatus(e)))),
       shown.length ? h('div.spDartsList', null, shown.slice(0, room).map((m) => dartsMatch(m, mine)), shown.length > room ? h('span.sub', null, '+' + (shown.length - room) + ' more') : null)
         : h('span.sub', null, 'The draw shows here once it is out'));
   };
-  const groups = [['On now', list.filter((e) => e.state === 'in')], ['Coming up', list.filter((e) => e.state === 'pre')], ['Results', list.filter((e) => e.state === 'post')]];
+  const groups = [['On now', list.filter((e) => e.state === 'in' && e.wiki)], ['Today', list.filter((e) => e.state === 'in' && !e.wiki)], ['Coming up', list.filter((e) => e.state === 'pre')], ['Results', list.filter((e) => e.state === 'post')]];
   return h('div.spGrid.spDartsGrid', null, groups.filter(([, l]) => l.length).flatMap(([title, l]) => [
     h('div.spHead' + (title === 'On now' ? '.live' : ''), null, title === 'On now' ? h('i.spDot') : null, h('b', null, title)), ...l.map(card)]));
 }
@@ -1041,11 +1188,11 @@ function dartsDetail(ev0, body) {
   const draw = () => {
     const ev = fresh(ev0);
     const mine = mineList(sportsTiles()[0] || {});
-    list.replaceChildren(h('div.spRaceTop', null, h('b', null, ev.name), h('span.sub', null, ev.status + (ev.venue ? ', ' + ev.venue : ''))),
+    list.replaceChildren(h('div.spRaceTop', null, h('b', null, ev.name), h('span.sub', null, dartsStatus(ev))),
       ...(ev.rounds.length ? ev.rounds.map((r) => h('div.spDartsRound', null, r.name ? h('div.spHead', null, h('b', null, r.name)) : null,
-        h('div.spDartsList', null, r.matches.map((m) => dartsMatch(m, mine)))))
+        h('div.spDartsList', null, r.matches.map((m) => dartsMatch(m, mine, true)))))
         : [h('p.sub', null, 'The matches show here once the draw is out.')]),
-      ev.about ? h('p.spDartsAbout.sub', null, ev.about.slice(0, 700) + (ev.about.length > 700 ? '...' : '')) : null);
+      ev.about ? h('p.spDartsAbout.sub', null, ev.about.slice(0, 700) + (ev.about.length > 700 ? '...' : '')) : '');
   };
   draw();
   let rev = sportsRev;

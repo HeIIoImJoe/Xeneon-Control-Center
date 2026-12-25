@@ -100,7 +100,7 @@ class UpdateService : Service
             if (Newer(tag, Current) && toldAbout != tag)
             {
                 toldAbout = tag;
-                Program.Notify("Update available: " + tag, "Version " + tag + " of Xeneon Control Center is ready. Open the editor, or right-click the tray icon, to install it.");
+                Program.Notify("Update available: " + tag, "Version " + tag + " of TileDock is ready. Open the editor, or right-click the tray icon, to install it.");
                 Program.UpdateMenu(tag);
             }
         }

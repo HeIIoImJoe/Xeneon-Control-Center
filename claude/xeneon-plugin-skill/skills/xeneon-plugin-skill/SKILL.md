@@ -1,9 +1,9 @@
 ---
 name: xeneon-plugin-skill
-description: Writes plugin tiles for Xeneon Control Center (the Xeneon Edge panel app) with its plugin SDK, inside the app's sandbox and security rules, using the Xeneon Control Center Plugin Skill tools on this PC. Use when the person asks for a Xeneon Control Center plugin, a custom tile, a top-bar part or a Centerpiece keyboard add-in for the app. Covers the folder and manifest, every permission, what the sandbox blocks, the rules a plugin must follow, and the draft, check and install steps. Plugins stay on the person's PC.
+description: Writes plugin tiles for TileDock (the Xeneon Edge panel app) with its plugin SDK, inside the app's sandbox and security rules, using the TileDock Plugin Skill tools on this PC. Use when the person asks for a TileDock plugin, a custom tile, a top-bar part or a Centerpiece keyboard add-in for the app. Covers the folder and manifest, every permission, what the sandbox blocks, the rules a plugin must follow, and the draft, check and install steps. Plugins stay on the person's PC.
 ---
 
-# Xeneon Control Center Plugin Skill: writing plugins
+# TileDock Plugin Skill: writing plugins
 
 A plugin is a folder of HTML, CSS and JavaScript with a `manifest.json`, shown as a tile on the person's panel. You write
 a **draft** on this PC with the tools; the app checks it; it is installed only when the person taps **Install** in a window
@@ -11,7 +11,7 @@ on their PC; and adding its tile then asks them to **Allow** its permissions. Th
 
 ## Privacy: everything stays on this PC
 
-Drafts and installed plugins live in Xeneon Control Center's data folder on this PC. Nothing is uploaded, published or
+Drafts and installed plugins live in TileDock's data folder on this PC. Nothing is uploaded, published or
 shared. Never suggest publishing a plugin unless the person asks; sharing is theirs to do (zip the folder).
 
 ## Workflow
@@ -83,8 +83,8 @@ actually enforces (companion\Plugins.cs and the panel):
 ## When the tools can't reach the app
 
 The tool's error says which case it is. Pass it on plainly, and don't hunt for buttons or work around it:
-- **Not running:** ask the person to start Xeneon Control Center, then try again.
-- **No Claude skills yet** (an older copy of the app): ask them to update Xeneon Control Center to the latest version
+- **Not running:** ask the person to start TileDock, then try again.
+- **No Claude skills yet** (an older copy of the app): ask them to update TileDock to the latest version
   (it offers updates from its tray icon, or from the GitHub releases page), then tap **Add to Claude** in it.
 - **Not connected:** ask them to tap **Add to Claude** in the app, on the page the error names.
 Until then you can still read the guide and write the design or plugin files in the chat, and save them once it is connected.

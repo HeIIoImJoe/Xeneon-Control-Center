@@ -1,18 +1,18 @@
 {
   "name": "xeneon-control-center",
-  "owner": { "name": "Xeneon Control Center" },
-  "metadata": { "description": "Claude add-ons for Xeneon Control Center. Each needs the Xeneon Control Center app running on the same Windows PC." },
+  "owner": { "name": "TileDock" },
+  "metadata": { "description": "Claude add-ons for TileDock. Each needs the TileDock app running on the same Windows PC." },
   "plugins": [
     {
       "name": "centerpiece-skin-skill",
       "source": "./claude/centerpiece-skin-skill",
-      "description": "Centerpiece Skin Skill: design interactive skins for the Finalmouse Centerpiece keyboard with your own Claude. Needs the Xeneon Control Center app running on this Windows PC; your skins stay on your PC. No API key.",
+      "description": "Centerpiece Skin Skill: design interactive skins for the Finalmouse Centerpiece keyboard with your own Claude. Needs the TileDock app running on this Windows PC; your skins stay on your PC. No API key.",
       "version": "1.0.0"
     },
     {
       "name": "xeneon-plugin-skill",
       "source": "./claude/xeneon-plugin-skill",
-      "description": "Xeneon Control Center Plugin Skill: write sandboxed plugin tiles for Xeneon Control Center with your own Claude, checked against the app's security rules. Needs the Xeneon Control Center app running on this Windows PC; your plugins stay on your PC. No API key.",
+      "description": "TileDock Plugin Skill: write sandboxed plugin tiles for TileDock with your own Claude, checked against the app's security rules. Needs the TileDock app running on this Windows PC; your plugins stay on your PC. No API key.",
       "version": "1.0.0"
     }
   ]

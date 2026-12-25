@@ -163,7 +163,7 @@ if ($DryRun) {
   Write-Output "Dry run, skins: the $libTag release $(if ($libExists) { 'exists' } else { 'does not exist, so it would be created (a prerelease, not marked latest)' }); $($wanted.Count - $toUpload.Count) of $($wanted.Count) skins are already on it; it would upload $($toUpload.Count) ($megabytes MB): $(($toUpload | ForEach-Object { $_.Name }) -join ', ')."
 } else {
   if (-not $libExists) {
-    Invoke-Tool gh @('release', 'create', $libTag, '--repo', $repo, '--title', 'Skins library', '--prerelease', '--latest=false', '--notes', 'Downloads for the keyboard skins and games in Xeneon Control Center. This is not an app release: the app fetches a file from here when you tap Download.') 'Creating the skins-library release failed.'
+    Invoke-Tool gh @('release', 'create', $libTag, '--repo', $repo, '--title', 'Skins library', '--prerelease', '--latest=false', '--notes', 'Downloads for the keyboard skins and games in TileDock. This is not an app release: the app fetches a file from here when you tap Download.') 'Creating the skins-library release failed.'
   }
   if ($toUpload) {
     $uploads = Join-Path $work 'skins-upload'
@@ -286,7 +286,7 @@ if ($DryRun) {
 Push-Location $upload
 try {
   $files = @(Get-ChildItem $upload -File | ForEach-Object { $_.Name })
-  $create = @('release', 'create', $tag) + $files + @('--repo', $repo, '--title', "Xeneon Control Center $version", '--notes-file', $notesFile)
+  $create = @('release', 'create', $tag) + $files + @('--repo', $repo, '--title', "TileDock $version", '--notes-file', $notesFile)
   if ($signing) { $create += '--verify-tag' }
   Invoke-Tool gh $create 'Creating the GitHub release failed.'
 } finally { Pop-Location }

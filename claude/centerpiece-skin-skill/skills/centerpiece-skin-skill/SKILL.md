@@ -1,17 +1,17 @@
 ---
 name: centerpiece-skin-skill
-description: Designs interactive skins for the Finalmouse Centerpiece keyboard's 1920x550 screen with the Centerpiece Skin Skill tools (Xeneon Control Center on this PC). Use when the person asks for a keyboard skin, a Centerpiece skin, an interactive or animated keyboard background, or key effects. Covers the design format, key reactions, the 27-30 fps budget, polish and art rules, and the save, preview, build and install steps. Everything stays on the person's PC.
+description: Designs interactive skins for the Finalmouse Centerpiece keyboard's 1920x550 screen with the Centerpiece Skin Skill tools (TileDock on this PC). Use when the person asks for a keyboard skin, a Centerpiece skin, an interactive or animated keyboard background, or key effects. Covers the design format, key reactions, the 27-30 fps budget, polish and art rules, and the save, preview, build and install steps. Everything stays on the person's PC.
 ---
 
 # Centerpiece Skin Skill: designing Centerpiece keyboard skins
 
-You design a skin; Xeneon Control Center (the app on this PC) checks it, draws previews, and builds it into a `.pak`
+You design a skin; TileDock (the app on this PC) checks it, draws previews, and builds it into a `.pak`
 with Unreal Engine 4.27 on this PC. The keyboard then runs it by itself and reacts to key presses with nothing running
 on the PC. Exact field lists are in [REFERENCE.md](REFERENCE.md); call `list_skin_options` for what this PC has.
 
 ## Privacy: everything stays on this PC
 
-- Designs, pictures, previews and built skins are kept in Xeneon Control Center's data folder on this PC.
+- Designs, pictures, previews and built skins are kept in TileDock's data folder on this PC.
 - The tools only talk to the app on this PC. Nothing is uploaded or shared. Only what the tools return (design text and
   preview pictures) is in this conversation.
 - Never suggest uploading a skin or its pictures anywhere. Sharing is only through the app's own Export button, if the
@@ -208,8 +208,8 @@ Why the two games ran smoothly (use this when someone asks for a game or anythin
 ## When the tools can't reach the app
 
 The tool's error says which case it is. Pass it on plainly, and don't hunt for buttons or work around it:
-- **Not running:** ask the person to start Xeneon Control Center, then try again.
-- **No Claude skills yet** (an older copy of the app): ask them to update Xeneon Control Center to the latest version
+- **Not running:** ask the person to start TileDock, then try again.
+- **No Claude skills yet** (an older copy of the app): ask them to update TileDock to the latest version
   (it offers updates from its tray icon, or from the GitHub releases page), then tap **Add to Claude** in it.
 - **Not connected:** ask them to tap **Add to Claude** in the app, on the page the error names.
 Until then you can still read the guide and write the design or plugin files in the chat, and save them once it is connected.

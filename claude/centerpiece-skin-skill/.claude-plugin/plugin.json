@@ -1,8 +1,8 @@
 {
   "name": "centerpiece-skin-skill",
   "version": "1.0.0",
-  "description": "Centerpiece Skin Skill: design interactive skins for the Finalmouse Centerpiece keyboard with your own Claude. Needs the Xeneon Control Center app running on this Windows PC; your skins stay on your PC. No API key.",
-  "author": { "name": "Xeneon Control Center", "url": "https://github.com/HeIIoImJoe/Xeneon-Control-Center" },
+  "description": "Centerpiece Skin Skill: design interactive skins for the Finalmouse Centerpiece keyboard with your own Claude. Needs the TileDock app running on this Windows PC; your skins stay on your PC. No API key.",
+  "author": { "name": "TileDock", "url": "https://github.com/HeIIoImJoe/Xeneon-Control-Center" },
   "homepage": "https://github.com/HeIIoImJoe/Xeneon-Control-Center",
   "repository": "https://github.com/HeIIoImJoe/Xeneon-Control-Center",
   "license": "MIT",

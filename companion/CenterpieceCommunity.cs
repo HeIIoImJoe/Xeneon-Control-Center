@@ -437,11 +437,11 @@ partial class CenterpieceService
         using (var sha = SHA256.Create()) sum = string.Concat(sha.ComputeHash(pak).Select(b => b.ToString("x2")));
         var saved = Saved(id);
         double fps = Math.Max(0, Math.Min(30, J.N(args, "fps"))), estimate = Math.Max(0, Math.Min(30, J.N(args, "estimate")));
-        var details = J.O("format", "xcc-community-submission", "version", 1, "madeWith", "Xeneon Control Center " + UpdateService.Current,
+        var details = J.O("format", "xcc-community-submission", "version", 1, "madeWith", "TileDock " + UpdateService.Current,
             "name", name, "creator", creator, "kind", J.S(args, "kind") == "game" ? "game" : "skin", "description", description, "interact", interact,
             "controls", controls, "license", licence, "credits", credits, "fpsMeasured", fps > 0 ? (object)Math.Round(fps) : null, "fpsEstimate", estimate > 0 ? (object)Math.Round(estimate) : null,
             "fromWallpaper", FromWallpaper(item, saved), "pak", J.O("file", "skin.pak", "size", pak.Length, "sha256", sum),
-            "statement", "I made this skin. Its art is my own, made with AI tools, or CC0 or CC-BY with the credits above. It uses no one else's art, characters, logos, music or game assets, and I agree to it being shared for free in Xeneon Control Center.",
+            "statement", "I made this skin. Its art is my own, made with AI tools, or CC0 or CC-BY with the credits above. It uses no one else's art, characters, logos, music or game assets, and I agree to it being shared for free in TileDock.",
             "privacyCheck", "nothing from this PC inside", "at", DateTime.UtcNow.ToString("yyyy-MM-dd"));
 
         Directory.CreateDirectory(submissionsHome);

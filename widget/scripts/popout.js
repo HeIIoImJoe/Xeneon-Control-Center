@@ -109,7 +109,7 @@ function popoutLayout() {
     grid.replaceChildren(h('div.offline', null, h('b', null, 'This tile is no longer on the panel'), h('span', null, 'Close this window to tidy it away.')));
     return;
   }
-  document.title = popoutName(t) + ' - Control Center';
+  document.title = popoutName(t) + ' - TileDock';
   const gap = Number(theme().gap) || 0, cols = Math.round(p.w / CELL), rows = Math.round(p.h / CELL);
   const cw = (p.w - 2 * gap - (cols - 1) * gap) / cols, ch = (p.h - 2 * gap - (rows - 1) * gap) / rows;
   const natW = t.w * cw + (t.w - 1) * gap, natH = t.h * ch + (t.h - 1) * gap;

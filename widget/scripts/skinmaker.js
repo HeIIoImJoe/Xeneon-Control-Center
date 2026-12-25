@@ -15,7 +15,7 @@ const SM_TEXT = {
       + 'The skin maker only talks to this app on this PC and never uploads skins or pictures; Claude sees only what is in your conversation with it. Nothing is shared unless you use Export yourself.'
   },
   plugin: {
-    title: 'Xeneon Control Center Plugin Skill', create: 'Create plugin with AI', what: 'plugin',
+    title: 'TileDock Plugin Skill', create: 'Create plugin with AI', what: 'plugin',
     placeholder: 'Describe your tile, e.g. "a 4x2 tile with my next three calendar-free hours as a bar, using only the clock" or "a big CPU and GPU temperature dial"',
     after: 'Claude will open a new chat with your idea typed in; nothing is sent until you press Enter there. It writes the plugin inside the app\'s sandbox, asks only for the permissions it needs, and the app checks it. '
       + 'It is installed only when you tap Install on this PC, and its tile asks you to Allow its permissions as usual.',

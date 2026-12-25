@@ -375,7 +375,7 @@ partial class StreamsService : Service
         string text;
         try { text = me.FinishKick(c.Request.QueryString["state"], c.Request.QueryString["code"], c.Request.QueryString["error"]); }
         catch (Exception e) { text = "Kick sign-in failed: " + e.Message; Log.Write("streams: Kick sign-in failed: " + e.Message); }
-        var page = "<!DOCTYPE html><meta charset=\"utf-8\"><title>Control Center</title><body style=\"font:16px Segoe UI,sans-serif;background:#111;color:#eee;padding:40px\"><h2>"
+        var page = "<!DOCTYPE html><meta charset=\"utf-8\"><title>TileDock</title><body style=\"font:16px Segoe UI,sans-serif;background:#111;color:#eee;padding:40px\"><h2>"
             + WebUtility.HtmlEncode(text) + "</h2><p>You can close this tab.</p>";
         var data = Encoding.UTF8.GetBytes(page);
         c.Response.StatusCode = 200;
@@ -416,7 +416,7 @@ partial class StreamsService : Service
         Store.SetSecret("kickToken", J.Text(token));
         Log.Write("streams: signed in to Kick");
         Changes.Bump();
-        return "Kick is connected to Control Center.";
+        return "Kick is connected to TileDock.";
     }
 
     static bool CryptographicEquals(string a, string b)

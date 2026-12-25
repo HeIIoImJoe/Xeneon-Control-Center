@@ -468,7 +468,7 @@ class PopOutWindow : Form
         entry = e;
         Mode = e.Mode;
         pinned = Mode == "pinned";
-        Text = (e.Label == "" ? "Tile" : e.Label) + " - Xeneon Control Center";
+        Text = (e.Label == "" ? "Tile" : e.Label) + " - TileDock";
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;

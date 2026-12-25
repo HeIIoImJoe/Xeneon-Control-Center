@@ -46,7 +46,7 @@ static class PluginMaker
     static void PutXcc(string dir)
     {
         var from = AppXcc();
-        if (!File.Exists(from)) throw new InvalidOperationException("The app's xcc.js (docs\\plugin-template) is missing. Reinstall Xeneon Control Center.");
+        if (!File.Exists(from)) throw new InvalidOperationException("The app's xcc.js (docs\\plugin-template) is missing. Reinstall TileDock.");
         Directory.CreateDirectory(dir);
         File.Copy(from, Path.Combine(dir, "xcc.js"), true);
     }
@@ -126,7 +126,7 @@ static class PluginMaker
             PutXcc(dir);
         }
         var report = CheckReport(id);
-        report["savedIn"] = "this PC only (Xeneon Control Center's data folder, plugin-drafts)";
+        report["savedIn"] = "this PC only (TileDock's data folder, plugin-drafts)";
         return report;
     }
 
@@ -264,7 +264,7 @@ static class PluginMaker
         Color back = Color.FromArgb(24, 26, 31), dim = Color.FromArgb(160, 166, 178);
         var f = new Form
         {
-            Text = title + " - Xeneon Control Center", FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, TopMost = true,
+            Text = title + " - TileDock", FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, TopMost = true,
             StartPosition = FormStartPosition.CenterScreen, BackColor = back, ForeColor = Color.White, Font = new Font("Segoe UI", 10f), AutoScaleMode = AutoScaleMode.Dpi,
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath), Padding = new Padding(24, 20, 24, 16), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink
         };

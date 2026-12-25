@@ -28,7 +28,7 @@ static class Welcome
     {
         var f = new Form
         {
-            Text = "Xeneon Control Center",
+            Text = "TileDock",
             FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
             StartPosition = FormStartPosition.CenterScreen, BackColor = back, ForeColor = Color.White,
             Font = new Font("Segoe UI", 10f), AutoScaleMode = AutoScaleMode.Dpi, ShowInTaskbar = true,
@@ -39,7 +39,7 @@ static class Welcome
         f.Controls.Add(list);
 
         list.Controls.Add(new Label { Text = "How do you want to use it?", Font = new Font("Segoe UI Semibold", 16f), AutoSize = true, Margin = new Padding(0, 0, 0, 4) });
-        list.Controls.Add(new Label { Text = "You can change this any time: right-click the Control Center icon in the tray (by the clock).",
+        list.Controls.Add(new Label { Text = "You can change this any time: right-click the TileDock icon in the tray (by the clock).",
             ForeColor = dim, AutoSize = true, MaximumSize = new Size(520, 0), Margin = new Padding(0, 0, 0, 14) });
 
         // What is in use now, so reopening it from the tray shows the current choice.
@@ -47,7 +47,7 @@ static class Welcome
         var edge = Screen.AllScreens.FirstOrDefault(Standalone.EdgeShaped);
 
         list.Controls.Add(Card("With iCUE, on the Xeneon Edge",
-            "Add the Control Center widget to the Edge in iCUE. Opens the folder with the widget file, ready to drag into iCUE.", now == "icue",
+            "Add the TileDock widget to the Edge in iCUE. Opens the folder with the widget file, ready to drag into iCUE.", now == "icue",
             () => { Apply(false, "", null); ShowWidgetFile(); }));
         list.Controls.Add(Card("On the Xeneon Edge, without iCUE",
             edge != null ? "The panel fills the Edge by itself, so iCUE can be closed to save resources."

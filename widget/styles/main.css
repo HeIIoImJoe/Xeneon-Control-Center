@@ -1771,6 +1771,12 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .spDartsS { flex: none; min-width: 30px; padding: 1px 6px; border-radius: 6px; text-align: center; font-family: var(--numbers); background: color-mix(in srgb, var(--text) 10%, transparent); }
 .spDartsP.won .spDartsS { color: #111; background: var(--spA); }
 .spDartsM .spVs { text-align: center; }
+.spDartsM.on { background: color-mix(in srgb, var(--spA) 18%, transparent); }
+.spDartsSets { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; font-family: var(--numbers); }
+.spDartsSets span { padding: 0 6px; border-radius: 5px; background: color-mix(in srgb, var(--text) 9%, transparent); }
+.spDartsSets small { opacity: 0.7; }
+.spDartsSets small:first-child { margin-right: auto; }
+.spDartsSets small:last-child { margin-left: auto; }
 .spDartsDetail { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
 .spDartsBoardBox { height: 100%; aspect-ratio: 1; max-height: 560px; display: flex; align-items: center; justify-content: center; }
 .spDartboard { width: 100%; height: 100%; filter: drop-shadow(0 10px 30px rgb(0 0 0 / 60%)); animation: spBoardIn 0.8s ease-out; }
@@ -4422,3 +4428,94 @@ html[data-popout] #grid > .tile { border-radius: 0; box-shadow: none; }
 /* Level meters in a pop-out step with each reading (8 a second) instead of easing between them: the easing kept the
    window redrawing all the time, measured at 57% of a core for one Windows mixer pop-out against 5% without it. */
 html[data-popout] .meter::after, html[data-popout] .obsMeter { transition: none; }
+
+/* ---------- Puffco heat gauge and sheet (puffco.js) ---------- */
+/* --heat is the colour of the moment: the profile's own at rest, blue on the way up, green at the target, red while boosted. */
+/* --ink is the text colour without its tint: a green or pink text theme must not muddy the heat colours or hide the marker. */
+.puffco { --ink: var(--text); --heat: var(--puff-now); isolation: isolate; } /* isolated, or the glow falls behind the tile's own background */
+@supports (color: oklch(from red l 0 0)) { .puffco { --ink: oklch(from var(--text) l 0 0); } }
+.puffco[data-heat="climb"], .puffco[data-heat="end"] { --heat: #38a0ff; }
+.puffco[data-heat="on"] { --heat: #30d158; }
+.puffco[data-heat="boost"] { --heat: #ff483c; }
+.puffco .puffGlow { background: radial-gradient(80% 95% at 22% 52%, color-mix(in srgb, var(--heat) 22%, transparent), transparent 74%); }
+.puffco.heating .puffGlow { background: radial-gradient(95% 110% at 24% 50%, color-mix(in srgb, var(--heat) 42%, transparent), transparent 78%); }
+.puffco[data-heat="boost"] .puffGlow { animation-duration: 1.3s; }
+.puffco .puffDial svg { transform: rotate(135deg); }
+.puffco .puffTrack { stroke-linecap: round; stroke-width: 7; }
+.puffco .puffArc { stroke: var(--heat); stroke-width: 7; opacity: 0.85; filter: drop-shadow(0 0 3px var(--heat)); transition: stroke-dasharray 1s linear, stroke 0.6s; }
+.puffco.heating .puffArc { opacity: 1; }
+.puffco .puffSession { stroke: var(--ink); stroke-width: 2.5; opacity: 0.7; filter: none; transition: stroke-dasharray 0.3s linear; }
+.puffNotch { transform-origin: 50px 50px; transition: transform 0.7s cubic-bezier(0.3, 1.3, 0.5, 1), opacity 0.3s; }
+.puffNotch line { stroke: var(--ink); stroke-width: 3; stroke-linecap: round; }
+.puffRipple { position: absolute; inset: 4%; border-radius: 50%; border: 3px solid var(--heat); opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) { .puffDial.hit .puffRipple { animation: puffHit 1.1s ease-out; } }
+@media (prefers-reduced-motion: reduce) { .puffco .puffGlow { animation: none !important; } .puffNotch { transition: none; } }
+@keyframes puffHit { from { opacity: 0.9; transform: scale(0.94); } to { opacity: 0; transform: scale(1.32); } }
+.puffco .puffCenter { max-width: 70%; gap: 0.2em; margin-top: -4%; }
+.puffco .puffTemp { font-variant-numeric: tabular-nums; }
+.puffco.heating .puffTemp { color: color-mix(in srgb, var(--heat) 70%, var(--ink)); }
+.puffco .puffState { color: var(--muted); font-weight: 600; line-height: 1.3; }
+.puffco.roomy:not(.narrow):not(.short):not(.stack) { --dial: min(calc(100cqh - 130px), 41cqw); }
+.puffco.tight .puffButtons .puffExtra span:not(.icon) { display: none; }
+.puffco.tight:not(.narrow) .puffButtons .puffExtra { flex: 0 1 52px; }
+.puffco.narrow .puffButtons button.puffAdd:not(.armed) span:not(.icon) { display: inline; } /* or the two + buttons look the same */
+.puffco.narrow:not(.short) .top .sub { display: none; } /* the dial says it, and the name needs the room */
+.puffco.heating .puffState { color: var(--text); }
+.puffco .puffDial > .puffTimer { position: absolute; left: 50%; bottom: 3%; transform: translateX(-50%); max-width: 56%; font-weight: 600; }
+.puffco .puffDial > .puffTimer.big { font-size: max(0.95em, calc(var(--dial) * 0.115)); font-weight: 700; color: var(--text); }
+.puffco.quick .puffDial > .puffTimer { color: var(--text); }
+/* Red means boosted, so Stop is plain until it is asked to confirm. */
+.puffco.heating .puffHeat:not(.armed) { background: var(--line); color: inherit; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--text) 35%, transparent); }
+
+.puffSheet { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.puffHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.puffHead > div { display: flex; flex-direction: column; min-width: 0; }
+.puffHead > div > b { font-size: 1.25em; }
+.puffSheet .pill { margin: 0; display: inline-flex; align-items: center; gap: 8px; min-height: 46px; padding: 8px 18px; }
+.puffTabs { display: flex; gap: 6px; padding: 5px; border-radius: 26px; background: var(--line); }
+.puffTabs button { flex: 1 1 auto; min-width: 0; min-height: 46px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 6px 10px; border-radius: 21px; font-weight: 600; white-space: nowrap; }
+.puffTabs button.on { color: var(--ink); background: var(--accent); }
+.puffPane { display: flex; flex-direction: column; gap: 22px; padding-bottom: 6px; }
+.puffSec { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.puffSecHead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.puffSecHead b { font-size: 1.05em; }
+.puffSec .sub { white-space: normal; }
+.puffRow { display: flex; flex-wrap: wrap; gap: 10px; }
+.puffCards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 10px; }
+.puffCard { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 14px; border-radius: 20px; background: linear-gradient(160deg, color-mix(in srgb, var(--puff, #b07cff) 16%, var(--tile)), var(--tile) 60%); box-shadow: inset 0 0 0 1px var(--line); }
+.puffCard.on { box-shadow: inset 0 0 0 2px var(--puff, #b07cff); }
+.puffCardTop { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.puffCardTop b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.puffCard .puffDot { width: 11px; height: 11px; }
+.puffCard.mood .puffDot { background: conic-gradient(#ff4d6d, #ffb84d, #5ee07a, #4dc3ff, #b07cff, #ff4d6d); }
+.puffCardHeat { display: flex; align-items: baseline; gap: 10px; }
+.puffCardHeat b { font-size: 1.7em; letter-spacing: -0.02em; }
+.puffCardHeat span { color: var(--muted); font-weight: 600; }
+.puffCardButtons { display: flex; gap: 8px; margin-top: 8px; }
+.puffCardButtons > * { flex: 1; min-width: 0; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 8px; border-radius: 16px; font-weight: 600; white-space: nowrap; }
+.puffCardButtons button { background: var(--line); }
+.puffCardButtons button:disabled { opacity: 0.45; }
+.puffCardButtons button.armed { background: #d9342b; color: #fff; }
+.puffInUse { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: color-mix(in srgb, #30d158 70%, var(--text)); }
+.puffPair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px; }
+.puffToggle, .puffLine { display: flex; align-items: center; gap: 14px; min-width: 0; min-height: 60px; padding: 10px 16px; border-radius: 20px; background: var(--tile); box-shadow: inset 0 0 0 1px var(--line); text-align: left; }
+.puffToggle > div, .puffLine > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.puffToggle > i { flex: none; position: relative; width: 52px; height: 30px; border-radius: 15px; background: color-mix(in srgb, var(--muted) 45%, transparent); transition: background 0.2s; }
+.puffToggle > i::after { content: ''; position: absolute; left: 3px; top: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform 0.2s; }
+.puffToggle.on > i { background: #30a46c; }
+.puffToggle.on > i::after { transform: translateX(22px); }
+.puffLine.on { box-shadow: inset 0 0 0 2px var(--accent); }
+.puffMore { flex: none; color: var(--muted); font-weight: 600; }
+.puffSlide { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 4px 6px; font-weight: 600; }
+.puffSlide input { flex: 1; min-width: 60px; }
+.puffSheet input[type="range"] { accent-color: var(--accent); }
+.puffSlide b { min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; }
+.puffMoods { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 10px; }
+.puffMood { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 60px; padding: 8px 12px; border-radius: 20px; background: var(--tile); box-shadow: inset 0 0 0 1px var(--line); text-align: left; }
+.puffMood i { flex: none; width: 40px; height: 40px; border-radius: 50%; }
+.puffMood div { min-width: 0; display: flex; flex-direction: column; }
+.puffMood :is(b, .sub) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* In a menu tile: tighter, and the tabs show only their icons when there is no room for words. */
+.tile .puffSheet { container-type: inline-size; }
+.tile .puffTabs button { min-height: 40px; }
+@container (max-width: 560px) { .puffTabs button span:not(.icon) { display: none; } }

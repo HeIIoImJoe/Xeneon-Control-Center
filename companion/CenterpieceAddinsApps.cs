@@ -262,7 +262,7 @@ partial class CenterpieceService
                 var d = J.Get(c.Snap("puffco"), "device");
                 if (d == null) return "none";
                 double l = left(c, d);
-                return J.S(d, "state") + "|" + (l < 0 ? -1 : (long)l) + "|" + (int)J.N(d, "battery") + "|" + J.B(d, "charging") + "|" + ((int)J.N(d, "stateId") == 7 ? ((int)J.N(d, "heater")).ToString() : "");
+                return J.S(d, "state") + "|" + (l < 0 ? -1 : (long)l) + "|" + (int)J.N(d, "battery") + "|" + J.B(d, "charging") + "|" + ((int)J.N(d, "stateId") == 7 || (int)J.N(d, "stateId") == 8 ? (int)J.N(d, "heater") + "/" + (int)J.N(d, "target") + "/" + (int)J.N(d, "addedHeat") : "");
             },
             Draw = (c, g, r) =>
             {
@@ -271,13 +271,22 @@ partial class CenterpieceService
                 if (d == null) { c.Text(g, "Puffco not connected", 12, FontStyle.Regular, t.Dim, r, StringAlignment.Center, true, StringAlignment.Center); return; }
                 int id = (int)J.N(d, "stateId");
                 double total = J.N(d, "total"), elapsed = J.N(d, "elapsed");
-                string value; double share = -1; Color tone = t.Text;
+                string value = ""; double share = -1; Color tone = t.Text;
                 double l = left(c, d);
                 if (l >= 0) { value = Duration((long)l); share = (total - l) / total; tone = t.Accent; }
-                else if (id == 7) { value = J.N(d, "heater") > 0 ? ((int)J.N(d, "heater")) + "°" : "Heating"; tone = t.Hot; }
+                // The tile's colours: blue on the way up, green at the target, red while boosted past the profile's heat.
+                double aim = J.N(d, "target"), basis = J.N(d, "base"), now = J.N(d, "heater"), added = J.N(d, "addedHeat");
+                if (basis > 0) aim = Math.Max(aim, basis + added);
+                bool heating = id == 7 || id == 8, boosted = heating && basis > 0 && aim > basis + 0.5;
+                if (id == 8 && l >= 0 && l < 8 && now > 0 && now < aim - 8) boosted = false; // cooling at the end
+                Color glow = boosted ? Color.FromArgb(255, 255, 72, 60) : aim > 0 && now >= aim - 6 ? Color.FromArgb(255, 48, 209, 88) : Color.FromArgb(255, 56, 160, 255);
+                if (l >= 0) { }
+                else if (id == 7) { value = J.N(d, "heater") > 0 ? ((int)J.N(d, "heater")) + "°" : "Heating"; if (J.Get(d, "warm") != null) share = Math.Min(0.99, J.N(d, "warm")); }
                 else value = J.S(d, "state");
                 int bat = (int)J.N(d, "battery");
-                string sub = (id == 7 ? "Preheating · " : id == 8 ? "Enjoy · " : "") + bat + "%" + (J.B(d, "charging") ? " charging" : "");
+                if (heating && aim > 0) tone = glow;
+                string sub = heating && aim > 0 ? (boosted ? "Boosted · " : "") + "Target " + (int)Math.Round(aim) + "°" + (id == 8 && now > 0 ? " · now " + (int)Math.Round(now) + "°" : "")
+                    : (id == 7 ? "Preheating · " : id == 8 ? "Enjoy · " : "") + bat + "%" + (J.B(d, "charging") ? " charging" : "");
                 c.Stat(g, r, "PUFFCO", value, sub, share, tone);
                 if (share < 0 && r.Height >= 80) c.Bar(g, r.X + 10, r.Bottom - 15, r.Width - 20, bat / 100.0, bat <= 20 ? t.Hot : t.Good);
             }

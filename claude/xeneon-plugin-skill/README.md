@@ -1,9 +1,9 @@
-# Xeneon Control Center Plugin Skill
+# TileDock Plugin Skill
 
-Write plugin tiles for [Xeneon Control Center](https://github.com/HeIIoImJoe/Xeneon-Control-Center) by describing them
+Write plugin tiles for [TileDock](https://github.com/HeIIoImJoe/Xeneon-Control-Center) by describing them
 to your own Claude, inside the app's plugin sandbox and security rules.
 
-**This needs the Xeneon Control Center app running on the same Windows PC.** The add-on is a small connector to that
+**This needs the TileDock app running on the same Windows PC.** The add-on is a small connector to that
 app plus the plugin guide (skill). It does nothing on its own.
 
 ## What it does
@@ -16,7 +16,7 @@ own Claude plan does the writing.
 
 ## Set up
 
-1. Install Xeneon Control Center and open it.
+1. Install TileDock and open it.
 2. In the app's editor, tap **Add**, then **Create plugin with AI**, and tap **Add to Claude**. This makes a private key
    on your PC that only these add-ons can read.
    - **Claude Desktop:** if your PC opens `.mcpb` files with Claude, Claude shows its install window. Otherwise open
@@ -28,15 +28,15 @@ own Claude plan does the writing.
      `claude plugin install xeneon-plugin-skill@xeneon-control-center`.
 3. Describe a tile in the app and tap **Create plugin with AI**, or just ask Claude.
 
-To remove it, tap **Remove from Claude** in the app (this deletes the key), then remove **Xeneon Control Center Plugin
+To remove it, tap **Remove from Claude** in the app (this deletes the key), then remove **TileDock Plugin
 Skill** in Claude's Extensions settings and the uploaded `xeneon-plugin-skill` on Claude's Plugins page, or run
 `claude plugin uninstall xeneon-plugin-skill@xeneon-control-center`.
 
 ## Privacy Policy
 
-- **Everything stays on your PC.** The connector talks only to Xeneon Control Center at `localhost` on the same PC.
+- **Everything stays on your PC.** The connector talks only to TileDock at `localhost` on the same PC.
   It makes no other network requests, and it never uploads your plugins anywhere.
-- **What is stored, and where:** plugin drafts and installed plugins are kept in Xeneon Control Center's own data folder
+- **What is stored, and where:** plugin drafts and installed plugins are kept in TileDock's own data folder
   on your PC. The connector's key is kept in your own Windows profile
   (`%LOCALAPPDATA%\Xeneon Control Center\skin-maker.json`), is only accepted from this PC, and is deleted when you tap
   **Remove from Claude**.

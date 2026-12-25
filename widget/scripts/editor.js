@@ -1003,7 +1003,7 @@ function openBackups() {
 
 function downloadLayout() {
   const blob = new Blob([JSON.stringify(S.config, null, 2)], { type: 'application/json' });
-  const a = h('a', { href: URL.createObjectURL(blob), download: 'Control Center layout ' + new Date().toISOString().slice(0, 10) + '.json' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: 'TileDock layout ' + new Date().toISOString().slice(0, 10) + '.json' });
   document.body.append(a);
   a.click();
   a.remove();

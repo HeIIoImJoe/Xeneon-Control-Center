@@ -1,6 +1,6 @@
 # Starter plugin: Now playing + CPU
 
-A working Xeneon Control Center plugin to copy and change. It shows what is playing with play, pause and skip, and one
+A working TileDock plugin to copy and change. It shows what is playing with play, pause and skip, and one
 reading from this PC (processor or memory), with a title you can set.
 
 1. In the editor, open **Add**, then **Add the starter plugin** under *Your plugins*. That copies this folder to

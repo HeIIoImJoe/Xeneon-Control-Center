@@ -1,9 +1,9 @@
 # Centerpiece Skin Skill
 
 Design interactive skins for the Finalmouse Centerpiece keyboard's screen by describing them to your own Claude, with
-[Xeneon Control Center](https://github.com/HeIIoImJoe/Xeneon-Control-Center).
+[TileDock](https://github.com/HeIIoImJoe/Xeneon-Control-Center).
 
-**This needs the Xeneon Control Center app running on the same Windows PC.** The add-on is a small connector to that
+**This needs the TileDock app running on the same Windows PC.** The add-on is a small connector to that
 app plus a design guide (skill). It does nothing on its own.
 
 ## What it does
@@ -15,7 +15,7 @@ Claude plan does the designing.
 
 ## Set up
 
-1. Install Xeneon Control Center and open it.
+1. Install TileDock and open it.
 2. In the app, open **Keyboard skins**, then **Interactive**, then **Add to Claude · Create skin with AI**, and tap
    **Add to Claude**. This makes a private key on your PC that only these add-ons can read.
    - **Claude Desktop:** if your PC opens `.mcpb` files with Claude, Claude shows its install window. Otherwise open
@@ -33,9 +33,9 @@ Claude's Extensions settings and the uploaded `centerpiece-skin-skill` on Claude
 
 ## Privacy Policy
 
-- **Everything stays on your PC.** The connector talks only to Xeneon Control Center at `localhost` on the same PC.
+- **Everything stays on your PC.** The connector talks only to TileDock at `localhost` on the same PC.
   It makes no other network requests, and it never uploads your designs or pictures anywhere.
-- **What is stored, and where:** designs, previews and built skins are kept in Xeneon Control Center's own data folder
+- **What is stored, and where:** designs, previews and built skins are kept in TileDock's own data folder
   on your PC. The connector's key is kept in your own Windows profile
   (`%LOCALAPPDATA%\Xeneon Control Center\skin-maker.json`), is only accepted from this PC, and is deleted when you tap
   **Remove from Claude**.

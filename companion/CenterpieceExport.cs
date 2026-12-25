@@ -138,11 +138,11 @@ partial class CenterpieceService
     {
         var b = new StringBuilder();
         b.Append(name).Append("\r\n\r\n");
-        b.Append(ext == "pak" ? "An interactive skin" : ext == "mp4" ? "A moving skin" : "A picture skin").Append(" for the screen of the Centerpiece keyboard, made with Xeneon Control Center.\r\n\r\n");
+        b.Append(ext == "pak" ? "An interactive skin" : ext == "mp4" ? "A moving skin" : "A picture skin").Append(" for the screen of the Centerpiece keyboard, made with TileDock.\r\n\r\n");
         b.Append("Files\r\n  ").Append(skin).Append(": the skin\r\n");
-        if (design != null) b.Append("  ").Append(design).Append(": its design, to change its layers and key effects in Xeneon Control Center (Interactive skins, beta)\r\n");
+        if (design != null) b.Append("  ").Append(design).Append(": its design, to change its layers and key effects in TileDock (Interactive skins, beta)\r\n");
         b.Append("\r\nTo put it on the keyboard\r\n");
-        b.Append("  Xeneon Control Center: in the Centerpiece tile, open Skins and add the ").Append(Path.GetExtension(skin)).Append(" file").Append(design != null ? " (keep the .design.json next to it and its design comes too)" : "").Append(", then put it in a slot.\r\n");
+        b.Append("  TileDock: in the Centerpiece tile, open Skins and add the ").Append(Path.GetExtension(skin)).Append(" file").Append(design != null ? " (keep the .design.json next to it and its design comes too)" : "").Append(", then put it in a slot.\r\n");
         b.Append("  Centerpiece Companion: add the ").Append(Path.GetExtension(skin)).Append(" file to one of the keyboard's skin slots.\r\n");
         if (wallpaper) b.Append("\r\nThis skin uses art from a Wallpaper Engine wallpaper. The art belongs to the wallpaper's creator: check their permission before sharing it, and credit them.\r\n");
         else if (ext != "pak" || design == null) b.Append("\r\nIf this skin or its art is someone else's work, it belongs to them: check their permission before sharing it, and credit them.\r\n");
@@ -152,7 +152,7 @@ partial class CenterpieceService
     // The design as it is shared: what the editor needs and nothing from this PC (no folders, user name or app data).
     static Dictionary<string, object> SharedDesign(object saved)
     {
-        return J.O("format", DesignFormat, "version", 1, "name", Scrub(J.S(saved, "name")), "madeWith", "Xeneon Control Center",
+        return J.O("format", DesignFormat, "version", 1, "name", Scrub(J.S(saved, "name")), "madeWith", "TileDock",
             "base", Scrub(J.Get(saved, "base")), "effects", Scrub(J.Get(saved, "effects")), "report", Scrub(J.Get(saved, "report")));
     }
 
