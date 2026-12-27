@@ -30,6 +30,21 @@ static class StartupTask
         catch (Exception) { return false; }
     }
 
+    // The program the task starts, or null without a task.
+    public static string Command()
+    {
+        try
+        {
+            using (var p = Process.Start(new ProcessStartInfo("schtasks", "/query /tn \"" + Name + "\" /xml") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
+            {
+                var xml = p.StandardOutput.ReadToEnd(); p.WaitForExit(15000);
+                var m = System.Text.RegularExpressions.Regex.Match(xml, "<Command>(.*?)</Command>");
+                return p.ExitCode == 0 && m.Success ? System.Net.WebUtility.HtmlDecode(m.Groups[1].Value).Trim().Trim('"') : null;
+            }
+        }
+        catch (Exception) { return null; }
+    }
+
     public static bool Register(string exe)
     {
         string file = null;

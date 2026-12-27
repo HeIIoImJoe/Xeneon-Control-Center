@@ -199,7 +199,7 @@ static class Standalone
                     // it shows, rather than on the next check 3 seconds later, so the button never gets a chance to appear.
                     for (int i = 0; i < 80 && browser != null && !Desktop; i++) { Thread.Sleep(100); NoFocus(); }
                 }
-                else { NoFocus(); if (LeftThePanel()) { Log.Write("standalone: the panel's window showed another page, so the panel was opened again"); Close(); continue; } }
+                else { NoFocus(); if (LeftThePanel()) { Log.Write("standalone: the panel's window showed another page, so the panel was opened again"); Close(); continue; } if (BackHome()) { Close(); continue; } }
             }
             wake.WaitOne(Math.Min(60000, 3000 * (1 + failures)));
         }
@@ -305,6 +305,90 @@ static class Standalone
         }, IntPtr.Zero);
     }
 
+    // ---------- The panel stays on its own screen ----------
+    // When the PC wakes, a screen can be missing for a moment: Windows then moves the panel to another one and leaves it
+    // there. So each check looks at which screen the panel is on, and puts it back once its own screen is there again.
+    static bool openedOnEdge; // opened on the Xeneon Edge: stay with it even if Windows gives it another number
+    static int astray;
+
+    static Screen HomeScreen()
+    {
+        var screens = Screen.AllScreens;
+        var chosen = screens.FirstOrDefault(s => s.DeviceName == ScreenChoice);
+        if (openedOnEdge) return chosen != null && EdgeShaped(chosen) ? chosen : screens.FirstOrDefault(EdgeShaped);
+        return chosen; // null while it is missing: wait for it
+    }
+
+    // What to do on this check: 0 nothing, 1 move it back, 2 open it again. Two checks in a row must agree, so a screen
+    // that is still settling is left alone; two moves are tried, then one reopening, then nothing until it is right again.
+    internal static int AstrayStep(bool known, bool right, ref int count)
+    {
+        if (!known || right) { count = 0; return 0; }
+        if (count < 1000) count++;
+        return count == 2 || count == 4 ? 1 : count == 6 ? 2 : 0;
+    }
+
+    // True when the panel should be opened again.
+    static bool BackHome()
+    {
+        if ((DateTime.Now - openedAt).TotalSeconds < 10) return false; // still opening
+        try
+        {
+            if (floating)
+            {
+                // It floats only because its screen was missing when it opened: open it again once the screen is back.
+                bool back = ScreenChoice != "floating" && ChosenScreen() != null;
+                astray = back ? astray + 1 : 0;
+                if (astray < 2) return false;
+                astray = 0;
+                Log.Write("standalone: the panel's screen is back, so the panel was opened on it again");
+                return true;
+            }
+            int id;
+            lock (gate) { if (browser == null) return false; id = browser.Id; }
+            var home = HomeScreen();
+            var window = IntPtr.Zero;
+            long largest = 0;
+            EnumWindows((w, l) =>
+            {
+                int pid;
+                Rect r;
+                GetWindowThreadProcessId(w, out pid);
+                if (pid != id || !IsWindowVisible(w) || !GetWindowRect(w, out r)) return true;
+                long area = (long)(r.Right - r.Left) * (r.Bottom - r.Top);
+                if (area > largest) { largest = area; window = w; }
+                return true;
+            }, IntPtr.Zero);
+            var at = IntPtr.Zero;
+            if (home != null) at = MonitorFromPoint(new Spot { X = home.Bounds.X + home.Bounds.Width / 2, Y = home.Bounds.Y + home.Bounds.Height / 2 }, 0);
+            bool known = window != IntPtr.Zero && at != IntPtr.Zero;
+            int step = AstrayStep(known, known && MonitorFromWindow(window, 2) == at, ref astray);
+            if (step == 0) return false;
+            if (step == 2) { Log.Write("standalone: the panel would not move back to " + home.DeviceName + ", so it was opened again"); return true; }
+            Log.Write("standalone: the panel was on another screen; moved back to " + home.DeviceName);
+            var old = IntPtr.Zero;
+            try { old = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (Exception) { } // real pixels, this thread only
+            try
+            {
+                var info = new MonitorInfo { Size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(MonitorInfo)) };
+                if (GetMonitorInfo(at, ref info))
+                    SetWindowPos(window, new IntPtr(-1), info.Screen.Left, info.Screen.Top, info.Screen.Right - info.Screen.Left, info.Screen.Bottom - info.Screen.Top, 0x0004 | 0x0010); // same order, no activate
+            }
+            finally { if (old != IntPtr.Zero) try { SetThreadDpiAwarenessContext(old); } catch (Exception) { } }
+        }
+        catch (Exception e) { Problem("checking the panel's screen: " + e.Message); }
+        return false;
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct Spot { public int X, Y; }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct MonitorInfo { public int Size; public Rect Screen, Work; public int Flags; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Spot p, uint otherwise);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr w, uint otherwise);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
     // The Xeneon Edge: a 2560x720 screen (or 720x2560 turned), told apart by its shape, since Windows may scale the numbers.
     public static bool EdgeShaped(Screen s)
     {
@@ -371,6 +455,7 @@ static class Standalone
             " --autoplay-policy=no-user-gesture-required" + NoVideoOverlays + " --window-position=" + b.X + "," + b.Y + " --window-size=" + b.Width + "," + b.Height +
             PanelGpu.SwitchFor((screen ?? Screen.FromRectangle(b)).DeviceName); // drawn on the card wired to its screen (PanelGpu.cs)
         floating = floats;
+        openedOnEdge = !floats && EdgeShaped(screen);
         try
         {
             var p = Process.Start(new ProcessStartInfo(edge, args) { UseShellExecute = false });

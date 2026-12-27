@@ -24,9 +24,10 @@ static class Welcome
     static readonly Color back = Color.FromArgb(24, 26, 31), card = Color.FromArgb(36, 39, 46), hover = Color.FromArgb(48, 52, 61),
         accent = Color.FromArgb(255, 122, 69), dim = Color.FromArgb(160, 166, 178);
 
-    static Form Build()
+    // The app's own window look: a heading, a line under it, and a column for the choices.
+    public static FlowLayoutPanel Window(string heading, string line, out Form f)
     {
-        var f = new Form
+        f = new Form
         {
             Text = "TileDock",
             FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
@@ -38,9 +39,16 @@ static class Welcome
         var list = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Dock = DockStyle.Fill, BackColor = back };
         f.Controls.Add(list);
 
-        list.Controls.Add(new Label { Text = "How do you want to use it?", Font = new Font("Segoe UI Semibold", 16f), AutoSize = true, Margin = new Padding(0, 0, 0, 4) });
-        list.Controls.Add(new Label { Text = "You can change this any time: right-click the TileDock icon in the tray (by the clock).",
+        list.Controls.Add(new Label { Text = heading, Font = new Font("Segoe UI Semibold", 16f), AutoSize = true, Margin = new Padding(0, 0, 0, 4) });
+        list.Controls.Add(new Label { Text = line,
             ForeColor = dim, AutoSize = true, MaximumSize = new Size(520, 0), Margin = new Padding(0, 0, 0, 14) });
+        return list;
+    }
+
+    static Form Build()
+    {
+        Form f;
+        var list = Window("How do you want to use it?", "You can change this any time: right-click the TileDock icon in the tray (by the clock).", out f);
 
         // What is in use now, so reopening it from the tray shows the current choice.
         string now = !Standalone.On ? "icue" : Standalone.ScreenChoice == "" ? "edge" : Standalone.ScreenChoice;
@@ -64,6 +72,12 @@ static class Welcome
             "A window you can move and resize, for a screen without touch. It can stay on top if you like (tray menu).", now == "floating",
             () => Apply(true, "floating", Screen.FromControl(f))));
 
+        if (Store.FirstRun)
+        {
+            var before = new LinkLabel { Text = "I have used it before: choose its folder", AutoSize = true, LinkColor = accent, ActiveLinkColor = Color.White, Margin = new Padding(0, 10, 0, 0) };
+            before.LinkClicked += (s, e) => OldCopy.Choose();
+            list.Controls.Add(before);
+        }
         var later = new LinkLabel { Text = "Decide later", AutoSize = true, LinkColor = dim, ActiveLinkColor = Color.White, Margin = new Padding(0, 10, 0, 0) };
         later.LinkClicked += (s, e) => f.Close();
         list.Controls.Add(later);
@@ -71,7 +85,7 @@ static class Welcome
     }
 
     // One choice: a title, a line under it, and the whole card clicks.
-    static Control Card(string title, string sub, bool current, Action pick)
+    public static Control Card(string title, string sub, bool current, Action pick)
     {
         var p = new Panel { Width = 520, BackColor = card, Margin = new Padding(0, 0, 0, 8), Padding = new Padding(14, 10, 14, 10), Cursor = Cursors.Hand, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimumSize = new Size(520, 0) };
         var t = new Label { Text = title + (current ? "   (now)" : ""), Font = new Font("Segoe UI Semibold", 11f), AutoSize = true, Location = new Point(14, 10), ForeColor = current ? accent : Color.White };

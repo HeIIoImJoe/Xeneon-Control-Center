@@ -380,6 +380,9 @@ static class Program
         int after;
         if (args.Length == 2 && args[0] == "--after" && int.TryParse(args[1], out after))
             try { System.Diagnostics.Process.GetProcessById(after).WaitForExit(30000); } catch (ArgumentException) { }
+        // A new download next to a copy that is already set up: offer to carry on there (OldCopy.cs).
+        if (args.Length == 2 && args[0] == "--carry-on") { OldCopy.CarryOn(args[1]); return; }
+        if (args.Length == 0 && OldCopy.Offer()) return;
         UpdateService.Tidy();
         bool first;
         using (var mutex = new Mutex(true, "XeneonControlCenter", out first))

@@ -299,7 +299,7 @@ The app looks for a new version on GitHub every few hours. When one is out, a ba
 
 If the new version also changes the widget, the panel says **New panel widget**. Tap **How**: it opens the app folder with **Control Center.icuewidget** selected. In iCUE, remove the old widget and add the new one. Your layout is kept on the PC.
 
-To update by hand instead: close the tray app (right-click, then **Exit**), replace every file except the `data` folder, then start it again and import the new widget in iCUE.
+To update by hand instead: download and unzip the new version anywhere, then run it. It finds the copy you already have and offers **Update that copy and carry on**, which puts the new files in your old folder and starts it there, with your layout, settings and sign-ins as they were. If it does not find your copy, choose **I have used it before: choose its folder** in the first window. Afterwards you can delete the new folder.
 
 ## Building from source
 

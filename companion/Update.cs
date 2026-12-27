@@ -25,6 +25,10 @@ using System.Windows.Forms;
 class UpdateService : Service
 {
     public const string Repo = "HeIIoImJoe/Xeneon-Control-Center";
+    // The project is moving to this name. GitHub sends the old address on to the new one, but its download links then carry
+    // the new name, so both are accepted, before and after the move. No other address ever is.
+    const string NextRepo = "HeIIoImJoe/TileDock";
+    const string ZipPattern = @"^(Xeneon-Control-Center|TileDock)-[\d.]+\.zip$";
     static readonly string appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
     static readonly string widgetFile = Path.Combine(appDir, "Control Center.icuewidget"); // carries this PC's key once KeyWidget has run
     public static readonly string Current = ReadVersion(Path.Combine(appDir, @"widget\manifest.json"));
@@ -82,7 +86,7 @@ class UpdateService : Service
             var tag = J.S(r, "tag_name").TrimStart('v', 'V');
             // Only a version number is an app release (the skins-library release, which holds downloads only, is not one).
             if (!Regex.IsMatch(tag, @"^\d+(\.\d+)+$")) throw new InvalidOperationException("The latest GitHub release (" + tag + ") is not a version of the app.");
-            object zip = J.A(r, "assets").FirstOrDefault(x => Regex.IsMatch(J.S(x, "name"), @"^Xeneon-Control-Center-[\d.]+\.zip$"));
+            object zip = J.A(r, "assets").FirstOrDefault(x => Regex.IsMatch(J.S(x, "name"), ZipPattern));
             object sums = J.A(r, "assets").FirstOrDefault(x => J.S(x, "name") == "SHA256SUMS.txt");
             object list = J.A(r, "assets").FirstOrDefault(x => J.S(x, "name") == "FILES.sha256");
             object listSig = J.A(r, "assets").FirstOrDefault(x => J.S(x, "name") == "FILES.sha256.sig");
@@ -185,28 +189,10 @@ class UpdateService : Service
             foreach (var file in Directory.GetFiles(top, "*", SearchOption.AllDirectories))
             {
                 var rel = file.Substring(top.Length + 1);
-                var dest = Path.Combine(appDir, rel);
-                Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                if (File.Exists(dest))
-                {
-                    try { File.Copy(file, dest, true); continue; }
-                    catch (IOException)
-                    {
-                        // An older ".old" can still be in use (the sensor helper runs with admin rights): step aside under another name.
-                        var old = dest + ".old";
-                        if (File.Exists(old)) try { File.Delete(old); } catch (Exception) { old = dest + "." + DateTime.Now.Ticks + ".old"; }
-                        File.Move(dest, old);
-                    }
-                }
-                File.Copy(file, dest, true);
+                PutFile(file, Path.Combine(appDir, rel));
             }
             // Widget files the new version no longer has would make the panel's widget look out of date, so they go.
-            var widgetNew = new HashSet<string>(Directory.GetFiles(Path.Combine(top, "widget"), "*", SearchOption.AllDirectories).Select(f => f.Substring(top.Length + 1)), StringComparer.OrdinalIgnoreCase);
-            foreach (var f in OwnFiles(Path.Combine(appDir, "widget")))
-            {
-                var rel = f.Substring(appDir.Length + 1);
-                if (!widgetNew.Contains(rel) && !rel.EndsWith(@"\key.js", StringComparison.OrdinalIgnoreCase) && !rel.EndsWith(".old")) try { File.Delete(f); } catch (Exception) { }
-            }
+            DropOldWidgetFiles(top, appDir);
             // The skins an older version shipped beside the program are copied to the downloads folder first (the ones the new list
             // still names), so they stay "downloaded". Downloads live in the data folder, which an update never touches.
             CenterpieceService.AdoptShipped();
@@ -239,6 +225,33 @@ class UpdateService : Service
         finally { try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch (Exception) { } }
     }
 
+    internal static void PutFile(string file, string dest)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(dest));
+        if (File.Exists(dest))
+        {
+            try { File.Copy(file, dest, true); return; }
+            catch (IOException)
+            {
+                // An older ".old" can still be in use (the sensor helper runs with admin rights): step aside under another name.
+                var old = dest + ".old";
+                if (File.Exists(old)) try { File.Delete(old); } catch (Exception) { old = dest + "." + DateTime.Now.Ticks + ".old"; }
+                File.Move(dest, old);
+            }
+        }
+        File.Copy(file, dest, true);
+    }
+
+    internal static void DropOldWidgetFiles(string from, string to)
+    {
+        var widgetNew = new HashSet<string>(Directory.GetFiles(Path.Combine(from, "widget"), "*", SearchOption.AllDirectories).Select(f => f.Substring(from.Length + 1)), StringComparer.OrdinalIgnoreCase);
+        foreach (var f in OwnFiles(Path.Combine(to, "widget")))
+        {
+            var rel = f.Substring(to.Length + 1);
+            if (!widgetNew.Contains(rel) && !rel.EndsWith(@"\key.js", StringComparison.OrdinalIgnoreCase) && !rel.EndsWith(".old")) try { File.Delete(f); } catch (Exception) { }
+        }
+    }
+
     // The files under a folder of the app, for clean-up: a folder link (junction or symbolic link) is never followed, so
     // nothing outside the app's folder can be deleted, wherever a link inside it points.
     static List<string> OwnFiles(string folder)
@@ -266,7 +279,7 @@ class UpdateService : Service
 
     static bool FromReleases(string url)
     {
-        return url != null && url.StartsWith("https://github.com/" + Repo + "/releases/download/", StringComparison.OrdinalIgnoreCase);
+        return url != null && new[] { Repo, NextRepo }.Any(r => url.StartsWith("https://github.com/" + r + "/releases/download/", StringComparison.OrdinalIgnoreCase));
     }
 
     // The hash SHA256SUMS.txt gives for one file ("<64 hex digits>  <name>" per line, as sha256sum writes it), or "".
@@ -377,8 +390,9 @@ class UpdateService : Service
                 if (entry == null) return;
                 string text;
                 using (var r = new StreamReader(entry.Open())) text = r.ReadToEnd();
-                if (!text.Contains("window.CC_KEY='';")) return; // already keyed
-                text = text.Replace("window.CC_KEY='';", "window.CC_KEY='" + Store.Token + "';");
+                var keyed = Regex.Replace(text, "window\\.CC_KEY='[^']*';", "window.CC_KEY='" + Store.Token + "';");
+                if (keyed == text) return; // already has this setup's key (one from another setup is replaced)
+                text = keyed;
                 entry.Delete();
                 using (var w = new StreamWriter(zip.CreateEntry("scripts/key.js", CompressionLevel.NoCompression).Open())) w.Write(text);
             }
@@ -404,6 +418,8 @@ class UpdateService : Service
     }
 
     // ---------- Versions and fingerprints ----------
+
+    internal static string VersionIn(string dir) { return ReadVersion(Path.Combine(dir, @"widget\manifest.json")); }
 
     static string ReadVersion(string manifest)
     {
