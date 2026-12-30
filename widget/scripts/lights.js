@@ -14,13 +14,21 @@ const lightWhy = (l) => !l ? '' : !l.offline ? (l.windowOnly ? WINDOW_ONLY : '')
   : /firmware/i.test(l.problem || '') ? 'Nanoleaf app only' : l.problem === 'Connecting' ? 'Connecting...' : 'Not answering';
 function lightColumn(l, f, more) {
   const why = h('span.lightWhy'), power = h('span.lightPower');
-  const node = h('div.column', null, f.node, why, power, more);
+  // Only its switch works from here: a switch in place of the slider and the colours.
+  const sw = h('button.lightSwitch', { hidden: true, 'aria-label': l.name + ' on or off', onclick: () => { const x = lightById(null, l.id); act('lights', 'power', { id: l.id, value: !(x && x.on) }); } }, icon('power'), h('b', null, l.name), h('span', null, ''));
+  const node = h('div.column', null, f.node, sw, why, power, more);
   return { node, update(d) {
     const now = lightById(d, l.id), p = nlWatts(nlFor(l.id, d));
+    const only = !!now && !!now.windowOnly;
+    sw.hidden = !only; f.node.hidden = only; if (more) more.hidden = only;
+    if (only) { sw.classList.toggle('on', !!now.on); setText(sw.lastChild, now.on ? 'On' : 'Off'); }
     f.update(d); setText(why, lightWhy(now)); why.classList.toggle('warn', !!(now && !now.offline && now.windowOnly));
-    setText(power, wattsText(p)); power.title = p && p.estimated ? 'Estimated by Nanoleaf' : '';
+    setText(power, wattsText(p)); const est = p && p.estimated ? 'Estimated by Nanoleaf' : ''; if (power.title !== est) power.title = est;
   } };
 }
+// Switching any of these brings Nanoleaf Desktop to the front for a moment.
+const lightsFlick = (list) => (list.some((l) => l.windowOnly && !l.offline) ? ' ⚠' : '');
+const FLICK_WHY = 'Includes a light switched through Nanoleaf Desktop, which jumps to the front for a moment';
 const COLORS = [['Warm white', '#ffc98a', 2700], ['Soft white', '#ffe3c4', 4000], ['Cool white', '#eef4ff', 6500], ['Red', '#ff1a1a'], ['Orange', '#ff6a00'], ['Yellow', '#ffd000'],
   ['Green', '#12d63a'], ['Teal', '#00c8b4'], ['Blue', '#1450ff'], ['Purple', '#8a2cff'], ['Pink', '#ff3fb0']];
 
@@ -39,14 +47,50 @@ function setLightColor(id, hex, kelvin) {
   return act('lights', 'color', { id, r: n >> 16, g: (n >> 8) & 255, b: n & 255, kelvin: kelvin || 0 });
 }
 
+// The last scenes picked on this screen, newest first: { id, light, name }. Kept in the browser, not in the layout.
+const LIGHT_SCENES_KEY = 'cc-light-scenes';
+let lightScenes = (() => { try { const x = JSON.parse(localStorage.getItem(LIGHT_SCENES_KEY) || '[]'); return Array.isArray(x) ? x : []; } catch (e) { return []; } })();
+function playScene(id, light, name) {
+  lightScenes = [{ id, light, name }, ...lightScenes.filter((s) => s.id !== id || s.name !== name)].slice(0, 12);
+  try { localStorage.setItem(LIGHT_SCENES_KEY, JSON.stringify(lightScenes)); } catch (e) { /* storage off: they last until a reload */ }
+  return act('lights', 'effect', { id, name });
+}
+const lightSwatch = (id, [title, hex, kelvin]) => h('button.lightDot', { 'aria-label': title, title, style: { background: hex }, onclick: () => setLightColor(id, hex, kelvin) });
+const LIGHT_DOTS = [0, 2, 3, 4, 6, 8, 9, 10].map((i) => COLORS[i]);
+
+// Any colour, or any white from warm to cool. Sent when a slider is let go.
+function anyColourSheet(id, name) {
+  const pop = popup(name + ': any colour');
+  pop.body.classList.add('nlBody');
+  const range = (label, min, max, value, cls, send) => h('label.nlField.anyColour', null, h('span', null, label), h('input' + cls, { type: 'range', min, max, value, 'aria-label': label, onchange: (e) => { e.target.blur(); send(Number(e.target.value)); } }));
+  let hue = 30, depth = 100;
+  const hex = (r, g, b) => '#' + [r, g, b].map((v) => Math.round(clamp(v, 0, 255)).toString(16).padStart(2, '0')).join('');
+  const colour = () => { // hue and depth at full brightness, as red, green and blue
+    const f = (n) => { const k = (n + hue / 60) % 6; return 255 * (1 - depth / 100 * Math.max(0, Math.min(k, 4 - k, 1))); };
+    setLightColor(id, hex(f(5), f(3), f(1)));
+  };
+  // Between the three whites already offered: warm 2700, soft 4000 and cool 6500 kelvin.
+  const white = (k) => {
+    const [a, b] = k < 4000 ? [COLORS[0], COLORS[1]] : [COLORS[1], COLORS[2]], f = (k - a[2]) / (b[2] - a[2]);
+    const at = (i) => { const x = parseInt(a[1].slice(i, i + 2), 16), y = parseInt(b[1].slice(i, i + 2), 16); return x + (y - x) * f; };
+    setLightColor(id, hex(at(1), at(3), at(5)), k);
+  };
+  pop.body.append(range('Colour', 0, 359, hue, '.hueBar', (v) => { hue = v; colour(); }), range('Strength', 5, 100, depth, '', (v) => { depth = v; colour(); }),
+    range('White: warm to cool', 2700, 6500, 4000, '.warmBar', white), h('p.nlNote', null, 'Lights that only do white, or only one white, get as close as they can.'));
+}
+
 // Stays open after each pick, over whatever list it was opened from.
 function lightSheet(id, name) {
   // One highlight across both groups: a scene and a colour can't both be showing.
+  const lamp = lightById(null, id);
   openSheet(name, async () => [
-    { heading: 'Scenes', note: 'Moving effects saved on the light' },
-    ...await rowsOf(act('lights', 'effects', { id }), (e) => ({ title: e.name, icon: 'star', active: e.active, stay: true, choice: 'look', tap: pick('lights', 'effect', { id, name: e.name }) })),
-    { heading: 'Colours', note: 'One steady colour' },
-    ...COLORS.map(([title, hex, kelvin]) => ({ title, color: hex, stay: true, choice: 'look', tap: () => setLightColor(id, hex, kelvin) })),
+    ...(lamp && !lamp.offline ? [{ title: 'On or off', icon: 'power', active: lamp.on, stay: true, toggles: true, isOn: () => { const l = lightById(null, id); return !(l && l.on); },
+      tap: () => { const l = lightById(null, id); act('lights', 'power', { id, value: !(l && l.on) }); } }] : []),
+    ...(lamp && lamp.windowOnly ? [{ title: 'Colours and scenes', sub: 'Only in the Nanoleaf app: this light\'s software is too old for them here', icon: 'palette' }] : [{ heading: 'Scenes', note: 'Moving effects saved on the light' }]),
+    ...lamp && lamp.windowOnly ? [] : await rowsOf(act('lights', 'effects', { id }), (e) => ({ title: e.name, icon: 'star', active: e.active, stay: true, choice: 'look', tap: () => playScene(id, name, e.name) })),
+    ...(lamp && lamp.windowOnly ? [] : [{ heading: 'Colours', note: 'One steady colour' },
+      ...COLORS.map(([title, hex, kelvin]) => ({ title, color: hex, stay: true, choice: 'look', tap: () => setLightColor(id, hex, kelvin) })),
+      { title: 'Any colour or white', sub: 'Choose with sliders', icon: 'palette', stay: true, tap: () => anyColourSheet(id, name) }]),
     // Playlists, the scene maker, paint, circadian, 4D, identify and power: only what these lights support.
     ...nlRows(id)
   ], true);
@@ -62,7 +106,133 @@ function roomPower(r, value) {
 
 TOGGLES.lights = ['Nanoleaf', 'light', 'light', (d) => (d.lights && d.lights.list && d.lights.list.length ? d.lights.list.some((l) => l.on) : undefined), (on) => act('lights', 'power', { value: on }), () => menus.lights[2]()];
 
+/* ---------- Turn off later, saved looks, and a light lent for a while (companion\LightLooks.cs) ---------- */
+
+const lightClock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const lightSleep = (d) => { const s = ((d || S.data).lights || {}).sleep; return s && s.at ? s : null; };
+const lightSleepWords = (s) => { const m = Math.ceil((s.at - Date.now()) / 60000); return m > 1 ? 'Off in ' + m + ' min' : 'Dimming'; };
+const lightSleepCancel = async () => { if (await act('lights', 'sleepCancel', {}) !== undefined) toast('The lights stay on.'); };
+const LIGHT_HOUSE_KEY = 'cc-lights-sleep-house';
+const lightHouse = () => { try { return localStorage.getItem(LIGHT_HOUSE_KEY) === '1'; } catch (e) { return false; } };
+// Home Assistant's lights, when it is connected: { id: 'hass:light.x', name }.
+const lightHassAll = () => (typeof hassAll === 'undefined' || !hassUp() ? [] : hassAll.entities.filter((e) => hassDomain(e.id) === 'light' && e.s !== 'unavailable').map((e) => ({ id: 'hass:' + e.id, name: e.n, on: e.s === 'on' })));
+async function lightSleepSet(minutes) {
+  // Lights a House check tile leaves on are left on here too.
+  const leave = [...new Set(tilesOfType('hasshouse').flatMap((t) => t.keepOn || []))];
+  const s = await act('lights', 'sleep', { minutes, house: lightHouse() && lightHassAll().length > 0, leave });
+  if (s) toast('The lights go off at ' + lightClock(s.at) + '. This PC has to stay on until then.');
+}
+function lightSleepRows() {
+  if (!lightList().length) return [];
+  const s = lightSleep(), hass = lightHassAll().length;
+  if (s) return [{ heading: 'Turn off later', note: 'Dims over the last minute, then off at ' + lightClock(s.at) + (s.house ? ', Home Assistant too' : '') }, { title: 'Cancel, leave the lights on', sub: lightSleepWords(s), icon: 'close', tap: lightSleepCancel }];
+  return [{ heading: 'Turn off later', note: 'Dims over the last minute. This PC has to stay on until then' + (lightList().some((l) => l.windowOnly) ? '. Lights that only switch on and off are left out' : '') },
+    ...[15, 30, 60].map((m) => ({ title: 'In ' + (m === 60 ? '1 hour' : m + ' minutes'), sub: 'At ' + lightClock(Date.now() + m * 60000), icon: 'clock', tap: () => lightSleepSet(m) })),
+    ...(hass ? [{ title: 'Home Assistant\'s lights too', sub: 'All but those House check leaves on', icon: 'home', active: lightHouse(), stay: true, toggles: true, isOn: lightHouse,
+      tap: () => { try { localStorage.setItem(LIGHT_HOUSE_KEY, lightHouse() ? '0' : '1'); } catch (e) { /* storage off: not kept */ } } }] : [])];
+}
+
+const lightLooks = (d) => ((d || S.data).lights || {}).looks || [];
+async function playLook(look) {
+  const r = await act('lights', 'look', { id: look.id });
+  if (r && r.failed) toast(look.name + ': ' + r.failed.slice(0, 3).join('. ') + (r.failed.length > 3 ? ' and ' + (r.failed.length - 3) + ' more' : '') + '. The rest changed.');
+}
+function lightLookRows() {
+  const looks = lightLooks();
+  if (!lightList().length) return [];
+  return [{ heading: 'Your looks', note: 'How every light was when you saved it' }, ...looks.map((l) => ({ title: l.name, sub: l.lights + (l.lights === 1 ? ' light' : ' lights'), icon: 'light', stay: true, tap: () => playLook(l) })),
+    { title: 'Save how it is now', icon: 'add', stay: true, tap: lightLookSave },
+    ...(looks.length ? [{ title: 'Delete a look', icon: 'trash', stay: true, tap: () => openSheet('Delete a look', () => looks.map((l) => ({ title: l.name, icon: 'trash', confirm: true, tap: () => act('lights', 'lookDelete', { id: l.id }) })), true) }] : [])];
+}
+function lightLookSave() {
+  const pop = popup('Save how it is now'), rooms = lightRooms();
+  const own = (rooms ? rooms.flatMap((r) => r.lights) : lightList()).filter((l, i, all) => !l.offline && all.findIndex((x) => x.id === l.id) === i);
+  // Home Assistant's lights: the ones on your tiles to start with, the others a tap away.
+  const shown = ((S.data.hass || {}).entities) || {}, list = [...own.filter((l) => !l.windowOnly).map((l) => ({ id: l.id, name: l.name, on: true })), ...lightHassAll().map((l) => ({ ...l, on: !!shown[l.id.slice(5)] }))];
+  const picked = new Set(list.filter((l) => l.on).map((l) => l.id)), out = own.filter((l) => l.windowOnly).map((l) => l.name);
+  const input = h('input', { type: 'text', maxLength: 40, placeholder: 'Film, work, gaming...', 'aria-label': 'Name of this look', autocomplete: 'off', onkeydown: (e) => { if (e.key === 'Enter') save.click(); } });
+  const save = h('button.pill', { onclick: async () => {
+    if (!input.value.trim()) return toast('Give it a name first.');
+    if (!picked.size) return toast('Choose at least one light.');
+    save.disabled = true;
+    const r = await act('lights', 'lookSave', { name: input.value.trim(), ids: [...picked] });
+    save.disabled = false;
+    if (r) { toast(input.value.trim() + ' saved.' + (r.missing > 0 ? ' ' + r.missing + (r.missing === 1 ? ' light did' : ' lights did') + ' not answer and ' + (r.missing === 1 ? 'is' : 'are') + ' left out.' : '')); pop.close(); }
+  } }, 'Save');
+  pop.body.classList.add('hassAdd');
+  pop.body.append(h('div.step', null, input, save), h('p.sub', null, 'Keeps on or off, brightness, and the colour or scene of the lights below. The same name again replaces the old one.'),
+    h('div.chips', null, list.map((l) => h('button' + (picked.has(l.id) ? '.on' : ''), { 'aria-pressed': String(picked.has(l.id)), onclick: (e) => { const b = e.currentTarget, on = !picked.has(l.id); if (on) picked.add(l.id); else picked.delete(l.id); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } }, l.name))));
+  if (out.length) pop.body.append(h('p.sub', null, 'Left out, as they only switch on and off: ' + out.join(', ') + '.'));
+  input.focus();
+}
+// Each look among the controls a button can use (editor.js). Only ever added to: an open list picks by its place.
+function lightControls() {
+  if (typeof CONTROLS === 'undefined') return;
+  for (const l of lightLooks()) if (!CONTROLS.some((c) => c[1] === 'lights.look' && c[2].id === l.id)) CONTROLS.push(['Lights as saved: ' + l.name, 'lights.look', { id: l.id }]);
+}
+
+// A light that may show one colour for a while and then go back: Nanoleaf's through Nanoleaf Desktop, or one of Home Assistant's.
+function lightLendList(saved) {
+  const rooms = lightRooms(), own = (rooms ? rooms.flatMap((r) => r.lights) : []).filter((l) => !l.windowOnly && l.id !== 'usb'), list = [...own.map((l) => [l.id, l.name]), ...lightHassAll().map((l) => [l.id, l.name + ' (Home Assistant)'])];
+  if (typeof hassFetch === 'function') hassFetch();
+  for (const id of saved || []) if (id && !list.some((x) => x[0] === id)) list.push([id, lightWindowOnly().some((l) => l.id === id) ? 'The light chosen before (cannot be used, see below)' : 'The light chosen before (not found now)']);
+  return [['', 'Off'], ...list];
+}
+// Never one that only works through Nanoleaf Desktop's window: that would bring the window up over a game or a call.
+const lightWindowOnly = () => { const rooms = lightRooms(); return [...(rooms ? rooms.flatMap((r) => r.lights) : []), ...lightList()].filter((l, i, all) => l.windowOnly && all.findIndex((x) => x.id === l.id) === i); };
+const lightLend = (id, color, seconds) => (lightWindowOnly().some((l) => l.id === id) ? Promise.resolve({ skipped: 'window' }) : id.startsWith('hass:') ? act('hass', 'lend', { entity: id.slice(5), color, seconds }) : tvOn(S.data) ? Promise.resolve({ skipped: 'mirror' }) : act('lights', 'lend', { id, color, seconds }));
+const lightLendEnd = (id) => (id.startsWith('hass:') ? act('hass', 'lendEnd', { entity: id.slice(5) }) : act('lights', 'lendEnd', { id }));
+
+// A light while an app uses the microphone (happens.js micApps): switched on in the Lights tile, for the usual call apps or the ones picked.
+const CALL_LIGHT_KEY = 'cc-call-light', CALL_COLOURS = { '': '#ff1a1a', white: '#ffe3c4' };
+const callLight = { on: 0, off: 0, at: 0, tried: false, busy: false, fails: 0, asks: 0, askAt: 0 };
+const callLightTile = () => tilesOfType('lights').find((t) => t.callLight);
+const callLightLit = (id) => { try { if (id === undefined) return localStorage.getItem(CALL_LIGHT_KEY) || ''; if (id) localStorage.setItem(CALL_LIGHT_KEY, id); else localStorage.removeItem(CALL_LIGHT_KEY); } catch (e) { /* storage off */ } return id || ''; };
+keepService('mic', () => !!callLightTile());
+async function checkCallLight() {
+  if (callLight.busy || !inWidget || popout || S.editing || !slotIsReal()) return;
+  if (!S.online) { callLight.at = 0; return; } // the app is starting again and puts lights back: lit afresh if the call goes on
+  const t = callLightTile(), lit = callLightLit();
+  if (!t && !lit) return;
+  const apps = t ? micApps(S.data) : [], now = Date.now(), c = callLight;
+  if (!apps) return; // not known yet
+  const only = (t && t.callApps) || [], on = only.length ? apps.some((a) => only.includes(a.app)) : !!t && (typeof micCalls === 'function' ? micCalls(S.data) || [] : apps).length > 0; // none picked: the usual call apps (soundmore.js)
+  callLight.busy = true;
+  try {
+    if (on) {
+      c.off = c.asks = c.askAt = 0; c.on = c.on || now;
+      if (now - c.on < 3000 || c.tried || (lit === t.callLight && c.at && now - c.at < 55 * 60000)) return; // three seconds, so a passing check of the microphone does nothing
+      if (lit && lit !== t.callLight) await lightLendEnd(lit); // the companion goes on trying if it does not answer
+      const r = await lightLend(t.callLight, CALL_COLOURS[t.callColor || ''] || CALL_COLOURS[''], 3600);
+      if (r !== undefined && !(r && r.skipped)) { c.at = now; c.fails = 0; callLightLit(t.callLight); }
+      else if (lit === t.callLight && ++c.fails < 5) c.at = now - 54 * 60000; // still lit from before: again in a minute
+      else c.tried = true; // not reached: said once, not again in this call
+    } else {
+      c.on = 0; c.tried = false; c.fails = 0; c.off = c.off || now;
+      if (lit && (!t || now - c.off >= 8000) && now >= c.askAt && c.asks < 5) {
+        // Remembered until it is really back. The companion keeps trying by itself; this only asks how it went.
+        const r = await lightLendEnd(lit);
+        if (r === undefined || (r && r.waiting)) c.askAt = now + 15000 * ++c.asks; else { callLightLit(''); c.at = c.asks = c.askAt = 0; }
+      }
+    }
+  } finally { callLight.busy = false; }
+}
+setInterval(() => { if (S.config) safely(() => { lightControls(); checkCallLight(); }); }, 2000);
+window.FIELD_KINDS = window.FIELD_KINDS || {};
+// A light to lend: a list, and which lights are not on it and why.
+FIELD_KINDS.lendLight = (target, key, label, value, apply, options) => {
+  const out = lightWindowOnly().map((l) => l.name);
+  return h('label.field.select', null, h('span', null, label), h('select', { onchange: (e) => { apply(e.target.value); if (drawer) drawer(); } }, options().map(([id, name]) => h('option', { value: id, selected: id === (value || '') }, name))),
+    out.length ? h('span.sub', null, 'Not offered, as they only work through Nanoleaf Desktop\'s window: ' + out.join(', ') + '.') : null);
+};
+FIELD_KINDS.callApps = (target, key, label, value, apply) => {
+  const on = value || [], list = [...new Set([...on, ...micPick().map((x) => x[0])])];
+  return h('div.field.wide', null, h('span', null, label), h('div.chips', null, list.length ? list.map((name) => h('button' + (on.includes(name) ? '.on' : ''), { onclick: () => { const next = on.includes(name) ? on.filter((x) => x !== name) : [...on, name]; apply(next.length ? next : null); if (drawer) drawer(); } }, name)) : null),
+    h('span.sub', null, list.length ? 'None picked means the usual call apps: Discord, Teams, Zoom, WhatsApp and browsers.' : 'The usual call apps: Discord, Teams, Zoom, WhatsApp and browsers. Others show here once they have used the microphone.'));
+};
+
 menus.lights = ['Scenes and colours', 'palette', () => openSheet('Lights', async () => [
+  ...lightSleepRows(), ...lightLookRows(),
   ...(S.data.lights && S.data.lights.appRunning ? [{ heading: 'Screen sync', note: 'PC mirror: the Desk lights follow this PC. TV mirror: the living room follows the TV. Tap a running one to stop' },
     ...(tvOf(S.data) ? [{ title: 'TV mirror', sub: tvOn(S.data) === undefined ? "Can't reach the TV controller" : tvOn(S.data) ? 'Running: tap to stop' : 'The TV and the ' + tvOf(S.data)[0].room + ' lights', icon: 'screen', active: !!tvOn(S.data), stay: true, tap: async () => { await setTvMirror(!tvOn(S.data)); } }] : []),
     { title: 'What each covers', sub: 'Lights left out, and why', icon: 'screen', stay: true, tap: () => screenSyncPopup() },
@@ -112,9 +282,12 @@ menus.lightwall = ['Nanoleaf', 'light', () => {
   let switches = [];
   const allOn = h('button.pill', { onclick: () => act('lights', 'power', { value: true }) }, 'All on');
   const allOff = h('button.pill', { onclick: () => act('lights', 'power', { value: false }) }, 'All off');
+  const later = h('button.pill.quiet', { onclick: () => (lightSleep() ? lightSleepCancel() : openSheet('Lights', lightSleepRows, true)) });
   const column = (l) => lightColumn(l, fader(lightSource(l.id)), press('palette', l.name + ' scenes and colours', () => lightSheet(l.id, l.name)));
   const refresh = () => {
     sync.update();
+    const s = lightSleep();
+    setText(later, s ? lightSleepWords(s) + ' · Cancel' : 'Turn off later');
     const total = nlWatts(nlAll());
     setText(watts, total ? 'Using ' + wattsText(total) : ''); watts.title = total && total.estimated ? 'Partly estimated by Nanoleaf' : '';
     const rooms = lightRooms(), lights = lightList();
@@ -143,7 +316,7 @@ menus.lightwall = ['Nanoleaf', 'light', () => {
             typeof connSetupButton === 'function' ? connSetupButton('nanoleaf', 'Add lights', 'add') : null)]));
       }
       const none = !lights.length && !(rooms && rooms.length);
-      allOn.hidden = allOff.hidden = none;
+      allOn.hidden = allOff.hidden = later.hidden = none;
       sheet.classList.toggle('wide', !none);
     }
     faders.forEach((f) => f.update(S.data));
@@ -154,10 +327,10 @@ menus.lightwall = ['Nanoleaf', 'light', () => {
       const up = now.lights.filter((l) => !l.offline);
       sw.disabled = !up.length;
       setText(sw, !up.length ? 'Offline' : (up.some((l) => l.on) ? 'Turn off' : 'Turn on') + (up.some((l) => l.windowOnly) ? ' ⚠' : ''));
-      sw.title = up.some((l) => l.windowOnly) ? 'Includes a light switched through Nanoleaf Desktop, which jumps to the front for a moment' : '';
+      sw.title = up.some((l) => l.windowOnly) ? FLICK_WHY : '';
     }
   };
-  sheet.replaceChildren(h('div.sheetTop', null, press('back', 'Back', closeSheet), h('b', null, 'Lights'), allOn, allOff, sync.node, watts), list);
+  sheet.replaceChildren(h('div.sheetTop', null, press('back', 'Back', closeSheet), h('b', null, 'Lights'), allOn, allOff, later, sync.node, watts), list);
   sheet.classList.remove('full');
   sheet.classList.add('wide');
   sheet.hidden = false;
@@ -165,24 +338,72 @@ menus.lightwall = ['Nanoleaf', 'light', () => {
   const timer = setInterval(() => { if (list.isConnected && !sheet.hidden) refresh(); else clearInterval(timer); }, 500);
 }];
 
+// All on, All off and the screen mirror, then colours for every light on a wide tile and the last scenes picked.
+// stack: down the side of a short tile, as many as its height holds.
+function lightBar(spot, stack) {
+  const text = (label, run) => h('button.lightKey', { onclick: run }, label);
+  const on = text('All on', () => act('lights', 'power', { value: true })), off = text('All off', () => act('lights', 'power', { value: false }));
+  const mirror = text('Mirror', () => { const m = mirrorOf(S.data); setMirror(!(m && m.running)); });
+  // On a tile with room for only one or two: one button that says what it does now.
+  let lit = false;
+  const either = text('All off', () => act('lights', 'power', { value: !lit }));
+  mirror.title = 'Mirror this PC\'s screen to the lights';
+  const scenes = text('Scenes', () => menus.lights[2]()), recent = h('div.lightRecent');
+  const later = text('', lightSleepCancel); // only while the lights are to go off later: counts down, a tap cancels
+  later.classList.add('on'); later.hidden = true;
+  const node = stack ? h('div.lightSide', null, ...(stack > 2 ? [on, off, scenes] : [either, scenes].slice(0, stack)), later)
+    : h('div.lightBar', null, on, off, later, mirror, spot.w >= 10 && h('div.lightDots', null, ...LIGHT_DOTS.map((c) => lightSwatch('', c))), spot.w >= 6 && recent);
+  let key = '';
+  return { node, update(d) {
+    const x = d.lights || {}, m = mirrorOf(d), all = x.list || [];
+    mirror.hidden = !x.appRunning || !m;
+    mirror.classList.toggle('on', !!(m && m.running));
+    lit = all.some((l) => l.on && !l.offline);
+    const s = lightSleep(d);
+    later.hidden = !s;
+    if (s) { setText(later, stack ? lightSleepWords(s).replace('Off in ', '') : lightSleepWords(s)); later.setAttribute('aria-label', lightSleepWords(s) + ', tap to cancel'); later.title = 'Tap to leave the lights on'; }
+    if (stack) (stack > 1 ? scenes : either).hidden = !!s; // its place on a short tile
+    off.disabled = !lit;
+    const flick = lightsFlick(all);
+    setText(on, 'All on' + flick); setText(off, 'All off' + flick);
+    setText(either, (lit ? 'All off' : 'All on') + flick);
+    if (on.title !== (flick && FLICK_WHY)) on.title = off.title = either.title = flick && FLICK_WHY;
+    const mine = lightScenes.filter((s) => { const l = lightById(d, s.id); return l && !l.offline; }), looks = lightLooks(d), next = JSON.stringify([mine, looks]);
+    if (next === key) return;
+    key = next;
+    recent.replaceChildren(...looks.map((l) => h('button.lightKey', { title: 'The lights as saved: ' + l.name, onclick: () => playLook(l) }, icon('light'), h('span', null, l.name))), ...mine.map((s) => h('button.lightKey', { title: s.name + ' on ' + s.light, onclick: () => playScene(s.id, s.light, s.name) }, icon('star'), h('span', null, s.name))));
+  } };
+}
+
 TYPES.lights = {
-  fields: [],
+  fields: [['callLight', 'Light during a call', 'lendLight', () => lightLendList(tilesOfType('lights').map((t) => t.callLight))],
+    ['callColor', 'It shows', 'select', () => [['', 'Red, so others know'], ['white', 'Soft white, for your face']], (t) => t.callLight],
+    ['callApps', 'Only for these apps', 'callApps', null, (t) => t.callLight]],
   compact: {
     label: 'Lights', icon: 'light', when: (s) => (s.w * CELL) / Math.max(1, lightList().length) < 80,
-    summary: () => { const l = lightList(), on = l.filter((x) => x.on).length; return !l.length ? 'No lights yet' : on ? on + ' of ' + l.length + ' on' : 'All off'; }
+    summary: (d) => { const l = lightList(), on = l.filter((x) => x.on).length; return !(d || S.data).lights ? 'Loading' : (d || S.data).lights.error ? 'Could not be read' : !l.length ? 'No lights yet' : lightSleep(d) ? lightSleepWords(lightSleep(d)) : on ? on + ' of ' + l.length + ' on' : 'All off'; }
   },
   build(t, node, spot) {
     const list = h('div.columns');
-    let key = null, faders = [];
+    let key = null, faders = [], bar = null;
     node.append(list);
     return (d) => {
-      const lights = lightList(), next = lights.map((l) => l.id + l.name).join();
+      // The bar: a row above the sliders on a tile four or more high, a stack beside them on a shorter one with the width for it.
+      const lights = lightList(), stack = spot.h > 3 ? 0 : clamp(Math.floor((spot.h * CELL - 24) / 52), 1, 3);
+      const next = lights.map((l) => l.id + l.name).join() + (d.lights ? '' : 'loading') + ((d.lights || {}).error || '');
       if (next !== key) {
         key = next;
-        faders = lights.map((l) => lightColumn(l, fader(lightSource(l.id)), spot.h > 3 && press('palette', l.name + ' scenes and colours', () => lightSheet(l.id, l.name))));
+        if (bar) bar.node.remove();
+        bar = lights.length && (!stack || (spot.w * CELL - 112) / lights.length >= 76) ? lightBar(spot, stack) : null;
+        node.classList.toggle('withBar', !!bar && !stack);
+        if (bar && stack) node.append(bar.node); else if (bar) node.prepend(bar.node);
+        faders = lights.map((l) => lightColumn(l, fader(lightSource(l.id)), spot.h > 2 && press('palette', l.name + ' scenes and colours', () => lightSheet(l.id, l.name))));
         list.replaceChildren(...(lights.length ? faders.map((c) => c.node)
-          : [h('p.problem', null, 'Pair your Nanoleaf lights on your PC: open the editor from the tray icon, then Connections.')]));
+          : !d.lights ? [h('p.problem', null, 'Loading')] : d.lights.error ? [h('p.problem', null, 'The lights could not be read: ' + d.lights.error)]
+          : [h('div.lwEmpty', null, spot.h > 2 && h('span.connMark', null, icon('light')), h('b', null, 'No lights yet'), spot.h > 2 && h('span.sub', null, 'Add your Nanoleaf lights once and each gets a slider here.'),
+            typeof connSetupButton === 'function' && connSetupButton('nanoleaf', 'Add lights', 'add'))]));
       }
+      if (bar) bar.update(d);
       faders.forEach((f) => f.update(d));
     };
   }
@@ -628,27 +849,55 @@ function nanoleafPower() {
 /* A tile of every Nanoleaf light drawn from its own layout: new lights appear with their real shape. */
 TYPES.nanoleafLayouts = {
   fields: [],
-  build(t, node) {
+  build(t, node, spot) {
+    const bar = spot && spot.h >= 4 && spot.w >= 4 ? lightBar({ w: Math.min(9, spot.w), h: spot.h }, 0) : null;
+    if (bar) { bar.node.hidden = true; node.classList.add('withBar'); node.append(bar.node); }
     const grid = h('div.nlTiles'), openNl = appButton('nanoleaf'); // while Nanoleaf Desktop is closed (core.js)
     node.append(grid, openNl);
+    // Whole cards only. Where cards with a slider do not all fit, each keeps its picture and switch (a tap on it has the
+    // rest), and what still does not fit goes behind "+N more", the page with every light.
+    const cols = Math.max(1, Math.floor(((spot ? spot.w : 6) * CELL - 28) / 148)), tall = (spot ? spot.h : 6) * CELL - (bar ? 96 : 30);
+    const rowsOfCards = (need) => Math.max(1, Math.floor((tall + 8) / (need + 8)));
     let key = null, cards = [];
     return (d) => {
       openNl.show(d.lights && d.lights.appRunning ? {} : d);
-      const list = nlAll(d), next = JSON.stringify(list.map((x) => [x.serial, x.name, x.shape]));
+      const x0 = d.lights, all = nlAll(d), tight = Math.ceil(all.length / cols) > rowsOfCards(168) || tall < 168, room = cols * rowsOfCards(tight ? 104 : 168);
+      const list = all.length > room ? all.slice(0, Math.max(1, room - 1)) : all, extra = all.length - list.length;
+      const why = all.length ? '' : !x0 ? 'Loading' : x0.error && !x0.list ? 'The lights could not be read: ' + x0.error : x0.appRunning ? 'Nanoleaf Desktop has no lights to show yet.' : 'Lights appear here while Nanoleaf Desktop is running on this PC.';
+      const next = JSON.stringify([why, extra, tight, list.map((x) => [x.serial, x.name, x.shape])]);
+      if (bar) { bar.node.hidden = !list.length; bar.update(d); }
       if (next !== key) {
         key = next;
         cards = list.map((x) => {
           const sub = h('span.sub');
           const pic = x.shape ? layoutDrawing(x.shape, () => 'var(--line)') : h('div', null, icon('light'));
-          const card = h('button.nlTile', { onclick: () => lightSheet(nlLightId(x), x.name) }, h('b', null, x.name), pic, sub);
-          return { serial: x.serial, card, sub, pic };
+          const id = nlLightId(x), face = h('button.nlTileFace', { 'aria-label': x.name + ' scenes and colours', onclick: () => lightSheet(id, x.name) }, h('b', null, x.name), pic, sub);
+          // Its own switch and brightness, and on a card with the width, its last scenes and a few colours.
+          const power = press('power', x.name + ' on or off', () => { const l = lightById(null, id); act('lights', 'power', { id, value: !(l && l.on) }); });
+          const slide = fader({ ...lightSource(id), label: '', icon: 'brightness', across: true }), more = h('div.nlTileMore');
+          const card = h('div.nlTile' + (tight ? '.tight' : ''), null, face, h('div.nlTileKeys', null, power, slide.node), more);
+          return { serial: x.serial, id, name: x.name, card, sub, pic, power, slide, more, moreKey: '' };
         });
-        grid.replaceChildren(...(cards.length ? cards.map((c) => c.card) : [h('p.problem', null, 'Lights appear here while Nanoleaf Desktop is running on this PC.')]));
+        grid.style.gridTemplateColumns = 'repeat(' + Math.min(cols, all.length || 1) + ', minmax(0, 1fr))';
+        const moreKey = extra > 0 && h('button.nlTile.nlMore', { onclick: () => menus.lightwall[2]() }, h('b', null, '+' + extra + ' more'));
+        if (moreKey && cols === 1 && room === 1) { cards[0].card.classList.add('withMore'); cards[0].card.append(moreKey); }
+        grid.replaceChildren(...(cards.length ? cards.map((c) => c.card).concat(moreKey && !moreKey.parentNode ? moreKey : []) : [h('p.problem', null, why)]));
       }
       for (const c of cards) {
         const now = list.find((x) => x.serial === c.serial);
         if (!now) continue;
         const l = lightById(d, nlLightId(now)), lit = !!(l && l.on && !l.offline);
+        const dead = !l || l.offline;
+        c.power.hidden = dead;
+        c.power.classList.toggle('on', lit);
+        c.slide.node.hidden = dead || !!l.windowOnly;
+        c.slide.update(d);
+        const roomy = !dead && !l.windowOnly && spot && spot.h >= 4 && (spot.w * CELL - 28) / Math.min(list.length, cols) >= 230 && rowsOfCards(222) >= Math.ceil(list.length / cols);
+        const mine = lightScenes.filter((s) => s.id === c.id).slice(0, 2), moreKey = roomy ? JSON.stringify(mine) : '';
+        if (moreKey !== c.moreKey) {
+          c.moreKey = moreKey;
+          c.more.replaceChildren(...(roomy ? [...mine.map((s) => h('button.lightKey', { onclick: () => playScene(s.id, s.light, s.name) }, icon('star'), h('span', null, s.name))), ...LIGHT_DOTS.map((x) => lightSwatch(c.id, x))] : []));
+        }
         setText(c.sub, (!l || l.offline ? 'Not answering' : lit ? 'On ' + Math.round(l.brightness || 0) + '%' : 'Off') + (now.power ? ' · ' + wattsText(now.power) : '') + (now.fourD ? ' · 4D ' + now.fourD.mode : ''));
         c.pic.style.opacity = lit ? '1' : '0.45';
         c.pic.querySelectorAll('.part').forEach((p) => colourPart(p, lit ? 'var(--accent)' : 'var(--line)'));

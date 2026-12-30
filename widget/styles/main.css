@@ -2973,8 +2973,8 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .itStatus > .itEmpty { grid-column: 1 / -1; }
 .calWeek > .calEmpty { grid-column: 1 / -1; }
 /* A tile that needs setting up stays dimmed, but its instructions are read at full strength. */
-.tile.missing:has(> .problem:not(:empty)) { opacity: 1; }
-.tile.missing:has(> .problem:not(:empty)) > :not(.problem) { opacity: 0.5; }
+.tile.missing.says.says { opacity: 1; } /* .says, .waits: core.js markParts */
+.tile.missing.says.says > :not(.problem) { opacity: 0.5; }
 /* Tile headers: the title keeps its room; a long hint beside it shortens instead. */
 .checklist .top > b { flex: 0 0 auto; min-width: 0; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Game library chips scroll sideways on a narrow tile instead of pushing the buttons off the edge. */
@@ -3314,6 +3314,7 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .msiRefreshRow { display: flex; align-items: center; gap: 0.6em; min-width: 0; margin-top: auto; }
 .msiRefresh { flex: none; display: inline-flex; align-items: center; gap: 0.45em; }
 .msiRefresh.armed { background: #c0392b; color: #fff; }
+.msiSeg button.armed { background: #c0392b; color: #fff; }
 .msiWhen { flex: 1; min-width: 0; font-size: 0.78em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msiNote { margin: 0; font-size: 0.8em; }
 .msiTile.missing .msiBody { opacity: 0.35; pointer-events: none; }
@@ -3793,7 +3794,7 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 
 /* ---------- Waiting covers on every tile (connections.js connTileWatch) ---------- */
 /* The tile's own parts stay hidden under the cover, so none peeks out below it (a faint line on Light layouts). */
-.tile:has(> .connWait) > :not(.connWait, .cover) { visibility: hidden; }
+.tile.waits > :not(.connWait, .cover) { visibility: hidden; }
 /* Two cells wide: the tile's name takes two lines rather than being cut ("Scenes and colo..."), and the Set up button
    fits inside the tile, its words wrapping onto a second line when they must ("Set up Web clip", "Add a printer"). */
 @container (max-width: 190px) {
@@ -3848,7 +3849,7 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .columns.winmixer > .column > .round { position: absolute; z-index: 1; top: 6px; right: 6px; width: 36px; height: 36px; font-size: 0.85em;
   background: color-mix(in srgb, var(--surface) 75%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent); }
 .columns.winmixer > .column > .round:active { background: var(--line); }
-.columns.winmixer > .column:has(> .round) > .fader .face > :first-child { align-self: flex-start; margin-left: 6px; }
+.columns.winmixer > .column.withRound > .fader .face > :first-child { align-self: flex-start; margin-left: 6px; }
 .columns.winmixer > .column:has(> .round) .meter { top: 48px; height: auto; }
 .columns.winmixer:has(> .column > .round) > .columns > .column::after { display: none; }
 

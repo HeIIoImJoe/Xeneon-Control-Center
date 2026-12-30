@@ -271,8 +271,9 @@ function connFor(t) {
   if ((ty === 'media' && t.from === 'ytm') || (ty === 'fader' && src === 'ytm') || (ty === 'menu' && w === 'music')) return 'ytm';
   if (ty === 'discord' || w === 'discordMic' || w === 'discordDeafen' || (ty === 'menu' && w === 'discord')) return 'discord';
   if (ty === 'lights' || ty === 'nanoleafLayouts' || (ty === 'fader' && src === 'light') || ['lights', 'lightwall', 'screenSync', 'pcSync', 'tvSync', 'nanoleafMore'].includes(w)) return 'nanoleaf';
+  if (ty === 'cameras' && (t.hassCams || []).length && !((S.data.cameras || {}).list || []).length) return 'hass';
   if (ty === 'cameras' || (ty === 'menu' && (w === 'cameras' || w === 'doorbell'))) return 'cameras';
-  if (ty === 'hass' || ty === 'hassroom') return 'hass';
+  if (/^hass/.test(ty)) return 'hass';
   if (ty === 'bambu' || ty === 'bambuCam' || w === 'bambu' || w === 'bambuLight') return 'bambu';
   if (ty === 'clip' || (ty === 'menu' && w === 'clip')) return 'clip';
   if (/^obs/.test(ty) || (ty === 'menu' && w === 'obs')) return 'obs';
@@ -291,6 +292,7 @@ function connNeeds(t) {
   if (!c) return null;
   if (id === 'twitch' && typeof stData === 'function' && ((stData().twitch || {}).signedIn || (stData().kick || {}).signedIn)) return null;
   if (!connKnown(c)) return null; // its data has not arrived yet: never ask about something that may well be connected
+  if (connFailed(c)) return null; // it could not be read this time: the tile says so itself
   const st = connState(c);
   return st.kind === 'setup' || st.kind === 'bad' ? c : null;
 }
@@ -298,6 +300,8 @@ function connNeeds(t) {
 // The part of the companion's data each connection's state reads (pinned streamers live in the layout).
 const CONN_DATA = { ytm: 'ytm', sonar: 'sonar', steam: 'games', discord: 'discord', nanoleaf: 'lights', cameras: 'cameras', hass: 'hass', bambu: 'bambu',
   radar: 'it', clip: 'clip', obs: 'obs', twitch: 'streams', kick: 'streams', youtube: 'streams', rail: 'transport', traffic: 'traffic', wallpaperengine: 'wallpapers' };
+// A service that threw sends { error } and nothing else (Core.cs, Service).
+const connFailed = (c) => { const x = CONN_DATA[c.id] && watch(() => S.data[CONN_DATA[c.id]]); return !!x && !!x.error && Object.keys(x).length === 1; };
 const connKnown = (c) => !CONN_DATA[c.id] || (S.data && watch(() => S.data[CONN_DATA[c.id]]) !== undefined);
 
 // A plugin that names needsConnection in its manifest: its settings there must be filled (a secret one, kept on the PC).

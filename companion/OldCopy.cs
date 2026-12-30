@@ -16,7 +16,7 @@ using Microsoft.Win32;
 // in its data folder, and Start with Windows, stay exactly as they were. Nothing happens without a click.
 static class OldCopy
 {
-    const string Exe = "Xeneon Control Center.exe";
+    const string Exe = "Xeneon Control Center.exe", VersionFile = @"widget\manifest.json";
     static readonly string here = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
     // The only things ever copied: what the download itself holds, in case it was unzipped among other files. Never data.
     static readonly string[] folders = { "widget", "speed", "go2rtc", "studio", "sensors", "claude", ".claude-plugin", "skins", @"docs\plugin-template" };
@@ -154,10 +154,12 @@ static class OldCopy
             foreach (var f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
             {
                 var rel = f.Substring(from.Length + 1);
-                if (!rel.Equals(@"widget\scripts\key.js", StringComparison.OrdinalIgnoreCase)) UpdateService.PutFile(f, Path.Combine(to, rel));
+                if (!rel.Equals(@"widget\scripts\key.js", StringComparison.OrdinalIgnoreCase) && !rel.Equals(VersionFile, StringComparison.OrdinalIgnoreCase)) UpdateService.PutFile(f, Path.Combine(to, rel));
             }
         }
         foreach (var name in files) if (File.Exists(Path.Combine(from, name))) UpdateService.PutFile(Path.Combine(from, name), Path.Combine(to, name));
+        // Last of all: it says which version the folder has, so a copy that stopped half way is offered again.
+        UpdateService.PutFile(Path.Combine(from, VersionFile), Path.Combine(to, VersionFile));
         UpdateService.DropOldWidgetFiles(from, to);
     }
 

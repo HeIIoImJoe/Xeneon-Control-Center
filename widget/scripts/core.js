@@ -221,11 +221,13 @@ window.addEventListener('error', (e) => panelLog('error: ' + e.message + ' at ' 
 window.addEventListener('unhandledrejection', (e) => panelLog('error: ' + ((e.reason && e.reason.message) || e.reason)));
 
 async function act(service, action, args) {
+  const ask = inlineAsk;
   try {
     const { result } = await api('do', { service, action, args: args || {} });
     pollSoon();
     return result === undefined ? null : result;
   } catch (e) {
+    if (ask) { ask.why = e instanceof TypeError ? 'The companion app is not running.' : e.message; return; } // said in the tile's own list
     toast(e instanceof TypeError ? 'The companion app is not running.' : e.message);
     if (ffmpegNeeded(e.message)) ffmpegPopup(e.message);
   }
@@ -272,10 +274,60 @@ function pollSoon() {
 // the screen count, so a button pressed later does not keep a service busy.
 const SEEN = new Set();
 let watching = 0;
+let drawn = new Set(); // what the last drawing of the tiles read
+let asked = null; // the services named in the last ask (null: none yet, which asks for them all)
+const READINGS = ['system', 'hardware', 'sensors'];
+// Only ever shown, never a pop-up or a sound: these rest while nobody can see the panel.
+const RESTS = new Set([...READINGS, 'audio', 'sonar', 'display', 'network']);
 function watched(data) {
   return new Proxy(data, { get(t, k) { if (watching && typeof k === 'string' && k in t) SEEN.add(k); return t[k]; } });
 }
 function watch(fn) { watching++; try { return fn(); } finally { watching--; } }
+function unwatched(fn) { const was = watching; watching = 0; try { return fn(); } finally { watching = was; } }
+
+// Readings needed whatever page shows: a switched-on rule watches one, a graph on another page keeps its last minute and
+// hour, or a plugin may read them. The ping, which asks the internet, only while something shows it, graphs it or watches it.
+const readingRules = () => (popout ? [] : ((S.config && S.config.rules) || []).filter((r) => r.on && r.when !== 'foreground' && r.when !== 'event' && r.metric));
+const pluginReads = () => typeof pluginMay === 'function' && unwatched(() => pluginList().some((p) => pluginMay(p.id, 'metrics:read')));
+function keptServices() {
+  if (!inWidget) return [...READINGS, 'ping']; // the editor's pickers list every reading
+  const panels = (S.config && S.config.panels) || {}, rules = readingRules();
+  const names = new Set([S.panel, S.home, ...(popout ? [] : ((S.config && S.config.rules) || []).filter((r) => r.on && r.when === 'foreground').map((r) => r.panel))]);
+  const tiles = [...names].flatMap((n) => (panels[n] && panels[n].tiles) || []).filter((t) => !popout || t.id === popout);
+  const bar = !popout && panel() && panel().bar && panel().bar.on ? panel().bar.parts || [] : [];
+  const all = unwatched(metrics), plugins = pluginReads();
+  // A gauge with no fixed top is drawn against its own last minute, so that is kept too.
+  const past = (t) => t.type === 'sensor' && (t.style === 'graph' || (!!t.style && t.style !== 'number' && (t.ids || []).some((id) => all[id] && !all[id].max)));
+  const kept = tiles.some(past) || rules.length || plugins ? [...READINGS] : [];
+  if (typeof happensNeeds === 'function') kept.push(...unwatched(happensNeeds)); // what "When this happens" rules watch (happens.js)
+  if (plugins || rules.some((r) => r.metric === 'ping') || bar.some((x) => (x.kind === 'network' && !x.noPing) || x.metric === 'ping')
+    || tiles.some((t) => (t.ids || []).includes('ping') && (popout || onScreen(t) || past(t)))) kept.push('system', 'ping');
+  return kept;
+}
+// Something new came on screen (a page, a sheet): the companion hears it now rather than at the next ask, up to 1.5 seconds away.
+function wantNow(names) {
+  if (!asked || !S.online) return;
+  names.forEach((k) => asked.add(k));
+  api('state?want=' + encodeURIComponent([...asked].join(','))).catch(() => {});
+}
+// A check that breaks is written down once and stops only itself: it must not read as "the PC is not answering".
+const broken = new Set();
+function safely(fn) {
+  try { return fn(); } catch (e) { const k = String(e && e.stack || e).slice(0, 300); if (!broken.has(k)) { broken.add(k); console.error(e); } }
+}
+// Whether a reply holds news the tiles should show at once. The rest waits for the redraw at the next full second: this PC's
+// readings and a song's position, which change every second, and services no tile here shows.
+function newsFor(changed, was, now) {
+  if (!inWidget || !changed) return true; // the editor, or a companion that does not say
+  const song = (x) => JSON.stringify({ ...x, position: 0 });
+  return changed.some((k) => drawn.has(k) && !READINGS.includes(k) && (!/^(media|ytm|spotify)$/.test(k) || song(was[k]) !== song(now[k])));
+}
+// Every tile is drawn again at each full second, which is also what moves the clocks on. Nothing while nobody can see it.
+let draws = 0;
+(function eachSecond() {
+  setTimeout(eachSecond, 1005 - (Date.now() % 1000));
+  if (S.config && S.online && panelQuiet !== 'unseen') update();
+})();
 
 async function poll() {
   clearTimeout(pollTimer);
@@ -285,30 +337,41 @@ async function poll() {
   try {
     // The companion holds the request until something changes (at most 1.5 seconds).
     // Tell the companion which services this screen showed since the last ask, so the rest can rest.
-    const want = SEEN.size ? 'want=' + encodeURIComponent([...SEEN].join(',')) : '';
+    const again = S.online && S.data.version !== undefined, unseen = panelQuiet === 'unseen';
+    const names = new Set([...SEEN, ...[...drawn].filter((k) => !unseen || !RESTS.has(k)), ...(S.config ? keptServices() : []), ...sheetService()]);
     SEEN.clear();
-    const data = await api(S.online && S.data.version !== undefined ? 'state?after=' + S.data.version + (want ? '&' + want : '') : 'state' + (want ? '?' + want : ''));
+    // Naming none is an answer too: a page of clocks needs nothing read.
+    const want = names.size || again ? 'want=' + encodeURIComponent([...names].join(',')) : '';
+    asked = want ? names : null;
+    const data = await api(again ? 'state?after=' + S.data.version + '&' + want : 'state' + (want ? '?' + want : ''));
+    if (!asked) asked = new Set(Object.keys(data));
+    const was = S.data, drew = draws;
     S.data = watched(data);
     if ((!inWidget || standalone || popout) && S.pages && S.pages !== data.pages && !saveTimer) return location.reload();    S.pages = data.pages;
     const wasOffline = !S.online;
     S.online = true;
     if (!S.config) await loadConfig();
-    else if (data.rev !== S.rev && !saveTimer && !S.dragging) { await loadConfig(); configReplaced(); }
-    else if (wasOffline) layout();
+    else if (data.rev !== S.rev && !saveTimer && !S.dragging) { await loadConfig(); safely(configReplaced); }
+    else if (wasOffline) safely(layout);
     // Graphs keep one reading per second however often changes arrive.
-    if (Date.now() - recordedAt >= 950) { recordedAt = Date.now(); recordHistory(); }
-    update();
-    if (typeof checkPopouts === 'function') checkPopouts(); // a tile popped out or put back (popout.js)
+    if (Date.now() - recordedAt >= 950) { recordedAt = Date.now(); safely(recordHistory); }
+    if (((was.foreground || {}).locked || false) !== ((data.foreground || {}).locked || false)) safely(applyQuiet);
+    if (draws === drew && panelQuiet !== 'unseen' && newsFor(data.changed, was, data)) safely(update);
+    safely(sheetFresh);
+    if (typeof checkPopouts === 'function') safely(checkPopouts); // a tile popped out or put back (popout.js)
     if (!popout) { // a pop-out window leaves these to the panel, so nothing shows or sounds twice
-      watch(runRules); // rules watch readings whatever page is showing
-      checkDoorbell();
-      checkDiscordNotes();
-      checkDiscordCalls();
-      checkNoteAlarms();
-      checkTimers();
-      if (typeof checkFood === 'function') checkFood();
-      if (typeof checkParcels === 'function') checkParcels();
-      if (typeof checkUpdate === 'function') checkUpdate();
+      safely(() => watch(runRules)); // rules watch readings whatever page is showing
+      safely(() => checkHappens()); // and what they wait for (happens.js)
+      safely(() => holdTick());
+      // Looked up by name each time and each on its own, so one that breaks leaves the others and the panel working.
+      safely(() => checkDoorbell());
+      safely(() => checkDiscordNotes());
+      safely(() => checkDiscordCalls());
+      safely(() => checkNoteAlarms());
+      safely(() => checkTimers());
+      if (typeof checkFood === 'function') safely(() => checkFood());
+      if (typeof checkParcels === 'function') safely(() => checkParcels());
+      if (typeof checkUpdate === 'function') safely(() => checkUpdate());
     }
   } catch (e) {
     const unpaired = e.status === 401 && inWidget;
@@ -352,7 +415,7 @@ function setPanel(name) {
 const panel = () => S.config.panels[S.panel];
 
 function ensurePanel() {
-  if (panel()) return;
+  if (popout || panel()) return; // a pop-out never brings back a panel that was removed
   // A new panel on a screen of its own (not an iCUE widget) gets cells sized to that screen, as "Fit to this screen".
   S.config.panels[S.panel] = { w: 2536, h: 696, tiles: [], ...(standalone && !fitScreen ? { fit: true, fitted: true } : {}) };
   if (inWidget && slotIsReal()) [panel().w, panel().h] = nativeSize();
@@ -395,17 +458,18 @@ function reflowPages(p) {
 
 let saveTimer = 0, saving = Promise.resolve();
 function save() {
+  if (S.editing && S.saved) S.saved = JSON.stringify(S.config); // what the next Undo step goes back to
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     // One save at a time, each saying which version it was based on.
-    saving = saving.then(async () => {
+    saving = saving.catch(() => {}).then(async () => { // a reload that failed must not stop later saves
       try { S.rev = (await api('config?base=' + S.rev, S.config)).rev; saveTimer = 0; }
       catch (e) {
         saveTimer = 0;
         if (e.status !== 409) return toast('Could not save: ' + e.message);
         // Another screen changed the layout first: take theirs rather than overwrite it.
+        try { await loadConfig(); } catch (x) { return toast('The layout was changed on another screen. It is read again as soon as the app answers.'); } // poll() does that
         toast('The layout was changed on another screen, so this one was reloaded.');
-        await loadConfig();
         if (typeof configReplaced === 'function') configReplaced();
       }
     });
@@ -463,7 +527,9 @@ function metrics() {
     // Nanoleaf power use, the total and each light; ones Nanoleaf only estimates say "(estimated)" (lights.js).
     ...(typeof nanoleafPower === 'function' ? nanoleafPower() : []),
     // Home Assistant sensors (hass.js) and OBS's stats (obs.js), so rules and gauges can use them.
-    ...(typeof hassMetrics === 'function' ? hassMetrics() : []), ...(typeof obsMetrics === 'function' ? obsMetrics() : [])]) {
+    // Both send their news by themselves once connected, so they count as shown only where one of their readings is.
+    ...(typeof hassMetrics === 'function' ? (readingUsed('hass:') ? hassMetrics() : unwatched(hassMetrics)) : []),
+    ...(typeof obsMetrics === 'function' ? (readingUsed('obs:') ? obsMetrics() : unwatched(obsMetrics)) : [])]) {
     if (Number.isFinite(m.value)) all[m.id] = m;
   }
   // FPS from the helper stands in for iCUE's, so FPS tiles work either way.
@@ -475,6 +541,14 @@ function metrics() {
     if (m) all[id] = { ...m, id, alias: true };
   }
   return all;
+}
+
+// Whether a tile, bar part, rule or plugin uses readings whose id starts so.
+function readingUsed(start) {
+  if (!inWidget) return true;
+  const uses = (id) => typeof id === 'string' && id.startsWith(start), c = S.config || {};
+  const walk = (t) => (t.ids || []).some(uses) || uses(t.metric) || (t.tiles || []).some(walk);
+  return Object.values(c.panels || {}).some((p) => (p.tiles || []).some(walk) || ((p.bar && p.bar.parts) || []).some(walk)) || (c.rules || []).some((r) => uses(r.metric)) || pluginReads();
 }
 
 // What each 'icue:<id>' in the layout measured: iCUE's own name for it (the companion remembers these while the
@@ -518,11 +592,19 @@ function standIn({ part, what }, all) {
   return null;
 }
 
+S.hour = {};
 function recordHistory() {
+  // Readings nobody asked for are left as they last were: a graph must not draw them as a flat line.
+  const live = !asked || READINGS.some((k) => asked.has(k));
   for (const m of Object.values(metrics())) {
+    if (!live && !/^(icue|hass|obs|nl):/.test(m.id)) continue;
     const list = S.history[m.id] || (S.history[m.id] = []);
     list.push(m.value);
     if (list.length > 60) list.shift();
+    // The last hour too, thinned to the average of each half minute, for graphs that look further back.
+    const long = S.hour[m.id] || (S.hour[m.id] = { list: [], sum: 0, n: 0, from: Date.now() });
+    long.sum += m.value; long.n++;
+    if (Date.now() - long.from >= 30000) { long.list.push(long.sum / long.n); if (long.list.length > 120) long.list.shift(); long.sum = long.n = 0; long.from = Date.now(); }
   }
 }
 
@@ -533,13 +615,14 @@ function runRules() {
   // While editing, app rules wait; the app in front is looked at afresh once editing ends.
   if (!inWidget || S.editing || !slotIsReal()) { appRule.app = null; return; }
   runAppRules();
+  const rules = readingRules();
+  if (!rules.length) return; // no reading is watched, so none is asked for
   const all = metrics();
-  for (const rule of S.config.rules || []) {
-    if (rule.when === 'foreground') continue;
+  for (const rule of rules) {
     const m = all[rule.metric];
-    if (!rule.on || !m) continue;
+    if (!m) continue;
     const met = rule.op === 'below' ? m.value < rule.value : m.value > rule.value;
-    if (met && ruleState[rule.id] === false) act('actions', 'run', { rule: rule.id, cooldown: rule.cooldown || 60, steps: rule.steps || [] });
+    if (met && ruleState[rule.id] === false) runSteps(rule.steps || [], { rule: rule.id, cooldown: rule.cooldown || 60 });
     ruleState[rule.id] = met;
   }
 }
@@ -749,8 +832,10 @@ function applyQuiet() {
   if (now !== panelQuiet) {
     // Lifted, or eased from unseen to game: whatever should move again carries on from where it stopped.
     for (const a of [...quietPaused]) if (!now || (now === 'game' && !QUIET_GAME.has(a.animationName))) quietResume(a);
+    const back = panelQuiet === 'unseen';
     panelQuiet = now;
     document.documentElement.toggleAttribute('data-quiet', !!now);
+    if (back && S.config && S.online) update(); // on show again: what changed meanwhile, at once
   }
   if (now) for (const a of document.getAnimations()) {
     if (a.playState !== 'running' || quietPaused.has(a)) continue;
@@ -795,6 +880,7 @@ function applyBackdropHold() {
   if (!v || !v.src) return;
   if (backdropHeld()) { if (!v.paused) v.pause(); } else if (v.paused && !document.hidden) v.play().catch(() => {});
 }
+new MutationObserver(() => applyQuiet()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-idle'] });
 setInterval(applyBackdropHold, 1000); // also notices a tile video that went away with its page
 
 // A picture behind the tiles from the background library, fetched once with the key and shown from memory.
@@ -1286,6 +1372,7 @@ function drawTopBar() {
   if (!rows) {
     if (bar) { bar.hidden = true; bar.replaceChildren(); }
     grid.style.top = '';
+    holdMark();
     return 0;
   }
   if (!bar) { bar = h('div', { id: 'topbar' }); grid.before(bar); }
@@ -1298,6 +1385,7 @@ function drawTopBar() {
   bar.style.gridTemplateColumns = 'repeat(' + size.cols + ', 1fr)';
   bar.style.gridTemplateRows = 'repeat(' + size.rows + ', 1fr)';
   drawBarParts(bar, size, (run) => updaters.push(run)); // bar.js
+  holdMark(); // "Hold pop-ups" is on (happens.js)
   return 0;
 }
 
@@ -1310,7 +1398,26 @@ const TEXT_SIZES = { small: 0.85, large: 1.2, huge: 1.45 };
 
 // Builds a tile for its spot. Types may set grow (text scales with size) and compact(spot) (too small for the full
 // control: show a summary that opens the full control over the panel instead).
+// Two facts about a tile's own parts as classes: 'waits' while a waiting cover (.connWait) lies on it, 'says' while its
+// .problem line has words. With :has() in the styles instead, adding one thing to a tile of 1,500 games cost 50 ms.
+const tileParts = new MutationObserver((list) => {
+  for (const node of new Set(list.map((m) => (m.target.closest ? m.target : m.target.parentElement || $('grid')).closest('.tile')))) if (node) markParts(node);
+});
+function markParts(node) {
+  let waits = false, says = false;
+  for (const part of node.children) {
+    if (part.classList.contains('connWait')) waits = true;
+    if (!part.classList.contains('problem')) continue;
+    if (part.firstChild) says = true;
+    if (!part.watched) { part.watched = true; tileParts.observe(part, { childList: true, characterData: true, subtree: true }); }
+  }
+  if (node.classList.contains('waits') !== waits) node.classList.toggle('waits', waits);
+  if (node.classList.contains('says') !== says) node.classList.toggle('says', says);
+}
+function watchParts(node) { tileParts.observe(node, { childList: true }); markParts(node); }
+
 function buildTile(t, node, spot) {
+  watchParts(node);
   const type = TYPES[t.type];
   node.dataset.w = spot.w;
   node.dataset.h = Math.max(1, Math.round(spot.h));
@@ -1338,6 +1445,7 @@ function openTileSheet(t, title) {
   if (t.custom && typeof tileLook === 'function') tileLook(t, body, { noAct: true }); // its Customise look (looks.js)
   at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, t.label || title || type.compact.label)), body);
   const spot = { x: 0, y: 0, w: g.cols, h: Math.max(2, g.rows - 1) };
+  watchParts(body);
   body.dataset.w = spot.w;
   body.dataset.h = spot.h;
   const run = type.build(t, body, spot);
@@ -1428,11 +1536,17 @@ function put(node, s) {
 }
 
 function update() {
+  draws++;
+  const others = [...SEEN];
+  SEEN.clear();
   watch(() => {
     for (const run of [...updaters, ...sheetUpdaters]) {
       try { run(S.data); } catch (e) { console.error(e); }
     }
   });
+  drawn = new Set(SEEN);
+  others.forEach((k) => SEEN.add(k));
+  if (asked && [...drawn].some((k) => !asked.has(k))) wantNow([...drawn]);
   armStrips();
   if (!inWidget) showPairing();
   // What a tile shows changes with its data: check again, a little later, whether it reaches into a notch.
@@ -1603,6 +1717,15 @@ function fader(o) {
   wheelStep(node, { step: o.wheel || 1, min: 0, max, get: () => (S.editing || !current ? null : Date.now() < heldUntil && held !== null ? held : current.value),
     set: (v) => { held = v; heldUntil = Date.now() + 1500; draw(v, false); send(v); } });
 
+  // One step down or up from a button: quick taps add up, and are sent no faster than a drag.
+  const nudge = (by) => {
+    if (S.editing || !current) return;
+    held = clamp(Math.round((Date.now() < heldUntil && held !== null ? held : current.value) + by), 0, max);
+    heldUntil = Date.now() + (o.slow ? 2500 : 1500);
+    draw(held, false);
+    send(held);
+  };
+
   node.addEventListener('pointerdown', (e) => {
     if (S.editing || !current) return;
     node.setPointerCapture(e.pointerId);
@@ -1655,7 +1778,7 @@ function fader(o) {
   });
 
   return {
-    node, label,
+    node, label, nudge,
     update(data) {
       current = o.get(data);
       node.classList.toggle('missing', !current);
@@ -1747,7 +1870,32 @@ function toast(text) {
 // or headings that start a group: { heading, note }. Choices are separate in each group.
 // layered: open over a sheet that is already showing, so Back returns to it.
 // While a big menu tile draws, openSheet fills that tile instead of opening over the panel.
-let inlineSheet = null;
+let inlineSheet = null, inlineAsk = null; // inlineAsk: { why } while a list inside a tile asks, so a refusal is told there and not as a pop-up
+
+// A menu's sheet shows one service (tiles.js MENU_NEEDS). With only its button on the page nothing asks for that service, so
+// the sheet does: from when it opens until it closes. If the answer differs from what the sheet was drawn with, it is
+// drawn once more, unless it was touched meanwhile.
+let sheetNeed = null;
+function sheetFor(service, open, redraw) {
+  const slept = !!asked && !asked.has(service), before = JSON.stringify(S.data[service]), result = open();
+  const node = $('sheet').hidden ? null : $('sheet').firstElementChild;
+  sheetNeed = node ? { service, node, open, before, until: slept && redraw ? Date.now() + 3000 : 0 } : null;
+  if (node && slept) wantNow([service]);
+  return result;
+}
+const sheetService = () => {
+  if (sheetNeed && ($('sheet').hidden || !sheetNeed.node.isConnected)) sheetNeed = null;
+  return sheetNeed ? [sheetNeed.service] : [];
+};
+function sheetFresh() {
+  if (!sheetService().length || !sheetNeed.until) return;
+  if (Date.now() > sheetNeed.until || sheetNeed.touched) { sheetNeed.until = 0; return; }
+  if (JSON.stringify(S.data[sheetNeed.service]) === sheetNeed.before) return;
+  const { service, open } = sheetNeed;
+  closeSheet();
+  sheetFor(service, open, false);
+}
+document.addEventListener('pointerdown', () => { if (sheetNeed) sheetNeed.touched = true; }, true);
 
 async function openSheet(title, load, layered) {
   const inline = inlineSheet;
@@ -1757,9 +1905,10 @@ async function openSheet(title, load, layered) {
   const at = inline ? { node: inline, close: () => {} }
     : layered ? sheetLayer() : (() => { const sheet = $('sheet'); sheet.replaceChildren(); sheet.classList.remove('full', 'wide'); sheet.hidden = false; return { node: sheet, close: closeSheet }; })();
   if (!inline) at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, title)), list);
-  const rows = await load();
+  const ask = inline && inlineAsk, rows = await load();
   if (inline) { if (!inline.isConnected) return; inline.replaceChildren(h('b.inlineTitle', null, title), list); }
   if (!list.isConnected) return;
+  if (ask && ask.why) { list.replaceChildren(h('p', null, 'This list could not be read just now: ' + ask.why)); return; }
   if (!rows || !rows.some((r) => !r.heading)) { list.replaceChildren(h('p', null, 'Nothing to show.')); return; }
   let group = 0;
   // A heading with nothing under it is left out.
@@ -1772,6 +1921,7 @@ async function openSheet(title, load, layered) {
       onclick: () => {
         if (r.confirm && !armed) { armed = true; sub.textContent = 'Tap again to confirm'; return; }
         if (!r.stay) at.close();
+        else if (r.toggles) setTimeout(() => node.classList.toggle('active', r.isOn ? r.isOn() : !node.classList.contains('active')));
         else if (r.choice) {
           // A choice that keeps the list open shows as the current one in its group straight away.
           list.querySelectorAll('.row.active[data-group="' + node.dataset.group + '"]').forEach((n) => n.classList.remove('active'));
@@ -1911,7 +2061,7 @@ const SOUND_CHOICES = [['off', 'Off'],
   ['marimba', 'Marimba', 'Gentle'], ['harp', 'Harp sweep', 'Gentle'], ['allclear', 'All clear', 'Gentle'], ['headsup', 'Heads-up', 'Gentle'], ['charged', 'Charged', 'Gentle'], ['sparkle', 'Sparkle clean', 'Gentle'],
   ['homechime', 'Home chime', 'Gentle'], ['meeting', 'Meeting tone', 'Gentle'], ['platform', 'Platform chime', 'Gentle'],
   ['ping', 'Ping', 'Clear'], ['pop', 'Pop', 'Clear'], ['bell', 'Bell', 'Clear'], ['doorbell', 'Ding-dong', 'Clear'], ['counter', 'Order-up bell', 'Clear'],
-  ['knock', 'Knock knock', 'Clear'], ['ring', 'Call ring', 'Clear'], ['lowbatt', 'Low battery', 'Clear'], ['arcade', 'Arcade coin', 'Clear'], ['onair', 'On air', 'Clear'], ['golive', 'Go live', 'Clear'], ['windows', 'Windows notification', 'Clear'],
+  ['knock', 'Knock knock', 'Clear'], ['ring', 'Call ring', 'Clear'], ['lowbatt', 'Low battery', 'Clear'], ['arcade', 'Arcade coin', 'Clear'], ['onair', 'On air', 'Clear'], ['golive', 'Go live', 'Clear'], ['resupply', 'Supply drop', 'Clear'], ['windows', 'Windows notification', 'Clear'],
   ['alarm', 'Alarm beeps', 'Urgent'], ['kitchen', 'Kitchen timer', 'Urgent'], ['pulse', 'Alert pulse', 'Urgent'], ['buzzer', 'Final buzzer', 'Urgent'],
   ['fanfare', 'Fanfare', 'Sports and fun'], ['horn', 'Goal horn', 'Sports and fun'], ['whistle', 'Referee whistle', 'Sports and fun'],
   ['crowd', 'Crowd cheer', 'Sports and fun'], ['charge', 'Stadium organ', 'Sports and fun'], ['sad', 'Sad trombone', 'Sports and fun']];
@@ -1926,8 +2076,9 @@ function playSound(name, key, evenHere) {
   api('do', { service: 'sounds', action: 'play', args: { sound: name, volume, key: key || '', ...device } }).catch(() => {});
 }
 // fallback: the sound when this kind has not been chosen yet (a sports tile with "Play a sound with alerts" ticked)
-function alertSound(kind, key, fallback, line) {
-  if (alertMuted(kind)) return; // muted from a pop-up's Mute: no sound or keyboard card either
+// through: it is heard even while pop-ups are held (happens.js)
+function alertSound(kind, key, fallback, line, through) {
+  if (alertMuted(kind) || (!through && holdsNow(kind, '', key))) return; // muted from a pop-up's Mute: no sound or keyboard card either
   const s = soundSettings(), part = String(key || '').split(':')[0];
   alertFlash(s, kind, part, key, line);
   const own = SOUND_PARTS[kind] && SOUND_PARTS[kind].some((p) => p[0] === part) ? s[kind + '_' + part] : '';
@@ -1963,7 +2114,9 @@ const ALERT_NAMES = { sports: 'Sports', parcels: 'Parcels', food: 'Food order', 
   transport: 'Travel', controllers: 'Controller', hass: 'Home Assistant', obs: 'OBS', puffco: 'Puffco', whatsapp: 'WhatsApp' };
 const ALERT_MUTE_TIMES = [[15, '15 minutes'], [60, '1 hour'], [240, '4 hours'], [480, '8 hours'], [1440, '24 hours'], [0, 'Until I turn them back on']];
 const alertName = (kind) => ALERT_NAMES[kind] || kind;
+// Only the person's own mutes. Pop-ups held for a while, or by a focus (notes.js holdPopup), are caught in alertControls.
 function alertMuted(kind) {
+  /* holdPopup: asked through happens.js holdsNow */
   const until = (soundSettings().mute || {})[kind];
   return until === 0 || (typeof until === 'number' && until > Date.now());
 }
@@ -1977,8 +2130,10 @@ function alertMute(kind, minutes) {
   s.mute = m;
   save();
 }
-// Adds the x and Mute to a pop-up. close is the pop-up's own close (so its queue moves on).
-function alertControls(box, close, kind) {
+// Adds the x and Mute to a pop-up. close is the pop-up's own close (so its queue moves on). through: shown even while
+// pop-ups are held; any other waits on the list then (happens.js).
+function alertControls(box, close, kind, through) {
+  if (!through && alertHoldBox(box, close, kind)) return;
   const menu = h('div.saMuteMenu', { hidden: true },
     h('b', null, 'Mute ' + alertName(kind) + ' pop-ups'),
     h('div.saMuteTimes', null, ALERT_MUTE_TIMES.map(([min, label]) => h('button.pill.quiet', { onclick: (e) => {

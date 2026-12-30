@@ -231,7 +231,7 @@ function worldZoom(svg, box, opts) {
 }
 
 // The place's short name for a header: "Near 53.5°N 2.2°W, United Kingdom" shows as "United Kingdom".
-const worldHomeShort = (x) => (x ? String(x.name).replace(/^Near /, '').replace(/^[\d.]+°[NS] [\d.]+°[EW], /, '') : '');
+const worldHomeShort = (x) => (x ? String(x.name).replace(/^Near /, '').replace(/^[\d.]+°[NS] [\d.]+°[EW], /, '').split(',')[0] : '');
 const worldHome = () => { const x = S.config && S.config.home; return x && typeof x.lat === 'number' && typeof x.lon === 'number' ? x : null; };
 // Every tile of these types on this screen's panel (folders too).
 function worldHolders(types) {
@@ -336,9 +336,52 @@ setInterval(() => {
   for (const f of WORLD_TICKS) { try { if (f() === false) WORLD_TICKS.delete(f); } catch (e) { WORLD_TICKS.delete(f); console.error(e); } }
 }, 1000);
 
+// A ticker that shows one item at a time instead of sliding (tickerStep): each stands still for 8 seconds, and the whole
+// strip is its button. The next comes with the shared timer, so nothing moves in between.
+const WORLD_STEP_MS = 8000;
+function worldStep(node, track) {
+  let shown = 0, at = Date.now();
+  const show = () => [...track.children].forEach((n, i) => n.classList.toggle('on', i === shown));
+  WORLD_TICKS.add(() => {
+    if (!node.isConnected) return false;
+    if (Date.now() - at < WORLD_STEP_MS || track.children.length < 2) return;
+    at = Date.now(); shown = (shown + 1) % track.children.length; show();
+  });
+  return () => { shown = 0; at = Date.now(); show(); }; // a new list starts with its newest
+}
+// The part of the world a map shows (mapArea): the whole world, around home, or a region. [x, y, w, h] in map units.
+const worldAreas = () => [['', 'The whole world'], ['home', 'Around your location'], ...Object.entries(typeof WW_REGIONS === 'undefined' ? {} : WW_REGIONS).map(([k, v]) => [k, v[0]])];
+function worldAreaBox(area, whole) {
+  const o = worldHome();
+  if (area === 'home' && o) { const w = 60, hh = 24; return [Math.min(360 - w, Math.max(0, o.lon + 180 - w / 2)), Math.min(180 - hh, Math.max(0, 90 - o.lat - hh / 2)), w, hh].map((v) => +v.toFixed(1)); }
+  if (typeof WW_REGIONS === 'undefined' || !WW_REGIONS[area]) return whole;
+  // As wide for its height as the world map, so the tile keeps its shape.
+  const [x, y, w, hh] = wwRegionBox(area), ratio = whole[2] / whole[3], nw = Math.min(360, Math.max(w, hh * ratio)), nh = Math.min(180, Math.max(hh, w / ratio));
+  return [Math.min(360 - nw, Math.max(0, x + w / 2 - nw / 2)), Math.min(180 - nh, Math.max(0, y + hh / 2 - nh / 2)), nw, nh].map((v) => +v.toFixed(1));
+}
+
+// How much cloud there will be over home, by the hour (clouds, off unless turned on). Open-Meteo, which the weather tiles
+// use too; home goes to one decimal, about 10 km. Every 3 hours while an ISS tile that wants it shows, and before a pass.
+const issSky = { key: '', at: 0, tried: 0, hours: null };
+function issCloudsRead(within) {
+  const o = worldHome(), now = Date.now();
+  if (!o) return;
+  const key = o.lat.toFixed(1) + ',' + o.lon.toFixed(1);
+  if (key !== issSky.key) Object.assign(issSky, { key, at: 0, tried: 0, hours: null });
+  if (now - issSky.at < within || now - issSky.tried < 10 * 60000) return;
+  issSky.tried = now;
+  fetch('https://api.open-meteo.com/v1/forecast?latitude=' + o.lat.toFixed(1) + '&longitude=' + o.lon.toFixed(1) + '&hourly=cloud_cover&forecast_days=6&timeformat=unixtime')
+    .then((r) => { if (!r.ok) throw new Error('no answer'); return r.json(); })
+    .then((w) => { if (key === issSky.key && w.hourly && w.hourly.time) { issSky.hours = new Map(w.hourly.time.map((t, i) => [t * 1000, w.hourly.cloud_cover[i]])); issSky.at = Date.now(); } }).catch(() => { /* no cloud words; tried again in 10 minutes */ });
+}
+const issCloud = (ms) => { const c = issSky.hours && issSky.hours.get(Math.round(ms / 3600000) * 3600000); return typeof c === 'number' ? c : null; };
+const issCloudText = (ms) => { const c = issCloud(ms); return c === null ? '' : c <= 25 ? 'clear sky likely' : c <= 70 ? 'some cloud, ' + Math.round(c) + '%' : 'cloudy, ' + Math.round(c) + '%'; };
+
 /* ---------- The ISS tile ---------- */
 
 const issData = (d) => (d || S.data || {}).iss || null;
+// The last reading of where it is (asked once a minute while shown) is recent enough to call live.
+const issFresh = (x) => !!(x && x.now && Date.now() - x.now.t < 4 * 60000);
 const issKm = (t, km) => t.units === 'mi' ? Math.round(km * 0.621371).toLocaleString() + ' mi' : Math.round(km).toLocaleString() + ' km';
 const issSpeed = (t, kmh) => t.units === 'mi' ? Math.round(kmh * 0.621371).toLocaleString() + ' mph' : Math.round(kmh).toLocaleString() + ' km/h';
 const issClock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: !!(S.config && S.config.idle && S.config.idle.hour12) });
@@ -353,7 +396,8 @@ function issCountdown(ms) {
   if (hrs > 0) return hrs + ' h ' + String(m).padStart(2, '0') + ' min';
   return m + ':' + String(s % 60).padStart(2, '0');
 }
-const issNextVisible = (x) => ((x && x.passes) || []).find((p) => p.visible && p.visEnd > Date.now()) || null;
+// t: a tile that wants only the passes climbing above a height (minUp).
+const issNextVisible = (x, t) => ((x && x.passes) || []).find((p) => p.visible && p.visEnd > Date.now() && p.maxEl >= (Number(t && t.minUp) || 0)) || null;
 
 // The orbit elements, parsed once per copy.
 let issElements = null, issElementsFor = '';
@@ -424,16 +468,59 @@ function issPassSheet(t) {
     if (!list.length) return [{ title: 'No passes in the next 5 days', icon: 'globe' }];
     return list.map((p) => ({ title: issDay(p.visible ? p.visStart : p.start) + (p.visible ? ' · visible' : ''), icon: p.visible ? 'star' : 'globe',
       sub: 'Up to ' + Math.round(p.maxEl) + '° · ' + issCompass(p.visible ? p.visFromAz : p.fromAz) + ' → ' + issCompass(p.visible ? p.visToAz : p.toAz) + ' · ' +
-        Math.max(1, Math.round(((p.visible ? p.visEnd - p.visStart : p.end - p.start)) / 60000)) + ' min' + (p.visible ? '' : ' · in daylight or Earth\'s shadow') }));
+        Math.max(1, Math.round(((p.visible ? p.visEnd - p.visStart : p.end - p.start)) / 60000)) + ' min' + (p.visible ? (t.clouds && issCloudText(p.visStart) ? ' · ' + issCloudText(p.visStart) : '') : ' · in daylight or Earth\'s shadow'),
+      tap: () => setTimeout(() => issSkyChart(p), 0) }));
   });
 }
 
+// Where to look for one pass: the sky as a circle, straight up in the middle, the horizon round the edge. East is on the
+// left, as it is when the chart is held overhead with north at the top.
+function issSkyChart(p) {
+  const el = issEl(issData()), home = worldHome();
+  if (!el || !home) return toast('The orbit is not here yet. Try again in a minute.');
+  const from = p.visible ? p.visStart : p.start, to = p.visible ? p.visEnd : p.end, at = popup('Where to look, ' + issDay(from));
+  const svg = worldEl('svg', { class: 'issSkyMap', viewBox: '-120 -116 240 232' }), spot = (l) => { const r = (90 - Math.max(0, l.height)) / 90 * 100, a = l.az * ISS_DEG; return [-r * Math.sin(a), -r * Math.cos(a)]; };
+  for (const [r, cls] of [[100, 'rim'], [66.7, ''], [33.3, '']]) worldEl('circle', { r, class: 'ring ' + cls }, svg);
+  for (const [t, x, y] of [['N', 0, -105], ['S', 0, 113], ['E', -110, 4], ['W', 110, 4]]) worldEl('text', { x, y, class: 'way' }, svg).textContent = t;
+  const line = (a, b, cls) => { const pts = []; for (let ms = a; ms <= b; ms += 10000) { const l = issLook(el, home, ms + issShift); if (l.height >= 0) pts.push(spot(l).map((v) => v.toFixed(1)).join(' ')); } if (pts.length > 1) worldEl('path', { d: 'M' + pts.join('L'), class: cls }, svg); };
+  line(p.start, p.end, 'path'); if (p.visible) line(from, to, 'path seen');
+  const top = Math.min(to, Math.max(from, p.maxAt || (from + to) / 2));
+  const mark = (ms, name) => { const [x, y] = spot(issLook(el, home, ms + issShift)); worldEl('circle', { cx: x, cy: y, r: 3.4, class: 'spot' }, svg); return h('div', null, h('b', null, issClock(ms)), h('span.sub', null, name + ' ' + issCompass(issLook(el, home, ms + issShift).az) + ', ' + Math.max(0, Math.round(issLook(el, home, ms + issShift).height)) + '° up')); };
+  const says = 'The space station flies over ' + issDay(from) + ' for ' + Math.max(1, Math.round((to - from) / 60000)) + ' min: look ' + issCompass(p.visible ? p.visFromAz : p.fromAz) + ', up to ' + Math.round(p.maxEl) + '° high.';
+  at.body.append(h('div.issSkyBox', null, svg, h('div.issSkySay', null, mark(from, p.visible ? 'Appears' : 'Rises,'), mark(top, 'Highest,'), mark(to, p.visible ? 'Fades' : 'Sets,'),
+    issCloudText(from) ? h('p.sub', null, 'Sky then: ' + issCloudText(from) + ' (Open-Meteo)') : null, p.visible ? null : h('p.sub', null, 'In daylight or Earth\'s shadow, so it cannot be seen.'),
+    h('p.sub', null, 'The middle is straight up, the edge is the horizon. Hold it over your head, with N to the north.'),
+    p.visible ? h('button.pill', { onclick: () => copyText(says) }, icon('copy'), h('span', null, 'Copy to tell a friend')) : null)));
+}
+
+// Where the station is in the sky from home at a time: compass bearing and height above the horizon, in degrees (the
+// same as companion\Iss.cs IssMath.Look).
+function issLook(el, home, ms) {
+  const { eci } = issPosition(el, ms), g = issGmst(ms), la = home.lat * ISS_DEG, lo = home.lon * ISS_DEG, e2 = 0.00669437999014;
+  const sla = Math.sin(la), cla = Math.cos(la), slo = Math.sin(lo), clo = Math.cos(lo), N = ISS_RE / Math.sqrt(1 - e2 * sla * sla);
+  const dx = Math.cos(g) * eci[0] + Math.sin(g) * eci[1] - N * cla * clo, dy = -Math.sin(g) * eci[0] + Math.cos(g) * eci[1] - N * cla * slo, dz = eci[2] - N * (1 - e2) * sla;
+  const east = -slo * dx + clo * dy, north = -sla * clo * dx - sla * slo * dy + cla * dz, up = cla * clo * dx + cla * slo * dy + sla * dz;
+  return { height: Math.atan2(up, Math.hypot(east, north)) / ISS_DEG, az: (Math.atan2(east, north) / ISS_DEG + 360) % 360 };
+}
+
+// NASA's camera on the station, in the app's own player. When that stream is off, NASA's channel is offered instead.
+async function issCamera() {
+  toast('Finding the station\'s camera…');
+  const r = await act('worldwatch', 'issLive');
+  if (r === undefined) return;
+  if (r && r.video) return stWatch({ p: 'youtube', name: 'UCLA_DiR1FfKNvjuUpBHmylQ', display: 'NASA', video: r.video, title: 'Live from the space station', since: Date.now() });
+  openSheet('The station\'s camera is off', async () => [{ title: 'NASA\'s live channel instead', sub: 'Whatever NASA is showing now', icon: 'video', tap: () => wwPlay(['youtube', 'UCLA_DiR1FfKNvjuUpBHmylQ', 'NASA']) }]);
+}
+
 TYPES.issTracker = {
-  fields: [['label', 'Title', 'text'], ['units', 'Units', 'select', [['', 'Kilometres'], ['mi', 'Miles']]],
+  fields: [['label', 'Title', 'text'], ['units', 'Units', 'select', () => [['', 'Kilometres'], ['mi', 'Miles']]],
     ['noNight', 'Shade the night side of Earth', 'checkOff'], ['noFootprint', 'Show the ground that can see the station', 'checkOff'],
-    ['noPopups', 'Pop-up when a visible pass is about to start', 'checkOff']],
+    ['noPopups', 'Pop-up when a visible pass is about to start', 'checkOff'],
+    ['early', 'How long before', 'select', () => [['', '5 minutes'], ['10', '10 minutes'], ['15', '15 minutes'], ['30', '30 minutes']], (t) => !t.noPopups],
+    ['minUp', 'Count only passes that climb above', 'select', () => [['', 'Any height'], ['20', '20 degrees'], ['30', '30 degrees'], ['45', '45 degrees (over most houses)']]],
+    ['clouds', 'Say how cloudy it will be (from Open-Meteo, every 3 hours while this shows)', 'check'], ['clearOnly', 'No pop-up when it will be cloudy', 'check', null, (t) => t.clouds && !t.noPopups]],
   form: (t, body) => body.append(worldHomeField()),
-  share: ['label', 'units', 'noNight', 'noFootprint', 'noPopups'],
+  share: ['label', 'units', 'noNight', 'noFootprint', 'noPopups', 'early', 'minUp', 'clouds', 'clearOnly'],
   compact: { label: 'ISS', icon: 'globe', when: (s) => s.w <= 4 && s.h <= 2,
     summary: (d) => { const x = issData(d); return x && x.now ? 'ISS over ' + x.now.place : ''; } },
   build(t, node, spot) {
@@ -452,10 +539,13 @@ TYPES.issTracker = {
     worldEl('path', { d: 'M-5.4 0H5.4', class: 'wings' }, station);
     const over = h('b.issOver'), speed = h('b'), height = h('b'), coords = h('span.issLabel'), light = h('b');
     const passLabel = h('span.issLabel'), passCount = h('b.issCount'), passSub = h('span.sub');
-    const pass = h('button.issPass', { onclick: () => (worldHome() ? issPassSheet(t) : worldHomeSheet()) }, passLabel, passCount, passSub);
+    // During a pass: an arrow on a small compass (north up), pointing where to look.
+    const dial = h('span.issDial', { hidden: true }, h('i'), h('small', null, 'N'));
+    const pass = h('button.issPass', { onclick: () => (worldHome() ? issPassSheet(t) : worldHomeSheet()) }, passLabel, passCount, passSub, dial);
     const homeText = h('span');
     const mapBox = h('div.issMapBox', null, svg);
     node.append(h('div.top', null, icon('globe'), h('b', null, t.label || 'ISS Tracker'), sub,
+      spot.w >= 6 ? h('button.round.issCam', { onclick: issCamera, title: 'Live camera on the station', 'aria-label': 'Live camera on the station' }, icon('video')) : null,
       h('button.pill.quiet.wmHomeBtn', { onclick: () => worldHomeSheet(), 'aria-label': 'Your location' }, icon('home'), homeText),
       h('button.pill.issCrew', { onclick: issCrewSheet, 'aria-label': 'Who is on board' }, icon('people'), crew)),
     h('div.issBody', null, mapBox,
@@ -493,9 +583,9 @@ TYPES.issTracker = {
         setText(speed, issSpeed(t, kmh));
         setText(coords, Math.abs(pos.lat).toFixed(1) + '°' + (pos.lat >= 0 ? 'N' : 'S') + ' ' + Math.abs(pos.lon).toFixed(1) + '°' + (pos.lon >= 0 ? 'E' : 'W'));
       }
-      setText(over, x && x.now ? x.now.place : '-');
+      setText(over, issFresh(x) ? x.now.place : '-');
       setText(height, x && x.now ? issKm(t, alt) : '-');
-      setText(light, x && x.now ? (x.now.sunlit ? 'In sunlight' : 'In Earth’s shadow') : '');
+      setText(light, issFresh(x) ? (x.now.sunlit ? 'In sunlight' : 'In Earth’s shadow') : '');
       const nUrl = t.noNight ? '' : issNight();
       if (night.getAttribute('href') !== nUrl) night.setAttribute('href', nUrl);
       setText(homeText, home ? worldHomeShort(home) : 'Set location');
@@ -507,28 +597,42 @@ TYPES.issTracker = {
       }
       // The pass card: a countdown to the next visible pass, "look up now" during one.
       let passLook = '';
-      const next = issNextVisible(x);
+      const next = issNextVisible(x, t);
+      if (t.clouds) issCloudsRead(3 * 3600000);
+      const sky = t.clouds && next ? issCloudText(next.visStart) : '';
       if (!home) { setText(passLabel, 'Next visible pass'); setText(passCount, 'Where are you?'); setText(passSub, 'Tap to set your location and see when you can spot it.'); passLook = 'quiet'; }
       else if (!x || !x.tle) { setText(passLabel, 'Next visible pass'); setText(passCount, '…'); setText(passSub, x && x.error ? x.error : 'Reading the orbit…'); }
       else if (next && next.visStart <= now) {
         passLook = 'live';
-        setText(passLabel, 'Look up now'); setText(passCount, issCompass(next.visFromAz) + ' → ' + issCompass(next.visToAz));
-        setText(passSub, 'Up to ' + Math.round(next.maxEl) + '° high, until ' + issClock(next.visEnd));
+        const look = el ? issLook(el, home, now) : null;
+        setText(passLabel, 'Look up now');
+        if (look && look.height > 0) {
+          setText(passCount, issCompass(look.az) + ', ' + Math.round(look.height) + '° up');
+          setText(passSub, 'Heading ' + issCompass(next.visToAz) + ', up to ' + Math.round(next.maxEl) + '° high, until ' + issClock(next.visEnd));
+          dial.style.setProperty('--az', look.az.toFixed(0) + 'deg');
+        } else {
+          setText(passCount, issCompass(next.visFromAz) + ' → ' + issCompass(next.visToAz));
+          setText(passSub, 'Up to ' + Math.round(next.maxEl) + '° high, until ' + issClock(next.visEnd));
+        }
+        dial.hidden = !(look && look.height > 0);
       } else if (next) {
         setText(passLabel, 'Next visible pass · ' + worldHomeShort(home)); setText(passCount, 'in ' + issCountdown(next.visStart - now));
         setText(passSub, issDay(next.visStart) + ' · up to ' + Math.round(next.maxEl) + '° · ' + issCompass(next.visFromAz) + ' → ' + issCompass(next.visToAz) + ' · ' + Math.max(1, Math.round((next.visEnd - next.visStart) / 60000)) + '\u00a0min');
+        if (sky) setText(passLabel, 'Next visible pass · ' + sky);
       } else {
         const any = ((x && x.passes) || []).find((p) => p.start > now);
         setText(passLabel, 'Next visible pass · ' + worldHomeShort(home)); setText(passCount, 'None in 5 days');
-        setText(passSub, any ? 'It flies over ' + issDay(any.start) + ', but in daylight or Earth’s shadow.' : 'It does not come over your sky in the next 5 days.');
+        const low = t.minUp && issNextVisible(x);
+        setText(passSub, low ? 'One ' + issDay(low.visStart) + ' climbs only to ' + Math.round(low.maxEl) + '°.' : any ? 'It flies over ' + issDay(any.start) + ', but in daylight or Earth’s shadow.' : 'It does not come over your sky in the next 5 days.');
         passLook = 'quiet';
       }
+      if (passLook !== 'live') dial.hidden = true;
       if (pass.dataset.look !== passLook) { pass.dataset.look = passLook; pass.classList.toggle('live', passLook === 'live'); pass.classList.toggle('quiet', passLook === 'quiet'); }
     };
     WORLD_TICKS.add(frame);
     return (d) => {
       const x = issData(d);
-      setText(sub, x && x.now ? 'Live' : x && x.error ? x.error : 'Finding the station…');
+      setText(sub, issFresh(x) ? 'Live' : x && x.now ? 'Last reading ' + issClock(x.now.t) + (x.error ? ' · ' + x.error : '') : x && x.error ? x.error : 'Finding the station…');
       setText(crew, x && x.crew ? x.crew.people.length + ' aboard' : 'Crew');
       frame();
     };
@@ -544,16 +648,24 @@ function checkIss() {
   if (inWidget && typeof slotIsReal === 'function' && !slotIsReal()) return;
   const tiles = worldHolders(['issTracker']).filter((t) => !t.noPopups), home = worldHome(), x = issData();
   if (!tiles.length || !home || !x) return;
-  const now = Date.now(), p = issNextVisible(x);
-  if (!p || p.visStart - now > 5 * 60000 || now > p.visStart + 60000) return;
+  const now = Date.now();
+  let p = null, tile = null;
+  for (const t of tiles) {
+    const q = issNextVisible(x, t), early = (Number(t.early) || 5) * 60000;
+    if (!q || q.visStart - now > early + 10 * 60000 || now > q.visStart + 60000) continue;
+    if (t.clouds) issCloudsRead(3600000); // fresh for this pass
+    if (q.visStart - now > early || (t.clouds && t.clearOnly && issCloud(q.visStart) > 70)) continue;
+    p = q; tile = t; break;
+  }
+  if (!p) return;
   // Passes are worked out again every 10 minutes and can move by a step (20 s): a pass seen within 2 minutes is the same one.
   const min = Math.round(p.visStart / 60000), key = 'pass:' + min;
   if ([-2, -1, 0, 1, 2].some((k) => issSeen.has('pass:' + (min + k)))) return;
   issSeen.add(key);
   const mins = Math.max(0, Math.round((p.visStart - now) / 60000));
   worldAlert('iss', { colour: '#4cc3ff', mark: '🛰️', word: mins ? 'ISS OVERHEAD IN ' + mins + ' MIN' : 'ISS OVERHEAD NOW',
-    line: 'Look ' + issCompass(p.visFromAz) + ', up to ' + Math.round(p.maxEl) + '° high', sub: 'Visible from ' + issClock(p.visStart) + ' to ' + issClock(p.visEnd) + ' over ' + home.name,
-    sound: key, tap: () => issPassSheet(tiles[0]), ms: 60000 });
+    line: 'Look ' + issCompass(p.visFromAz) + ', up to ' + Math.round(p.maxEl) + '° high', sub: 'Visible from ' + issClock(p.visStart) + ' to ' + issClock(p.visEnd) + ' over ' + home.name + (tile.clouds && issCloudText(p.visStart) ? ' · ' + issCloudText(p.visStart) : ''),
+    sound: key, tap: () => issSkyChart(p), ms: 60000 });
 }
 setInterval(() => { try { if (S.config && S.data) checkIss(); } catch (e) { console.error(e); } }, 5000);
 
@@ -568,9 +680,9 @@ barPart('issNow', { label: 'Where the ISS is', group: 'Space and Earth', icon: '
     node.append(icon('globe'), text);
     return (d) => {
       const x = issData(d), next = issNextVisible(x);
-      node.hidden = !(x && x.now);
-      if (node.hidden) return;
       const soon = next && next.visStart - Date.now() < 3600000;
+      node.hidden = !(issFresh(x) || soon);
+      if (node.hidden) return;
       setText(text, soon ? (next.visStart <= Date.now() ? 'ISS visible now' : 'ISS visible ' + issClock(next.visStart)) : 'ISS over ' + x.now.place);
     };
   },

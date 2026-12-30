@@ -66,7 +66,7 @@ partial class CenterpieceService : Service
             return J.O("plugged", plugged, "keys", has(KeysId), "doing", doing, "switching", switchingTo, "sent", sent, "size", size, "error", error, "note", note,
                 "active", active, "slots", slots, "readAt", slots == null ? 0 : (readAt - new DateTime(1970, 1, 1)).TotalMilliseconds,
                 "library", Library(), "folders", SkinFolders().Length, "otherApp", OtherApp(), "tuning", tuning == null ? null : TuningView(tuning),
-                "mouse", slx.Concat(ulx).Concat(ulxCable).Any(has), "mice", new[] { slx.Any(has) ? "slx" : null, ulx.Concat(ulxCable).Any(has) ? "ulx" : null }.Where(x => x != null).ToArray(), "mouseNow", mouseNow, "overlay", OverlayView(), "studio", studio, "native", NativeView());
+                "mouse", slx.Concat(ulx).Concat(ulxCable).Any(has), "mice", new[] { slx.Any(has) ? "slx" : null, ulx.Concat(ulxCable).Any(has) ? "ulx" : null }.Where(x => x != null).ToArray(), "mouseNow", mouseNow, "mouseAt", mouseSeen == null ? 0 : Math.Round((mouseAt - new DateTime(1970, 1, 1)).TotalMilliseconds), "overlay", OverlayView(), "studio", studio, "native", NativeView());
     }
 
 
@@ -1309,7 +1309,8 @@ partial class CenterpieceService : Service
         return list.ToArray();
     }
 
-    object mouseNow; // the mouse settings as last read, shown on the tile
+    object mouseSeen; DateTime mouseAt;
+    object mouseNow { get { return mouseSeen; } set { mouseSeen = value; mouseAt = DateTime.UtcNow; } } // the mouse settings as last read, shown on the tile
 
     object MouseRead(string which) { return mouseNow = WithMouse(which, m => MouseView(m)); }
 

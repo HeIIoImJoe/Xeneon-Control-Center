@@ -25,6 +25,7 @@ function updateSheet() {
         tap: async () => { await act('update', 'install'); if (S.data && S.data.update) Object.assign(S.data.update, { state: 'installing', progress: 0 }); toast('Downloading ' + u.latest + '. The app restarts by itself when it is done.'); again(500); } });
       if (u.notes) rows.push({ heading: 'What\'s new in ' + u.latest, note: u.notes.replace(/\*\*|__|`/g, '').slice(0, 600) });
     } else rows.push({ title: 'Up to date', sub: u.problem || 'You have the latest version', icon: 'check', stay: true });
+    if (typeof newSheet === 'function' && inWidget) rows.push({ title: 'New for your tiles', sub: 'What the tiles you have can do that is not switched on yet', icon: 'star', tap: () => newSheet() });
     if (u.state === 'failed') rows.push({ title: 'The update did not install', sub: u.problem || '', icon: 'warning', stay: true });
     rows.push({ title: 'Check now', sub: 'Updates are looked for every few hours', icon: 'restart', stay: true, tap: async () => { const fresh = await act('update', 'check'); if (fresh && S.data) S.data.update = fresh; toast(upd().available ? 'Version ' + upd().latest + ' is available.' : upd().problem || 'You have the latest version.'); again(0); } },
       { title: 'Release notes on GitHub', sub: 'Opens in your browser on the PC', icon: 'open', tap: () => act('update', 'page') });

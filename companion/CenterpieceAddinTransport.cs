@@ -70,6 +70,7 @@ partial class CenterpieceService
             Id = "train", Name = "Next train", Group = "Travel", W = 360, H = 104, X = Spot(4, 375, 1000).X, Y = Spot(4, 375, 1000).Y, Wants = new[] { "transport" },
             Model = c =>
             {
+                if (TransportService.Instance != null) TransportService.Instance.Look("rail:*"); // it shows the first board with a train
                 var x = train(c);
                 if (x == null || x[0] == null) return "none";
                 if (x[1] == null) return J.B(x[0], "needsKey") ? "key" : "empty";
@@ -115,6 +116,7 @@ partial class CenterpieceService
             Model = c =>
             {
                 var x = trip(c);
+                if (TrafficService.Instance != null) TrafficService.Instance.Look(new[] { x != null && J.S(x, "id") == c.Opt("trip") ? J.S(x, "id") : "*" });
                 return x == null ? "none" : J.S(x, "id") + "|" + J.N(x, "mins") + "|" + J.N(x, "usual") + "|" + J.B(x, "slow") + "|" + clock(J.N(x, "leaveBy")) + "|" + J.S(x, "problem");
             },
             Draw = (c, g, r) =>

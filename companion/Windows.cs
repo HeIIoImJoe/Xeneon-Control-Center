@@ -23,14 +23,21 @@ using Windows.Networking.NetworkOperators;
 class SystemService : Service
 {
     const string BatteryKey = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2";
+    internal static string PingHost = "1.1.1.1"; // the tests ping this PC itself
     readonly Stopwatch clock = Stopwatch.StartNew();
     readonly Dictionary<int, long> cpuTimes = new Dictionary<int, long>();
     long idle, busy, received, sent;
     double netAt, slowAt = -1e9, pingAt = -1e9, procAt = -1e9;
-    object[] batteries = new object[0], top = new object[0];
+    object[] batteries = new object[0], top = new object[0], topMemory = new object[0], topDisk = new object[0];
+    readonly Dictionary<int, ulong> diskBytes = new Dictionary<int, ulong>();
     double ping = -1;
 
     public SystemService() : base("system", 1000) { }
+    public override bool OnlyAsks(string action) { return action == "appIcon"; }
+    // The ping goes out to the internet every 3 seconds, so only while something shows it: a screen says so with "ping" in its
+    // list (Server.cs), and the keyboard's add-ins, which cannot say, ask for the whole service.
+    long pingShown = DateTime.MinValue.Ticks;
+    public override void Want() { Interlocked.Exchange(ref pingShown, DateTime.UtcNow.Ticks); base.Want(); }
 
     [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
     [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MemoryStatus m);
@@ -73,14 +80,19 @@ class SystemService : Service
         }
         received = r; sent = s; netAt = now;
 
-        if (now - pingAt > 3)
+        if (DateTime.UtcNow.Ticks - Interlocked.Read(ref pingShown) > TimeSpan.TicksPerSecond * 10) { ping = -1; pingAt = -1e9; }
+        else if (now - pingAt > 3)
         {
             pingAt = now;
-            try { using (var p = new Ping()) { var reply = p.Send("1.1.1.1", 1000); ping = reply.Status == IPStatus.Success ? reply.RoundtripTime : -1; } }
+            try { using (var p = new Ping()) { var reply = p.Send(PingHost, 1000); ping = reply.Status == IPStatus.Success ? reply.RoundtripTime : -1; } }
             catch (PingException) { ping = -1; }
         }
         if (ping >= 0) m.Add(Metric("ping", "Ping", ping, "ms"));
-        if (now - procAt > 3) { top = TopApps(now - procAt); procAt = now; }
+        // Looking at every process is this service's dearest job: only while a Busiest apps tile is on a screen (it says so
+        // every ten seconds), and disk use only for the disk view.
+        var asked = (DateTime.UtcNow - topAsked).TotalSeconds < 25;
+        if (!asked) { if (cpuTimes.Count > 0) { cpuTimes.Clear(); diskBytes.Clear(); top = topMemory = topDisk = new object[0]; } }
+        else if (now - procAt > 3) { bool fresh = cpuTimes.Count == 0; var list = TopApps(now - procAt); procAt = now; if (!fresh) top = list; }
         if (now - slowAt > 60) { slowAt = now; batteries = Batteries(); }
 
         foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady))
@@ -89,15 +101,103 @@ class SystemService : Service
         m.AddRange(buds == null ? batteries : batteries.Where(b => !buds.Owns(J.S(b, "name"))));
         if (buds != null) m.AddRange(buds.Metrics());
         m.Add(Metric("uptime", "Uptime", TimeSpan.FromMilliseconds(GetTickCount64()).TotalHours, "h"));
-        return J.O("metrics", m.ToArray(), "top", top);
+        return J.O("metrics", m.ToArray(), "top", top, "topMemory", topMemory, "topDisk", topDisk);
     }
 
     [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
 
+    DateTime topAsked = DateTime.MinValue, diskAsked = DateTime.MinValue;
+    [StructLayout(LayoutKind.Sequential)] struct IoCounters { public ulong Reads, Writes, Others, ReadBytes, WriteBytes, OtherBytes; }
+    [DllImport("kernel32.dll")] static extern bool GetProcessIoCounters(IntPtr h, out IoCounters io);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder name, ref int size);
+    class Usage { public double Cpu, Disk; public long Memory; public int Id; }
+
+    // What a process is called in Windows ("Google Chrome" for chrome), whether it may be closed from here, and its
+    // file for the icon. Read from the file once.
+    class Known { public string Title, File; public bool Closes; }
+    static readonly Dictionary<string, Known> known = new Dictionary<string, Known>(StringComparer.OrdinalIgnoreCase);
+    static Known Know(string name, int id)
+    {
+        Known k;
+        lock (known) if (known.TryGetValue(name, out k)) return k;
+        k = new Known { Title = name };
+        var h = OpenProcess(0x1000, false, id);
+        if (h != IntPtr.Zero)
+            try
+            {
+                var b = new StringBuilder(1024); int size = b.Capacity;
+                if (QueryFullProcessImageName(h, 0, b, ref size)) k.File = b.ToString();
+            }
+            finally { CloseHandle(h); }
+        if (k.File != null)
+            try { var t = FileVersionInfo.GetVersionInfo(k.File).FileDescription; if (!string.IsNullOrWhiteSpace(t) && t.Length < 40) k.Title = t.Trim(); } catch (Exception) { }
+        k.Closes = MayClose(name, k.File);
+        lock (known) { if (known.Count > 500) known.Clear(); known[name] = k; }
+        return k;
+    }
+
+    // Never offered: parts of Windows, this app and what it runs on (Edge shows the panel, pop-outs, web clips and parcels), security programs and every anti-cheat known here.
+    static readonly Regex keep = new Regex("^(explorer|TileDock|Xeneon|XCC|iCUE|msedge|SteelSeries|System$|Registry$|Secure System|Memory Compression|" +
+        "EasyAntiCheat|EAAntiCheat|EOSOverlay|BEService|BEDaisy|BattlEye|vgc$|vgk$|vgtray|vanguard|FACEIT|PnkBstr|GameGuard|GameMon|nProtect|xigncode|xhunter|mhyprot|ACE-|SGuard|ricochet|randgrid|ESEA|Hyperion|" +
+        "MsMpEng|NisSrv|SecurityHealth|MsSense|Sophos|SentinelAgent|CSFalcon|ekrn|avp$|bdservicehost|mbam)", RegexOptions.IgnoreCase);
+    internal static bool MayClose(string name, string file)
+    {
+        if (file == null || keep.IsMatch(name)) return false; // a program that will not say where it is belongs to Windows or guards itself
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (file.StartsWith(windows + "\\", StringComparison.OrdinalIgnoreCase) && !Regex.IsMatch(name, "^(notepad|mspaint)$", RegexOptions.IgnoreCase)) return false;
+        return !file.StartsWith(AppDomain.CurrentDomain.BaseDirectory, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // First its windows are asked to close, so it can offer to save. It is only ended when asked again with force, and
+    // never while it is the full-screen game in front.
+    static object CloseApp(string name, bool force)
+    {
+        if (GameGuard.GameInFront() == name) throw new InvalidOperationException("That is the game you are playing. Leave the game first.");
+        var session = Process.GetCurrentProcess().SessionId;
+        var all = Process.GetProcessesByName(name);
+        try
+        {
+            var mine = all.Where(p => p.SessionId == session).ToList();
+            if (mine.Count == 0) return "closed";
+            if (mine.Any(p => !Know(name, p.Id).Closes)) throw new InvalidOperationException("This one is needed by Windows, a game or this app, so it cannot be closed from here.");
+            if (force) { foreach (var p in mine) try { p.Kill(); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { } }
+            else foreach (var p in mine) try { if (p.MainWindowHandle != IntPtr.Zero) p.CloseMainWindow(); } catch (InvalidOperationException) { }
+            for (int i = 0; i < 20; i++)
+            {
+                if (mine.All(p => { try { return p.HasExited; } catch (Exception) { return false; } })) { Log.Write("busiest apps: " + (force ? "ended " : "closed ") + name); return "closed"; }
+                Thread.Sleep(200);
+            }
+            return "open";
+        }
+        finally { foreach (var p in all) p.Dispose(); }
+    }
+
+    public override object Do(string action, object a)
+    {
+        if (action == "watchTop") { topAsked = DateTime.UtcNow; if (J.S(a, "by") == "disk") diskAsked = topAsked; return null; }
+        if (action == "closeApp") return CloseApp(J.S(a, "name"), J.B(a, "force"));
+        if (action == "taskManager") { Process.Start(new ProcessStartInfo("taskmgr.exe") { UseShellExecute = true }); return null; }
+        if (action == "appIcon")
+        {
+            Known k;
+            lock (known) if (!known.TryGetValue(J.S(a, "name"), out k) || k.File == null) return null;
+            try
+            {
+                using (var icon = System.Drawing.Icon.ExtractAssociatedIcon(k.File))
+                using (var bitmap = icon.ToBitmap())
+                using (var m = new System.IO.MemoryStream()) { bitmap.Save(m, System.Drawing.Imaging.ImageFormat.Png); return "data:image/png;base64," + Convert.ToBase64String(m.ToArray()); }
+            }
+            catch (Exception) { return null; }
+        }
+        return base.Do(action, a);
+    }
+
     object[] TopApps(double seconds)
     {
-        var used = new Dictionary<string, double>();
+        var used = new Dictionary<string, Usage>();
         var alive = new HashSet<int>();
+        bool disk = (DateTime.UtcNow - diskAsked).TotalSeconds < 25;
+        if (!disk) diskBytes.Clear(); // an old count would show everything since then as one burst
         foreach (var p in Process.GetProcesses())
             using (p)
             {
@@ -108,15 +208,31 @@ class SystemService : Service
                 if (GetProcessTimes(h, out a, out b, out k, out u))
                 {
                     alive.Add(p.Id);
-                    double sum; used.TryGetValue(p.ProcessName, out sum);
-                    if (cpuTimes.TryGetValue(p.Id, out before)) used[p.ProcessName] = sum + Math.Max(0, k + u - before) / 1e7;
+                    Usage sum;
+                    if (!used.TryGetValue(p.ProcessName, out sum)) used[p.ProcessName] = sum = new Usage { Id = p.Id };
+                    if (cpuTimes.TryGetValue(p.Id, out before)) sum.Cpu += Math.Max(0, k + u - before) / 1e7;
                     cpuTimes[p.Id] = k + u;
+                    sum.Memory += p.WorkingSet64;
+                    IoCounters io; ulong was;
+                    if (disk && GetProcessIoCounters(h, out io))
+                    {
+                        var moved = io.ReadBytes + io.WriteBytes;
+                        if (diskBytes.TryGetValue(p.Id, out was) && moved > was) sum.Disk += moved - was;
+                        diskBytes[p.Id] = moved;
+                    }
                 }
                 CloseHandle(h);
             }
-        foreach (var gone in cpuTimes.Keys.Where(id => !alive.Contains(id)).ToList()) cpuTimes.Remove(gone);
-        return used.OrderByDescending(x => x.Value).Take(8)
-            .Select(x => J.O("name", x.Key, "value", Math.Round(100 * x.Value / seconds / Environment.ProcessorCount, 1))).ToArray();
+        foreach (var gone in cpuTimes.Keys.Where(id => !alive.Contains(id)).ToList()) { cpuTimes.Remove(gone); diskBytes.Remove(gone); }
+        Func<KeyValuePair<string, Usage>, object> row = x =>
+        {
+            var k = Know(x.Key, x.Value.Id);
+            return J.O("name", x.Key, "title", k.Title, "closes", k.Closes, "value", Math.Round(100 * x.Value.Cpu / seconds / Environment.ProcessorCount, 1),
+                "mb", Math.Round(x.Value.Memory / 1048576.0), "disk", disk ? (object)Math.Round(x.Value.Disk / seconds / 1e6, 1) : null);
+        };
+        topMemory = used.OrderByDescending(x => x.Value.Memory).Take(8).Select(row).ToArray();
+        topDisk = used.Where(x => x.Value.Disk > 0).OrderByDescending(x => x.Value.Disk).Take(8).Select(row).ToArray();
+        return used.OrderByDescending(x => x.Value.Cpu).Take(8).Select(row).ToArray();
     }
 
     static Finalmouse.Level mouse;
@@ -160,6 +276,7 @@ class SystemService : Service
 class NetworkService : Service
 {
     public NetworkService() : base("network", 3000) { }
+    public override bool OnlyAsks(string action) { return action == "networks" || action == "devices"; }
 
     static Radio Find(RadioKind kind)
     {
@@ -194,6 +311,22 @@ class NetworkService : Service
             "viaWifi", profile != null && profile.IsWlanConnectionProfile);
     }
 
+    // Network names and their strongest signal, in percent (0 when Windows gives none). Reads any language: only the
+    // first line of each network starts with "SSID" and a number, and only signals end in a percent sign.
+    internal static Dictionary<string, int> Signals(string text)
+    {
+        var list = new Dictionary<string, int>();
+        foreach (var part in Regex.Split(text, @"(?m)^(?=SSID \d+ :)").Skip(1))
+        {
+            var name = Regex.Match(part, @"^SSID \d+ : (.*?)\r?$", RegexOptions.Multiline).Groups[1].Value.Trim();
+            if (name == "") continue;
+            int best = 0, had;
+            foreach (Match m in Regex.Matches(part, @": (\d{1,3})%")) best = Math.Max(best, int.Parse(m.Groups[1].Value));
+            list[name] = list.TryGetValue(name, out had) ? Math.Max(had, best) : best;
+        }
+        return list;
+    }
+
     static string Netsh(string args)
     {
         using (var p = Process.Start(new ProcessStartInfo("netsh", args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 }))
@@ -223,8 +356,8 @@ class NetworkService : Service
                 return null;
             case "networks":
                 var known = new HashSet<string>(Regex.Matches(Netsh("wlan show profiles"), @"(?m)^\s+[^:\r\n]+ : (.+?)\r?$").Cast<Match>().Select(m => m.Groups[1].Value.Trim()));
-                return Regex.Matches(Netsh("wlan show networks"), @"(?m)^SSID \d+ : (.+?)\r?$").Cast<Match>().Select(m => m.Groups[1].Value.Trim())
-                    .Where(n => n != "").Distinct().OrderByDescending(n => known.Contains(n)).Select(n => J.O("name", n, "known", known.Contains(n))).ToArray();
+                return Signals(Netsh("wlan show networks mode=bssid")).OrderByDescending(n => known.Contains(n.Key)).ThenByDescending(n => n.Value)
+                    .Select(n => J.O("name", n.Key, "known", known.Contains(n.Key), "signal", n.Value > 0 ? (object)n.Value : null)).ToArray();
             case "join":
                 var name = J.S(a, "name");
                 if (name.IndexOfAny(new[] { '"', '\r', '\n' }) >= 0) throw new ArgumentException("Unsupported network name.");
@@ -255,6 +388,7 @@ class DisplayService : Service
     DateTime monitorsAt;
 
     public DisplayService() : base("display", 2000) { }
+    public override bool OnlyAsks(string action) { return action == "inputs"; }
 
     delegate bool MonitorProc(IntPtr monitor, IntPtr dc, IntPtr rect, IntPtr data);
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -281,6 +415,35 @@ class DisplayService : Service
     [DllImport("dxva2.dll")] static extern bool SetVCPFeature(IntPtr h, byte code, int value);
     [DllImport("dxva2.dll")] static extern bool GetCapabilitiesStringLength(IntPtr h, out int length);
     [DllImport("dxva2.dll", CharSet = CharSet.Ansi)] static extern bool CapabilitiesRequestAndCapabilitiesReply(IntPtr h, StringBuilder text, int length);
+
+    [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint flags, out int paths, out int modes);
+    [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint flags, ref int paths, [Out] byte[] path, ref int modes, [Out] byte[] mode, IntPtr topology);
+    [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo([In, Out] byte[] info);
+    // Whether any screen shows HDR now; null when none can. Asks Windows, not the monitors.
+    static object Hdr()
+    {
+        int paths, modes;
+        if (GetDisplayConfigBufferSizes(2, out paths, out modes) != 0) return null;
+        var path = new byte[paths * 72]; var mode = new byte[modes * 64];
+        if (QueryDisplayConfig(2, ref paths, path, ref modes, mode, IntPtr.Zero) != 0) return null;
+        bool can = false, on = false;
+        for (int i = 0; i < paths; i++)
+        {
+            // The target's adapter and id sit 20 bytes into each path.
+            Func<int, int, byte[]> ask = (type, size) =>
+            {
+                var info = new byte[size];
+                BitConverter.GetBytes(type).CopyTo(info, 0); BitConverter.GetBytes(size).CopyTo(info, 4);
+                Array.Copy(path, i * 72 + 20, info, 8, 12);
+                return DisplayConfigGetDeviceInfo(info) == 0 ? info : null;
+            };
+            var newer = ask(15, 36); // Windows 11 24H2: tells HDR from wide colour
+            if (newer != null) { can |= (newer[20] & 16) != 0; on |= BitConverter.ToInt32(newer, 32) == 2; continue; }
+            var older = ask(9, 32);
+            if (older != null) { can |= (older[20] & 1) != 0; on |= (older[20] & 2) != 0; }
+        }
+        return can || on ? (object)on : null;
+    }
 
     string NameOf(string device)
     {
@@ -369,7 +532,7 @@ class DisplayService : Service
             monitorsAt = DateTime.Now;
         }
         var night = Night();
-        return J.O("monitors", monitors, "nightLight", night != null && night.Length > 18 ? (object)(night[18] == 0x15) : null);
+        return J.O("hdr", Hdr(), "monitors", monitors, "nightLight", night != null && night.Length > 18 ? (object)(night[18] == 0x15) : null);
     }
 
     public override object Do(string action, object a)
@@ -541,7 +704,36 @@ class PowerService : Service
     protected override object Read()
     {
         SetThreadExecutionState(awake ? 0x80000003 : 0x80000000);
-        return J.O("awake", awake);
+        lock (laterGate) return J.O("awake", awake, "later", later == "" ? null : J.O("what", later, "at", (long)(laterAt - new DateTime(1970, 1, 1)).TotalMilliseconds));
+    }
+
+    // "Shut down in an hour": this app waits and then asks Windows the ordinary way, so an app with unsaved work can still
+    // object. Nothing is left behind in Windows: if this app closes first, nothing happens.
+    readonly object laterGate = new object();
+    string later = "";
+    DateTime laterAt;
+    System.Threading.Timer laterTimer;
+    internal Action<string> LaterDoes = null; // the tests give their own
+    void SetLater(string what, double minutes)
+    {
+        if (what != "" && what != "shutDown" && what != "restart" && what != "sleep") throw new ArgumentException("That cannot be done later.");
+        if (what != "" && !(minutes > 0 && minutes <= 720)) throw new ArgumentException("Pick a time within 12 hours.");
+        lock (laterGate)
+        {
+            if (laterTimer != null) { laterTimer.Dispose(); laterTimer = null; }
+            later = what;
+            if (what == "") return;
+            laterAt = DateTime.UtcNow.AddMinutes(minutes);
+            var at = laterAt;
+            laterTimer = new System.Threading.Timer(_ =>
+            {
+                lock (laterGate) { if (later != what || laterAt != at) return; later = ""; }
+                // The PC was asleep past the time: it is not shut down under someone who has just come back.
+                if ((DateTime.UtcNow - at).TotalMinutes > 2) return;
+                Log.Write("power: " + what + " as set earlier");
+                try { if (LaterDoes != null) LaterDoes(what); else Do(what, null); } catch (Exception e) { Log.Write("power: " + e.Message); }
+            }, null, TimeSpan.FromMinutes(minutes), System.Threading.Timeout.InfiniteTimeSpan);
+        }
     }
 
     static void Shutdown(string args) { Process.Start(new ProcessStartInfo("shutdown", args) { UseShellExecute = false, CreateNoWindow = true }); }
@@ -551,6 +743,7 @@ class PowerService : Service
         switch (action)
         {
             case "awake": awake = J.B(a, "value"); return null;
+            case "later": SetLater(J.S(a, "what"), J.N(a, "minutes")); return null;
             case "lock": LockWorkStation(); return null;
             case "screenOff": PostMessage(new IntPtr(0xffff), 0x112, new IntPtr(0xF170), new IntPtr(2)); return null;
             case "sleep": Application.SetSuspendState(PowerState.Suspend, false, false); return null;
@@ -578,9 +771,49 @@ class ActionService : Service
     [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, int flags, IntPtr extra);
     protected override object Read() { return null; }
 
+    // What steps may do with nobody tapping ("When this happens, do that", widget\scripts\happens.js): lights, sound, voice and
+    // scenes. Never key presses, opening apps, scripts or web requests; and in Home Assistant only its lights and scenes.
+    static readonly HashSet<string> byItself = new HashSet<string> {
+        "lights.power", "lights.brightness", "lights.color", "lights.effect", "lights.flash", "lights.playlist", "lights.fourD", "lights.mirror", "lights.screenSync", "lights.look", // a saved look holds lights only (LightLooks.cs)
+        "audio.volume", "audio.mute", "audio.appVolume", "audio.appMute", "audio.useMix", "audio.setDefault", "sonar.volume", "sonar.mute", "sonar.preset",
+        "discord.mute", "discord.deafen", "discord.join", "discord.leave", "media.pause", "media.play", "sounds.play" };
+    public static bool MayRunByItself(object step)
+    {
+        var kind = J.S(step, "kind"); var text = J.S(step, "text");
+        if (kind == "wait") return true;
+        if (kind != "control") return false;
+        if (text == "hass.call")
+        {
+            object args; try { args = J.Parse(J.S(step, "body")); } catch (Exception) { return false; }
+            var domain = J.S(args, "entity").Split('.')[0];
+            return domain == "light" || domain == "scene";
+        }
+        return byItself.Contains(text);
+    }
+
+    // True on this thread while it runs steps nobody tapped (an event, a reading rule, the doorbell, a switch going back). A
+    // service that would have to move or click a window then leaves that part out and names it in "skipped" (Lights.cs).
+    [ThreadStatic] static bool untapped;
+    internal static bool Untapped { get { return untapped; } }
+
+    // "auto": steps an event sets off. All of them are checked before the first one runs. "run": steps from a tap, a
+    // reading rule or the doorbell; the last two give a rule. The answer names the lights that were left alone.
     public override object Do(string action, object a)
     {
-        if (action != "run") return base.Do(action, a);
+        if (action != "run" && action != "auto") return base.Do(action, a);
+        var was = untapped;
+        untapped = action == "auto" || J.S(a, "rule") != "";
+        try { return Steps(action, a); }
+        finally { untapped = was; }
+    }
+
+    object Steps(string action, object a)
+    {
+        if (action == "auto")
+        {
+            if (J.S(a, "rule") == "") throw new ArgumentException("Steps that run by themselves need a rule.");
+            if (!J.A(a, "steps").All(MayRunByItself)) throw new ArgumentException("By itself a rule may only change lights, sound, voice and scenes.");
+        }
 
         // The same rule may be watched by several open panels; only the first one in each period counts.
         var rule = J.S(a, "rule");
@@ -591,11 +824,21 @@ class ActionService : Service
                 if (lastRun.TryGetValue(rule, out last) && (DateTime.Now - last).TotalSeconds < Math.Max(5, J.N(a, "cooldown"))) return false;
                 lastRun[rule] = DateTime.Now;
             }
-        foreach (var step in J.A(a, "steps")) Run(step, J.S(a, "value"));
-        return true;
+        string said = "";
+        var skipped = new List<object>();
+        foreach (var step in J.A(a, "steps")) { var s = Run(step, action == "auto" ? "" : J.S(a, "value"), skipped); if (!string.IsNullOrWhiteSpace(s)) said = s; }
+        if (skipped.Count > 0) return J.O("skipped", skipped.Distinct().ToArray());
+        return action == "run" && J.B(a, "answer") ? (object)FirstLine(said) : true;
     }
 
-    void Run(object step, string value)
+    // What a script or a web request answered, for a button that shows it: its first line with words, cut short.
+    internal static string FirstLine(string said)
+    {
+        var line = (said ?? "").Split('\n').Select(x => x.Trim()).FirstOrDefault(x => x != "") ?? "";
+        return line.Length > 80 ? line.Substring(0, 79) + "\u2026" : line;
+    }
+
+    string Run(object step, string value, List<object> skipped)
     {
         var text = J.S(step, "text");
         switch (J.S(step, "kind"))
@@ -607,24 +850,33 @@ class ActionService : Service
                 var script = Convert.ToBase64String(Encoding.Unicode.GetBytes("$value = $env:CC_VALUE\n" + text));
                 var info = new ProcessStartInfo("powershell", "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + script) { UseShellExecute = false, CreateNoWindow = true };
                 info.EnvironmentVariables["CC_VALUE"] = value;
+                info.RedirectStandardOutput = true;
                 using (var p = Process.Start(info))
-                    if (p.WaitForExit(30000) && p.ExitCode != 0) throw new InvalidOperationException("The script ended with code " + p.ExitCode + ".");
-                break;
+                {
+                    // Read as it comes, so a script that says a lot is not left waiting for somebody to listen.
+                    var all = new StringBuilder();
+                    p.OutputDataReceived += (o, e) => { if (e.Data != null) lock (all) if (all.Length < 4000) all.AppendLine(e.Data); };
+                    p.BeginOutputReadLine();
+                    if (p.WaitForExit(30000)) { if (p.ExitCode != 0) throw new InvalidOperationException("The script ended with code " + p.ExitCode + "."); p.WaitForExit(500); }
+                    lock (all) return all.ToString();
+                }
             case "http":
                 var method = J.S(step, "method");
                 var body = J.S(step, "body").Replace("{value}", value);
-                Web.Send(method == "" ? "POST" : method, text.Replace("{value}", Uri.EscapeDataString(value)), method == "GET" || body == "" ? null : body, timeout: 15000);
-                break;
+                return Web.Send(method == "" ? "POST" : method, text.Replace("{value}", Uri.EscapeDataString(value)), method == "GET" || body == "" ? null : body, timeout: 15000);
             case "control": // any built-in control, e.g. "audio.mute"
                 var name = text.Split('.');
+                if (name[0] == "panel") break; // done by the panel itself (happens.js panelSteps); nothing here to do
                 Service s;
                 if (name.Length != 2 || !Program.Services.TryGetValue(name[0], out s)) throw new ArgumentException("Unknown control: " + text);
                 var args = J.S(step, "body");
-                s.Do(name[1], J.Parse(args == "" ? "{}" : args.Replace("{value}", value)));
+                var answer = s.Do(name[1], J.Parse(args == "" ? "{}" : args.Replace("{value}", value)));
+                if (untapped) skipped.AddRange(J.A(answer, "skipped"));
                 s.Refresh();
                 break;
             default: throw new ArgumentException("Unknown step.");
         }
+        return "";
     }
 
     // Media and volume keys (0xAD-0xB7) are for Windows, not the window in front, so they work in games too. Any other key

@@ -29,6 +29,7 @@ using Microsoft.Win32;
 class CalEvent
 {
     public string Uid, Title = "", Location = "", Join = "", Busy = "busy";
+    public int From; // 0: the main calendar (Outlook or its published link); 1 to 3: the calendars added beside it
     public DateTime Start, End; // UTC
     public bool AllDay, Private, Recurring, Meeting;
 
@@ -52,7 +53,11 @@ class CalendarService : Service
 
     readonly object gate = new object();
     List<CalEvent> outlookEvents; DateTime outlookAt;
-    List<CalEvent> icsEvents; DateTime icsAt = DateTime.MinValue; string icsProblem = "", icsUrlRead = "";
+    // A published calendar as last read: the main link's, and one for each calendar added beside it.
+    class Feed { public List<CalEvent> Events; public DateTime At = DateTime.MinValue, ReadAt; public string Problem = "", UrlRead = ""; }
+    Feed ics = new Feed();
+    const int MostMore = 3;
+    readonly Dictionary<string, Feed> moreFeeds = new Dictionary<string, Feed>(); // by the calendar's id
     Thread worker;
 
     public CalendarService() : base("calendar", 60000) { }
@@ -104,28 +109,79 @@ class CalendarService : Service
         var url = Store.Secret("calendarIcs");
         if (list == null && url != "")
         {
-            list = ReadIcs(url);
+            list = ReadIcs(url, ics);
             if (list != null) from = "ics";
             // A failed refresh keeps the last good copy, but says so.
             string latest;
-            lock (gate) latest = icsProblem;
+            lock (gate) latest = ics.Problem;
             if (problem == "" && latest != "") problem = list != null ? "Showing the last copy: " + latest : latest;
         }
         bool stale = false;
+        var readAt = DateTime.UtcNow;
         if (list == null)
         {
             // Outlook closed or busy: keep what it last gave for a while, marked as old, so reminders still come.
             lock (gate)
-                if (outlookEvents != null && (DateTime.Now - outlookAt).TotalHours < 12) { list = outlookEvents; from = "outlook"; stale = true; }
+                if (outlookEvents != null && (DateTime.Now - outlookAt).TotalHours < 12) { list = outlookEvents; from = "outlook"; stale = true; readAt = outlookAt.ToUniversalTime(); }
         }
+        var beside = new List<object>();
+        var merged = AddMore(list, beside);
+        if (list == null && merged != null)
+        {
+            from = "ics"; // only the calendars added beside it can be read
+            if (problem == "" && state == "closed") problem = "Outlook is closed: only your other calendars show.";
+        }
+        list = merged;
         // Everything from midnight today on (the agenda shows today's earlier meetings dimmed).
         var today = DateTime.Today.ToUniversalTime();
         var keep = (list ?? new List<CalEvent>()).Where(e => e.End > today).OrderBy(e => e.Start).Take(250).ToList();
         shown = keep;
         return J.O("outlook", state, "newOutlook", NewOutlook(), "source", from, "ics", url != "", "problem", problem, "stale", stale,
-            "connected", from != "" && !stale, "readAt", Ms(DateTime.UtcNow),
+            "connected", from != "" && !stale, "readAt", Ms(readAt), "more", beside.ToArray(),
             "events", keep.Select(e => (object)J.O("id", e.Id, "title", e.Private ? "" : e.Title, "where", e.Private ? "" : e.Location, "start", Ms(e.Start), "end", Ms(e.End),
-                "allDay", e.AllDay, "join", JoinKind(e.Join), "busy", e.Busy, "private", e.Private, "meeting", e.Meeting, "recurring", e.Recurring)).ToArray());
+                "allDay", e.AllDay, "join", JoinKind(e.Join), "busy", e.Busy, "private", e.Private, "meeting", e.Meeting, "recurring", e.Recurring, "from", e.From)).ToArray());
+    }
+
+    // ---------- Calendars added beside the main one ----------
+
+    // Their links are secrets (anyone holding one can read that calendar): kept encrypted, and only names go to the panel.
+    static List<Dictionary<string, object>> MoreLinks()
+    {
+        var text = Store.Secret("calendarMore");
+        try { return text == "" ? new List<Dictionary<string, object>>() : J.A(J.Parse(text), "list").OfType<Dictionary<string, object>>().Take(MostMore).ToList(); }
+        catch (Exception) { return new List<Dictionary<string, object>>(); }
+    }
+
+    // The main list with the other calendars' events added. A meeting that is in two of them shows once, from the first.
+    List<CalEvent> AddMore(List<CalEvent> main, List<object> said)
+    {
+        var links = MoreLinks();
+        if (links.Count == 0) return main;
+        var all = main == null ? null : new List<CalEvent>(main);
+        for (int i = 0; i < links.Count; i++)
+        {
+            Feed feed;
+            var id = J.S(links[i], "id");
+            lock (gate) if (!moreFeeds.TryGetValue(id, out feed)) moreFeeds[id] = feed = new Feed();
+            var list = ReadIcs(J.S(links[i], "url"), feed);
+            said.Add(J.O("id", id, "name", J.S(links[i], "name"), "from", i + 1, "problem", feed.Problem, "readAt", feed.Events == null ? 0 : Ms(feed.ReadAt.ToUniversalTime())));
+            if (list == null) continue;
+            all = Merge(all ?? new List<CalEvent>(), list, i + 1);
+        }
+        return all;
+    }
+
+    internal static List<CalEvent> Merge(List<CalEvent> all, List<CalEvent> more, int from)
+    {
+        Func<CalEvent, string> key = e => e.Title.Trim().ToLowerInvariant() + "|" + e.Start.Ticks + "|" + e.End.Ticks;
+        var have = new HashSet<string>(all.Where(e => e.Title != "").Select(key));
+        foreach (var e in more)
+        {
+            if (e.Title != "" && have.Contains(key(e))) continue;
+            e.From = from;
+            all.Add(e);
+        }
+        return all;
     }
 
     // ---------- Which Outlook is here ----------
@@ -326,30 +382,30 @@ class CalendarService : Service
 
     // ---------- A published calendar (ICS) link ----------
 
-    List<CalEvent> ReadIcs(string url)
+    List<CalEvent> ReadIcs(string url, Feed feed)
     {
         lock (gate)
-            if (url == icsUrlRead && (DateTime.Now - icsAt).TotalMinutes < 15) return icsEvents;
-        icsAt = DateTime.Now;
-        icsUrlRead = url;
+            if (url == feed.UrlRead && (DateTime.Now - feed.At).TotalMinutes < 15) return feed.Events;
+        feed.At = DateTime.Now;
+        feed.UrlRead = url;
         try
         {
             var text = FetchIcs(url);
             if (!text.Contains("BEGIN:VCALENDAR")) throw new CalProblem("The calendar link did not give a calendar. Copy the ICS link, not the HTML one.");
             var from = DateTime.Today.ToUniversalTime();
             var list = Ics.Parse(text, from, from.AddDays(DaysAhead));
-            lock (gate) { icsEvents = list; icsProblem = ""; }
+            lock (gate) { feed.Events = list; feed.Problem = ""; feed.ReadAt = DateTime.Now; }
             return list;
         }
-        catch (CalProblem e) { icsProblem = e.Message; }
-        catch (HttpFail e) { icsProblem = "The calendar link answered " + e.Status + (e.Status == 404 ? ": it may have been unpublished." : "."); }
-        catch (System.Net.WebException) { icsProblem = "Could not reach the calendar link."; }
-        catch (Exception e) { icsProblem = "The calendar could not be read (" + e.GetType().Name + ")."; }
+        catch (CalProblem e) { feed.Problem = e.Message; }
+        catch (HttpFail e) { feed.Problem = "The calendar link answered " + e.Status + (e.Status == 404 ? ": it may have been unpublished." : "."); }
+        catch (System.Net.WebException) { feed.Problem = "Could not reach the calendar link."; }
+        catch (Exception e) { feed.Problem = "The calendar could not be read (" + e.GetType().Name + ")."; }
         // Keep the last good copy (if any) when one fetch fails. With none yet, try again in a minute (no network at sign-in...).
         lock (gate)
         {
-            if (icsEvents == null) icsAt = DateTime.Now.AddMinutes(-14);
-            return icsEvents;
+            if (feed.Events == null) feed.At = DateTime.Now.AddMinutes(-14);
+            return feed.Events;
         }
     }
 
@@ -431,13 +487,40 @@ class CalendarService : Service
             {
                 var url = CleanLink(J.S(a, "url"));
                 Store.SetSecret("calendarIcs", url);
-                lock (gate) { icsEvents = null; icsProblem = ""; icsUrlRead = ""; }
+                lock (gate) ics = new Feed();
                 Log.Write("calendar: " + (url == "" ? "published link removed" : "published link saved"));
                 Refresh();
                 return null;
             }
+            // Another calendar to show beside the main one (home beside work): a name and its private link.
+            case "addMore":
+            {
+                var url = CleanLink(J.S(a, "url"));
+                var name = J.S(a, "name").Trim();
+                if (url == "") throw new ArgumentException("Paste the calendar's link first.");
+                if (name == "") throw new ArgumentException("Give the calendar a name, like Home.");
+                if (name.Length > 24) name = name.Substring(0, 24);
+                var links = MoreLinks();
+                if (links.Count >= MostMore) throw new ArgumentException("Up to " + MostMore + " more calendars. Remove one first.");
+                if (url == Store.Secret("calendarIcs") || links.Any(x => J.S(x, "url") == url)) throw new ArgumentException("That calendar is already here.");
+                links.Add(J.O("id", Guid.NewGuid().ToString("N").Substring(0, 8), "name", name, "url", url));
+                Store.SetSecret("calendarMore", J.Text(J.O("list", links.ToArray())));
+                Log.Write("calendar: another calendar added");
+                Refresh();
+                return null;
+            }
+            case "dropMore":
+            {
+                var links = MoreLinks();
+                links.RemoveAll(x => J.S(x, "id") == J.S(a, "id"));
+                Store.SetSecret("calendarMore", links.Count == 0 ? "" : J.Text(J.O("list", links.ToArray())));
+                lock (gate) moreFeeds.Remove(J.S(a, "id"));
+                Log.Write("calendar: another calendar removed");
+                Refresh();
+                return null;
+            }
             case "refresh":
-                lock (gate) icsAt = DateTime.MinValue;
+                lock (gate) { ics.At = DateTime.MinValue; foreach (var f in moreFeeds.Values) f.At = DateTime.MinValue; }
                 Refresh();
                 return null;
         }

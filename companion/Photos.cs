@@ -35,7 +35,7 @@ class PhotoService : Service
     public PhotoService() : base("photos", 30000)
     {
         Instance = this;
-        try { if (File.Exists(file)) root = Clean(J.S(J.Parse(File.ReadAllText(file)), "folder")); } catch (Exception) { }
+        try { if (File.Exists(file)) root = Clean(J.S(J.Parse(File.ReadAllText(file)), "folder"), false); } catch (Exception) { }
     }
 
     // Only whether a folder is chosen, its last name (shown in the editor on this PC) and how many pictures it has.
@@ -71,12 +71,12 @@ class PhotoService : Service
     }
 
     // A folder path as kept: rooted, existing, full, without a trailing backslash. Anything else is no folder.
-    static string Clean(string path)
+    static string Clean(string path, bool there = true)
     {
         path = (path ?? "").Trim().Trim('"');
         if (path == "" || !Path.IsPathRooted(path)) return null;
         try { path = Path.GetFullPath(path).TrimEnd('\\'); } catch (Exception) { return null; }
-        return Directory.Exists(path) ? path : null;
+        return !there || Directory.Exists(path) ? path : null;
     }
 
     void Pick()
@@ -120,8 +120,9 @@ class PhotoService : Service
     void Scan(bool now)
     {
         string from;
-        lock (gate) from = root;
-        if (from == null || !now && (DateTime.UtcNow - scannedAt).TotalMinutes < 10) return;
+        bool none;
+        lock (gate) { from = root; none = ids.Length == 0; }
+        if (from == null || !now && (DateTime.UtcNow - scannedAt).TotalMinutes < (none ? 0.5 : 10)) return;
         // A scan already running is asked to look again when it ends (it may be of a folder no longer chosen).
         lock (gate)
         {

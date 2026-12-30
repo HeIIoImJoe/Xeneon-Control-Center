@@ -14,7 +14,7 @@ static class SoundSynth
     // live in the widget (SOUND_CHOICES in core.js). Never rename one: saved settings name them.
     public static readonly string[] Names = {
         "chime", "glow", "blip", "tick", "marimba", "harp", "allclear", "headsup", "charged", "sparkle", "homechime", "meeting", "platform",
-        "ping", "pop", "bell", "doorbell", "counter", "knock", "ring", "lowbatt", "arcade", "onair", "golive",
+        "ping", "pop", "bell", "doorbell", "counter", "knock", "ring", "lowbatt", "arcade", "onair", "golive", "resupply",
         "alarm", "kitchen", "pulse", "buzzer",
         "fanfare", "horn", "whistle", "crowd", "charge", "sad" };
 
@@ -128,6 +128,14 @@ static class SoundSynth
                 m.Add(Tone(Fixed(M(88)), Fixed(2600), 1, 0.5, 0.006, 0.18, 0.35), 0.26, 0, 0.9);
                 m.Add(Tone(Fixed(M(76)), Fixed(1200), 2, 0.5, 0.01, 0.18, 0.35), 0.26, 0, 0.3);
                 wet = 0.15; size = 0.75; trim = -1; break;
+            case "resupply": // Supply drop (COD loadouts): a crate lands on wood, its latch clicks twice, then two rising glass notes
+                m.Add(Bloop(150, 62), 0, 0, 0.9);
+                m.Add(Knock(120), 0.02, 0, 0.8);
+                m.Add(Wood(1500), 0.2, -0.2, 0.35);
+                m.Add(Wood(1900), 0.29, 0.2, 0.35);
+                m.Add(Bar(M(79), 0.9, 0.5), 0.42, -0.12, 0.7);
+                m.Add(Bar(M(86), 1.3, 0.7), 0.56, 0.14, 0.75);
+                wet = 0.2; size = 0.78; trim = -1; break;
             case "ping": // one clear, high ping
                 m.Add(Partials(M(91), new[] { 1, 2.756, 5.404 }, new[] { 1, 0.2, 0.05 }, new[] { 0.5, 0.12, 0.05 }, 1.3, 0.0012, 0.0012), 0, 0, 1);
                 wet = 0.3; size = 0.8; trim = -1; break;

@@ -79,8 +79,24 @@ class WhatsAppService : Service
         return Links().TryGetValue(chat ?? "", out n) ? Convert.ToString(n) : null;
     }
 
-    // New messages pop up whatever page is showing.
-    public override bool AlwaysOn { get { return true; } }
+    // New messages pop up whatever page is showing, while any page of any panel has a WhatsApp tile or bar part (the pop-ups
+    // are that tile's), or WhatsApp Web is open (its close button needs to know).
+    int usedRev = -1; bool used;
+    public override bool AlwaysOn
+    {
+        get
+        {
+            if (Store.Revision != usedRev)
+            {
+                usedRev = Store.Revision;
+                var text = J.Text(Store.Config ?? "");
+                used = text.Contains("\"type\":\"whatsapp") || text.Contains("\"kind\":\"whatsapp");
+            }
+            return used || webOpen;
+        }
+    }
+    volatile bool webOpen; // as last read
+    bool running; // the same, and only looked at while something shows it: listing processes is not free
 
     // null: Windows did not say (it failed this time), so the notification is looked at again on the next read.
     static bool? IsWhatsApp(UserNotification n)
@@ -126,11 +142,13 @@ class WhatsAppService : Service
             "chat", x.last.Chat, "text", x.last.Text, "kind", x.last.Kind, "count", x.count, "missed", x.missed, "ringing", x.ringing,
             "at", (long)(x.last.At.ToUniversalTime() - new DateTime(1970, 1, 1)).TotalMilliseconds,
             "id", x.last.Id, "linked", links.ContainsKey(x.last.Chat), "muted", x.mute, "pinned", x.pin)).ToArray();
+        webOpen = WaWeb.IsOpen;
+        if (Shown) running = Running();
         var loud = now.Where(m => !mutedNow.Contains(m.Chat)).ToList();
-        return J.O("access", status.ToString(), "running", Running(),
+        return J.O("access", status.ToString(), "running", running,
             "unread", loud.Count(m => m.Kind == "msg"), "missed", loud.Count(m => m.Kind == "missed"), "chats", chats,
             "settings", SettingsView(),
-            "web", J.O("open", WaWeb.IsOpen, "used", WaWeb.Used, "edge", WaWeb.HasEdge, "place", WaWeb.Place));
+            "web", J.O("open", webOpen, "used", WaWeb.Used, "edge", WaWeb.HasEdge, "place", WaWeb.Place));
     }
 
     // What the settings show. Linked chats by name, with only the number's last 3 digits: the panel never holds the numbers.
@@ -235,6 +253,8 @@ class WhatsAppService : Service
         {
             case "open":
                 return Once(() => Open(chat));
+            // Windows' own page for letting apps read notifications: only opened, the person turns it on there.
+            case "allow": Launch("ms-settings:privacy-notifications"); return null;
             case "reply":
                 if (chat == "") throw new ArgumentException("Which chat?");
                 return Once(() => Reply(chat, J.S(args, "text")));

@@ -11,13 +11,21 @@ using System.Threading.Tasks;
 
 static class Lan
 {
+    // The three ranges home routers hand out, the usual one first; 0 for anything else.
+    internal static int HomeRank(string ip)
+    {
+        return ip.StartsWith("192.168.") ? 1 : ip.StartsWith("10.") ? 2 : System.Text.RegularExpressions.Regex.IsMatch(ip, @"^172\.(1[6-9]|2\d|3[01])\.") ? 3 : 0;
+    }
+
     // Every other address on this PC's home network.
     public static string[] Hosts()
     {
         var home = NetworkInterface.GetAllNetworkInterfaces()
-            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.GetIPProperties().GatewayAddresses.Count > 0)
+            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Tunnel && n.NetworkInterfaceType != NetworkInterfaceType.Ppp
+                && !System.Text.RegularExpressions.Regex.IsMatch(n.Name + " " + n.Description, "VPN|NordLynx|WireGuard|Tailscale|Hyper-V|VirtualBox|VMware", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+                && n.GetIPProperties().GatewayAddresses.Count > 0)
             .SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(a => a.Address.ToString())
-            .FirstOrDefault(a => a.StartsWith("192.168."));
+            .Where(a => HomeRank(a) > 0).OrderBy(HomeRank).FirstOrDefault();
         if (home == null) return new string[0];
         var prefix = home.Substring(0, home.LastIndexOf('.') + 1);
         return Enumerable.Range(2, 253).Select(i => prefix + i).ToArray();
@@ -98,7 +106,7 @@ static class Mdns
 
 static class NanoleafApp
 {
-    const string Url = "http://127.0.0.1:15765/mcp";
+    internal static string Url = "http://127.0.0.1:15765/mcp"; // tests point this at a stand-in
     static int next;
 
     // Calls one of the app's tools and returns its "results" list; null when the app is not running.
@@ -148,7 +156,7 @@ static class NanoleafApp
 
 // ---------- Nanoleaf: panels and Wi-Fi lights over the network, the screen mirror lightstrip over USB ----------
 
-class LightService : Service
+partial class LightService : Service // its sleep timer and saved looks are in LightLooks.cs
 {
     const int Port = 16021;
     const string Usb = "usb";
@@ -311,7 +319,8 @@ class LightService : Service
         var nanoleaf = ExtrasState();
         return J.O("list", list.ToArray(), "rooms", Rooms(lamps, app, usb), "lamps", allLamps, "app", app.Select(l => J.O("name", J.S(l, "name"), "room", J.S(l, "room"), "problem", J.S(l, "problem"))).ToArray(),
             "appRunning", appRunning, "mirror", mirror, "pairing", pairing == 1, "waiting", waiting,
-            "nanoleaf", nanoleaf, "power", PowerState(nanoleaf), "playlists", playlists, "screenSync", ScreenSyncState());
+            "nanoleaf", nanoleaf, "power", PowerState(nanoleaf), "playlists", playlists, "screenSync", ScreenSyncState(),
+            "sleep", SleepState(), "looks", LookNames());
     }
 
     // Every light on its own, in the same rooms as Nanoleaf Desktop and in its order, for the lights menu.
@@ -363,7 +372,7 @@ class LightService : Service
     {
         public Dictionary<string, object> Fixture; // last state that came back
         public string Problem = "";
-        public DateTime NextAt;
+        public DateTime NextAt, AskedAt;
         public bool Busy, Answered;
         public bool Ui;          // switched through Nanoleaf Desktop's window (its control interface refuses this light's firmware)
         public DateTime UiUntil; // when to ask the control interface again, in case the light was updated
@@ -414,15 +423,18 @@ class LightService : Service
                     if (found == null) { lock (appLights) appLights.Clear(); lock (extras) extras.Clear(); mirror = null; }
                     if (was != appRunning) { Log.Write(appRunning ? "nanoleaf desktop found, " + appDevices.Length + " lights" : "nanoleaf desktop closed"); Refresh(); }
                 }
-                if (appRunning && (DateTime.Now - mirrorAt).TotalSeconds > 5) ReadMirror();
-                // The TV controller's 4D mode is the TV mirror's switch state: read always, not only while a screen shows lights.
-                if (appRunning && !tvReading && (DateTime.Now - tvAt).TotalSeconds > 10) { tvReading = true; tvAt = DateTime.Now; ThreadPool.QueueUserWorkItem(_ => ReadTv()); }
+                // Read() publishes all this only while a screen shows lights, so with none showing once a minute is plenty: it
+                // keeps knowing which lights answer (for taps from elsewhere). Coming on screen, everything due is asked at once.
+                bool shown = Wanted;
+                if (appRunning && (DateTime.Now - mirrorAt).TotalSeconds > (shown ? 5 : 60)) ReadMirror();
+                // The TV controller's 4D mode is the TV mirror's switch state.
+                if (appRunning && !tvReading && (DateTime.Now - tvAt).TotalSeconds > (shown ? 10 : 60)) { tvReading = true; tvAt = DateTime.Now; ThreadPool.QueueUserWorkItem(_ => ReadTv()); }
                 if (appRunning)
                     foreach (var d in Mine())
                     {
                         var serial = J.S(d, "serial");
                         var l = LightOf(serial);
-                        lock (appLights) { if (l.Busy || DateTime.Now < l.NextAt) continue; l.Busy = true; }
+                        lock (appLights) { if (l.Busy || DateTime.Now < l.NextAt || (!shown && (DateTime.Now - l.AskedAt).TotalSeconds < 60)) continue; l.Busy = true; l.AskedAt = DateTime.Now; }
                         ThreadPool.QueueUserWorkItem(_ => AskLight(serial, l));
                     }
                 // The rest of what Nanoleaf Desktop offers (layouts, power, circadian, 4D), only while a screen shows lights.
@@ -551,25 +563,34 @@ class LightService : Service
         lock (appLights) { AppLight l; return appLights.TryGetValue(J.S(d, "serial"), out l) && l.Ui; }
     }
 
-    // Sends one change to every chosen app light at once, and shows it straight away.
-    void AppSet(string id, Func<object, Dictionary<string, object>> change)
+    // The only way this service touches Nanoleaf Desktop's window, and only for a tap. Tests give their own.
+    internal static Action<string, bool> WindowSet = NanoleafWindow.Set;
+
+    static readonly HashSet<string> setsLights = new HashSet<string> { "power", "brightness", "color", "effect", "flash", "playlist" };
+
+    // Nobody tapped (a rule, a timer, something going back by itself): the lights an action names that only change through
+    // Nanoleaf Desktop's window are left alone, as that window can come to the front, in a game too.
+    object[] WindowOnly(string action, string id) { return setsLights.Contains(action) ? AppChosen(id).Where(IsUi).ToArray() : new object[0]; }
+
+    // Sends one change to every chosen app light at once, and shows it straight away. tapped: false leaves the window lights out.
+    void AppSet(string id, Func<object, Dictionary<string, object>> change, bool tapped)
     {
         var chosen = AppChosen(id);
         if (chosen.Length == 0) return;
-        var all = Reachable(chosen, true);
+        var all = Reachable(chosen, tapped);
         if (all.Length == 0)
         {
-            if (id == "") return;
+            if (id == "" || !tapped && chosen.Any(IsUi)) return;
             var l = LightOf(J.S(chosen[0], "serial"));
             throw new InvalidOperationException(J.S(chosen[0], "name") + ": " + (l.Problem == "" ? "still connecting" : l.Problem.StartsWith("Nanoleaf") ? l.Problem : l.Problem.ToLowerInvariant()) + ".");
         }
         var single = chosen.Length == 1;        // Lights on old firmware: only their on/off switch in Nanoleaf Desktop's window, set through accessibility (no mouse or keyboard).
-        foreach (var d in all.Where(IsUi))
+        foreach (var d in all.Where(x => tapped && IsUi(x)))
         {
             var c = change(d);
             if (single && c.Keys.Any(k => k != "power")) throw new InvalidOperationException(J.S(d, "name") + ": brightness and colour only in the Nanoleaf app (on/off works here).");
             if (!c.ContainsKey("power")) continue;
-            try { NanoleafWindow.Set(J.S(d, "name"), (bool)c["power"]); }
+            try { WindowSet(J.S(d, "name"), (bool)c["power"]); }
             catch (Exception e) { if (single) throw; Log.Write("lights: " + e.Message); continue; }
             lock (appLights)
             {
@@ -1368,6 +1389,7 @@ class LightService : Service
         {
             try { lamp(d); return ""; }
             catch (System.Net.WebException) { return J.S(d, "name"); }
+            catch (HttpFail) { return J.S(d, "name"); } // it answered with an error: the other lights still change
         })).ToArray().Select(t => t.Result).Where(n => n != "").ToArray();
         if (id == "" || id == Usb) usb();
         if (id != "" && chosen.Length > 0 && failed.Length == chosen.Length) throw new InvalidOperationException(string.Join(", ", failed) + " did not answer.");
@@ -1415,9 +1437,24 @@ class LightService : Service
 
     static void State(object d, object state) { Web.Send("PUT", Base(d) + "state", J.Text(state)); }
 
+    // byItself: the panel says nobody tapped (a switch going back after a while). Steps nobody tapped are known by themselves.
     public override object Do(string action, object a)
     {
+        if (!ActionService.Untapped && !J.B(a, "byItself")) return Change(action, a, true);
+        var id = J.S(a, "id");
+        var left = WindowOnly(action, id);
+        if (left.Length == 0) return Change(action, a, false);
+        Log.Write("lights: nobody tapped, so left alone as they need Nanoleaf Desktop's window: " + left.Length);
+        // Nothing else is meant: some actions would call that an error, and the other steps should still run.
+        var others = id == "" || AppChosen(id).Length > left.Length || Saved.Any(s => J.S(s, "id") == id || RoomId(s) == id || SameRoom(id, LampRoom(s)));
+        if (others) Change(action, a, false);
+        return J.O("skipped", left.Select(d => (object)J.S(d, "name")).ToArray());
+    }
+
+    object Change(string action, object a, bool tapped)
+    {
         var id = J.S(a, "id"); // empty means every light
+        if (lookActions.Contains(action)) { var said = LooksDo(action, a); Refresh(); return said; }
         if (extraActions.Contains(action))
         {
             var answer = DoExtra(action, a);
@@ -1429,7 +1466,7 @@ class LightService : Service
             case "power":
                 var on = J.B(a, "value");
                 Each(id, d => State(d, J.O("on", J.O("value", on))), () => Strip(0x07, (byte)(on ? 1 : 0)));
-                AppSet(id, d => J.O("power", on));
+                AppSet(id, d => J.O("power", on), tapped);
                 return null;
             case "brightness":
                 var level = Math.Max(0, Math.Min(100, J.N(a, "value")));
@@ -1438,7 +1475,7 @@ class LightService : Service
                     Strip(0x07, (byte)(level < 1 ? 0 : 1));
                     if (level >= 1) Strip(0x09, (byte)Math.Round(level * 2.55));
                 });
-                AppSet(id, d => level < 1 ? J.O("power", false) : J.O("power", true, "brightness", (int)level));
+                AppSet(id, d => level < 1 ? J.O("power", false) : J.O("power", true, "brightness", (int)level), tapped);
                 return null;
             case "color":
                 int red = (int)J.N(a, "r"), green = (int)J.N(a, "g"), blue = (int)J.N(a, "b"), warmth = (int)J.N(a, "kelvin");
@@ -1460,7 +1497,7 @@ class LightService : Service
                 var tint = System.Drawing.Color.FromArgb(red, green, blue);
                 int most = Math.Max(red, Math.Max(green, blue)), least = Math.Min(red, Math.Min(green, blue));
                 AppSet(id, d => warmth > 0 ? J.O("power", true, "colourTemperature", warmth)
-                    : J.O("power", true, "hue", (int)tint.GetHue(), "saturation", most == 0 ? 0 : 100 * (most - least) / most));
+                    : J.O("power", true, "hue", (int)tint.GetHue(), "saturation", most == 0 ? 0 : 100 * (most - least) / most), tapped);
                 return null;
             case "effects":
                 var lamp1 = Saved.FirstOrDefault(s => J.S(s, "id") == id || RoomId(s) == id || SameRoom(id, LampRoom(s)));

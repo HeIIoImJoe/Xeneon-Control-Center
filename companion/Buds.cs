@@ -21,6 +21,7 @@ class BudsService : Service
     readonly object gate = new object(), connecting = new object();
     Socket socket;
     string name = "", lastError, busy; // busy: what holds the channel when another app has it
+    bool failed; // the last try to open their channel did not work
     DateTime nextTry = DateTime.MinValue, statusAt = DateTime.MinValue;
     int left = -1, right = -1, caseLevel = -1, placeLeft, placeRight, noise = -1, eq = -1;
     bool finding;
@@ -38,10 +39,21 @@ class BudsService : Service
         lock (gate)
         {
             if (name == "") return null;
-            if (socket == null) return J.O("name", name, "connected", false, "busy", busy);
+            if (socket == null) return J.O("name", name, "connected", false, "busy", busy, "failed", failed);
             return J.O("name", name, "connected", true, "left", Side(left, placeLeft), "right", Side(right, placeRight),
-                "case", caseLevel > 0 ? (object)caseLevel : null, "noise", noise >= 0 ? (object)noise : null, "eq", eq >= 0 ? (object)eq : null, "finding", finding);
+                "case", caseLevel > 0 ? (object)caseLevel : null, "noise", noise >= 0 ? (object)noise : null, "eq", eq >= 0 ? (object)eq : null, "finding", finding, "lasts", Lasts());
         }
+    }
+
+    // About how long the earbuds in use will last, in minutes: the sooner of the two, from how fast each has fallen while it
+    // was read here (the controllers' own sum: not before 10 points and half an hour). null while that is not known.
+    readonly Dictionary<string, ControllersService.Run> runs = new Dictionary<string, ControllersService.Run>();
+    object Lasts()
+    {
+        var now = DateTime.UtcNow;
+        var l = ControllersService.Left(runs, "L", left > 0 ? (object)left : null, placeLeft == 1 ? "discharging" : "", now);
+        var r = ControllersService.Left(runs, "R", right > 0 ? (object)right : null, placeRight == 1 ? "discharging" : "", now);
+        return l == null ? r : r == null ? l : Math.Min((int)l, (int)r);
     }
 
     static object Side(int level, int place)
@@ -97,7 +109,7 @@ class BudsService : Service
                 using (var device = Rt.Wait(BluetoothDevice.FromIdAsync(d.Id)))
                     if (device != null) { found = device.Name; at = device.BluetoothAddress; break; }
             }
-            if (found == null) { lock (gate) { name = ""; busy = null; Reset(); } return; }
+            if (found == null) { lock (gate) { name = ""; busy = null; failed = false; Reset(); } return; }
 
             var s = new Socket((AddressFamily)32, SocketType.Stream, (ProtocolType)3);
             try { s.Connect(new BluetoothEndPoint(at, Serial)); }
@@ -106,12 +118,12 @@ class BudsService : Service
                 s.Close();
                 // Only one app at a time can hold the Buds' channel. When another one has it (usually Samsung's Galaxy
                 // Buds app), say so instead of looking like a connection that never finishes.
-                lock (gate) { name = found; busy = e.SocketErrorCode == SocketError.AddressAlreadyInUse ? Holder() : null; }
+                lock (gate) { name = found; busy = e.SocketErrorCode == SocketError.AddressAlreadyInUse ? Holder() : null; failed = true; }
                 if (e.Message != lastError) Log.Write("buds: could not open the channel: " + e.Message);
                 lastError = e.Message;
                 return;
             }
-            lock (gate) { socket = s; name = found; statusAt = DateTime.Now; lastError = null; busy = null; }
+            lock (gate) { socket = s; name = found; statusAt = DateTime.Now; lastError = null; busy = null; failed = false; }
             new Thread(() => Listen(s)) { IsBackground = true, Name = "buds reader" }.Start();
         }
     }
@@ -204,7 +216,7 @@ class BudsService : Service
     {
         Thread.Sleep(400);
         DateTime before;
-        lock (gate) { before = statusAt; nextTry = DateTime.MinValue; }
+        lock (gate) { before = statusAt; nextTry = DateTime.MinValue; noise = -1; } // the old value must not pass for the new one
         Close();
         Ensure();
         for (int i = 0; i < 30; i++)
@@ -225,7 +237,8 @@ class BudsService : Service
                 Send(NoiseSet, (byte)mode);
                 Reread();
                 lock (gate)
-                    if (noise != mode) throw new InvalidOperationException(mode == 1 || mode == 3
+                    if (noise < 0) throw new InvalidOperationException("Your Buds did not answer, so the change may not have been made.");
+                    else if (noise != mode) throw new InvalidOperationException(mode == 1 || mode == 3
                         ? "Your Buds turned that down. Noise cancelling usually needs both earbuds in."
                         : "Your Buds did not change mode.");
                 return null;
@@ -261,6 +274,9 @@ class BudsService : Service
             case "reconnect":
                 lock (gate) nextTry = DateTime.MinValue;
                 Reread();
+                lock (gate)
+                    if (socket == null) throw new InvalidOperationException(name == "" ? "Your Galaxy Buds are not connected to this PC."
+                        : busy != null ? "The Buds are in use by the " + busy + "." : "Your Buds still did not answer. Put them in the case, take them out and try again.");
                 return null;
         }
         return base.Do(action, a);

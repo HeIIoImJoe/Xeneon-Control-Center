@@ -27,6 +27,8 @@ const site = q.get('p') === 'kick' ? 'kick' : q.get('p') === 'youtube' ? 'youtub
 // YouTube: &c=<channel id UC...> and no &v plays the channel's current live stream (no live chat: that needs the video id).
 const ytChannel = site === 'youtube' && !q.get('v') && /^UC[\w-]{22}$/.test(q.get('c') || '') ? q.get('c') : '';
 const channel = site === 'youtube' ? ytChannel || (q.get('v') || '').replace(/[^\w\-]/g, '').slice(0, 11) : (q.get('c') || '').toLowerCase().replace(/[^a-z0-9_\-]/g, '').slice(0, 25);
+// Twitch: &v=<number> plays a past stream instead of the live one, from &t=<seconds>.
+const vod = site === 'twitch' && /^[0-9]{1,20}$/.test(q.get('v') || '') ? q.get('v') : '', from = Math.max(0, Math.floor(Number(q.get('t')) || 0));
 let yt = null;
 const ytTell = (func, ...args) => yt && yt.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), 'https://www.youtube.com');
 const chatOn = q.get('chat') === '1', only = q.get('only') === 'chat';
@@ -68,9 +70,10 @@ function start() {
     const div = document.createElement('div');
     div.id = 'tw';
     video.replaceChildren(div);
-    player = new Twitch.Player('tw', { channel, parent: [location.hostname], width: '100%', height: '100%', muted, autoplay: true });
+    player = new Twitch.Player('tw', { ...(vod ? { video: vod, time: Math.floor(from / 3600) + 'h' + Math.floor(from / 60) % 60 + 'm' + from % 60 + 's' } : { channel }), parent: [location.hostname], width: '100%', height: '100%', muted, autoplay: true });
     player.addEventListener(Twitch.Player.READY, () => { try { player.setVolume(volume); player.setMuted(muted); } catch (e) { } report(); });
     player.addEventListener(Twitch.Player.PLAYING, report);
+    if (vod) { player.addEventListener(Twitch.Player.PAUSE, report); player.addEventListener(Twitch.Player.ENDED, () => tell({ video: vod, time: 0 })); setInterval(report, 10000); }
     player.addEventListener(Twitch.Player.OFFLINE, () => tell({ offline: true }));
     player.addEventListener(Twitch.Player.ONLINE, report);
   };
@@ -82,7 +85,9 @@ function report() {
   let qualities = [], quality = '';
   try { qualities = (player.getQualities() || []).map((x) => ({ id: x.group, name: x.name })); quality = player.getQuality(); } catch (e) { }
   try { muted = player.getMuted(); volume = player.getVolume(); } catch (e) { }
-  tell({ ready: true, qualities, quality });
+  let time;
+  if (vod) try { time = player.getEnded() ? 0 : player.getCurrentTime(); } catch (e) { }
+  tell({ ready: true, qualities, quality, ...(vod ? { video: vod, time } : {}) });
 }
 
 addEventListener('message', (e) => {

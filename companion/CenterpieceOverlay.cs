@@ -50,7 +50,7 @@ partial class CenterpieceService
     readonly AutoResetEvent ovWake = new AutoResetEvent(false);
     Thread ovThread, ovKeysThread;
     uint ovKeysThreadId;
-    volatile bool ovStop, ovForce;
+    volatile bool ovStop, ovForce, ovWant, ovAgain;
     volatile int ovKeyState; // Shift (1) and Caps Lock (2) as last seen, so our legends follow them
     // Settings, kept in data/keyboard/overlay.json
     bool ovOn, ovUk, ovLegends = true, ovShow = true;
@@ -232,7 +232,16 @@ partial class CenterpieceService
     {
         lock (ovGate)
         {
-            if (ovThread != null && ovThread.IsAlive) return;
+            ovWant = true;
+            if (ovThread != null && ovThread.IsAlive)
+            {
+                if (!ovStop || ovAgain) return;
+                // Turned off a moment ago and still putting the keyboard back: start again once it has.
+                ovAgain = true;
+                var last = ovThread;
+                new Thread(() => { last.Join(); lock (ovGate) ovAgain = false; if (ovWant) OverlayStart(); }) { IsBackground = true, Name = "centerpiece overlay restart" }.Start();
+                return;
+            }
             ovStop = false; ovReady = false; ovModel = ""; ovStatus = "Starting"; ovAsleep = null;
             ovThread = new Thread(OverlayLoop) { IsBackground = true, Name = "centerpiece overlay", Priority = ThreadPriority.BelowNormal };
             ovThread.Start();
@@ -243,7 +252,7 @@ partial class CenterpieceService
 
     void OverlayStop()
     {
-        ovStop = true; ovWake.Set();
+        ovWant = false; ovStop = true; ovWake.Set();
         HotkeysStop();
     }
 

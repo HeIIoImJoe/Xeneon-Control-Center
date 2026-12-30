@@ -20,12 +20,51 @@ const dcTime = (at) => {
   return d.toDateString() === new Date().toDateString() ? time : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + time;
 };
 
+// The companion keeps a few chats open, one for each tile that shows one (companion\Discord.cs).
+const dcChat = (x, id) => (x.chat && x.chat.id === id ? x.chat : (x.chats || []).find((c) => c.id === id)) || null;
+// Which chats are on screen, by tile, and when each was last drawn. The companion hears that and every tile's pinned
+// chats together, when they change and now and then (it forgets on restart): it counts new messages in the pinned ones
+// nobody is looking at.
+const dcShown = new Map(); // tile id -> { channel, at }
+let dcTold = '', dcToldAt = 0;
+function dcTell() {
+  if (!dcLive()) { dcTold = ''; return; }
+  const now = Date.now(), tiles = tilesOfType('discord');
+  for (const [id, x] of dcShown) if (now - x.at > 4000) dcShown.delete(id);
+  const channels = [...new Set(tiles.flatMap((t) => (t.pins || []).filter((p) => !p.voice).map((p) => p.id)))];
+  const looking = [...new Set([...dcShown.values()].map((x) => x.channel).filter(Boolean))], voice = [...new Set(tiles.flatMap((t) => (t.watchVoice || []).map((p) => p.id)))].slice(0, 5);
+  const words = [...new Set(tiles.flatMap((t) => String(t.words || '').split(',').map((w) => w.trim().toLowerCase()).filter((w) => w.length > 1)))].slice(0, 10), log = tiles.some((t) => t.callLog);
+  const more = { ...(voice.length ? { voice } : {}), ...(words.length ? { words } : {}), ...(log ? { log } : {}) }, told = JSON.stringify([channels, looking, more]);
+  if (!tiles.length && !dcShown.size && !dcTold) return; // no Discord here: another screen's pins stay as they are
+  if (told === dcTold && !(dcShown.size && now - dcToldAt > 60000)) return;
+  dcTold = told; dcToldAt = now;
+  dcAsk('pins', { channels, looking, ...more });
+}
+
+// A pop-out and the editor have no say in the pins, but someone may be reading a chat there: each tells of its own, at
+// once when that changes and every minute while it shows one. The companion takes one that went silent as gone.
+const dcScreen = () => (popout ? 'popout:' + popout : !inWidget ? 'editor' : standalone && !slotIsReal() ? 'window' : '');
+let dcReadTold = '[]', dcReadAt = 0;
+function dcLooking(screen) {
+  if (!dcLive()) { dcReadTold = '[]'; return; }
+  const now = Date.now();
+  for (const [id, x] of dcShown) if (now - x.at > 4000) dcShown.delete(id);
+  const looking = document.hidden ? [] : [...new Set([...dcShown.values()].map((x) => x.channel).filter(Boolean))], told = JSON.stringify(looking);
+  if (told === dcReadTold && (!looking.length || now - dcReadAt < 60000)) return;
+  dcReadTold = told; dcReadAt = now;
+  dcAsk('looking', { screen, looking });
+}
+
 function dcOpenChat(t, channel, name) {
   if (name) dcNames[channel] = name;
   if (!dcCan('chat')) return toast(DC_RECONNECT);
   if (t) { dcViews[t.id] = channel; update(); }
   act('discord', 'chat', { channel });
 }
+
+// Whether any Discord tile on this panel asks for something (its switches are shared by the pop-ups they turn on).
+const dcAny = (key) => tilesOfType('discord').some((t) => t[key]);
+const dcWatched = (t, id) => (t.watchVoice || []).some((p) => p.id === id);
 
 function dcSave(t, change) { change(); save(); update(); }
 const dcPinned = (t, id) => (t.pins || []).some((p) => p.id === id);
@@ -123,18 +162,62 @@ function dcChannelOptions(t, s, c) {
     t[def] === c.id
       ? { title: c.voice ? 'Stop using as the default' : 'Stop opening on load', icon: 'remove', tap: () => dcSave(t, () => { delete t[def]; delete t[def + 'Name']; }) }
       : { title: c.voice ? 'Make the default voice channel' : 'Open this chat on load', sub: c.voice ? 'Shown while you are not in voice' : 'The tile starts on this chat', icon: 'star', tap: () => dcSave(t, () => { t[def] = c.id; t[def + 'Name'] = c.name; }) }
-  ], true);
+    , c.voice && (dcWatched(t, c.id)
+      ? { title: 'Stop telling me when someone joins', icon: 'remove', tap: () => dcSave(t, () => { t.watchVoice = t.watchVoice.filter((p) => p.id !== c.id); if (!t.watchVoice.length) delete t.watchVoice; }) }
+      : { title: 'Tell me when someone joins', sub: 'A pop-up when the empty channel gets company. Five channels at most', icon: 'bell', tap: () => {
+        if ((t.watchVoice || []).length >= 5) return toast('Five channels at most. Take one off first.');
+        dcSave(t, () => { t.watchVoice = [...(t.watchVoice || []), { id: c.id, name: c.name, guild: s.id }]; });
+        toast('You will be told when someone joins ' + c.name + '.');
+      } })
+  ].filter(Boolean), true);
 }
 
 menus.discord = ['Discord', 'call', () => dcBrowse(null)];
 
+/* ---------- Missed notifications ---------- */
+
+// The PC app keeps Discord's last 10 notifications. Missed: newer than the last look at the list, on this screen.
+let dcLooked = Number(localStorage.getItem('cc-dc-notes-seen')) || Date.now();
+const dcMissed = () => (dc().notes || []).filter((n) => n.at > dcLooked);
+function dcLook(at) { dcLooked = Math.max(dcLooked, at); try { localStorage.setItem('cc-dc-notes-seen', dcLooked); } catch (e) { /* no storage: only until a reload */ } update(); }
+const dcCount = (n) => (n >= 10 ? '10+' : String(n));
+// A notification's conversation on the panel, over the page: Discord stays where it is on the PC, so a game keeps the front.
+function dcReadHere(n) {
+  if (!dcCan('chat')) return toast(DC_RECONNECT);
+  const t = { ...(tilesOfType('discord')[0] || {}), type: 'discord', id: 'read-' + n.channel, label: '', layout: 'tabs' };
+  dcViews[t.id] = n.channel;
+  act('discord', 'chat', { channel: n.channel });
+  openTileSheet(t, n.title || 'Discord');
+}
+async function dcMissedSheet() {
+  const list = [...(dc().notes || [])].sort((a, b) => b.at - a.at), from = dcLooked;
+  dcLook(Date.now());
+  await openSheet('Discord notifications', async () => (list.length ? [
+    { heading: 'The last ' + (list.length === 1 ? 'one' : list.length), note: 'Tap one to open it in Discord on your PC' },
+    ...list.map((n) => ({ title: n.title || n.author || 'Discord', sub: (n.at > from ? 'New, ' : '') + dcTime(n.at) + (n.body ? ': ' + n.body : ''), icon: 'chat', img: n.icon || undefined, active: n.at > from, tap: () => act('discord', 'open', { channel: n.channel }) }))
+  ] : [{ heading: 'Nothing yet', note: 'New messages that Discord notifies you about show here' }]));
+  if (dcCan('chat')) [...$('sheet').querySelectorAll('.rows .row')].slice(0, list.length).forEach((row, i) => { if (list[i].channel) row.append(h('span.dcRead', { onclick: (e) => { e.stopPropagation(); closeSheet(); dcReadHere(list[i]); } }, 'Read here')); });
+}
+
 /* ---------- Choosing what to share ---------- */
+
+// Straight to the game that was last in front, full screen. If it cannot be shared, the list of open apps comes up.
+async function dcShareGame() {
+  const g = dc().game;
+  if (!g) return dcSharePicker();
+  toast('Asking Discord to share ' + g.name + '...');
+  const r = await act('discord', 'share', { pid: g.pid });
+  if (r === undefined) dcSharePicker();
+  else if (r === 'picker') toast('Discord did not start ' + g.name + ' by itself. Pick it in Discord on your PC.');
+}
 
 function dcSharePicker() {
   if (!dc().channel) return toast('Join a voice channel first.');
   openSheet('Share your screen', async () => {
-    const apps = (await act('discord', 'windows')) || [];
+    const g = dc().game, rest = ((await act('discord', 'windows')) || []).filter((w) => !g || w.pid !== g.pid);
+    const apps = [...rest.filter((w) => w.game), ...rest.filter((w) => !w.game)]; // games first
     return [
+      ...(g ? [{ heading: 'Your game' }, { title: 'Share ' + g.name, sub: 'It goes live straight away if Discord knows this game', icon: 'game', tap: dcShareGame }] : []),
       ...(apps.length ? [{ heading: 'Open apps', note: 'Games go live straight away; for other apps Discord asks you to pick the window on your PC' }] : []),
       ...apps.map((w) => ({ title: w.app, sub: w.title, icon: 'apps', tap: async () => {
         toast('Asking Discord to share ' + w.app + '...');
@@ -205,17 +288,70 @@ function dcPerson(u) {
   // Mute and Reset are equals, so they look alike.
   const mute = h('button.pill.quiet', { onclick: () => { const p = me(S.data); if (p) act('discord', 'userMute', { user: u.id, value: !p.muted }); } });
   const reset = h('button.pill.quiet', { onclick: () => act('discord', 'userReset', { user: u.id }) }, 'Reset to 100%');
+  const focus = h('button.pill.quiet', { onclick: () => { if (dcFocused()) dcFocusEnd(); else dcFocusOn(u); tick(); } });
   at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, u.name)),
-    h('div.dcPerson', null, img, f.node, h('div.dcButtons', null, mute, reset), h('p.sub.dcNote', null, 'Only changes what you hear. Drag the bar for 0 to 200%.')));
+    h('div.dcPerson', null, img, f.node, h('div.dcButtons', null, mute, reset, dcAny('focusOne') || dcFocused() ? focus : null), h('p.sub.dcNote', null, 'Only changes what you hear. Drag the bar for 0 to 200%.')));
   const tick = () => {
-    if (!at.node.isConnected) return clearInterval(timer);
+    if (!f.node.isConnected || $('sheet').hidden) return clearInterval(timer); // closed: it must not shut the next sheet when this person leaves
     f.update(S.data);
     const p = me(S.data);
     if (!p) return at.close();
     setText(mute, p.muted ? 'Unmute for me' : 'Mute for me');
+    setText(focus, dcFocused() ? 'Hear everyone again' : 'Hear mostly them');
   };
   const timer = setInterval(tick, 250);
   tick();
+}
+
+// "Hear mostly them": everyone else in the call goes down to 30% for you, and back to where each was afterwards. Discord
+// remembers a person's volume for good, so the old ones are kept on this screen until every one of them is put back:
+// someone who has left is put right when next seen in a call. One is forgotten only when Discord has taken the volume.
+const DC_FOCUS_KEY = 'cc-dc-focus', DC_FOCUS_AT = 30;
+const dcFocusRead = () => { try { return JSON.parse(localStorage.getItem(DC_FOCUS_KEY)) || {}; } catch (e) { return {}; } };
+let dcFocus = dcFocusRead(); // { on: the call, who, back: { person: volume } }
+function dcFocusKeep() { try { if (Object.keys(dcFocus.back || {}).length || dcFocus.on) localStorage.setItem(DC_FOCUS_KEY, JSON.stringify(dcFocus)); else localStorage.removeItem(DC_FOCUS_KEY); } catch (e) { /* no storage: only until a reload */ } }
+const dcFocused = () => !!dcFocus.on;
+function dcFocusOn(u) {
+  const x = dc();
+  if (!x.channel) return;
+  const others = (x.users || []).filter((p) => !p.self && p.id !== u.id && p.volume > DC_FOCUS_AT);
+  if (!others.length) return toast('Everyone else is already quieter than that, or not here.');
+  dcFocus = { on: x.channel.id, who: u.name, back: { ...(dcFocus.back || {}) } };
+  for (const p of others) { if (dcFocus.back[p.id] === undefined) dcFocus.back[p.id] = p.volume; act('discord', 'userVolume', { user: p.id, value: DC_FOCUS_AT }); }
+  dcFocusKeep();
+  toast('Everyone but ' + u.name + ' is at ' + DC_FOCUS_AT + '% for you.');
+}
+function dcFocusEnd() { dcFocus = { back: dcFocus.back || {} }; dcFocusRestore(); dcFocusKeep(); }
+function dcFocusRestore() {
+  for (const p of dc().users || []) if (dcFocus.back && dcFocus.back[p.id] !== undefined && !(dcFocusTried[p.id] > Date.now())) dcFocusPut(p.id, dcFocus.back[p.id]);
+}
+let dcFocusTried = {}; // person -> when to try again: not while Discord is being asked, and half a minute after it failed
+async function dcFocusPut(id, value) {
+  dcFocusTried[id] = Infinity;
+  const done = await act('discord', 'userVolume', { user: id, value }) !== undefined;
+  if (done) delete dcFocusTried[id]; else dcFocusTried[id] = Date.now() + 30000;
+  if (!done || dcFocus.on || !dcFocus.back) return; // turned down again meanwhile: still to be put back
+  delete dcFocus.back[id];
+  dcFocusKeep();
+}
+// Windows of the same browser (the panel in a window, a pop-out, the editor) share the list.
+window.addEventListener('storage', (e) => { if (e.key === DC_FOCUS_KEY) dcFocus = dcFocusRead(); });
+// Leaving the call ends it, and anyone still turned down is put back when seen.
+function dcFocusCheck() {
+  if (!dcFocus.on && !Object.keys(dcFocus.back || {}).length || !dcLive()) return;
+  if (dcFocus.on && (dc().channel || {}).id !== dcFocus.on) { dcFocus.on = ''; dcFocusKeep(); }
+  if (!dcFocus.on) dcFocusRestore();
+}
+
+// Who joined and left this call, and how long you have been in it.
+const dcSpan = (ms) => { const m = Math.max(0, Math.floor(ms / 60000)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60 ? (m % 60) + ' min' : ''); };
+function dcLogSheet() {
+  const x = dc(), l = x.log;
+  if (!l || !x.channel) return;
+  openSheet(x.channel.name, async () => [
+    { heading: 'This call', note: l.since ? 'You joined at ' + new Date(l.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ', ' + dcSpan(Date.now() - l.since) + ' ago' : 'You were already in it when this list began' },
+    ...(l.list.length ? [...l.list].reverse().map((e) => ({ title: e.name, sub: (e.joined ? 'Joined' : 'Left') + ' at ' + new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), icon: e.joined ? 'add' : 'remove', stay: true }))
+      : [{ title: 'Nobody has joined or left since', icon: 'people', stay: true }])]);
 }
 
 /* ---------- Messages drawn the way Discord shows them ---------- */
@@ -617,8 +753,17 @@ function dcVoiceSettings() {
   // each bar says so (pass-e.css) rather than showing a bare coloured strip.
   out.node.classList.add('dcVol');
   out.node.append(h('i.dcNormal', { title: '100%: normal volume' }, h('span', null, '100%')));
-  const lists = h('div.dcDevices');
-  let key = '';
+  const lists = h('div.dcDevices'), clean = h('div.dcDevices');
+  let key = '', cleanKey = '';
+  // Only the switches this Discord reports.
+  const drawClean = () => {
+    const v = dc().voice || {}, list = [['noise', 'Noise suppression', 'Takes out fans and keyboard clicks'], ['echo', 'Echo cancellation', 'Stops others hearing themselves'], ['gain', 'Automatic gain', 'Evens out how loud you are']].filter(([k]) => typeof v[k] === 'boolean');
+    const k = JSON.stringify(v);
+    if (k === cleanKey) return;
+    cleanKey = k;
+    clean.replaceChildren(...(list.length ? [h('span.dcGroup', null, 'Clean up your voice')] : []), ...list.map(([key, name, sub]) => h('button.row' + (v[key] ? '.active' : ''), { onclick: () => act('discord', key, { value: !v[key] }) },
+      icon(v[key] ? 'check' : 'remove'), h('div', null, h('span', null, name), h('span.sub', null, (v[key] ? 'On. ' : 'Off. ') + sub)))));
+  };
   const drawLists = () => {
     const x = dc();
     const k = JSON.stringify([x.input, x.output].map((v) => v && [v.device, v.devices]));
@@ -635,12 +780,13 @@ function dcVoiceSettings() {
     lists.replaceChildren(...group(x.input, 'Microphone', 'inputDevice'), ...group(x.output, 'Speakers or headphones', 'outputDevice'));
   };
   at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, 'Your voice settings')),
-    h('div.dcVoiceScroll', null, h('div.dcVoice', null, mic.node, out.node, h('p.sub.dcNote', null, 'These change Discord itself: your microphone level for everyone, and how loud Discord plays for you (up to 200%).')), lists));
+    h('div.dcVoiceScroll', null, h('div.dcVoice', null, mic.node, out.node, h('p.sub.dcNote', null, 'These change Discord itself: your microphone level for everyone, and how loud Discord plays for you (up to 200%).')), clean, lists));
   const tick = () => {
     if (!at.node.isConnected) return clearInterval(timer);
     mic.update(S.data);
     out.update(S.data);
     drawLists();
+    drawClean();
   };
   const timer = setInterval(tick, 250);
   tick();
@@ -694,9 +840,9 @@ function dcSide(t) {
 
   const load = (id) => {
     const entry = dcLists.channels[id];
-    if (entry && (entry.loading || Date.now() - entry.at < 300000)) return;
+    if (entry && (entry.loading || Date.now() - entry.at < (entry.failed ? 10000 : 300000))) return;
     dcLists.channels[id] = Object.assign(entry || { list: null }, { loading: true });
-    dcAsk('channels', { server: id }).then((list) => { dcLists.channels[id] = { list: list || [], at: Date.now(), loading: false }; update(); });
+    dcAsk('channels', { server: id }).then((list) => { dcLists.channels[id] = { list: list || (entry && entry.list) || null, failed: !list, at: Date.now(), loading: false }; update(); });
   };
 
   const update = () => {
@@ -755,10 +901,10 @@ function dcSide(t) {
     const server = servers.find((s) => s.id === picked);
     setText(head, server ? server.name : '');
     const entry = dcLists.channels[picked], channels = entry && entry.list;
-    const lk = JSON.stringify([picked, channels && channels.length, x.channel && x.channel.id, view, x.unread, t.pins]);
+    const lk = JSON.stringify([picked, channels ? channels.map((c) => c.id + c.name) : !!(entry && entry.failed), x.channel && x.channel.id, view, x.unread, t.pins]);
     if (lk === listKey) return;
     listKey = lk;
-    if (!channels) { list.replaceChildren(h('p.sub', null, 'Loading...')); return; }
+    if (!channels) { list.replaceChildren(h('p.sub.dcHint', null, entry && entry.failed ? 'This server\'s channels could not be read. Trying again...' : 'Loading...')); return; }
     const row = (c) => {
       const on = c.voice ? x.channel && x.channel.id === c.id : view === c.id;
       const count = !c.voice && x.unread && x.unread[c.id];
@@ -809,7 +955,11 @@ TYPES.discord = {
     ['layout', 'Call and chat', 'select', () => [['tabs', 'One at a time (tabs switch)'], ['call', 'Side by side, call bigger'], ['chat', 'Side by side, chat bigger']]],
     ['style', 'People as', 'select', () => [['rows', 'Rows with volume bars'], ['tiles', 'Big tiles']]],
     ['noCards', 'No card behind each person (cards keep names readable over a background)', 'check'],
-    ['confirmLeave', 'Tap Leave twice', 'check']
+    ['confirmLeave', 'Tap Leave twice', 'check'],
+    ['callLog', 'Show how long you have been in the call, and who joined and left (tap the channel name)', 'check'],
+    ['focusOne', 'Offer "Hear mostly them" when you tap a person', 'check'],
+    ['words', 'Pop up when a pinned chat says any of these words (commas between them)', 'text'],
+    ['later', 'Offer "Later" on notifications: a reminder to answer', 'check']
   ],
   build(t, node, spot) {
     node.classList.add('discord');
@@ -844,7 +994,11 @@ TYPES.discord = {
     const join = press('call', 'Join your default channel', () => t.defVoice && act('discord', 'join', { channel: t.defVoice }));
     join.classList.add('on');
     const tabs = h('div.dcTabs.hStrip'), chips = h('div.dcChips.hStrip'), people = h('div.people'), chat = h('div.dcChat'), note = h('p.problem');
-    const controls = h('div.dcControls', null, mic, deaf, cam, share, mode, sounds, voice);
+    // One tap to share the full-screen game: with its name where there is room, otherwise the game symbol.
+    const gameWide = !!spot && spot.w >= 11, gameName = h('span', { hidden: !gameWide });
+    const game = h(gameWide ? 'button.dcMode.dcGame' : 'button.round.dcGame', { hidden: true, onclick: dcShareGame }, icon('game'), gameName);
+    const controls = h('div.dcControls', null, mic, deaf, cam, share, game, mode, sounds, voice);
+    const missedText = h('span'), missed = h('button.dcMissed', { hidden: true, onclick: dcMissedSheet }, icon('bell'), missedText);
     // Half a screen wide or more: servers and channels sit down the left, so no list needs opening (Standard style only).
     const wide = !compact && !!spot && spot.w >= 12 && spot.h >= 5;
     const side = wide ? dcSide(t) : null;
@@ -857,16 +1011,16 @@ TYPES.discord = {
     // While Discord is closed, the empty call area says so in its middle, with the button to open it.
     const closedBox = h('div.dcClosedBox', { hidden: true }, h('span.connMark', null, icon('chat')), h('b', null, 'Discord is closed'),
       h('span.sub', null, 'Open it on this PC to see your call and chats here.'), openDc);
-    main.append(h('div.top', null, h('div.dcTitle', null, title, sub), browse, join, leave), controls, tabs, chips, body, note, closedBox);
+    main.append(h('div.top', null, t.callLog ? h('button.dcTitle.dcLogOpen', { onclick: dcLogSheet }, title, sub) : h('div.dcTitle', null, title, sub), missed, browse, join, leave), controls, tabs, chips, body, note, closedBox);
     if (wide) { node.classList.add('dcWide'); node.append(side.node, main); }
 
     const rows = {};
-    let tabKey = '', chipKey = '', pinKey = '', pinSent = 0, peek = { at: 0, users: [], id: '' }, chatKey = '', chatSeen = '', chatAsked = Date.now();
+    let tabKey = '', chipKey = '', peek = { at: 0, users: [], id: '' }, chatKey = '', chatSeen = '', chatAsked = Date.now() - 3500;
 
     const drawTabs = (x) => {
       const view = dcViews[t.id];
       const pins = t.pins || [];
-      const extra = view !== 'voice' && !pins.some((p) => p.id === view) ? [{ id: view, name: dcNames[view] || (x.chat && x.chat.id === view && x.chat.name) || 'Chat', voice: false, temp: true }] : [];
+      const extra = view !== 'voice' && !pins.some((p) => p.id === view) ? [{ id: view, name: dcNames[view] || (dcChat(x, view) || {}).name || 'Chat', voice: false, temp: true }] : [];
       // The voice channel you are in (or your default one): when it is pinned, its tab stands in for the first tab, lit.
       const homeId = x.channel ? x.channel.id : t.defVoice;
       const homePinned = !!homeId && pins.some((p) => p.voice && p.id === homeId);
@@ -954,7 +1108,7 @@ TYPES.discord = {
     };
 
     const drawChat = (x, view) => {
-      const c = x.chat && x.chat.id === view ? x.chat : null;
+      const c = dcChat(x, view);
       const list = ((c && c.messages) || []).slice(-60);
       const key = view + ':' + (c ? c.name : '') + JSON.stringify(list);
       if (key === chatKey) return;
@@ -995,7 +1149,7 @@ TYPES.discord = {
       const view = live ? dcViews[t.id] : 'voice';
       const inChat = view !== 'voice';
       setText(title, live ? (x.channel ? x.channel.name : 'Not in voice') : 'Discord');
-      setText(sub, live && x.channel ? (x.users || []).length + ' in channel' + (x.ptt ? ', push to talk' : '') : '');
+      setText(sub, live && x.channel ? (x.users || []).length + ' in channel' + (t.callLog && x.log && x.log.since ? ', ' + dcSpan(Date.now() - x.log.since) : '') + (x.ptt ? ', push to talk' : '') : '');
       for (const b of [controls, tabs, browse]) b.hidden = !live;
       leave.hidden = !live || !x.channel;
       join.hidden = !live || !!x.channel || !t.defVoice;
@@ -1006,13 +1160,15 @@ TYPES.discord = {
       share.classList.toggle('on', !!x.share);
       cam.classList.toggle('off', !dcCan('video'));
       share.classList.toggle('off', !dcCan('share'));
+      const news = live ? dcMissed().length : 0;
+      missed.hidden = !news;
+      setText(missedText, dcCount(news) + (spot && spot.w >= 6 ? ' missed' : ''));
+      missed.setAttribute('aria-label', dcCount(news) + ' missed notifications');
+      game.hidden = !(live && x.channel && x.game && !x.share && dcCan('share'));
+      if (x.game) { setText(gameName, 'Share ' + x.game.name); game.setAttribute('aria-label', 'Share ' + x.game.name); }
       setText(mode, x.ptt ? (modeWords ? 'Push to talk' : 'PTT') : modeWords ? 'Voice activity' : 'VA');
       mode.classList.toggle('on', !!x.ptt);
       mode.setAttribute('aria-label', x.ptt ? 'Push to talk: tap for voice activity' : 'Voice activity: tap for push to talk');
-
-      // The companion watches pinned chats for new messages; tell it which ones now and then, as it forgets on restart.
-      const textPins = (t.pins || []).filter((p) => !p.voice).map((p) => p.id);
-      if (live && (textPins.join() !== pinKey || Date.now() - pinSent > 60000)) { pinKey = textPins.join(); pinSent = Date.now(); dcAsk('pins', { channels: textPins }); }
 
       if (live) { drawTabs(x); drawChips(x); } else chips.replaceChildren();
       // The servers column waits for Discord's server list: until it has one, it would be an empty grey panel.
@@ -1023,11 +1179,13 @@ TYPES.discord = {
       // Side by side, the chat stays on the one picked last (or the default) while the call stays in view.
       if (view !== 'voice') dcLastChat[t.id] = view;
       const chatView = split ? (view !== 'voice' ? view : dcLastChat[t.id] || t.defChat || '') : inChat ? view : '';
+      if (node.isConnected) dcShown.set(t.id, { channel: live && dcCan('chat') ? chatView : '', at: Date.now() }); // told to the companion: dcTell
+      if (dcScreen()) { dcLooking(dcScreen()); dcFocusCheck(); } // the panel does both after each reading (checkDiscordNotes)
       chat.hidden = !live || (!chatView && !split);
       people.hidden = !live || (!split && inChat);
       if (live && chatView && dcCan('chat')) {
-        // The companion keeps one chat open; ask again if it has another (another tile, or a restart).
-        if ((!x.chat || x.chat.id !== chatView) && Date.now() - chatAsked > 5000) { chatAsked = Date.now(); dcAsk('chat', { channel: chatView }); }
+        // Ask again if the companion does not have it (a restart, or many chats opened since).
+        if (!dcChat(x, chatView) && Date.now() - chatAsked > 5000) { chatAsked = Date.now(); dcAsk('chat', { channel: chatView }); }
         drawChat(x, chatView);
         setText(note, '');
         if (!split) return;
@@ -1042,7 +1200,7 @@ TYPES.discord = {
       let preview = false;
       if (live && !x.channel && t.defVoice) {
         // Who is in your usual channel while you are not in voice.
-        if (Date.now() - peek.at > 5000 || peek.id !== t.defVoice) {
+        if (Date.now() - peek.at > 15000 || peek.id !== t.defVoice) {
           peek.at = Date.now(); peek.id = t.defVoice;
           dcAsk('peek', { channel: t.defVoice }).then((list) => { if (list) { peek.users = list; update(); } });
         }
@@ -1066,15 +1224,22 @@ TYPES.discord = {
 // A small Discord tile: who is talking, mute, deafen and leave, and the whole tile over the panel on tap.
 function dcMini(t, node, spot) {
   node.classList.add('dcMini');
+  node.classList.toggle('dcTiny', spot.w <= 2);
   const title = h('b'), sub = h('span.sub'), faces = h('div.dcFaces');
   const mic = press('mic', 'Mute microphone', () => act('discord', 'mute', { value: !dc().mute }));
   const deaf = press('headphones', 'Deafen', () => act('discord', 'deafen', { value: !dc().deaf }));
-  const leave = press('hangUp', 'Leave voice', () => act('discord', 'leave'));
+  let armed = 0;
+  const leave = press('hangUp', 'Leave voice', () => {
+    if (t.confirmLeave && Date.now() - armed > 3000) { armed = Date.now(); leave.classList.add('armed'); toast('Tap Leave again to leave the channel.'); setTimeout(() => leave.classList.remove('armed'), 3000); return; }
+    armed = 0; leave.classList.remove('armed'); act('discord', 'leave');
+  });
   leave.classList.add('dcLeave');
   const join = press('call', 'Join your default channel', () => t.defVoice && act('discord', 'join', { channel: t.defVoice }));
   join.classList.add('on');
   const more = press('full', 'Open the full Discord tile', () => openTileSheet(t, 'Discord'));
-  const buttons = h('div.dcControls', null, mic, deaf, leave, join, more);
+  const missedText = h('span'), missed = h('button.dcMissed', { hidden: true, onclick: dcMissedSheet }, icon('bell'), missedText);
+  const game = press('game', 'Share your game', dcShareGame);
+  const buttons = h('div.dcControls', null, mic, deaf, game, leave, join, missed, more);
   const showFaces = spot.h >= 3 && spot.w >= 3;
   const openDc = appButton('discord'); // while the Discord app is closed (core.js)
   node.append(h('button.dcTitle', { onclick: () => openTileSheet(t, 'Discord') }, title, sub), ...(showFaces ? [faces] : []), buttons, openDc);
@@ -1085,8 +1250,17 @@ function dcMini(t, node, spot) {
     setText(title, live ? (x.channel ? x.channel.name : 'Not in voice') : 'Discord');
     setText(sub, live ? (x.channel ? (x.users || []).length + ' in channel' : t.defVoiceName ? 'Tap the phone to join ' + t.defVoiceName : 'Tap to open') : x.status === 'setup' ? 'Set up in the editor' : 'Discord is closed');
     buttons.hidden = !live;
+    // The count sits on a button where one more fits, and in the text under the name otherwise.
+    const news = live ? dcMissed().length : 0, fits = spot.w >= 4 || !x.channel && spot.w >= 3;
+    missed.hidden = !news || !fits;
+    setText(missedText, dcCount(news));
+    missed.setAttribute('aria-label', dcCount(news) + ' missed notifications');
+    if (news && !fits) setText(sub, dcCount(news) + ' missed');
+    game.hidden = !(live && x.channel && x.game && !x.share && dcCan('share') && spot.w >= 6);
+    if (x.game) game.setAttribute('aria-label', 'Share ' + x.game.name);
     mic.hidden = deaf.hidden = !x.channel;
     leave.hidden = !x.channel;
+    more.hidden = spot.w <= 2 && !!x.channel; // no room beside three buttons: a tap on the name opens it too
     join.hidden = !!x.channel || !t.defVoice;
     setIcon(mic.firstChild, x.mute || x.deaf ? 'micOff' : 'mic');
     mic.classList.toggle('alert', !!(x.mute || x.deaf));
@@ -1110,13 +1284,74 @@ let dcNoteSeen = Date.now(), dcNoteTimer = 0;
 
 function checkDiscordNotes() {
   if (!inWidget || !slotIsReal()) return;
+  dcTell();
+  dcFocusCheck();
+  dcMoreNotes();
   const fresh = (dc().notes || []).filter((n) => n.at > dcNoteSeen && Date.now() - n.at < 30000);
   if (!fresh.length) return;
+  if (!$('note').hidden && $('note').querySelector('.dcCall')) return; // a call is ringing there: this waits its turn
   dcNoteSeen = Math.max(...fresh.map((n) => n.at));
   dcShowNote(fresh[fresh.length - 1], fresh.length - 1);
 }
 
-function dcShowNote(n, more) {
+// Someone in a channel you watch, and a watched word in a pinned chat. Each shows once on this screen.
+let dcJoinSeen = Date.now(), dcHitSeen = Date.now();
+const DC_QUIET_KEY = 'cc-dc-not-today';
+const dcToday = () => new Date().toDateString();
+const dcQuiet = () => { try { const q = JSON.parse(localStorage.getItem(DC_QUIET_KEY)) || {}; return q.day === dcToday() ? q.ids : []; } catch (e) { return []; } };
+function dcMoreNotes() {
+  if (!$('note').hidden && $('note').querySelector('.dcCall')) return;
+  const now = Date.now(), join = (dc().joins || []).filter((j) => j.at > dcJoinSeen && now - j.at < 60000).pop();
+  if (join) {
+    dcJoinSeen = join.at;
+    if (dcAny('watchVoice') && !dcQuiet().includes(join.channel) && (dc().channel || {}).id !== join.channel) return dcShowJoin(join);
+  }
+  const hit = (dc().hits || []).filter((x) => x.at > dcHitSeen && now - x.at < 30000).pop();
+  if (!hit || now - hit.at < 1500) return; // Discord's own notification for it may be a moment behind: that one shows instead
+  dcHitSeen = hit.at;
+  if (!dcAny('words') || (dc().notes || []).some((n) => n.channel === hit.channel && Math.abs(n.at - hit.at) < 5000)) return;
+  const pin = tilesOfType('discord').flatMap((t) => t.pins || []).find((p) => p.id === hit.channel);
+  dcShowNote({ at: hit.at, channel: hit.channel, icon: hit.icon, title: hit.author + ' said "' + hit.word + '"' + (pin ? ' in ' + pin.name : ''), body: hit.text }, 0, true);
+}
+function dcShowJoin(j) {
+  if (dcHeld('VOICE', j.people.map((p) => p.name).join(', ') + ' in ' + j.name, () => openSheet(j.name, async () => [{ title: 'Join voice', icon: 'call', tap: () => act('discord', 'join', { channel: j.channel }) }]), 'join:' + j.at)) return; // from the list later, joining takes a tap of its own
+  alertSound('discord', 'join:' + j.channel + j.at);
+  const box = $('note'), img = h('img', { alt: '' }), names = j.people.map((p) => p.name);
+  const close = () => { box.hidden = true; box.dataset.count = 0; clearTimeout(dcNoteTimer); };
+  setImage(img, (j.people[0] || {}).avatar);
+  box.replaceChildren(h('div.noteCard.dcJoin', null, h('div.noteHead', null, icon('speaker'), h('span', null, 'Discord voice')),
+    h('div.noteBody', null, img, h('div', null, h('b', null, names.slice(0, 3).join(', ') + (names.length > 3 ? ' +' + (names.length - 3) + ' more' : '')), h('p', null, (names.length === 1 ? 'is' : 'are') + ' in ' + j.name))),
+    h('div.noteButtons', null, h('button.pill.yes', { onclick: () => { act('discord', 'join', { channel: j.channel }); close(); } }, icon('call'), ' Join'),
+      h('button.pill.quiet', { onclick: () => { try { localStorage.setItem(DC_QUIET_KEY, JSON.stringify({ day: dcToday(), ids: [...dcQuiet(), j.channel] })); } catch (e) { /* no storage */ } toast('Nothing more about ' + j.name + ' today.'); close(); } }, 'Not today'),
+      h('button.pill.quiet', { onclick: close }, 'Dismiss'))));
+  box.hidden = false;
+  clearTimeout(dcNoteTimer);
+  dcNoteTimer = setTimeout(close, 15000);
+}
+
+// "Later": a sticky note that rings, with only the person's name on it (never the message).
+// Why a note cannot be kept now, or ''. With no notes tile on this page the notes were never asked for: they are here.
+async function dcNotesTrouble() {
+  if (!S.data.notes) try { const r = await api('state?want=notes'); if (r && r.notes) S.data.notes = r.notes; } catch (e) { /* said below */ }
+  return nbTrouble();
+}
+async function dcLaterSheet(name, where) {
+  if (typeof nbTopZ !== 'function') return;
+  const no = await dcNotesTrouble();
+  if (no) return toast(no);
+  const at = (when) => async () => {
+    const note = { id: newId(), text: 'Answer ' + name + ' on ' + where, color: 'yellow', size: 'medium', stack: 'TO DO', todo: false, items: [], x: 0.08, y: 0.08, z: nbTopZ(), pinned: false, alarm: when, created: Date.now() };
+    if (await act('notes', 'save', { note }) !== undefined) toast('You will be reminded at ' + new Date(when).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '.');
+  };
+  const now = Date.now(), c = typeof calData === 'function' && calData(), on = c && c.source ? calPick(calUpcoming(c, now), now) : null, meeting = on && calNow(on, now) ? on : null;
+  openSheet('Answer ' + name + ' later', async () => [{ title: 'In 30 minutes', icon: 'clock', tap: at(now + 30 * 60000) }, { title: 'In 2 hours', icon: 'clock', tap: at(now + 120 * 60000) },
+    meeting ? { title: 'When this meeting ends', sub: calTime(meeting.end), icon: 'calendar', tap: at(meeting.end) } : null].filter(Boolean));
+}
+
+// While pop-ups are held (happens.js) it waits on that list, like every other one.
+const dcHeld = (word, line, tap, key) => typeof alertHold === 'function' && alertHold('discord', { word, line, tap }, key);
+function dcShowNote(n, more, extraNote) {
+  if (dcHeld(n.title || 'Discord', n.body || '', () => { dcLook(n.at); dcReadHere(n); }, 'note:' + n.at)) return;
   alertSound('discord', 'note:' + n.at);
   const box = $('note');
   const shown = box.hidden ? 0 : Number(box.dataset.count || 0);
@@ -1125,10 +1360,12 @@ function dcShowNote(n, more) {
   const img = h('img', { alt: '' });
   setImage(img, n.icon);
   const extra = shown + more;
-  box.replaceChildren(h('div.noteCard', { onclick: () => { act('discord', 'open', { channel: n.channel }); close(); } },
-    h('div.noteHead', null, icon('chat'), h('span', null, 'Discord'), extra ? h('span.sub', null, '+' + extra + ' more') : null),
+  box.replaceChildren(h('div.noteCard', { onclick: () => { act('discord', 'open', { channel: n.channel }); dcLook(n.at); close(); } },
+    h('div.noteHead', null, icon('chat'), h('span', null, extraNote ? 'Discord: a word you watch for' : 'Discord'), extra ? h('span.sub', null, '+' + extra + ' more') : null),
     h('div.noteBody', null, img, h('div', null, h('b', null, n.title), h('p', null, n.body))),
-    h('div.noteButtons', null, h('button.pill', null, 'Open in Discord'), h('button.pill.quiet', { onclick: (e) => { e.stopPropagation(); close(); } }, 'Dismiss'))));
+    h('div.noteButtons', null, h('button.pill', null, 'Open in Discord'),
+      n.channel && dcCan('chat') ? h('button.pill.quiet.dcRead', { onclick: (e) => { e.stopPropagation(); dcLook(n.at); close(); dcReadHere(n); } }, 'Read here') : null,
+      dcAny('later') && typeof nbTopZ === 'function' ? h('button.pill.quiet', { onclick: (e) => { e.stopPropagation(); dcLook(n.at); close(); dcLaterSheet(extraNote ? n.title.split(' said "')[0] : n.title || 'them', 'Discord'); } }, 'Later') : null, h('button.pill.quiet', { onclick: (e) => { e.stopPropagation(); dcLook(n.at); close(); } }, 'Dismiss'))));
   box.hidden = false;
   clearTimeout(dcNoteTimer);
   dcNoteTimer = setTimeout(close, 12000);

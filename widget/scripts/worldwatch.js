@@ -326,6 +326,13 @@ function wwEvents(d, layers, from, to) {
   if (want.has('conflict') || want.has('protests')) for (const e of wwUnrest(d, from, to)) if (want.has(e.layer)) list.push(e);
   return list;
 }
+// Everything a drawing of the events depends on, in one short text: the same text means there is nothing to draw again.
+// The minute is in it for the "x min ago" words and for events that grow too old.
+function wwState(d, ...more) {
+  const x = wwD(d) || {}, q = (d || S.data || {}).quakes || {}, home = worldHome(), g = x.gdelt;
+  return JSON.stringify([x.status, !!wwD(d), ...['gdacs', 'eonet', 'firms', 'weather', 'news', 'sats'].map((k) => (x[k] || []).length), g ? [g.cells.length, g.bucket] : 0, x.aircraft ? Object.values(x.aircraft).map((a) => a && a.t) : 0,
+    q.at, (q.list || []).length, (q.week || []).length, wwPlacesState, home, Math.floor(Date.now() / 60000), !!(S.config && S.config.idle && S.config.idle.hour12), ...more]);
+}
 const wwRank = (a, b) => b.level - a.level || b.t - a.t;
 
 /* ---------- Satellites (bright ones, from CelesTrak; the orbit maths is iss.js's) ---------- */
@@ -348,7 +355,7 @@ function wwSatellites(d) {
 // Draws the events into a <g>, gathering any that land within ~22 pixels of each other into a numbered cluster.
 function wwDrawMarks(g, svg, list, onTap) {
   const box = svg.getBoundingClientRect(), vb = svg.viewBox.baseVal;
-  const scale = box.width && vb.width ? Math.min(box.width / vb.width, box.height / vb.height) : 3;
+  const scale = box.width && vb.width ? Math[/slice/.test(svg.getAttribute('preserveAspectRatio')) ? 'max' : 'min'](box.width / vb.width, box.height / vb.height) : 3;
   const cell = 22 / scale, size = 1 / scale;
   const groups = new Map();
   for (const e of list) {
@@ -357,6 +364,9 @@ function wwDrawMarks(g, svg, list, onTap) {
     if (grp) grp.push(e); else groups.set(k, [e]);
   }
   g.replaceChildren();
+  // Rings stand still: only a notable earthquake or protest that comes in while the map shows pulses, a few times.
+  const had = g.wwKnown;
+  if (list.length) g.wwKnown = new Map(list.map((e) => [e.id, had ? (had.has(e.id) ? had.get(e.id) : Date.now()) : 0]));
   const taps = [];
   for (const grp of groups.values()) {
     grp.sort(wwRank);
@@ -372,8 +382,7 @@ function wwDrawMarks(g, svg, list, onTap) {
       taps.push({ x, y, r: Math.max(r, 22 * size), items: grp });
     } else {
       const r = (top.level === 2 ? 6.5 : top.level === 1 ? 5 : 3.8) * size;
-      // Only recent notable earthquakes and protests pulse (each moving ring costs the panel a little every frame).
-      const pulse = (top.layer === 'quakes' || top.layer === 'protests') && top.level >= 1 && Date.now() - top.t < 6 * 3600000;
+      const pulse = !!had && (top.layer === 'quakes' || top.layer === 'protests') && top.level >= 1 && Date.now() - top.t < 6 * 3600000 && Date.now() - g.wwKnown.get(top.id) < 10000;
       wwShape(g, shape, x, y, r, colour, 'wwMark' + lvl + (pulse ? ' pulse' : ''));
       taps.push({ x, y, r: 22 * size, items: grp });
     }
@@ -447,6 +456,32 @@ function wwRegionBox(region) {
 
 /* ---------- Pages: an event, a cluster, a country ---------- */
 
+// A web page as a code for the phone's camera. Made on this PC: nothing is asked of any site.
+async function wwPhone(url, title) {
+  const x = await act('worldwatch', 'qr', { url });
+  if (x && x.rows) trQrShow(String(title || 'This page').slice(0, 60) + ', on your phone', x.rows);
+}
+// Headlines and pages kept for later, on this screen: [{ title, url, site, t }], newest first.
+const WW_LATER = 'cc-world-later', WW_LATER_MOST = 50;
+const wwLater = () => { try { const l = JSON.parse(localStorage.getItem(WW_LATER) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
+function wwLaterKeep(list) { try { localStorage.setItem(WW_LATER, JSON.stringify(list.slice(0, WW_LATER_MOST))); } catch (e) { return toast('This screen cannot keep a list.'); } update(); }
+const wwLaterRow = (title, url, site) => (wwLater().some((x) => x.url === url)
+  ? { title: 'Take off the read later list', icon: 'close', tap: () => { wwLaterKeep(wwLater().filter((x) => x.url !== url)); toast('Taken off the list.'); } }
+  : { title: 'Read later', sub: 'Kept on this screen', icon: 'clock', tap: () => { wwLaterKeep([{ title, url, site: site || '', t: Date.now() }, ...wwLater()]); toast('Kept. Find it under ' + (worldHolders(['worldfeed']).length ? 'the World feed tile\u2019s clock.' : 'World Watch\u2019s views, Read later.')); } });
+const wwPageRows = (title, url, site) => [{ title: 'Open on your PC', sub: url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60), icon: 'open', tap: () => wwOpen(url) },
+  { title: 'On your phone', sub: 'A QR code', icon: 'qr', tap: () => setTimeout(() => wwPhone(url, title), 0) }, wwLaterRow(title, url, site)];
+function wwLaterSheet() {
+  openSheet('Read later', async () => { const l = wwLater(); return l.length ? [...l.map((x) => ({ title: x.title, sub: [x.site, 'kept ' + wwAgo(x.t)].filter(Boolean).join(' \u00b7 '), icon: 'file', tap: () => setTimeout(() => wwHeadSheet({ title: x.title, link: x.url, site: x.site, t: 0 }), 0) })),
+    { heading: 'The list' }, { title: 'Clear it', icon: 'trash', confirm: true, tap: () => wwLaterKeep([]) }] : [{ title: 'Nothing kept', sub: 'Tap a headline, then Read later', icon: 'clock', stay: true }]; });
+}
+// One headline: where to read it, and the countries it names.
+function wwHeadSheet(n, layered) {
+  openSheet(n.title, async () => [...wwPageRows(n.title, n.link, n.site), n.t ? { title: n.site, sub: wwAgo(n.t), icon: 'file', stay: true } : null,
+    ...wwCountriesIn(n.title).map((iso) => ({ title: wwCountryName(iso) + ' page', sub: 'Everything happening there', icon: 'globe', tap: () => wwCountryPage(iso) }))].filter(Boolean), layered);
+}
+// A tapped headline opens on the PC, or asks first when a World Watch or World feed tile is set to (askFirst).
+const wwAsks = () => worldHolders(['worldwatch', 'worldfeed']).some((t) => t.askFirst);
+function wwHeadline(n, layered) { if (wwAsks() && n.link) wwHeadSheet(n, layered); else wwOpen(n.link); }
 function wwOpen(url) { if (/^https?:\/\//.test(url || '')) act('worldwatch', 'open', { url }); }
 function wwEventSheet(e, layered) {
   if (e.layer === 'news' && e.iso) return wwCountryPage(e.iso);
@@ -457,7 +492,7 @@ function wwEventSheet(e, layered) {
     if (e.items) { rows.push({ heading: 'Warnings' }); for (const w of e.items) rows.push({ title: w.head, sub: [w.area, w.ends ? 'until ' + wwClock(w.ends) : ''].filter(Boolean).join(' \u00b7 '), icon: w.s >= 4 ? 'warning' : 'file', stay: true }); }
     if (e.layer === 'sats' && e.alt) rows.push({ title: Math.round(e.alt).toLocaleString() + ' km up', sub: 'Over ' + (wwCountryName(wwCountryAt(e.lat, e.lon)) || 'the sea') + ' now', icon: 'file', stay: true });
     rows.push({ heading: 'More' });
-    if (e.link) rows.push({ title: 'Open the source on your PC', sub: e.link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60), icon: 'open', tap: () => wwOpen(e.link) });
+    if (e.link) rows.push({ title: 'Open the source on your PC', sub: e.link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60), icon: 'open', tap: () => wwOpen(e.link) }, { title: 'On your phone', sub: 'A QR code', icon: 'qr', tap: () => setTimeout(() => wwPhone(e.link, e.title), 0) }, wwLaterRow(e.title, e.link, e.src));
     const holder = wwWatchTiles()[0];
     if (holder && e.lat != null && e.layer !== 'news') {
       const name = String(e.place || e.title).replace(/^.*\bnear /, '').replace(/[,\n].*$/, '').slice(0, 40) || 'Area';
@@ -556,7 +591,7 @@ function wwCountryPage(iso) {
       list('Happening (7 days)', happening.map((e) => item(e.title, [e.sub, wwAgo(e.t)].filter(Boolean).join(' \u00b7 '), () => wwEventSheet(e, true), e.level)), 'Nothing reported in the last 7 days.'),
       list('Warnings', warn ? warn.items.map((w) => item(w.head, [w.area, w.ends ? 'until ' + wwClock(w.ends) : ''].filter(Boolean).join(' \u00b7 '), null, w.s >= 4 ? 2 : 1)) : [],
         x.weather ? 'No severe or extreme weather warnings.' : 'Weather warnings are being read\u2026'),
-      list('Headlines', news.map((n) => item(n.title, n.site + ' \u00b7 ' + wwAgo(n.t), () => wwOpen(n.link))), x.news ? 'Nothing in the news feeds you follow.' : 'Reading the news feeds\u2026'),
+      list('Headlines', news.map((n) => item(n.title, n.site + ' \u00b7 ' + wwAgo(n.t), () => wwHeadline(n, true))), x.news ? 'Nothing in the news feeds you follow.' : 'Reading the news feeds\u2026'),
       list('Markets', market, cur ? 'Reading the markets\u2026' : 'No market reading for this country.'));
   }
   const timer = setInterval(() => { if (!at.node.isConnected) clearInterval(timer); else draw(); }, 5000);
@@ -578,10 +613,48 @@ function wwCountryPicker() {
 
 /* ---------- The feed: every event, newest first ---------- */
 
-function wwFeedRows(layers, filter) {
+function wwFeedRows(layers, filter, ms) {
   const now = Date.now();
-  return wwEvents(null, layers, now - 86400000, now).filter((e) => !e.timeless && (!filter || e.layer === filter)).sort((a, b) => b.t - a.t || b.level - a.level);
+  return wwEvents(null, layers, now - (ms || 86400000), now).filter((e) => !e.timeless && (!filter || e.layer === filter)).sort((a, b) => b.t - a.t || b.level - a.level);
 }
+// The feed tile's rows: headlines as they are written. Under "All" each country's newest one, so the news does not push
+// everything else out; under the news filter every one.
+// hide: a tile's words to leave out (hideWords), as wwWords makes them.
+function wwWords(text) {
+  const list = String(text || '').split(/[,\n]/).map((w) => w.trim()).filter((w) => w.length > 1).slice(0, 30);
+  return list.length ? new RegExp('(?:^|[^\\p{L}\\p{N}])(' + list.map((w) => w.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&')).join('|') + ')(?![\\p{L}\\p{N}])', 'iu') : null;
+}
+function wwHeadlineRows(rows, filter, ms, hide) {
+  if (filter === 'news') {
+    const now = Date.now();
+    return ((wwD() || {}).news || []).filter((n) => n.t >= now - (ms || 86400000) && n.t <= now + 600000 && !(hide && hide.test(n.title))).sort((a, b) => b.t - a.t)
+      .map((n) => ({ id: 'h:' + (n.link || n.title), layer: 'news', level: 0, t: n.t, title: n.title, sub: n.site, src: 'News feeds', link: n.link }));
+  }
+  const had = new Set();
+  return rows.map((e) => {
+    if (e.layer !== 'news' || !(e.news || [])[0]) return e;
+    const news = hide ? e.news.filter((n) => !hide.test(n.title)) : e.news;
+    if (!news.length) return null;
+    const n = news.slice().sort((a, b) => b.t - a.t)[0], more = news.length - 1;
+    if (had.has(n.title)) return null; // one headline about two countries
+    had.add(n.title);
+    return { ...e, head: n, title: n.title, sub: n.site + (more ? ', ' + more + ' more about ' + wwCountryName(e.iso) : ''), t: n.t };
+  }).filter(Boolean);
+}
+
+// What is near home: events within 500 km in the last day (7 days on a 7-day tile), nearest first.
+const WW_NEAR_KM = 500;
+function wwNear(list) {
+  const o = worldHome();
+  return !o ? [] : list.filter((e) => !e.timeless && e.lat != null && e.layer !== 'news').map((e) => ({ e, km: wwKm(o.lat, o.lon, e.lat, e.lon) })).filter((x) => x.km <= WW_NEAR_KM).sort((a, b) => a.km - b.km);
+}
+function wwNearSheet(near) {
+  openSheet('Near ' + (worldHome() || {}).name, async () => [{ heading: 'Within ' + WW_NEAR_KM + ' km, nearest first' },
+    ...(near.length ? near.slice(0, 60).map((x) => ({ ...wwRow(x.e), sub: [Math.round(x.km) + ' km away', x.e.sub, wwAgo(x.e.t)].filter(Boolean).join(' \u00b7 ') })) : [{ title: 'Nothing reported', icon: 'check', stay: true }]),
+    ...(near.length > 60 ? [{ title: '+' + (near.length - 60) + ' more', icon: 'list', stay: true }] : []),
+    { heading: 'Good to know' }, { title: 'Not an official warning', sub: 'Check your local authorities', icon: 'file', stay: true }]);
+}
+
 function wwFeedSheet(layers, filter) {
   wwSee(['feed', ...layers]);
   openSheet(filter ? WW_LAYERS[filter][0] + ', last 24 hours' : 'Everything, last 24 hours', async () => {
@@ -610,8 +683,42 @@ function wwParseChannel(line) {
   if (m) return ['twitch', m[1].toLowerCase(), name || m[1]];
   return null;
 }
+// The channels last watched on this screen, newest first: a Live news tile shows them first.
+const WW_LAST = 'cc-worldlive-last';
+const wwLastPlayed = () => { try { const l = JSON.parse(localStorage.getItem(WW_LAST) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
+// Which channels are live and what is on. Each channel is a page to read from YouTube, so nothing is asked until someone taps
+// "Check what's live", or, with that setting on, for the 4 watched last. An answer counts for half an hour.
+const wwOnAir = {}; // channel id -> { at, live (undefined: it did not answer), title }
+const WW_AIR_MS = 30 * 60000;
+const wwAir = (id) => { const s = wwOnAir[id]; return s && Date.now() - s.at < WW_AIR_MS ? s : null; };
+const wwAirQueue = []; // ids still to ask, one at a time, whichever tile asked
+const wwAirTiles = new Set(); // the Live news tiles on screen: each draws itself again and says whether it is still there
+let wwAsking = false;
+const wwAirDraw = () => { for (const f of wwAirTiles) if (!f()) wwAirTiles.delete(f); return wwAirTiles.size > 0; };
+// Asks for these channels, those with an answer from the last 5 minutes left out; says how many it will ask.
+function wwAskLive(channels) {
+  const todo = channels.filter((c) => c[0] === 'youtube' && !wwAirQueue.includes(c[1]) && !(wwOnAir[c[1]] && Date.now() - wwOnAir[c[1]].at < 5 * 60000));
+  wwAirQueue.push(...todo.map((c) => c[1]));
+  if (todo.length) wwAirDraw();
+  if (!wwAsking) wwAskNext();
+  return todo.length;
+}
+async function wwAskNext() {
+  wwAsking = true;
+  while (wwAirQueue.length) {
+    if (!wwAirDraw()) { wwAirQueue.length = 0; break; } // no Live news tile is on screen any more: stop asking
+    const id = wwAirQueue[0];
+    let r = null;
+    try { r = (await api('do', { service: 'worldwatch', action: 'live', args: { id, check: true } })).result; } catch (e) { /* it did not answer */ }
+    wwOnAir[id] = { at: Date.now(), live: r && r.video ? true : r && r.known ? false : undefined, title: (r && r.title) || '' };
+    wwAirQueue.shift();
+  }
+  wwAsking = false;
+  wwAirDraw();
+}
 async function wwPlay(ch) {
   const [p, id, name] = ch;
+  try { localStorage.setItem(WW_LAST, JSON.stringify([id, ...wwLastPlayed().filter((x) => x !== id)].slice(0, 20))); } catch (e) { /* storage off: the usual order stays */ }
   if (p === 'twitch') return stWatch({ p: 'twitch', name: id, display: name, title: name + ' (live)' });
   toast('Finding ' + name + '\u2019s live stream\u2026');
   const r = await act('worldwatch', 'live', { id });
@@ -626,8 +733,80 @@ function wwQuoteText(q) {
   const c = q.unit === '%' ? (q.change >= 0 ? '+' : '') + q.change.toFixed(2) + ' pts' : (q.change >= 0 ? '+' : '') + q.change.toFixed(2) + '%';
   return [v, c];
 }
-function wwMarketsBody(node) {
-  const grid = h('div.wwQuotes'), note = h('p.wwNote.sub');
+// A price's past as a line, in a 100 x 30 box stretched to fit: [the line, the area under it].
+function wwPastPath(past) {
+  const lo = Math.min(...past), hi = Math.max(...past), at = (v, i) => (i / (past.length - 1) * 100).toFixed(2) + ' ' + (28 - (hi > lo ? (v - lo) / (hi - lo) : 0.5) * 26).toFixed(2);
+  const line = 'M' + past.map(at).join('L');
+  return [line, line + 'L100 30L0 30Z'];
+}
+function wwPastChart(q, cls) {
+  const [line, area] = wwPastPath(q.past), svg = worldEl('svg', { class: cls, viewBox: '0 0 100 30', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  worldEl('path', { d: area, class: 'area' }, svg);
+  worldEl('path', { d: line, class: 'line' }, svg);
+  return svg;
+}
+// A price pop-up set from the price's own page: a line on the Markets tile, as typed in its settings.
+const wwAlertKey = (q) => String(q.label).toLowerCase();
+function wwAlertRow(q, t, redo) {
+  const mine = wwPriceAlerts(t).filter((a) => a.name === wwAlertKey(q) || a.name === String(q.symbol || '').toLowerCase()), text = (v) => wwQuoteText({ ...q, value: v })[0];
+  const places = q.unit === '$' && q.value > 1000 ? 0 : q.places, round = (v) => Number(v.toFixed(places));
+  const keep = (lines) => { t.prices = lines.join('\n'); if (!t.prices) delete t.prices; save(); redo(); };
+  const lines = () => String(t.prices || '').split('\n').map((s) => s.trim()).filter(Boolean);
+  return h('div.wwAlertSet', null, h('b', null, 'Pop-up at a price'),
+    h('div.wwAlertPills', null, [-10, -5, -2, 2, 5, 10].map((p) => { const v = round(q.value * (1 + p / 100)); return h('button.pill.quiet', { onclick: () => { keep([...lines(), q.label + (p > 0 ? ' above ' : ' below ') + v]); toast('A pop-up when it is ' + (p > 0 ? 'above ' : 'below ') + text(v) + ', while a Markets tile shows.'); } }, (p > 0 ? 'Above ' : 'Below ') + text(v)); })),
+    ...mine.map((a) => h('div.wwAlertHas', null, h('span', null, 'Set: ' + (a.up ? 'above ' : 'below ') + text(a.limit)), h('button.pill.quiet', { onclick: () => keep(lines().filter((l) => { const x = wwPriceAlerts({ prices: l })[0]; return !(x && x.name === a.name && x.up === a.up && x.limit === a.limit); })) }, 'Remove'))));
+}
+
+// Money at the ECB's rate of the day, for the rates already read. Worked out here; the last pair is kept on this screen.
+const WW_MONEY = 'cc-world-money', WW_MONEY_FIRST = ['GBP', 'USD', 'EUR', 'JPY', 'CAD', 'AUD', 'CHF', 'PLN'];
+function wwMoney(amount, from, to, rates) {
+  const r = (c) => (c === 'EUR' ? 1 : rates[c] ? rates[c][0] : 0);
+  return r(from) && r(to) ? amount / r(from) * r(to) : null;
+}
+function wwMoneySheet() {
+  wwSee(['markets']);
+  const m = (wwD() || {}).markets, at = popup('Convert money');
+  if (!m || !m.rates || !m.rates.USD) { at.body.append(h('p.sub', null, 'The ECB\u2019s rates are not here yet. Try again in a minute.')); return; }
+  const all = ['EUR', ...Object.keys(m.rates)].sort((a, b) => { const x = WW_MONEY_FIRST.indexOf(a), y = WW_MONEY_FIRST.indexOf(b); return (x < 0 ? 99 : x) - (y < 0 ? 99 : y) || (a < b ? -1 : 1); });
+  let from = 'GBP', typed = '';
+  try { const k = localStorage.getItem(WW_MONEY); if (all.includes(k)) from = k; } catch (e) { /* storage off */ }
+  if (!all.includes(from)) from = 'EUR';
+  const show = (v, c) => { try { return v.toLocaleString(undefined, { style: 'currency', currency: c, currencyDisplay: 'code' }); } catch (e) { return c + ' ' + v.toFixed(2); } };
+  const sum = h('b.wwMoneySum'), list = h('div.wwMoneyList'), pick = h('select', { 'aria-label': 'From', onchange: (e) => { from = e.target.value; try { localStorage.setItem(WW_MONEY, from); } catch (x) { /* storage off */ } draw(); } }, all.map((c) => h('option', { value: c, selected: c === from }, c)));
+  const draw = () => {
+    const n = Number(typed || 1);
+    setText(sum, (typed || '1') + ' ' + from);
+    list.replaceChildren(...all.filter((c) => c !== from).map((c) => [c, wwMoney(n, from, c, m.rates)]).filter((x) => x[1] !== null).map(([c, v]) => h('button.wwMoneyRow', { 'aria-label': 'Copy ' + show(v, c), onclick: () => copyText(show(v, c)) }, h('span', null, c), h('b', null, show(v, c).replace(/^[A-Z]{3}\s?/, '')))));
+  };
+  const key = (k) => h('button.wwKey', { 'aria-label': k === '<' ? 'Delete' : k, onclick: () => { typed = k === '<' ? typed.slice(0, -1) : k === '.' ? (typed.includes('.') ? typed : (typed || '0') + '.') : typed.replace('.', '').length >= 9 ? typed : (typed === '0' ? '' : typed) + k; draw(); } }, k === '<' ? icon('back') : k);
+  at.body.append(h('div.wwMoney', null, h('div.wwMoneyIn', null, h('div.wwMoneyTop', null, sum, pick), h('div.wwKeys', null, ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '<'].map(key))), list),
+    h('p.sub', null, 'European Central Bank reference rates, ' + (m.ratesDay ? new Date(m.ratesDay + 'T12:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long' }) : 'the latest') + '. Your bank or card will use its own. Tap one to copy it.'));
+  draw();
+}
+
+function wwQuoteSheet(q, t) {
+  const [v, c] = wwQuoteText(q), show = (x) => wwQuoteText({ ...q, value: x })[0], day = (s) => new Date(s + 'T12:00:00').toLocaleDateString([], { day: 'numeric', month: 'short' });
+  const at = popup(q.label), box = h('div.wwPast' + (q.change > 0 ? '.up' : q.change < 0 ? '.down' : ''), null, h('div.wwPastNow', null, h('b', null, v), h('span.wwQChange', null, c)));
+  if (q.past) box.append(wwPastChart(q, 'wwPastLine'), h('div.wwPastDays', null, h('span', null, day(q.pastFrom)), h('span', null, 'Low ' + show(Math.min(...q.past)) + ' \u00b7 High ' + show(Math.max(...q.past))), h('span', null, day(q.pastTo))));
+  box.append(h('p.sub', null, (q.past ? 'About 90 days, one price a day. ' : 'No chart: its source gives only today\u2019s price. ') + q.note + '. Prices can be delayed. Not investment advice.'));
+  at.body.append(box);
+  if (!t || t.type !== 'worldmarkets' || q.unit === '%') return;
+  let set = wwAlertRow(q, t, redo);
+  function redo() { const next = wwAlertRow(q, t, redo); set.replaceWith(next); set = next; }
+  at.body.append(set);
+}
+// "Bitcoin above 100000", one a line: a price pop-up.
+function wwPriceAlerts(t) {
+  return String((t && t.prices) || '').split('\n').map((line) => { const m = line.trim().match(/^(.+?)\s+(above|over|below|under)\s+[$\u00a3\u20ac]?([\d,]*\.?\d+)\s*%?$/i); return m ? { name: m[1].toLowerCase(), up: /above|over/i.test(m[2]), limit: Number(m[3].replace(/,/g, '')) } : null; }).filter(Boolean);
+}
+const wwOwnSymbols = (t) => String((t && t.symbols) || '').toUpperCase().split(/[\s,;]+/).filter(Boolean);
+// The quotes a tile has: everyone's, and its own symbols; and those it shows, when only some are ticked (shown).
+const wwQuotesAll = (d, t) => (((wwD(d) || {}).markets || {}).quotes || []).filter((q) => !q.own || wwOwnSymbols(t).includes(q.symbol));
+const wwQuotes = (d, t) => { const all = wwQuotesAll(d, t), some = Array.isArray(t && t.shown) && t.shown.length ? all.filter((q) => t.shown.includes(q.label)) : []; return some.length ? some : all; };
+function wwMarketsBody(node, t, spot) {
+  node.classList.toggle('low', spot.h <= 2); // tighter, so a low tile shows whole prices
+  node.classList.toggle('mid', spot.h === 3);
+  const grid = h('div.wwQuotes'), note = h('p.wwNote.sub'), setup = h('div.wwSetup', { hidden: true });
   node.append(grid, note);
   let key = '';
   return (d) => {
@@ -635,11 +814,16 @@ function wwMarketsBody(node) {
     const k = JSON.stringify([m && m.quotes, x.keys, err]);
     if (k === key) return;
     key = k;
-    grid.replaceChildren(...((m && m.quotes) || []).map((q) => {
+    grid.replaceChildren(...wwQuotes(d, t).map((q) => {
       const [v, c] = wwQuoteText(q);
-      return h('button.wwQuote' + (q.change > 0 ? '.up' : q.change < 0 ? '.down' : ''), { onclick: () => toast(q.label + ': ' + v + ', ' + c + ' (' + q.note + ')') },
-        h('span.wwQLabel', null, q.label), h('b.wwQValue', null, v), h('span.wwQChange', null, c));
+      return h('button.wwQuote' + (q.change > 0 ? '.up' : q.change < 0 ? '.down' : ''), { onclick: () => wwQuoteSheet(q, t) },
+        h('span.wwQLabel', null, q.label), h('b.wwQValue', null, v), h('span.wwQChange', null, c), q.past ? wwPastChart(q, 'wwSpark') : null);
     }));
+    const need = m && x.keys && typeof connSetupButton === 'function' ? [!x.keys.fred && 'wwfred', !x.keys.finnhub && 'wwfinnhub'].filter(Boolean) : [];
+    setup.replaceChildren(...need.map((id) => connSetupButton(id)));
+    setup.hidden = !need.length;
+    trWhole(grid);
+    grid.append(setup); // after the prices, so it never takes their place
     const missing = x.keys ? [!x.keys.fred && 'FRED', !x.keys.finnhub && 'Finnhub'].filter(Boolean) : [];
     setText(note, !m ? (err ? 'Markets: ' + err : 'Reading the markets\u2026') : missing.length ? 'Add free ' + missing.join(' and ') + ' keys in Connections for indexes, oil, yields and funds.' : 'Rates and prices can be delayed. Not investment advice.');
   };
@@ -647,6 +831,8 @@ function wwMarketsBody(node) {
 
 /* ---------- The World Watch tile ---------- */
 
+const WW_CHECK_LIVE = ['checkLive', 'Check by itself which of the 4 channels you watched last are live (a page each from YouTube, every half hour while the tile shows)', 'check'];
+const WW_ASK_FIRST = ['askFirst', 'Ask before opening a headline: on the PC, on your phone, or later', 'check'];
 const WW_TILE_STATE = new Map(); // tile id -> { at (null: live), playing } for the timeline, kept while the panel runs
 
 TYPES.worldwatch = {
@@ -659,17 +845,20 @@ TYPES.worldwatch = {
     ['region', 'Aircraft region', 'select', () => Object.entries(WW_REGIONS).map(([k, v]) => [k === 'europe' ? '' : k, v[0]]), (t) => wwView(t) === 'sky'],
     ['feeds', 'News feeds', 'checks', () => WW_FEEDS],
     ['channels', 'More live channels, one a line: Name | YouTube channel id or address, or twitch.tv/name', 'textarea', null, (t) => wwView(t) === 'live'],
-    ['noTicker', 'Ticker of the latest', 'checkOff'],
+    [...WW_CHECK_LIVE, null, (t) => wwView(t) === 'live'],
+    ['noTicker', 'Ticker of the latest', 'checkOff'], ['tickerStep', 'Show one at a time instead of sliding (easier on the PC)', 'check', null, (t) => !t.noTicker],
+    ['mapArea', 'The map shows', 'select', () => worldAreas(), (t) => !WW_VIEWS[wwView(t)].noMap && wwView(t) !== 'sky'], ['mapFill', 'Fill the whole space with the map (its edges can be cut)', 'check', null, (t) => !WW_VIEWS[wwView(t)].noMap],
+    WW_ASK_FIRST,
     ['noPopRed', 'Pop-up for red alerts and earthquakes of 6.5 or more', 'checkOff'],
     ['watch', 'Watch list: country codes, separated by commas (gb, ua, jp). News of these pops up', 'text'],
     ['noPopWatch', 'Pop-up for watched countries', 'checkOff', null, (t) => wwWatchList(t).length > 0],
     ['areas', 'Watch areas, one a line: Name, latitude, longitude, km (Kyiv, 50.45, 30.52, 300)', 'textarea'],
     ['noPopAreas', 'Pop-up for something new in a watch area', 'checkOff', null, (t) => wwAreas(t).length > 0]],
-  share: ['view', 'range', 'noQuakes', 'noNatural', 'noFires', 'noConflict', 'protests', 'noWeather', 'region', 'feeds', 'noTicker', 'noPopRed', 'noPopWatch', 'noPopAreas'],
-  compact: { label: 'World Watch', icon: 'globe', when: (s) => s.w <= 4 && s.h <= 2, summary: (d) => wwSummary(d) },
+  share: ['view', 'range', 'noQuakes', 'noNatural', 'noFires', 'noConflict', 'protests', 'noWeather', 'region', 'feeds', 'noTicker', 'tickerStep', 'mapArea', 'mapFill', 'askFirst', 'noPopRed', 'noPopWatch', 'noPopAreas'],
+  compact: { label: 'World Watch', icon: 'globe', when: (s) => s.w <= 4 && s.h <= 2, summary: (d) => { wwSee(['natural', 'fires', 'quakes']); return wwSummary(d); } },
   build(t, node, spot) {
     const view = wwView(t);
-    if (view === 'markets') return wwSimpleTile(t, node, 'Markets', 'gauge', wwMarketsBody);
+    if (view === 'markets') return wwSimpleTile(t, node, 'Markets', 'gauge', wwMarketsBody, spot);
     if (view === 'live') return wwLiveTile(t, node, spot);
     node.classList.add('wwTile');
     node.classList.toggle('narrow', spot.w <= 7);
@@ -680,7 +869,14 @@ TYPES.worldwatch = {
     const sub = h('span.sub');
     const viewBtn = h('button.pill.quiet.wwViewBtn', { onclick: () => wwViewSheet(t) }, icon(WW_VIEWS[view].icon), h('span', null, WW_VIEWS[view].name));
     const countryBtn = h('button.round.wwRound', { 'aria-label': 'Countries', onclick: () => wwCountryPicker() }, icon('flag'));
-    const svg = wwMap('', view === 'sky' ? wwRegionBox(wwRegion(t)) : undefined);
+    if (spot.w >= 12) viewBtn.replaceChildren(icon('more')); // the views are chips beside it: this one keeps the rest
+    // A wide tile has room in its title row for the watched countries and every view, one tap each.
+    const strip = spot.w >= 12 ? h('div.wwStrip.noSwipe', null,
+      ...wwWatchList(t).filter((iso) => WW_BY_ISO[iso]).slice(0, 4).map((iso) => h('button.pill.quiet', { onclick: () => wwCountryPage(iso) }, icon('flag'), wwCountryName(iso))),
+      ...Object.entries(WW_VIEWS).map(([k, v]) => h('button.pill.quiet' + (k === view ? '.on' : ''), { onclick: () => wwSetView(t, k) }, icon(v.icon), v.name))) : null;
+    const base = view === 'sky' ? wwRegionBox(wwRegion(t)) : worldAreaBox(t.mapArea, [0, 6, 360, 144]);
+    const svg = wwMap('', base);
+    if (t.mapFill) svg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
     const air = worldEl('g', { class: 'wwAirLayer' }, svg);
     const lines = worldEl('g', { class: 'wwLines' }, svg);
     const marks = worldEl('g', null, svg);
@@ -695,9 +891,10 @@ TYPES.worldwatch = {
     const side = h('div.wwSide');
     const track = h('div.wwTrack');
     const mapBox = h('div.wwMapBox', null, svg, legend, empty);
-    node.append(h('div.top', null, icon('globe'), h('b', null, t.label || 'World Watch'), sub, viewBtn, countryBtn),
+    node.append(h('div.top', null, icon('globe'), h('b', null, t.label || 'World Watch'), sub, strip, viewBtn, countryBtn),
       h('div.wwBody', null, h('div.wwMapCol', null, mapBox, timeline), side),
-      h('div.wwTicker', null, track));
+      h('div.wwTicker' + (t.tickerStep ? '.step' : ''), null, track));
+    const stepOn = t.tickerStep ? worldStep(node, track) : null;
     const timed = view !== 'resources' && view !== 'military' && view !== 'sea' && view !== 'sky';
     timeline.hidden = !timed;
 
@@ -731,13 +928,16 @@ TYPES.worldwatch = {
       if (e) wwEventSheet(e);
     });
 
-    let lastList = [], marksKey = '', sideKey = '', tickerKey = '', barsKey = '', hotLane = '';
-    const base = view === 'sky' ? wwRegionBox(wwRegion(t)) : [0, 6, 360, 144];
-    const zoom = worldZoom(svg, mapBox, { key: 'ww:' + t.id + ':' + view, base, max: view === 'sky' ? 6 : 12, onZoom: () => { marksKey = ''; draw(S.data); } });
+    let lastList = [], marksKey = '', sideKey = '', tickerKey = '', barsKey = '', hotLane = '', stateKey = '';
+    const zoom = worldZoom(svg, mapBox, { key: 'ww:' + t.id + ':' + view, base, max: view === 'sky' ? 6 : 12, onZoom: () => { marksKey = stateKey = ''; draw(S.data); } });
     const draw = (d) => {
       const x = wwD(d), layers = wwLayers(t);
       wwSeeTile(t);
       if (view === 'military' || view === 'resources') wwPlaces();
+      const box = svg.getBoundingClientRect();
+      const now = wwState(d, state.at, state.playing, hotLane, svg.getAttribute('viewBox'), Math.round(box.width), Math.round(box.height), view === 'sky' ? Math.floor(Date.now() / 10000) : 0);
+      if (now === stateKey) return;
+      stateKey = now;
       const [from, to] = windowNow();
       let list = view === 'sky' ? (layers.includes('sats') ? wwSatellites(d) : []) : wwEvents(d, layers, from, to);
       if (view === 'military' || view === 'resources') list = list.slice().sort(wwRank).slice(0, view === 'resources' ? 600 : 3100);
@@ -751,7 +951,6 @@ TYPES.worldwatch = {
       const nightUrl = view === 'sky' || view === 'overview' ? issNight() : '';
       if (svg.wwNight.getAttribute('href') !== nightUrl) svg.wwNight.setAttribute('href', nightUrl);
       // Marks: drawn again only when what shows changes.
-      const box = svg.getBoundingClientRect();
       const home = worldHome();
       const key = list.length + '|' + list.map((e) => e.id + e.level).join(',').length + '|' + (list[0] ? list[0].id : '') + '|' + Math.round(box.width) + '|' + svg.getAttribute('viewBox') + '|' + hotLane + '|' + (home ? home.lat + ',' + home.lon : '') + '|' + (view === 'sky' ? Math.floor(Date.now() / 10000) : state.at ? Math.round(state.at / 60000) : '') + '|' + wwPlacesState;
       if (key !== marksKey) {
@@ -768,15 +967,16 @@ TYPES.worldwatch = {
       setText(empty, view === 'military' || view === 'resources' ? (wwPlacesState === 'failed' ? 'The places list could not be loaded.' : 'Loading the places\u2026')
         : view === 'sky' ? (x && st.sats && st.sats.error ? 'Satellites: ' + st.sats.error : 'Reading orbits and aircraft\u2026')
           : !x ? 'Starting World Watch\u2026' : errs.length && !latest ? 'The sources are not answering right now (' + errs.map((s) => s.split(':')[0]).join(', ') + '). World Watch keeps trying.' : layers.includes('conflict') || layers.includes('protests') ? 'Nothing reported yet. Conflict and protest reports fill in over the first hour.' : 'Nothing to show in this stretch of time.');
-      drawBars(d, layers, from);
+      node.classList.toggle('wwTrouble', !fixed && errs.length > 0); // a narrow tile has room for this line only when it matters
+      drawBars(d, layers, list);
       drawSide(d, list, layers);
       drawTicker(list);
     };
-    function drawBars(d, layers, from) {
+    function drawBars(d, layers, list) {
       if (!timed) return;
       const n = range() > 86400000 ? 28 : 24, size = range() / n, start = Date.now() - range();
       const counts = new Array(n).fill(0), severe = new Array(n).fill(0);
-      const all = wwEvents(d, layers, start, Date.now());
+      const all = state.at ? wwEvents(d, layers, start, Date.now()) : list;
       for (const e of all) {
         if (e.timeless) continue;
         const i = Math.min(n - 1, Math.max(0, Math.floor((e.t - start) / size)));
@@ -801,14 +1001,16 @@ TYPES.worldwatch = {
       const counts = layers.map((l) => [l, l === 'aircraft' ? (air ? air.total : 0) : list.filter((e) => e.layer === l).length]);
       const top = list.filter((e) => !e.timeless).sort(wwRank).slice(0, 3);
       const timeless = list.length && list[0].timeless;
-      const k = JSON.stringify([counts, top.map((e) => e.id + e.t), view === 'news' ? (wwD(d) || {}).news && wwD(d).news.length : 0, air && air.t, hotLane]);
+      const near = timeless || view === 'sky' || !worldHome() ? null : wwNear(list);
+      const k = JSON.stringify([counts, near && near.length, top.map((e) => e.id + e.t), view === 'news' ? (wwD(d) || {}).news && wwD(d).news.length : 0, air && air.t, hotLane]);
       if (k === sideKey) return;
       sideKey = k;
       const kids = [h('div.wwCounts', null, ...counts.map(([l, n]) => h('button.wwCount', { style: { '--c': WW_LAYERS[l][1] }, onclick: () => (timeless ? wwClusterSheet(list.filter((e) => e.layer === l)) : wwFeedSheet(layers, l)) },
-        h('b', null, n.toLocaleString()), h('span', null, WW_LAYERS[l][0]))))];
+        h('b', null, n.toLocaleString()), h('span', null, WW_LAYERS[l][0]))),
+      near ? h('button.wwCount.near', { style: { '--c': 'var(--accent)' }, 'aria-label': 'Within ' + WW_NEAR_KM + ' km of ' + worldHome().name, onclick: () => wwNearSheet(wwNear(lastList)) }, h('b', null, String(near.length)), h('span', null, 'Near you')) : null)];
       if (view === 'news') {
         const news = ((wwD(d) || {}).news || []).slice(0, 12);
-        kids.push(h('div.wwHeadlines', null, ...news.map((n) => h('button.wwItem', { onclick: () => wwOpen(n.link) }, h('span', null, n.title), h('span.sub', null, n.site + ' \u00b7 ' + wwAgo(n.t))))));
+        kids.push(h('div.wwHeadlines', null, ...news.map((n) => h('button.wwItem', { onclick: () => wwHeadline(n) }, h('span', null, n.title), h('span.sub', null, n.site + ' \u00b7 ' + wwAgo(n.t))))));
       } else if (view === 'sea') {
         kids.push(h('div.wwLanes', null, ...WW_LANES.map(([id, name, colour, pts]) => h('button.wwLaneBtn' + (hotLane === id ? '.on' : ''), { style: { '--c': colour }, onclick: () => {
           hotLane = hotLane === id ? '' : id; sideKey = ''; marksKey = '';
@@ -839,9 +1041,9 @@ TYPES.worldwatch = {
       track.querySelectorAll('.wwTick').forEach((n) => { const e = latest.find((y) => y.id === n.dataset.id); if (e) setText(n.lastChild, wwAgo(e.t)); });
       if (k === tickerKey) return;
       tickerKey = k;
-      track.replaceChildren(...[0, 1].flatMap(() => latest.map((e) => h('button.wwTick.lv' + e.level, { 'data-id': e.id, style: { '--c': WW_LAYERS[e.layer][1] } },
+      track.replaceChildren(...(stepOn ? [0] : [0, 1]).flatMap(() => latest.map((e) => h('button.wwTick.lv' + e.level, { 'data-id': e.id, style: { '--c': WW_LAYERS[e.layer][1] } },
         h('i'), h('span', null, e.title), h('span.sub', null, wwAgo(e.t))))));
-      requestAnimationFrame(() => {
+      if (stepOn) stepOn(); else requestAnimationFrame(() => {
         const half = track.scrollWidth / 2;
         track.classList.toggle('still', half <= track.parentNode.clientWidth);
         track.style.setProperty('--dur', Math.max(24, half / 40) + 's');
@@ -861,14 +1063,17 @@ function wwSourceOf(layers) {
   return [...new Set(layers.flatMap((l) => m[l] || []))];
 }
 const wwSourceName = (k) => ({ gdacs: 'GDACS', eonet: 'NASA EONET', firms: 'FIRMS', weather: 'WMO', news: 'News', markets: 'Markets', aircraft: 'OpenSky', sats: 'CelesTrak', gdelt: 'GDELT' }[k] || k);
+function wwSetView(t, k) { if (k === 'overview') delete t.view; else t.view = k; save(); layout(); }
 function wwViewSheet(t) {
   openSheet('World Watch views', async () => [
     ...Object.entries(WW_VIEWS).map(([k, v]) => ({ title: v.name, icon: v.icon, active: wwView(t) === k, choice: true,
-      tap: () => { if (k === 'overview') delete t.view; else t.view = k; save(); layout(); } })),
+      tap: () => wwSetView(t, k) })),
     { heading: 'More' },
     { title: 'Everything, newest first', icon: 'list', tap: () => wwFeedSheet(WW_OVERVIEW.concat('news')) },
     { title: 'Country pages', icon: 'flag', tap: () => wwCountryPicker() },
     { title: 'Live news channels', icon: 'video', tap: () => wwLiveSheet(t) },
+    ...(wwLater().length ? [{ title: 'Read later', sub: wwLater().length + ' kept', icon: 'clock', tap: () => setTimeout(wwLaterSheet, 0) }] : []),
+    { title: 'Convert money', sub: 'At the ECB\u2019s rate of the day', icon: 'trSwap', tap: () => setTimeout(wwMoneySheet, 0) },
     { title: 'Sources and credits', icon: 'file', tap: () => wwCreditsSheet() }]);
 }
 function wwCreditsSheet() {
@@ -880,11 +1085,11 @@ function wwLiveSheet(t) {
     { heading: 'Your own', note: 'Add channels in the World Watch tile\u2019s settings (Live news channels view).' }]);
 }
 // A tile with a title and one body (markets).
-function wwSimpleTile(t, node, name, ic, body) {
+function wwSimpleTile(t, node, name, ic, body, spot) {
   node.classList.add('wwTile', 'wwPlain');
   const sub = h('span.sub'), inner = h('div.wwPlainBody');
   node.append(h('div.top', null, icon(ic), h('b', null, t.label || name), sub, h('button.round.wwRound', { 'aria-label': 'Views', onclick: () => wwViewSheet(t) }, icon('more'))), inner);
-  const update = body(inner);
+  const update = body(inner, t, spot);
   return (d) => {
     wwSee(['markets']);
     const st = wwD(d) && wwD(d).status && wwD(d).status.markets;
@@ -894,10 +1099,43 @@ function wwSimpleTile(t, node, name, ic, body) {
 }
 function wwLiveTile(t, node, spot) {
   node.classList.add('wwTile', 'wwPlain');
-  const grid = h('div.wwLive');
-  node.append(h('div.top', null, icon('video'), h('b', null, t.label || 'Live news'), h('span.sub', null, 'Tap a channel to watch'),
+  const grid = h('div.wwLive'), hint = spot.w > 6 ? 'Tap a channel to watch' : spot.w > 4 ? 'Tap to watch' : '', sub = h('span.sub', null, hint);
+  node.append(h('div.top', null, icon('video'), h('b', null, t.label || 'Live news'), sub,
     h('button.round.wwRound', { 'aria-label': 'Views', onclick: () => wwViewSheet(t) }, icon('more'))), grid);
-  grid.replaceChildren(...wwChannels(t).map((c) => h('button.wwChannel', { onclick: () => wwPlay(c) }, icon('video'), h('span', null, c[2]))));
+  const last = wwLastPlayed(), place = (c) => { const i = last.indexOf(c[1]); return i < 0 ? 99 : i; };
+  const channels = wwChannels(t).map((c, i) => [c, i]).sort((a, b) => place(a[0]) - place(b[0]) || a[1] - b[1]).map((x) => x[0]);
+  const tube = channels.filter((c) => c[0] === 'youtube'); // Twitch is not asked
+  const boxes = channels.map((c) => { const what = h('span.sub', { hidden: true }), b = h('button.wwChannel', { onclick: () => wwPlay(c) }, icon('video'), h('span', null, c[2]), what); return [c, b, what]; });
+  grid.replaceChildren(...boxes.map((x) => x[1]));
+  if (tube.length) node.querySelector('.wwRound').before(h('button.pill.quiet.wwCheck', { onclick: () => { if (!wwAskLive(tube) && !wwAirQueue.length) toast('Checked a moment ago.'); } }, spot.w > 5 ? 'Check what\u2019s live' : 'Check'));
+  const born = Date.now();
+  let drawn = '';
+  const mark = () => {
+    if (!node.isConnected && Date.now() - born > 3000) return false;
+    const key = channels.map((c) => { const s = wwAir(c[1]); return (wwAirQueue.includes(c[1]) ? 'q' : '') + (s ? s.at : ''); }).join();
+    if (key === drawn) return true;
+    drawn = key;
+    let live = 0, off = 0, mute = 0, wait = 0;
+    for (const [c, b, what] of boxes) {
+      const s = wwAir(c[1]), asking = wwAirQueue.includes(c[1]);
+      b.classList.toggle('live', !!(s && s.live));
+      b.classList.toggle('off', !!(s && s.live === false));
+      if (asking) wait++; else if (s) { if (s.live) live++; else if (s.live === false) off++; else mute++; }
+      setText(what, asking ? 'Checking\u2026' : !s ? '' : s.live ? s.title || 'Live now' : s.live === false ? 'Not live now' : 'Did not answer');
+      what.hidden = !what.textContent;
+    }
+    setText(sub, wait ? 'Checking ' + wait + (wait === 1 ? ' channel\u2026' : ' channels\u2026') : live ? live + ' live now' : off ? (off === tube.length ? 'None live now' : 'None of ' + off + ' checked is live') : mute ? 'YouTube did not answer' : hint);
+    if (!wait) trWhole(grid);
+    return true;
+  };
+  wwAirTiles.add(mark);
+  mark();
+  trWhole(grid);
+  // With the setting on, the 4 watched last are asked, and again each half hour while the tile shows.
+  const auto = () => { if (t.checkLive) { const old = tube.slice(0, 4).filter((c) => !wwAir(c[1])); if (old.length) wwAskLive(old); } };
+  requestAnimationFrame(() => { if (node.isConnected) auto(); });
+  let lastTick = Date.now();
+  WORLD_TICKS.add(() => { if (!node.isConnected) return false; if (Date.now() - lastTick > 60000) { lastTick = Date.now(); mark(); auto(); } });
   return () => {};
 }
 function wwSummary(d) {
@@ -908,49 +1146,77 @@ function wwSummary(d) {
 
 /* ---------- More tiles: the feed, markets and live channels on their own ---------- */
 
+const wwFeedLayers = (t) => (t && t.layers && t.layers.length ? t.layers : WW_OVERVIEW.concat('news'));
+// Since when things count as new (newMark): the last touch before an hour or more without one. The marks stay after you
+// touch the screen again, until the next such break. 0: no break yet. Kept on this screen.
+const WW_TOUCH = 'cc-world-touch', WW_BREAK = 3600000;
+let wwTouch = (() => { try { const x = JSON.parse(localStorage.getItem(WW_TOUCH) || 'null'); return x && x.last ? x : { last: Date.now(), since: 0 }; } catch (e) { return { last: Date.now(), since: 0 }; } })(), wwTouchKept = 0;
+document.addEventListener('pointerdown', () => {
+  const now = Date.now(), away = now - wwTouch.last > WW_BREAK;
+  if (away) wwTouch.since = wwTouch.last;
+  wwTouch.last = now;
+  if (away || now - wwTouchKept > 60000) { wwTouchKept = now; try { localStorage.setItem(WW_TOUCH, JSON.stringify(wwTouch)); } catch (e) { /* storage off: until a reload */ } }
+}, true);
+const wwAwaySince = () => (Date.now() - wwTouch.last > WW_BREAK ? wwTouch.last : wwTouch.since);
 TYPES.worldfeed = {
-  fields: [['label', 'Title', 'text'], ['layers', 'Show', 'checks', () => WW_OVERVIEW.concat('news').map((l) => [l, WW_LAYERS[l][0]])], ['feeds', 'News feeds', 'checks', () => WW_FEEDS]],
-  share: ['layers', 'feeds'],
-  compact: { label: 'World feed', icon: 'list', when: (s) => s.w <= 3 && s.h <= 2, summary: (d) => { const e = wwFeedRows(WW_OVERVIEW)[0]; return e ? e.title : ''; } },
-  build(t, node) {
+  fields: [['label', 'Title', 'text'], ['layers', 'Show', 'checks', () => WW_OVERVIEW.concat('news').map((l) => [l, WW_LAYERS[l][0]])], ['feeds', 'News feeds', 'checks', () => WW_FEEDS],
+    ['range', 'Time range', 'select', () => [['', 'Last 24 hours'], ['7d', 'Last 7 days']]],
+    ['newMark', 'Mark what came in since you last touched the screen', 'check'], WW_ASK_FIRST, ['hideWords', 'Leave out headlines with these words, separated by commas', 'text'],
+    ['popRed', 'Pop-up for red alerts and earthquakes of 6.5 or more', 'check'], ['watch', 'Pop-up for these countries: codes, separated by commas (gb, ua, jp)', 'text'],
+    ['words', 'Pop-up for headlines with these words, separated by commas. Your news feeds are then read every 15 minutes whatever page shows', 'text']],
+  share: ['layers', 'feeds', 'range', 'popRed', 'newMark', 'askFirst'],
+  compact: { label: 'World feed', icon: 'list', when: (s) => s.w <= 3 && s.h <= 2, summary: (d, t) => { const l = wwFeedLayers(t); wwSee(['feed', ...l]); const e = wwHeadlineRows(wwFeedRows(l))[0]; return e ? e.title : ''; } },
+  build(t, node, spot) {
     node.classList.add('wwTile', 'wwPlain');
-    const layers = () => (t.layers && t.layers.length ? t.layers : WW_OVERVIEW.concat('news'));
+    const layers = () => wwFeedLayers(t);
+    node.classList.toggle('narrow', spot.w <= 3); // its name, not a cut-off name and a count
     let filter = null;
-    const sub = h('span.sub'), chips = h('div.wwChips'), list = h('div.wwFeed');
-    node.append(h('div.top', null, icon('list'), h('b', null, t.label || 'World feed'), sub), chips, list);
-    let key = '';
+    const sub = h('span.sub'), chips = h('div.wwChips'), list = h('div.wwFeed'), hide = wwWords(t.hideWords);
+    // Only there while something is kept for later.
+    const later = h('button.pill.quiet.wwLaterBtn', { hidden: true, title: 'Read later', onclick: () => wwLaterSheet() }, icon('clock'), h('span'));
+    node.append(h('div.top', null, icon('list'), h('b', null, t.label || 'World feed'), sub, later), chips, list);
+    let key = '', stateKey = '';
     const draw = (d) => {
       wwSee(['feed', ...layers()]);
-      const rows = wwFeedRows(layers(), filter);
-      const k = rows.slice(0, 60).map((e) => e.id + e.level).join('|') + filter;
-      setText(sub, rows.length + ' in 24 h');
+      const kept = wwLater().length, since = t.newMark ? wwAwaySince() : 0;
+      later.hidden = !kept; setText(later.lastChild, String(kept));
+      const now = wwState(d, filter, since);
+      if (now === stateKey) return;
+      stateKey = now;
+      const rows = wwHeadlineRows(wwFeedRows(layers(), filter, wwRange(t)), filter, wwRange(t), hide);
+      const k = rows.slice(0, 60).map((e) => e.id + e.level).join('|') + filter + since, isNew = (e) => since && e.t > since, fresh = since ? rows.filter(isNew).length : 0;
+      setText(sub, since ? (fresh ? fresh + ' new since ' : 'Nothing new since ') + (Date.now() - since < 86400000 ? trClock(since) : wwClock(since)) : rows.length + (t.range === '7d' ? ' in 7 days' : ' in 24 h'));
       if (k === key) { list.querySelectorAll('.wwItem').forEach((n) => { const e = rows.find((x) => x.id === n.dataset.id); if (e) setText(n.querySelector('.wwAge'), wwAgo(e.t)); }); return; }
       key = k;
+      trWhole(list, rows.length);
       chips.replaceChildren(h('button.pill.quiet' + (!filter ? '.on' : ''), { onclick: () => { filter = null; draw(S.data); } }, 'All'),
         ...layers().map((l) => h('button.pill.quiet' + (filter === l ? '.on' : ''), { style: { '--c': WW_LAYERS[l][1] }, onclick: () => { filter = filter === l ? null : l; draw(S.data); } }, h('i.wwDot'), WW_LAYERS[l][0])));
-      list.replaceChildren(...(rows.length ? rows.slice(0, 60).map((e) => h('button.wwItem.lv' + e.level, { 'data-id': e.id, style: { '--c': WW_LAYERS[e.layer][1] }, onclick: () => wwEventSheet(e) },
-        h('i.wwDot'), h('span', null, e.title), h('span.sub', null, h('span', null, (e.sub ? e.sub + ' \u00b7 ' : '')), h('span.wwAge', null, wwAgo(e.t))))) : [h('p.sub', null, wwD(d) ? (Object.values(wwD(d).status || {}).some((s) => s.error) && !Object.values(wwD(d).status || {}).some((s) => s.at) ? 'The sources are not answering right now. World Watch keeps trying.' : 'Nothing in the last 24 hours yet.') : 'Starting World Watch\u2026')]));
+      list.replaceChildren(...(rows.length ? rows.slice(0, 60).map((e) => h('button.wwItem.lv' + e.level + (isNew(e) ? '.isNew' : ''), { 'data-id': e.id, style: { '--c': WW_LAYERS[e.layer][1] }, onclick: () => (t.askFirst && e.head ? wwHeadSheet(e.head) : wwEventSheet(e)) },
+        h('i.wwDot'), h('span', null, e.title), h('span.sub', null, h('span', null, (e.sub ? e.sub + ' \u00b7 ' : '')), h('span.wwAge', null, wwAgo(e.t))))).concat(rows.length > 60 ? [h('p.sub', null, '+' + (rows.length - 60) + ' more')] : []) : [h('p.sub', null, wwD(d) ? (Object.values(wwD(d).status || {}).some((s) => s.error) && !Object.values(wwD(d).status || {}).some((s) => s.at) ? 'The sources are not answering right now. World Watch keeps trying.' : 'Nothing in the last ' + (t.range === '7d' ? '7 days' : '24 hours') + ' yet.') : 'Starting World Watch\u2026')]));
     };
     WORLD_TICKS.add(() => { if (!node.isConnected) return false; if (Date.now() % 60000 < 1000) draw(S.data); });
     return draw;
   }
 };
 TYPES.worldmarkets = {
-  fields: [['label', 'Title', 'text']], share: [],
-  compact: { label: 'Markets', icon: 'gauge', when: (s) => s.w <= 3 && s.h <= 2, summary: (d) => { const q = ((wwD(d) || {}).markets || {}).quotes || []; return q.slice(0, 2).map((x) => x.label + ' ' + wwQuoteText(x)[1]).join(' \u00b7 '); } },
-  build(t, node) { return wwSimpleTile(t, node, 'Markets', 'gauge', wwMarketsBody); }
+  fields: [['label', 'Title', 'text'], ['symbols', 'Your own symbols, separated by commas (AAPL, MSFT). Needs the free Finnhub key', 'text'],
+    ['shown', 'Prices shown', 'checks', () => { const l = wwQuotesAll(null, {}).map((q) => q.label); return l.concat(wwQuotesAll(null, { symbols: l.length ? (((wwD() || {}).markets || {}).quotes || []).filter((q) => q.own).map((q) => q.symbol).join(',') : '' }).filter((q) => q.own).map((q) => q.label)).map((x) => [x, x]); }],
+    ['moveAlert', 'Pop-up when a shown price moves in a day by', 'select', () => [['', 'Off'], ['3', '3%'], ['5', '5%'], ['10', '10%']]],
+    ['prices', 'Pop-up at a price, one a line: Bitcoin above 100000, or AAPL below 180. Checked while a Markets tile shows, once a day each', 'textarea']], share: ['moveAlert'],
+  compact: { label: 'Markets', icon: 'gauge', when: (s) => s.w <= 3 && s.h <= 2, summary: (d, t) => { wwSee(['markets']); const q = wwQuotes(d, t); return q.slice(0, 2).map((x) => x.label + ' ' + wwQuoteText(x)[1]).join(' \u00b7 '); } },
+  build(t, node, spot) { return wwSimpleTile(t, node, 'Markets', 'gauge', wwMarketsBody, spot); }
 };
 TYPES.worldlive = {
   fields: [['label', 'Title', 'text'], ['channels', 'More live channels, one a line: Name | YouTube channel id or address, or twitch.tv/name', 'textarea'],
-    ['shownChannels', 'Channels shown', 'checks', () => WW_LIVE.map((c) => [c[1], c[2]])]],
-  share: ['channels', 'shownChannels'],
+    ['shownChannels', 'Channels shown', 'checks', () => WW_LIVE.map((c) => [c[1], c[2]])], WW_CHECK_LIVE],
+  share: ['channels', 'shownChannels', 'checkLive'],
   build(t, node, spot) { return wwLiveTile(t, node, spot); }
 };
 
 /* ---------- Pop-ups: red alerts, watched countries, watch areas ---------- */
 
 SOUND_KINDS.push(['worldwatch', 'World Watch alerts', 'World']);
-SOUND_PARTS.worldwatch = [['red', 'Red alerts and strong earthquakes'], ['watch', 'Watched countries'], ['area', 'Watch areas']];
+SOUND_PARTS.worldwatch = [['red', 'Red alerts and strong earthquakes'], ['watch', 'Watched countries'], ['area', 'Watch areas'], ['price', 'A price you set, or a big move'], ['word', 'A headline with your words']];
 ALERT_NAMES.worldwatch = 'World Watch';
 function wwAreas(t) {
   return String((t && t.areas) || '').split('\n').map((line) => {
@@ -960,10 +1226,57 @@ function wwAreas(t) {
   }).filter(Boolean);
 }
 const wwSeen = worldSeen('cc-worldwatch-seen');
+// Prices set on a Markets tile: each pops up at most once a day.
+function checkPrices() {
+  if (inWidget && typeof slotIsReal === 'function' && !slotIsReal()) return;
+  if (alertMuted('worldwatch')) return;
+  for (const t of worldHolders(['worldmarkets'])) {
+    for (const a of wwPriceAlerts(t)) {
+      const q = wwQuotesAll(null, t).find((x) => x.label.toLowerCase() === a.name || String(x.symbol || '').toLowerCase() === a.name);
+      if (!q || (a.up ? q.value <= a.limit : q.value >= a.limit)) continue;
+      const key = 'price:' + a.name + (a.up ? '>' : '<') + a.limit + ':' + new Date().toDateString();
+      if (wwSeen.has(key)) continue;
+      wwSeen.add(key);
+      const [v, c] = wwQuoteText(q);
+      worldAlert('worldwatch', { colour: '#4cc3ff', mark: '\u{1F4C8}', word: q.label.toUpperCase() + (a.up ? ' IS ABOVE ' : ' IS BELOW ') + a.limit.toLocaleString(), line: v + ', ' + c, sub: q.note, sound: 'price:' + a.name, tap: () => wwQuoteSheet(q, t), ms: 60000 });
+      return; // one at a time: the next check brings the next
+    }
+    // A big move: once a day for a price, and once for one close, so a weekend's standing price does not repeat.
+    for (const q of t.moveAlert ? wwQuotes(null, t).filter((q) => q.unit !== '%' && Math.abs(q.change) >= Number(t.moveAlert)) : []) {
+      const name = 'move:' + q.label + (q.change > 0 ? ':up:' : ':down:'), day = name + new Date().toDateString(), close = name + q.before, had = wwSeen.has(close);
+      if (wwSeen.has(day)) continue;
+      wwSeen.add(day); wwSeen.add(close);
+      if (had) continue;
+      worldAlert('worldwatch', { colour: q.change > 0 ? '#30a46c' : '#e5484d', mark: q.change > 0 ? '\u{1F4C8}' : '\u{1F4C9}', word: q.label.toUpperCase() + (q.change > 0 ? ' UP ' : ' DOWN ') + Math.abs(q.change).toFixed(1) + '%', line: wwQuoteText(q)[0] + ' now', sub: q.note, sound: 'price:' + name, tap: () => wwQuoteSheet(q, t), ms: 60000 });
+      return;
+    }
+  }
+}
+// Headlines with a World feed tile's words. Only those written after the words were first watched on this screen.
+const WW_WORDS_FROM = 'cc-world-words-from';
+let wwWordsFrom = 0;
+function checkWords() {
+  if (inWidget && typeof slotIsReal === 'function' && !slotIsReal()) return;
+  const tiles = worldHolders(['worldfeed']).filter((t) => t.words);
+  if (!tiles.length) return;
+  if (!wwWordsFrom) { try { wwWordsFrom = Number(localStorage.getItem(WW_WORDS_FROM)) || 0; if (!wwWordsFrom) localStorage.setItem(WW_WORDS_FROM, String(Date.now())); } catch (e) { /* storage off */ } wwWordsFrom = wwWordsFrom || Date.now(); }
+  const now = Date.now(), news = (wwD() || {}).news;
+  if (!news || alertMuted('worldwatch')) return;
+  const hits = [];
+  for (const t of tiles) {
+    const want = wwWords(t.words), hide = wwWords(t.hideWords);
+    for (const n of want ? news : []) if (n.t > wwWordsFrom && n.t > now - 3 * 3600000 && want.test(n.title) && !(hide && hide.test(n.title)) && !wwSeen.has('word:' + n.title) && !hits.includes(n)) hits.push(n);
+  }
+  if (!hits.length) return;
+  hits.forEach((n) => wwSeen.add('word:' + n.title));
+  const n = hits.sort((a, b) => b.t - a.t)[0], t = tiles.find((x) => wwWords(x.words).test(n.title)), word = (wwWords(t.words).exec(n.title) || [])[1] || '';
+  worldAlert('worldwatch', { colour: WW_LAYERS.news[1], mark: '\u{1F4F0}', word: word.toUpperCase(), line: n.title, sub: [n.site, wwAgo(n.t), hits.length > 1 ? 'and ' + (hits.length - 1) + ' more' : ''].filter(Boolean).join(' \u00b7 '), sound: 'word:' + n.title, tap: () => wwHeadSheet(n), ms: 60000 });
+}
 let wwPrimed = false;
 function checkWorldWatch() {
   if (inWidget && typeof slotIsReal === 'function' && !slotIsReal()) return;
-  const tiles = worldHolders(['worldwatch']);
+  // A World feed tile's own pop-ups are off unless turned on.
+  const tiles = worldHolders(['worldwatch']).concat(worldHolders(['worldfeed']).filter((t) => t.popRed || t.watch).map((t) => ({ noPopRed: !t.popRed, watch: t.watch })));
   if (!tiles.length || !wwD()) return;
   const now = Date.now();
   const list = wwEvents(null, ['quakes', 'natural', 'fires', 'conflict', 'weather', 'news'], now - 3 * 3600000, now).filter((e) => !e.timeless);
@@ -989,7 +1302,7 @@ function checkWorldWatch() {
     word: why.toUpperCase(), line: e.title.replace(/^(Red|Orange|Green) alert: /, ''), sub: [e.sub, wwAgo(e.t), e.src, more ? 'and ' + more + ' more' : ''].filter(Boolean).join(' \u00b7 '),
     sound: part + ':' + e.id, tap: () => wwEventSheet(e), ms: part === 'red' ? 120000 : 60000 });
 }
-setInterval(() => { try { if (S.config && S.data) checkWorldWatch(); } catch (e) { console.error(e); } }, 5000);
+setInterval(() => { try { if (S.config && S.data) { checkWorldWatch(); checkPrices(); checkWords(); } } catch (e) { console.error(e); } }, 5000);
 
 /* ---------- Add, top bar, Connections ---------- */
 
@@ -999,7 +1312,7 @@ CATALOG.push(['World', 'World Watch: conflict', 'warning', { type: 'worldwatch',
 CATALOG.push(['World', 'World Watch: sky', 'star', { type: 'worldwatch', view: 'sky', w: 10, h: 4 }]);
 CATALOG.push(['World', 'World feed', 'list', { type: 'worldfeed', w: 5, h: 4 }]);
 CATALOG.push(['World', 'World markets', 'gauge', { type: 'worldmarkets', w: 6, h: 3 }]);
-CATALOG.push(['World', 'Live news channels', 'video', { type: 'worldlive', w: 6, h: 3 }]);
+CATALOG.push(['World', 'Live news channels', 'video', { type: 'worldlive', checkLive: true, w: 6, h: 3 }]);
 
 barPart('worldwatch', { label: 'World Watch alerts', group: 'World', icon: 'globe', cells: 4,
   render(node) {

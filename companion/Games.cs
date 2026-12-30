@@ -21,6 +21,7 @@ class GamesService : Service
     static readonly string catalogFile = Path.Combine(Store.Dir, "games-catalog.json");
     const string SteamCdn = "https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/";
     const string PassList = "fdd9e2a7-0fee-49f6-ad69-4354098401ff"; // "All PC games" in PC Game Pass
+    const string LeavingList = "cc7fc951-d00f-410e-9e02-5e4628e04163"; // "Leaving soon", every platform; it gives no date
 
     readonly object gate = new object();
     Dictionary<string, object> prefs;
@@ -29,9 +30,10 @@ class GamesService : Service
     string libraryText = "";
     long rev = 1;
     DateTime builtAt = DateTime.MinValue, passAt = DateTime.MinValue, webAt = DateTime.MinValue;
-    string[] passIds = new string[0];
-    volatile bool building;
+    string[] passIds = new string[0], leavingIds = new string[0];
+    volatile bool building, known; // known: the library was built once since the start, so what runs can be told
     Dictionary<string, object> profile; // from the Steam Web API, when there is a key
+    object[] friendsOnline = new object[0]; // everyone on your Steam friends list who is online
     Dictionary<string, object[]> friendsIn = new Dictionary<string, object[]>(); // appid -> friends playing it
     Dictionary<string, Dictionary<string, object>> owned = new Dictionary<string, Dictionary<string, object>>(); // from the Web API
     string problem = "";
@@ -41,7 +43,7 @@ class GamesService : Service
         prefs = Load(prefsFile) ?? new Dictionary<string, object>();
         catalog = Load(catalogFile) ?? new Dictionary<string, object>();
         var pass = J.Get(catalog, "_pass") as Dictionary<string, object>;
-        if (pass != null) { passIds = J.A(pass, "ids").Select(x => Convert.ToString(x)).ToArray(); passAt = new DateTime(1970, 1, 1).AddMilliseconds(J.N(pass, "at")); }
+        if (pass != null) { passIds = J.A(pass, "ids").Select(x => Convert.ToString(x)).ToArray(); leavingIds = J.A(pass, "leaving").Select(x => Convert.ToString(x)).ToArray(); passAt = new DateTime(1970, 1, 1).AddMilliseconds(J.N(pass, "at")); }
         var xl = J.Get(catalog, "_xboxlib") as Dictionary<string, object>;
         if (xl != null && Store.Secret("xboxRefresh") != "")
         {
@@ -89,14 +91,15 @@ class GamesService : Service
         if (running != "") runningList.Add(running);
         runningList.AddRange(FolderRunning());
         lock (gate)
-            return J.O("rev", rev, "running", runningList.Distinct().ToArray(), "downloads", Steam.Downloads(steam).ToArray(),
+            return J.O("rev", rev, "running", known ? runningList.Distinct().ToArray() : null, "downloads", Steam.Downloads(steam).ToArray(),
                 "steam", J.O("found", steam != null, "user", Steam.User(steam), "key", Store.Secret("steamKey") != "", "profile", profile),
                 "fav", Pref("fav").ToArray(), "hidden", Pref("hidden").ToArray(), "cats", J.Get(prefs, "cats") ?? new Dictionary<string, object>(),
-                "recent", Pref("recent").ToArray(), "settings", J.O("pass", Setting("pass", true), "uninstalled", Setting("uninstalled", true), "free", Setting("free", true), "bnet", Setting("bnet", true)),
+                "recent", Pref("recent").ToArray(), "settings", J.O("pass", Setting("pass", true), "uninstalled", Setting("uninstalled", true), "free", Setting("free", true), "bnet", Setting("bnet", true), "leaving", Setting("leaving", false)),
+                "notes", J.Get(prefs, "notes") ?? new Dictionary<string, object>(), "pins", J.Get(prefs, "pins") ?? new Dictionary<string, object>(),
                 "added", customAdded, "accounts", Accounts.Get(),"xboxLive", J.O("signedIn", Store.Secret("xboxRefresh") != "", "name", J.S(prefs, "xboxName"), "games", xboxLib.Count,
                     "owned", xboxLib.Count(g => J.B(g, "owned")), "pending", xboxPending, "problem", xboxProblem),
 "epic", J.O("signedIn", Store.Secret("epicRefresh") != "", "name", J.S(prefs, "epicName"), "games", epicOwned.Count, "problem", epicProblem),
-                "problem", problem);
+                "friendsOnline", friendsOnline, "problem", problem);
     }
 
     // ---------- The library: built in the background, fetched by the panel when rev changes ----------
@@ -142,6 +145,7 @@ class GamesService : Service
             g["wide"] = c != null ? J.S(c, "hero") : "";
             if (c != null && J.S(c, "title") != "") g["name"] = J.S(c, "title");
             g["pass"] = passIds.Contains(J.S(g, "store"));
+            if (Setting("leaving", false) && leavingIds.Contains(J.S(g, "store"))) g["leaving"] = true;
             list.Add(g);
         }
         // Xbox games the account owns or has played that run on PC (signed in): installed ones get their last-played
@@ -166,10 +170,10 @@ class GamesService : Service
                     "installed", false, "owned", J.B(x, "owned"), "pass", passIds.Contains(id), "last", J.N(x, "last"), "minutes", 0));
             }
         }
+        if (Setting("pass", true) || Setting("leaving", false)) if ((DateTime.UtcNow - passAt).TotalHours > 20) RefreshPass();
         // PC Game Pass: what is in it, minus what is already installed or listed as yours.
         if (Setting("pass", true))
         {
-            if ((DateTime.UtcNow - passAt).TotalHours > 20) RefreshPass();
             var have = new HashSet<string>(xbox.Select(g => J.S(g, "store")));
             have.UnionWith(mineXbox);
             Prefetch(passIds.Where(id => !have.Contains(id)).ToArray());
@@ -180,6 +184,7 @@ class GamesService : Service
                 if (c == null || J.S(c, "title") == "") continue;
                 list.Add(J.O("key", "pass:" + id, "source", "pass", "id", id, "store", id, "name", J.S(c, "title"), "art", J.S(c, "poster"), "wide", J.S(c, "hero"),
                     "installed", false, "pass", true, "last", 0, "minutes", 0));
+                if (Setting("leaving", false) && leavingIds.Contains(id)) list[list.Count - 1]["leaving"] = true;
             }
         }
         // Epic Games Store and Battle.net games installed on this PC; then the Epic games you own (signed in) and
@@ -228,6 +233,7 @@ class GamesService : Service
         {
             if (text != libraryText) { libraryText = text; library = list; rev++; }
             builtAt = DateTime.Now;
+            known = true;
         }
         if (Store.Secret("steamKey") != "" && (DateTime.Now - webAt).TotalSeconds > 60) { webAt = DateTime.Now; WebApi(steam); }
         if (Store.Secret("epicRefresh") != "" && (DateTime.UtcNow - epicAt).TotalHours > 6) RefreshEpic();
@@ -335,6 +341,7 @@ class GamesService : Service
             if (infos.TryGetValue(key, out had) && (DateTime.UtcNow - new DateTime(1970, 1, 1).AddMilliseconds(J.N(had, "at"))).TotalDays < 30) return had;
         }
         Dictionary<string, object> info = null;
+        bool failed = false;
         try
         {
             var source = J.S(game, "source");
@@ -353,11 +360,106 @@ class GamesService : Service
                 if (steamId != "") { var s = SteamInfo(steamId); if (s != null) { s["from"] = "Steam"; info = s; } }
             }
         }
-        catch (Exception e) { Log.Write("games: details for " + J.S(game, "name") + ": " + e.Message); }
+        catch (Exception e) { failed = true; Log.Write("games: details for " + J.S(game, "name") + ": " + e.Message); }
+        if (failed && (info == null || J.S(info, "about") == "")) return info ?? J.O("about", ""); // asked again next time, not in a month
         if (info == null) info = J.O("about", "");
         info["at"] = Ms(DateTime.UtcNow);
         lock (gate) { infos[key] = info; SaveFile(infoFile, infos); }
         return info;
+    }
+
+    // Every achievement of a Steam game, for the list you open from its card: what is left, how, and how many players have it.
+    // Two requests; the share of players is kept for a day, your own progress for four minutes. The pinned ones come first.
+    readonly Dictionary<string, object> hunts = new Dictionary<string, object>(), shares = new Dictionary<string, object>();
+
+    object Hunt(Dictionary<string, object> game)
+    {
+        string key = J.S(game, "key"), id = J.S(game, "id"), apiKey = Store.Secret("steamKey");
+        if (J.S(game, "source") != "steam" || !System.Text.RegularExpressions.Regex.IsMatch(id, @"^\d{1,10}$")) return J.O("error", "Only Steam games have a list to show.");
+        if (apiKey == "") return J.O("error", "This needs your Steam Web API key. Add it in Games settings.");
+        object had, share;
+        lock (gate) { if (hunts.TryGetValue(key, out had) && Ms(DateTime.UtcNow) - J.N(had, "at") < 4 * 60000) return had; shares.TryGetValue(key, out share); }
+        var me = Steam.SteamId(Steam.Path());
+        if (me == "") return J.O("error", "Steam has nobody signed in on this PC.");
+        string mine;
+        try { mine = Web.Send("GET", "https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/?key=" + apiKey + "&steamid=" + me + "&appid=" + id + "&l=english", null, "application/json", null, 10000); }
+        catch (HttpFail) { return J.O("error", "Steam gave no achievements for this game. Your game details may be set to private on Steam."); }
+        catch (Exception) { return J.O("error", "Steam did not answer. Try again in a moment."); }
+        if (share == null || Ms(DateTime.UtcNow) - J.N(share, "at") > 24 * 3600000.0)
+            try
+            {
+                share = J.O("at", Ms(DateTime.UtcNow), "text", Web.Send("GET", "https://api.steampowered.com/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/?gameid=" + id, null, "application/json", null, 10000));
+                lock (gate) shares[key] = share;
+            }
+            catch (Exception) { }
+        var r = J.O("at", Ms(DateTime.UtcNow), "all", HuntOf(mine, J.S(share, "text")));
+        lock (gate) hunts[key] = r;
+        return r;
+    }
+
+    // Not done yet first, the ones most players have at the top. share is -1 when it is not known.
+    internal static object[] HuntOf(string mine, string share)
+    {
+        var part = new Dictionary<string, double>();
+        if (share != "") foreach (var x in J.A(J.Parse(share), "achievementpercentages.achievements")) { double n; if (double.TryParse(Convert.ToString(J.Get(x, "percent"), CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out n)) part[J.S(x, "name")] = n; }
+        return J.A(J.Parse(mine), "playerstats.achievements").Select(x => new { id = J.S(x, "apiname"), x, done = J.N(x, "achieved") > 0 })
+            .Select(x => new { x.id, x.x, x.done, share = part.ContainsKey(x.id) ? Math.Round(part[x.id], 1) : -1 })
+            .OrderBy(x => x.done ? 1 : 0).ThenByDescending(x => x.done ? J.N(x.x, "unlocktime") : x.share)
+            .Select(x => (object)J.O("id", x.id, "name", J.S(x.x, "name") != "" ? J.S(x.x, "name") : x.id, "how", J.S(x.x, "description"), "share", x.share, "done", x.done, "at", J.N(x.x, "unlocktime") * 1000)).ToArray();
+    }
+
+    // Your own words, or up to three pinned achievements, for one game: { game key: value } in the settings file.
+    void Keep(string list, string key, object value)
+    {
+        lock (gate)
+        {
+            var all = new Dictionary<string, object>(J.Get(prefs, list) as Dictionary<string, object> ?? new Dictionary<string, object>());
+            if (value == null) all.Remove(key); else all[key] = value;
+            prefs[list] = all;
+            SaveFile(prefsFile, prefs);
+        }
+    }
+
+    // A Steam game's news and, with a Web API key, your achievements: asked for when its card opens, kept 15 minutes.
+    readonly Dictionary<string, object> mores = new Dictionary<string, object>();
+
+    object More(Dictionary<string, object> game)
+    {
+        var key = J.S(game, "key");
+        var id = J.S(game, "id");
+        if (J.S(game, "source") != "steam" || !System.Text.RegularExpressions.Regex.IsMatch(id, @"^\d{1,10}$")) return null;
+        object had;
+        lock (gate) if (mores.TryGetValue(key, out had) && Ms(DateTime.UtcNow) - J.N(had, "at") < 15 * 60000) return had;
+        object news = null, done = null;
+        bool failed = false;
+        try { news = NewsOf(Web.Send("GET", "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=" + id + "&count=3&maxlength=160", null, "application/json", null, 10000)); }
+        catch (Exception) { failed = true; }
+        var apiKey = Store.Secret("steamKey");
+        var me = apiKey == "" ? "" : Steam.SteamId(Steam.Path());
+        if (me != "")
+            try { done = AchievementsOf(Web.Send("GET", "https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/?key=" + apiKey + "&steamid=" + me + "&appid=" + id + "&l=english", null, "application/json", null, 10000)); }
+            catch (HttpFail) { } // a game without achievements, or a private profile
+            catch (Exception) { failed = true; }
+        var more = J.O("news", news, "achievements", done, "at", Ms(DateTime.UtcNow));
+        lock (gate) { if (failed) mores.Remove(key); if (!failed || news != null) mores[key] = more; }
+        if (failed) more["at"] = 0; // asked again next time
+        return more;
+    }
+
+    internal static object NewsOf(string text)
+    {
+        return J.A(J.Parse(text), "appnews.newsitems").Where(n => J.S(n, "url").StartsWith("https://") && J.S(n, "title") != "").Take(3)
+            .Select(n => (object)J.O("title", J.S(n, "title"), "link", J.S(n, "url"), "at", J.N(n, "date") * 1000, "update", J.A(n, "tags").Any(x => Convert.ToString(x) == "patchnotes"))).ToArray();
+    }
+
+    // How many are unlocked, and the last three with their names. Null for a game that has none.
+    internal static object AchievementsOf(string text)
+    {
+        var all = J.A(J.Parse(text), "playerstats.achievements");
+        if (all.Length == 0) return null;
+        var got = all.Where(x => J.N(x, "achieved") > 0).ToList();
+        return J.O("done", got.Count, "total", all.Length, "last", got.Where(x => J.S(x, "name") != "").OrderByDescending(x => J.N(x, "unlocktime")).Take(3)
+            .Select(x => (object)J.O("name", J.S(x, "name"), "at", J.N(x, "unlocktime") * 1000)).ToArray());
     }
 
     static string Plain(string html)
@@ -679,18 +781,24 @@ class GamesService : Service
         lock (gate) SaveFile(catalogFile, catalog);
     }
 
+    static string[] Ids(object list) { return (list as object[] ?? new object[0]).Select(x => J.S(x, "id")).Where(x => x != "").Distinct().ToArray(); }
+
     void RefreshPass()
     {
         try
         {
             var region = RegionInfo.CurrentRegion.TwoLetterISORegionName;
             var d = J.Parse(Web.Send("GET", "https://catalog.gamepass.com/sigls/v2?id=" + PassList + "&language=" + CultureInfo.CurrentUICulture.Name + "&market=" + region, null, "application/json", null, 15000));
-            var ids = (d as object[] ?? new object[0]).Select(x => J.S(x, "id")).Where(x => x != "").Distinct().ToArray();
+            var ids = Ids(d);
             if (ids.Length == 0) return;
+            var leaving = new string[0]; // kept as it was when only this part fails
+            if (Setting("leaving", false))
+                try { leaving = Ids(J.Parse(Web.Send("GET", "https://catalog.gamepass.com/sigls/v2?id=" + LeavingList + "&language=" + CultureInfo.CurrentUICulture.Name + "&market=" + region, null, "application/json", null, 15000))); }
+                catch (Exception e) { leaving = leavingIds; Log.Write("games: the list of games leaving Game Pass: " + e.Message); }
             lock (gate)
             {
-                passIds = ids; passAt = DateTime.UtcNow;
-                catalog["_pass"] = J.O("ids", ids, "at", Ms(passAt));
+                passIds = ids; leavingIds = leaving; passAt = DateTime.UtcNow;
+                catalog["_pass"] = J.O("ids", ids, "leaving", leaving, "at", Ms(passAt));
                 SaveFile(catalogFile, catalog);
             }
         }
@@ -711,6 +819,7 @@ class GamesService : Service
             foreach (var g in J.A(games, "response.games")) mine[J.S(g, "appid")] = g as Dictionary<string, object>;
             var who = J.A(J.Parse(Web.Send("GET", "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?key=" + key + "&steamids=" + me, null, "application/json", null, 10000)), "response.players").FirstOrDefault();
             var playing = new Dictionary<string, List<object>>();
+            var online = new List<object>();
             try
             {
                 var ids = J.A(J.Parse(Web.Send("GET", "https://api.steampowered.com/ISteamUser/GetFriendList/v1/?key=" + key + "&steamid=" + me + "&relationship=friend", null, "application/json", null, 10000)), "friendslist.friends")
@@ -719,6 +828,7 @@ class GamesService : Service
                     foreach (var f in J.A(J.Parse(Web.Send("GET", "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?key=" + key + "&steamids=" + string.Join(",", ids.Skip(i).Take(100)), null, "application/json", null, 10000)), "response.players"))
                     {
                         var game = J.S(f, "gameid");
+                        if (J.N(f, "personastate") > 0) online.Add(J.O("name", J.S(f, "personaname"), "game", J.S(f, "gameextrainfo"), "away", J.N(f, "personastate") == 3 || J.N(f, "personastate") == 4));
                         if (game == "") continue;
                         if (!playing.ContainsKey(game)) playing[game] = new List<object>();
                         playing[game].Add(J.O("name", J.S(f, "personaname"), "avatar", J.S(f, "avatarmedium")));
@@ -729,6 +839,7 @@ class GamesService : Service
             {
                 owned = mine;
                 friendsIn = playing.ToDictionary(x => x.Key, x => x.Value.ToArray());
+                friendsOnline = online.OrderBy(f => J.S(f, "game") == "" ? 1 : 0).ThenBy(f => J.S(f, "name"), StringComparer.CurrentCultureIgnoreCase).Take(50).ToArray();
                 profile = who == null ? null : J.O("name", J.S(who, "personaname"), "avatar", J.S(who, "avatarfull"), "state", J.N(who, "personastate"), "playing", J.S(who, "gameextrainfo"));
             }
             problem = "";
@@ -919,7 +1030,8 @@ class GamesService : Service
                 lock (gate)
                 {
                     var s = J.Get(prefs, "settings") as Dictionary<string, object> ?? new Dictionary<string, object>();
-                    foreach (var k in new[] { "pass", "uninstalled", "free", "bnet" }) if (J.Get(a, k) is bool) s[k] = J.Get(a, k);
+                    if (J.B(a, "leaving") && !Setting("leaving", false)) passAt = DateTime.MinValue; // read now, not tomorrow
+                    foreach (var k in new[] { "pass", "uninstalled", "free", "bnet", "leaving" }) if (J.Get(a, k) is bool) s[k] = J.Get(a, k);
                     prefs["settings"] = s;
                     SaveFile(prefsFile, prefs);
                     builtAt = DateTime.MinValue;
@@ -930,7 +1042,7 @@ class GamesService : Service
                     var k = J.S(a, "key").Trim();
                     if (k != "" && !System.Text.RegularExpressions.Regex.IsMatch(k, "^[0-9A-Fa-f]{32}$")) throw new ArgumentException("A Steam Web API key is 32 letters and numbers (0-9, A-F).");
                     Store.SetSecret("steamKey", k);
-                    lock (gate) { if (k == "") { profile = null; owned.Clear(); friendsIn.Clear(); } }
+                    lock (gate) { if (k == "") { profile = null; owned.Clear(); friendsIn.Clear(); friendsOnline = new object[0]; mores.Clear(); hunts.Clear(); } }
                     webAt = DateTime.MinValue; builtAt = DateTime.MinValue; problem = "";
                     break;
                 }
@@ -966,6 +1078,42 @@ class GamesService : Service
             case "info":
                 if (game == null) throw new ArgumentException("That game is not in the library.");
                 return Info(game);
+            case "more":
+                if (game == null) throw new ArgumentException("That game is not in the library.");
+                return More(game);
+            case "hunt":
+                if (game == null) throw new ArgumentException("That game is not in the library.");
+                return Hunt(game);
+            case "huntPin":
+                {
+                    var id = J.S(a, "id");
+                    object was = null; var pins = J.Get(prefs, "pins") as Dictionary<string, object>;
+                    lock (gate) if (pins != null) pins.TryGetValue(key, out was);
+                    var pinned = (was as object[] ?? new object[0]).Select(Convert.ToString).Where(x => x != id).ToList();
+                    if (J.B(a, "on")) { if (pinned.Count >= 3) throw new ArgumentException("Three are pinned already. Unpin one first."); pinned.Add(id); }
+                    Keep("pins", key, pinned.Count == 0 ? null : pinned.ToArray());
+                    break;
+                }
+            case "note":
+                {
+                    if (game == null) throw new ArgumentException("That game is not in the library.");
+                    var text = J.S(a, "text").Trim();
+                    Keep("notes", key, text == "" ? null : text.Substring(0, Math.Min(300, text.Length)));
+                    break;
+                }
+            case "manage": // where its own app has Uninstall
+                if (game == null) throw new ArgumentException("That game is not in the library.");
+                if (J.S(game, "source") != "steam") goto case "store";
+                Open("steam://nav/games/details/" + J.S(game, "id"));
+                break;
+            case "news": // opens a headline the card showed, by its place in the list
+                {
+                    object had; string link = null;
+                    lock (gate) if (mores.TryGetValue(key, out had)) link = J.S(had, "news." + (int)J.N(a, "n") + ".link");
+                    if (string.IsNullOrEmpty(link)) throw new ArgumentException("That story is not known any more. Open the game's card again.");
+                    Open(link);
+                    return true;
+                }
             case "addCustom":
                 Pick("Choose the game's .exe", "Games (*.exe)|*.exe", AddCustom);
                 return J.O("picking", true);

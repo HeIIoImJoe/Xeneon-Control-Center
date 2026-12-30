@@ -47,7 +47,7 @@ partial class StreamsService
     // ---------- Which channels the panel's chats show, and which of them the person moderates ----------
 
     readonly HashSet<string> watchTwitch = new HashSet<string>(), watchKick = new HashSet<string>();
-    DateTime watchAt = DateTime.MinValue;
+    DateTime watchAt = DateTime.MinValue; bool watchFollows; // a chat of the person's own channel wants its new followers
     HashSet<string> moderated = new HashSet<string>();
     DateTime moderatedAt = DateTime.MinValue, moderatedFailAt = DateTime.MinValue; string moderatedFor = "";
 
@@ -58,10 +58,10 @@ partial class StreamsService
         bool changed;
         lock (gate)
         {
-            changed = !tw.SetEquals(watchTwitch) || !kk.SetEquals(watchKick) || DateTime.UtcNow - watchAt > TimeSpan.FromMinutes(3);
+            changed = watchFollows != J.B(a, "follows") || !tw.SetEquals(watchTwitch) || !kk.SetEquals(watchKick) || DateTime.UtcNow - watchAt > TimeSpan.FromMinutes(3);
             watchTwitch.Clear(); watchTwitch.UnionWith(tw);
             watchKick.Clear(); watchKick.UnionWith(kk);
-            watchAt = DateTime.UtcNow;
+            watchAt = DateTime.UtcNow; watchFollows = J.B(a, "follows");
         }
         if (changed) StartEvents();
         return null;
@@ -130,6 +130,7 @@ partial class StreamsService
         {
             twitch["held"] = held.Values.OrderByDescending(x => J.N(x, "at")).ToArray();
             twitch["unban"] = unbanAsks.Values.OrderByDescending(x => J.N(x, "at")).ToArray();
+            if (followers.Count > 0) twitch["followers"] = followers.ToArray();
             twitch["modProblem"] = problem != "" ? problem : eventsProblem;
             twitch["eventsOn"] = eventsOn;
         }
@@ -138,6 +139,8 @@ partial class StreamsService
     // ---------- EventSub over WebSocket: AutoMod held messages and unban requests ----------
 
     readonly Dictionary<string, object> held = new Dictionary<string, object>();      // message id -> held message
+    readonly List<object> followers = new List<object>(); // the last 30 who followed the person's own channel while it was watched
+    bool WantFollows() { lock (gate) if (!watchFollows) return false; return TwitchHas("moderator:read:followers"); }
     readonly Dictionary<string, object> unbanAsks = new Dictionary<string, object>(); // request id -> unban request
     Thread eventsThread;
     readonly AutoResetEvent eventsWake = new AutoResetEvent(false);
@@ -160,11 +163,12 @@ partial class StreamsService
     string EventsKey(out List<string> rooms)
     {
         rooms = new List<string>();
-        if (!TwitchHas("moderator:manage:automod") && !TwitchHas("moderator:manage:unban_requests")) return "";
+        var follows = WantFollows();
+        if (!follows && !TwitchHas("moderator:manage:automod") && !TwitchHas("moderator:manage:unban_requests")) return "";
         rooms = ModRooms();
         if (rooms.Count == 0) return "";
         var t = TwitchToken();
-        return J.S(t, "login") + "|" + string.Join(",", rooms) + "|" + string.Join(" ", TwitchScopes());
+        return J.S(t, "login") + "|" + string.Join(",", rooms) + "|" + string.Join(" ", TwitchScopes()) + (follows ? "|follows" : "");
     }
 
     string EventsKeySafe() { List<string> r; try { return EventsKey(out r); } catch (Exception) { return null; } }
@@ -280,6 +284,7 @@ partial class StreamsService
                 sub("channel.unban_request.create", "1", null, room);
                 sub("channel.unban_request.resolve", "1", null, room);
             }
+            if (room == me && WantFollows()) sub("channel.follow", "2", null, room);
         }
         // The requests already waiting.
         if (unban)
@@ -322,6 +327,12 @@ partial class StreamsService
             }
         }
         else if (type == "automod.message.update") lock (gate) held.Remove(J.S(e, "message_id"));
+        else if (type == "channel.follow")
+            lock (gate)
+            {
+                followers.Add(J.O("id", J.S(e, "user_id") + ":" + J.S(e, "followed_at"), "ch", J.S(e, "broadcaster_user_login").ToLowerInvariant(), "user", J.S(e, "user_name"), "at", Ms(DateTime.UtcNow)));
+                if (followers.Count > 30) followers.RemoveRange(0, followers.Count - 30);
+            }
         else if (type == "channel.unban_request.create") AddUnbanAsk(e);
         else if (type == "channel.unban_request.resolve") lock (gate) unbanAsks.Remove(J.S(e, "id"));
         else return;
@@ -339,11 +350,142 @@ partial class StreamsService
             case "watch": result = Watch(a); return true;
             case "mod": result = Moderate(a); return true;
             case "userCard": result = UserCard(a); return true;
+            case "clip": result = Clip(Clean(J.S(a, "channel"))); return true;
+            case "marker": Marker(); result = null; return true;
+            case "myStream": result = MyStream(); return true;
+            case "findCategory": result = FindCategory(J.S(a, "text")); return true;
+            case "setStream": SetStream(a); result = J.O("done", true); return true;
+            case "lastStream": result = LastStream(Clean(J.S(a, "channel"))); return true;
+            case "poll": result = StartPoll(a); return true;
+            case "pollNow": result = PollNow(); return true;
+            case "pollEnd": result = EndPoll(J.S(a, "id")); return true;
+            case "ads": result = NextAd(false); return true;
+            case "adSnooze": result = NextAd(true); return true;
             case "chatSettings": result = ChatSettings(Clean(J.S(a, "channel"))); return true;
             case "modLog": result = ReadModLog(); return true;
             case "kickRoom": result = KickRoom(Clean(J.S(a, "channel"))); return true;
             default: return false;
         }
+    }
+
+    // A clip of the last half minute, made as the person when they tap Clip. Returns the page where Twitch lets them trim it.
+    object Clip(string channel)
+    {
+        Need(TwitchHas("clips:edit"), "making clips");
+        if (channel == "") throw new ArgumentException("Which channel?");
+        var res = J.Parse(Helix("POST", "clips?broadcaster_id=" + TwitchUserId(channel)));
+        if (J.S(res, "data.0.id") == "") throw new ArgumentException("Twitch did not make the clip.");
+        Log.Write("streams: made a clip on Twitch");
+        return J.O("id", J.S(res, "data.0.id"), "url", J.S(res, "data.0.edit_url"));
+    }
+
+    // A marker in the person's own live stream, to find the moment when editing the recording.
+    void Marker()
+    {
+        Need(TwitchHas("channel:manage:broadcast"), "stream markers");
+        Helix("POST", "streams/markers", J.O("user_id", MyTwitchId()));
+        Log.Write("streams: added a stream marker on Twitch");
+    }
+
+    // ---------- The person's own stream: title and category, polls and ads ----------
+
+    // Only the title and category; asked for when a card that shows them opens.
+    object MyStream()
+    {
+        var c = J.Get(J.Parse(Helix("GET", "channels?broadcaster_id=" + MyTwitchId())), "data.0");
+        return J.O("title", J.S(c, "title"), "game", J.S(c, "game_name"), "gameId", J.S(c, "game_id"));
+    }
+
+    object FindCategory(string text)
+    {
+        text = (text ?? "").Trim();
+        if (text == "") throw new ArgumentException("Type a game or category.");
+        if (text.Length > 100) text = text.Substring(0, 100);
+        return J.A(J.Parse(Helix("GET", "search/categories?first=8&query=" + Uri.EscapeDataString(text))), "data").Select(x => (object)J.O("id", J.S(x, "id"), "name", J.S(x, "name"))).ToArray();
+    }
+
+    void SetStream(object a)
+    {
+        Need(TwitchHas("channel:manage:broadcast"), "changing your title and category");
+        var title = J.S(a, "title").Trim(); var game = J.S(a, "gameId");
+        if (title == "") throw new ArgumentException("Type a title first.");
+        if (title.Length > 140) throw new ArgumentException("Twitch allows 140 characters in a title.");
+        if (game != "" && !Regex.IsMatch(game, "^[0-9]{1,20}$")) throw new ArgumentException("Pick the category from the list.");
+        var body = J.O("title", title); if (game != "") body["game_id"] = game;
+        Helix("PATCH", "channels?broadcaster_id=" + MyTwitchId(), body);
+        Log.Write("streams: changed the stream's title and category on Twitch");
+    }
+
+    // A channel's newest past stream, or null: many streamers keep none.
+    object LastStream(string channel)
+    {
+        if (channel == "") throw new ArgumentException("Which channel?");
+        var v = J.Get(J.Parse(Helix("GET", "videos?type=archive&first=1&user_id=" + TwitchUserId(channel))), "data.0");
+        if (!Regex.IsMatch(J.S(v, "id"), "^[0-9]{1,20}$")) return null;
+        DateTime at; DateTime.TryParse(J.S(v, "created_at"), null, System.Globalization.DateTimeStyles.AdjustToUniversal, out at);
+        return J.O("id", J.S(v, "id"), "title", J.S(v, "title"), "at", at.Year > 2000 ? Ms(at) : 0, "secs", Seconds(J.S(v, "duration")));
+    }
+
+    // Twitch's "3h8m33s" in seconds.
+    static int Seconds(string text)
+    {
+        int all = 0;
+        foreach (Match m in Regex.Matches(text ?? "", "([0-9]{1,6})([hms])")) all += int.Parse(m.Groups[1].Value) * (m.Groups[2].Value == "h" ? 3600 : m.Groups[2].Value == "m" ? 60 : 1);
+        return all;
+    }
+
+    object Poll(object p)
+    {
+        if (J.S(p, "id") == "") return null;
+        DateTime start; DateTime.TryParse(J.S(p, "started_at"), null, System.Globalization.DateTimeStyles.AdjustToUniversal, out start);
+        return J.O("id", J.S(p, "id"), "title", J.S(p, "title"), "on", J.S(p, "status") == "ACTIVE", "until", start.Year > 2000 ? Ms(start) + (long)J.N(p, "duration") * 1000 : 0,
+            "choices", J.A(p, "choices").Select(c => (object)J.O("title", J.S(c, "title"), "votes", (long)J.N(c, "votes"))).ToArray());
+    }
+
+    object StartPoll(object a)
+    {
+        Need(TwitchHas("channel:manage:polls"), "polls");
+        var title = J.S(a, "title").Trim(); var choices = J.A(a, "choices").Select(x => ((x as string) ?? "").Trim()).Where(x => x != "").ToList();
+        if (title == "" || title.Length > 60) throw new ArgumentException("A question of up to 60 characters, please.");
+        if (choices.Count < 2 || choices.Count > 5) throw new ArgumentException("A poll needs 2 to 5 answers.");
+        if (choices.Any(x => x.Length > 25)) throw new ArgumentException("Twitch allows 25 characters in an answer.");
+        var secs = Math.Max(15, Math.Min(1800, (int)J.N(a, "seconds")));
+        var res = J.Parse(Helix("POST", "polls", J.O("broadcaster_id", MyTwitchId(), "title", title, "choices", choices.Select(x => (object)J.O("title", x)).ToArray(), "duration", secs)));
+        Log.Write("streams: started a poll on Twitch");
+        return Poll(J.Get(res, "data.0"));
+    }
+
+    object PollNow()
+    {
+        Need(TwitchHas("channel:manage:polls"), "polls");
+        return Poll(J.Get(J.Parse(Helix("GET", "polls?first=1&broadcaster_id=" + MyTwitchId())), "data.0"));
+    }
+
+    object EndPoll(string id)
+    {
+        Need(TwitchHas("channel:manage:polls"), "polls");
+        return Poll(J.Get(J.Parse(Helix("PATCH", "polls", J.O("broadcaster_id", MyTwitchId(), "id", id, "status", "TERMINATED"))), "data.0"));
+    }
+
+    // The next ad break, asked for at most once a minute however many screens show it. at 0: none planned, or not live.
+    object adNow; DateTime adAt = DateTime.MinValue;
+    object NextAd(bool snooze)
+    {
+        Need(TwitchHas("channel:read:ads") && (!snooze || TwitchHas("channel:manage:ads")), "seeing your ads");
+        lock (gate) if (!snooze && adNow != null && DateTime.UtcNow - adAt < TimeSpan.FromMinutes(1)) return adNow;
+        if (snooze) Helix("POST", "channels/ads/schedule/snooze?broadcaster_id=" + MyTwitchId());
+        var d = J.Get(J.Parse(Helix("GET", "channels/ads?broadcaster_id=" + MyTwitchId())), "data.0");
+        var ad = J.O("at", AdTime(J.Get(d, "next_ad_at")), "secs", (int)J.N(d, "duration"), "snoozes", (int)J.N(d, "snooze_count"));
+        lock (gate) { adNow = ad; adAt = DateTime.UtcNow; }
+        return ad;
+    }
+
+    // Twitch's page says a written date; the service has also sent seconds since 1970.
+    static long AdTime(object x)
+    {
+        var text = Convert.ToString(x, System.Globalization.CultureInfo.InvariantCulture); double n; DateTime at;
+        if (double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out n)) return n > 0 ? (long)n * 1000 : 0;
+        return DateTime.TryParse(text, null, System.Globalization.DateTimeStyles.AdjustToUniversal, out at) && at.Year > 2000 ? Ms(at) : 0;
     }
 
     // Auto-timeouts acted on, by message, so several screens running the same rule act once.

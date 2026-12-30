@@ -24,7 +24,7 @@ class PackService : Service
     const long MaxPack = 60L << 20, MaxJson = 4L << 20, MaxPicture = 25L << 20, MaxTotal = 120L << 20;
     static readonly string[] Common = { "type", "x", "y", "w", "h", "page", "parent", "label", "icon", "iconOn", "labelOn", "color", "bg", "textSize", "simple" };
     static readonly string[] ThemeKeys = { "mode", "bg", "tile", "text", "accent", "bgOpacity", "picture", "opacity", "gap", "radius", "scale", "depth", "font", "glow", "gradient", "calm", "blur", "image", "style" };
-    static readonly string[] CommandKeys = { "steps", "stepsOff" };
+    static readonly string[] CommandKeys = { "steps", "stepsOff", "stepsHold" };
     static readonly Regex NameRx = new Regex(@"^[A-Za-z0-9][A-Za-z0-9 _\-().]{0,60}\.xccpack$");
     static readonly Regex Picture = new Regex(@"^backgrounds/[A-Za-z0-9_\-]{1,40}\.(png|jpg|jpeg|webp)$");
 
@@ -199,7 +199,7 @@ class PackService : Service
         }
         if (commands)
             foreach (var k in CommandKeys) if (t.ContainsKey(k) && (type == "button" || type == "fader")) o[k] = Value(t[k]);
-        if (!commands && (t.ContainsKey("steps") || t.ContainsKey("stepsOff")) && J.A(t, "steps").Concat(J.A(t, "stepsOff")).Any()) why = (why == "" ? "" : why + ". ") + "Its commands were left out";
+        if (!commands && CommandKeys.Any(k => t.ContainsKey(k) && J.A(t, k).Any())) why = (why == "" ? "" : why + ". ") + "Its commands were left out";
         if (why != "") needs.Add(J.O("panel", panelName, "id", o["id"], "type", type, "label", J.S(t, "label"), "why", why));
         return o;
     }

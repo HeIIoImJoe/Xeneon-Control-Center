@@ -20,6 +20,7 @@ function source(src, tile) {
         get: (d) => level(d.audio && d.audio[kind]),
         set: (value) => act('audio', 'volume', { flow: kind, value }), tap: (value) => act('audio', 'mute', { flow: kind, value })
       };
+    case 'chatmix': return chatMixSource; // game or voices (soundmore.js)
     case 'sonar':
       return {
         label: SONAR[id][0], icon: SONAR[id][1], iconOff: id === 'chatCapture' ? 'micOff' : 'speakerOff',
@@ -49,7 +50,7 @@ function source(src, tile) {
       return {
         label: 'Script', icon: 'script', slow: 400,
         get: () => ({ value: Number(localStorage.getItem(key)) || 0 }),
-        set: (value) => { localStorage.setItem(key, value); act('actions', 'run', { steps: tile.steps || [], value: String(value) }); }
+        set: (value) => { localStorage.setItem(key, value); runSteps(tile.steps, { value: String(value) }); }
       };
     }
   }
@@ -90,12 +91,120 @@ function sourceOptions() {
   const d = S.data;
   return [
     ['out', 'Speakers'], ['in', 'Microphone'],
-    ...Object.entries(SONAR).map(([id, [name]]) => ['sonar:' + id, 'Sonar ' + name]),
+    ...Object.entries(SONAR).map(([id, [name]]) => ['sonar:' + id, 'Sonar ' + name]), ['chatmix', 'Sonar balance between game and voices'],
     ['bright', 'Brightness, all screens'], ...monitorsOf(d).map((m) => ['bright:' + m.id, 'Brightness, ' + m.name]),
     ['light', 'All lights'], ...lightList().map((l) => ['light:' + l.id, 'Light: ' + l.name]),
     ['ytm', 'YouTube Music volume'], ...((d.audio && d.audio.apps) || []).map((a) => ['app:' + a.id, 'App: ' + a.name]),
     ['script', 'Custom script']
   ];
+}
+
+ICONS.swap = 0xE8AB;
+
+/* ---------- Swapping between your own two or three outputs ---------- */
+
+// Picked in the Audio output list. Kept for Windows and for Sonar apart: with Sonar on, Windows plays into Sonar and
+// Sonar decides which headphones or speakers are heard.
+const favOutputs = (kind) => (S.config && S.config.favOutputs && S.config.favOutputs[kind]) || [];
+function starOutput(kind, x) {
+  const all = S.config.favOutputs || (S.config.favOutputs = {}), list = favOutputs(kind);
+  if (list.some((f) => f.id === x.id)) all[kind] = list.filter((f) => f.id !== x.id);
+  else if (list.length >= 3) return toast('Up to three. Take one off first.');
+  else all[kind] = [...list, { id: x.id, name: x.name }];
+  save();
+}
+const outName = (name) => String(name || '').replace(/ \(.*$/, '');
+const throughSonar = () => /sonar/i.test((S.data.audio && S.data.audio.out && S.data.audio.out.name) || '') && !!sonarChannel(S.data, 'master');
+const canSwapOutput = () => favOutputs(throughSonar() ? 'sonar' : 'win').length > 1;
+async function swapOutput() {
+  const sonar = throughSonar(), favs = favOutputs(sonar ? 'sonar' : 'win');
+  if (favs.length < 2) return sonar ? sonarSheet('master') : menus.output[2]();
+  const list = await act(...(sonar ? ['sonar', 'outputs', { channel: 'master' }] : ['audio', 'devices', { flow: 'out' }]));
+  if (!Array.isArray(list)) return;
+  const now = sonar ? (list.find((x) => x.active) || {}).id : S.data.audio.out && S.data.audio.out.id;
+  const there = favs.filter((f) => list.some((x) => x.id === f.id)), at = there.findIndex((f) => f.id === now);
+  const next = there[(at + 1) % there.length];
+  if (!next || next.id === now) return toast('The other one is not plugged in or turned on.');
+  const ok = sonar ? await act('sonar', 'output', { channel: 'master', id: next.id }) : await setOutput('out', next.id);
+  if (ok !== undefined) toast('Sound now plays on ' + outName(next.name) + '.');
+}
+// Once you have picked a device for calls here, choosing one for sound leaves calls where they are.
+const callsApart = (flow) => !!(S.config.favOutputs && S.config.favOutputs['calls:' + flow]);
+const setOutput = (flow, id) => act('audio', 'setDefault', { flow, id, ...(callsApart(flow) ? { use: 'sound' } : {}) });
+function swapButton() {
+  const b = press('swap', 'Swap sound output (hold for every device)', () => { if (Date.now() - held > 900) swapOutput(); });
+  let held = 0;
+  b.classList.add('swapOut');
+  b.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); held = Date.now(); menus.output[2](); });
+  return b;
+}
+
+/* ---------- Live levels ---------- */
+
+// One ask at a time for every meter on screen: two tiles with meters cost no more than one.
+const LEVELS = { at: 0, asked: 0, got: null };
+async function soundLevels() {
+  if (Date.now() - LEVELS.at < 90) return LEVELS.got;
+  if (Date.now() - LEVELS.asked < 2000) return null; // an answer lost for 2 s no longer blocks
+  const asked = LEVELS.asked = Date.now();
+  try { LEVELS.got = (await api('do', { service: 'audio', action: 'meters', args: {} })).result; LEVELS.at = Date.now(); } catch (e) { return null; } finally { if (LEVELS.asked === asked) LEVELS.asked = 0; }
+  return LEVELS.got;
+}
+// Calls draw(levels) about eight times a second while the tile is on screen, and stops once it is gone.
+function meterLoop(node, draw) {
+  const born = Date.now();
+  const timer = setInterval(async () => {
+    if (!node.isConnected) { if (Date.now() - born > 3000) clearInterval(timer); return; }
+    if (!S.online || document.hidden || panelQuiet === 'unseen' || !node.checkVisibility({ visibilityProperty: true })) return;
+    const m = await soundLevels();
+    if (m) draw({ out: m.out, in: m.in, ...Object.fromEntries(Object.entries(m.apps || {}).map(([k, v]) => ['app:' + k, v])) });
+  }, 120);
+}
+
+/* ---------- Saved mixes and the row under a mixer ---------- */
+
+const MIX_NAMES = ['Gaming', 'Work', 'Music', 'Films', 'Calls', 'Quiet', 'Streaming', 'Evening'];
+const mixesNow = () => (S.data.audio && S.data.audio.mixes) || [];
+let mixSpeakers = false; // save which speakers are in use too
+const saveMixSheet = () => openSheet('Save this mix', async () => [
+  { title: 'Bring back these speakers too', sub: 'Using the mix then also switches to ' + (outName(S.data.audio && S.data.audio.out && S.data.audio.out.name) || 'them'), icon: 'headphones', stay: true, toggles: true, isOn: () => mixSpeakers, active: mixSpeakers, tap: () => { mixSpeakers = !mixSpeakers; } },
+  { heading: 'Save the levels now as', note: 'The speakers and every app you can see' },
+  ...MIX_NAMES.map((name) => ({ title: name, icon: 'mixer', sub: mixesNow().includes(name) ? 'Tap twice to replace the saved one' : '', confirm: mixesNow().includes(name),
+    tap: () => act('audio', 'saveMix', mixSpeakers ? { name, speakers: true } : { name }).then((r) => { if (r !== undefined) toast(name + ' mix saved.'); }) })),
+  { heading: 'Remove a saved mix', note: 'Tap twice' },
+  ...mixesNow().map((name) => ({ title: name, icon: 'trash', confirm: true, tap: pick('audio', 'removeMix', { name }) }))
+]);
+const onlyAppSheet = () => openSheet('Hear one app', async () => [
+  { heading: 'Mute every other app', note: 'Tap the one you want to hear' },
+  ...((S.data.audio && S.data.audio.apps) || []).map((a) => ({ title: a.name, icon: 'apps', tap: pick('audio', 'only', { app: a.id }) })),
+  { heading: 'Undo', note: S.data.audio && S.data.audio.only ? 'Apps you had muted yourself stay muted' : 'Every app is heard again' },
+  { title: S.data.audio && S.data.audio.only ? 'Put every app back' : 'Unmute every app', icon: 'speaker', tap: pick('audio', 'only', { app: '' }) }
+]);
+function mixerTools(spot) {
+  const tight = spot.w < 8; // icons alone, their names on a long press or the mouse
+  const mixes = h('div.mixChips'), device = h('button.tileChip', { onclick: () => menus.output[2]() }, icon('headphones'), h('span'));
+  const node = h('div.mixerTools', null, mixes, h('button.tileChip.line', { onclick: saveMixSheet, title: 'Save this mix' }, icon('add'), tight ? null : h('span', null, 'Save this mix')),
+    h('button.tileChip.line', { onclick: onlyAppSheet, title: 'Hear one app' }, icon('speakerOff'), tight ? null : h('span', null, 'Hear one app')), h('i.toolGap'), device);
+  let key = null;
+  node.update = (d) => {
+    setText(device.lastChild, outName(d.audio && d.audio.out && d.audio.out.name) || 'No device');
+    const names = mixesNow(), on = d.audio && d.audio.mixOn, k = names.join('|') + '>' + on;
+    if (k === key) return;
+    key = k;
+    mixes.replaceChildren(...names.map((name) => h('button.tileChip' + (name === on ? '.on' : ''), {
+      onclick: () => act('audio', 'useMix', { name }).then((r) => { if (r !== undefined) toast(name + ' mix is on.'); })
+    }, h('span', null, name))));
+  };
+  return node;
+}
+// What a mixer says in place of its apps when the sound could not be read; '' when it was.
+const noSound = (d) => (d.audio && d.audio.error ? 'Sound could not be read just now' : !('audio' in d) ? 'Loading...' : '');
+const chimes = () => fader({ label: 'Windows', icon: 'bell', get: (d) => level(d.audio && d.audio.sounds), set: (value) => act('audio', 'sounds', { value }), tap: (value) => act('audio', 'soundsMute', { value }) });
+// The device a speaker or microphone slider moves, in small letters under its name.
+function deviceName(f, flow) {
+  const dev = h('span.faderDev');
+  f.label.after(dev);
+  return (d) => setText(dev, outName(d.audio && d.audio[flow] && d.audio[flow].name));
 }
 
 /* ---------- Switches ---------- */
@@ -110,8 +219,18 @@ const TOGGLES = {
   awake: ['Keep awake', 'coffee', 'coffee', (d) => d.power && d.power.awake, (on) => act('power', 'awake', { value: on })],
   discordMic: ['Discord mic', 'mic', 'micOff', (d) => d.discord && d.discord.status === 'connected' && !d.discord.mute, (on) => act('discord', 'mute', { value: !on })],
   discordDeafen: ['Discord audio', 'headphones', 'speakerOff', (d) => d.discord && d.discord.status === 'connected' && !d.discord.deaf, (on) => act('discord', 'deafen', { value: !on })],
-  streamer: ['Streamer mode', 'video', 'video', (d) => d.sonar && d.sonar.streamer, (on) => act('sonar', 'mode', { value: on })]
+  streamer: ['Streamer mode', 'video', 'video', (d) => d.sonar && d.sonar.streamer, (on) => act('sonar', 'mode', { value: on })],
+  hdr: ['HDR', 'screen', 'screen', (d) => (d.display && typeof d.display.hdr === 'boolean' ? d.display.hdr : undefined), () => act('display', 'hdr'), () => screenPopup()],
+  hold: ['Hold pop-ups', 'moon', 'moon', () => !!holding(), (on) => { if (on) { holdPopups(Date.now() + 3600000, ''); toast('Pop-ups wait for an hour. Calls, the doorbell, timers and meetings still show.'); } else holdEnd(); update(); }, () => holdSheet()],
+  radios: ['Wi-Fi and Bluetooth', 'hotspot', 'hotspot', (d) => (d.network && typeof d.network.wifi === 'boolean' ? d.network.wifi || !!d.network.bluetooth : undefined), async (on) => {
+    // Turning both off can cut this panel's own devices off, so it asks again.
+    if (!on && Date.now() - radiosArmed > 4000) { radiosArmed = Date.now(); return toast('Tap again to turn Wi-Fi and Bluetooth off.'); }
+    radiosArmed = 0;
+    await act('network', 'wifi', { value: on });
+    return act('network', 'bluetooth', { value: on });
+  }]
 };
+let radiosArmed = 0;
 
 /* ---------- Lists that open over the panel ---------- */
 
@@ -119,22 +238,42 @@ const pick = (service, action, args) => () => act(service, action, args);
 // A list from the companion; anything else (an error, or nothing yet) is an empty list rather than a crash.
 const rowsOf = async (promise, map) => { const r = await promise; return Array.isArray(r) ? r.map(map) : []; };
 const endpointRows = async (flow) => {
+  const inTile = !!inlineAsk; // a list inside a tile is filled again by the tile itself after a tap (menu, below)
   // Windows is given 8 seconds to list its devices, so the sheet never sits on "Loading..." for good.
   const late = new Promise((done) => setTimeout(() => done('late'), 8000));
   const answer = await Promise.race([act('audio', 'devices', { flow }).catch(() => null), late]);
   const rows = await rowsOf(answer, (x) => ({
     title: x.name, sub: S.data.audio && S.data.audio[flow] && S.data.audio[flow].id === x.id ? 'In use now' : '', icon: flow === 'in' ? 'mic' : 'headphones',
-    active: S.data.audio && S.data.audio[flow] && S.data.audio[flow].id === x.id, tap: pick('audio', 'setDefault', { flow, id: x.id })
+    active: S.data.audio && S.data.audio[flow] && S.data.audio[flow].id === x.id, tap: () => setOutput(flow, x.id)
   }));
+  const found = Array.isArray(answer) ? answer : [];
+  const now = S.data.audio && S.data.audio[flow] && S.data.audio[flow].id, together = !callsApart(flow) && found.some((x) => x.calls && x.id === now);
+  const extra = found.length < 2 ? [] : [
+    { heading: 'For calls only', note: 'Discord and calls can use a different one from everything else' },
+    { title: 'Same as everything else', icon: 'call', active: together, stay: true, choice: true, tap: () => {
+      if (callsApart(flow)) { delete S.config.favOutputs['calls:' + flow]; save(); }
+      if (now) setOutput(flow, (S.data.audio && S.data.audio[flow] && S.data.audio[flow].id) || now);
+    } },
+    ...found.map((x) => ({ title: x.name, icon: 'call', active: x.calls && !together, stay: true, choice: true, tap: () => {
+      (S.config.favOutputs || (S.config.favOutputs = {}))['calls:' + flow] = true; save();
+      act('audio', 'setDefault', { flow, id: x.id, use: 'calls' });
+    } })),
+    ...(flow === 'in' ? [] : [
+      { heading: 'Swap button', note: 'Pick two or three: the swap button moves between them. Hold it for this list' },
+      ...found.map((x) => ({ title: x.name, icon: 'star', active: favOutputs('win').some((f) => f.id === x.id), stay: true, toggles: true, isOn: () => favOutputs('win').some((f) => f.id === x.id), tap: () => starOutput('win', x) })),
+      ...(sonarChannel(S.data, 'master') ? [{ title: 'Sonar\'s own devices', sub: 'Where Sonar sends the sound, and what to swap between', icon: 'mixer', stay: true, tap: () => sonarSheet('master') }] : [])
+    ])
+  ];
   const kind = flow === 'in' ? 'input' : 'output';
   return [
     flow === 'in' ? { heading: 'Recording devices', note: 'The microphone apps use unless they choose their own' } : { heading: 'Playback devices', note: 'Where Windows plays sound unless an app chooses its own' },
     // An empty list says so in words, with a way to ask again and Windows' own sound settings.
     ...(rows.length ? rows : [
       { title: answer === 'late' ? 'Windows did not answer' : 'No ' + kind + ' devices found', sub: answer === 'late' ? 'Try again in a moment' : 'Check the ' + (flow === 'in' ? 'microphone' : 'speakers or headphones') + ' are plugged in and turned on', icon: 'warning' },
-      { title: 'Refresh', sub: 'Ask Windows for the list again', icon: 'restart', stay: true, tap: () => menus[flow === 'in' ? 'input' : 'output'][2]() },
+      { title: 'Refresh', sub: 'Ask Windows for the list again', icon: 'restart', stay: true, tap: () => { if (!inTile) menus[flow === 'in' ? 'input' : 'output'][2](); } },
       { title: 'Sound settings', sub: 'Opens Windows sound settings', icon: 'settings', tap: openSettings('sound') }
-    ])
+    ]),
+    ...extra
   ];
 };
 const openSettings = (page) => pick('actions', 'run', { steps: [{ kind: 'open', text: 'ms-settings:' + page }] });
@@ -158,10 +297,25 @@ const MENU_HINTS = {
 };
 
 // Menus that can show their list inside a big tile, and how often (seconds) the list is refreshed there.
-const INLINE_MENUS = { output: 10, input: 10, monitorInput: 30, networks: 60, devices: 15, power: 3600, lights: 30, music: 30, discord: 300 };
+// Monitors are asked only when the tile appears and after a tap: asking them can make a game stutter. The sound devices are
+// asked again when the one in use changes, too.
+const INLINE_MENUS = { output: 60, input: 60, monitorInput: Infinity, networks: 60, devices: 15, power: 3600, lights: 30, music: 30, discord: 300 };
 
-const menus = {
-  output: ['Audio output', 'headphones', () => openSheet('Audio output', () => endpointRows('out'))],
+// Which service each menu shows, and whether its sheet is drawn once more when that service had been resting and its answer
+// arrives (core.js sheetFor). Files that add a menu of their own need do nothing.
+const MENU_NEEDS = { output: ['audio', 1], input: ['audio', 1], networks: ['network', 1], devices: ['network', 1], music: ['ytm', 1], vpn: ['vpn', 1], moments: ['moments', 1], nvidia: ['nvidia', 1],
+  buds: ['buds', 1], lights: ['lights', 1], obs: ['obs', 1], bambu: ['bambu'], cameras: ['cameras'], clip: ['clip'], puffco: ['puffco'] };
+const menuOpens = (what, m) => {
+  const [service, redraw] = MENU_NEEDS[what] || [], open = m && m[2];
+  if (service && open) m[2] = (...args) => (inlineSheet ? open(...args) : sheetFor(service, () => open(...args), !!redraw));
+  return m;
+};
+const menus = new Proxy({}, { set(all, what, m) { all[what] = menuOpens(what, m); return true; } });
+Object.assign(menus, {
+  hold: ['Hold pop-ups', 'moon', () => holdSheet()],
+  output: ['Audio output', 'headphones', () => openSheet('Audio output', async () => [...await endpointRows('out'),
+    { heading: 'One app somewhere else', note: 'Windows keeps this list, in its own settings' },
+    { title: 'Choose where each app plays', icon: 'apps', tap: openSettings('apps-volume') }])],
   input: ['Audio input', 'mic', () => openSheet('Audio input', () => endpointRows('in'))],
   monitorInput: ['Monitor input', 'screen', () => openSheet('Monitor input', async () => {
     const inputs = (await act('display', 'inputs')) || [];
@@ -175,7 +329,7 @@ const menus = {
   networks: ['Wi-Fi networks', 'wifi', () => openSheet('Wi-Fi networks', async () => grouped((await act('network', 'networks')) || [], [
     ['Saved networks', 'Tap one to join it', (x) => x.known],
     ['Other networks', 'Opens Windows settings to enter the password', () => true]
-  ], (x) => ({ title: x.name, icon: 'wifi', tap: x.known ? pick('network', 'join', { name: x.name }) : openSettings('network-wifi') })))],
+  ], (x) => ({ title: x.name, sub: x.signal ? (x.signal >= 70 ? 'Strong' : x.signal >= 40 ? 'Fair' : 'Weak') + ' signal, ' + x.signal + '%' : '', icon: 'wifi', active: !!(S.data.network && S.data.network.viaWifi && S.data.network.connection === x.name), tap: x.known ? pick('network', 'join', { name: x.name }) : openSettings('network-wifi') })))],
   devices: ['Bluetooth devices', 'bluetooth', () => openSheet('Bluetooth devices', async () => grouped((await act('network', 'devices')) || [], [
     ['Connected', 'Battery levels where the device shares them', (x) => x.connected],
     ['Paired, not connected', 'Tap one to manage it in Windows settings', () => true]
@@ -196,9 +350,10 @@ const menus = {
     { title: 'Sign out', sub: 'Closes your apps', icon: 'signOut', confirm: true, tap: pick('power', 'signOut') },
     { heading: 'Power', note: 'Tap twice to confirm' },
     { title: 'Sleep', icon: 'sleep', confirm: true, tap: pick('power', 'sleep') },
-    { title: 'Restart', icon: 'restart', confirm: true, tap: pick('power', 'restart') }, { title: 'Shut down', icon: 'power', confirm: true, tap: pick('power', 'shutDown') }
+    { title: 'Restart', icon: 'restart', confirm: true, tap: pick('power', 'restart') }, { title: 'Shut down', icon: 'power', confirm: true, tap: pick('power', 'shutDown') },
+    ...powerLaterRows()
   ])]
-};
+});
 
 // Stays open, so a preset and a device can both be changed; each group shows its own current choice.
 function sonarSheet(channel) {
@@ -219,6 +374,8 @@ function sonarSheet(channel) {
     return [
       { heading: mic ? 'Microphone' : 'Output device', note: mic ? 'Which microphone Sonar listens to' : 'Where the ' + name + ' channel plays' },
       ...(outputs || []).map((o) => ({ title: o.name, icon: mic ? 'mic' : 'headphones', active: o.active, stay: true, choice: true, tap: pick('sonar', 'output', { channel, id: o.id }) })),
+      ...(channel === 'master' ? [{ heading: 'Swap button', note: 'Pick two or three: the swap button moves between them' },
+        ...(outputs || []).map((o) => ({ title: o.name, icon: 'star', active: favOutputs('sonar').some((f) => f.id === o.id), stay: true, toggles: true, isOn: () => favOutputs('sonar').some((f) => f.id === o.id), tap: () => starOutput('sonar', o) }))] : []),
       ...grouped(list, favourites
         ? [['Favourite EQ presets', 'Sound presets for ' + name + ' you starred in Sonar', (p) => p.favorite], ['Other EQ presets', 'Every other sound preset for ' + name, () => true]]
         : [['EQ presets', 'Sound presets for the ' + name + ' channel', () => true]], preset)
@@ -268,6 +425,7 @@ const SHORT_NAMES = { down: '↓', up: '↑', cpu: 'CPU', gpu: 'GPU', ram: 'RAM'
 
 // Process names as Windows gives them: one in capitals ("OUTLOOK") reads as shouting next to "Spotify", so it gets a capital
 // letter only. Short ones ("VLC", "OBS") are left alone, as those are names said letter by letter.
+const TOP_BY = [['', 'Processor', 'top', 'value'], ['memory', 'Memory', 'topMemory', 'mb'], ['disk', 'Disk', 'topDisk', 'disk']];
 const topAppName = (name) => (/^[A-Z][A-Z0-9]{4,}$/.test(name) ? name[0] + name.slice(1).toLowerCase() : name);
 
 /* ---------- Tile types ---------- */
@@ -330,7 +488,11 @@ function checkTimers() {
     let v;
     try { v = JSON.parse(localStorage.getItem(key)); } catch (e) { continue; }
     // One that ran out hours ago (the panel was off) is not worth ringing for now.
-    if (v && v.end && v.end <= Date.now() && Date.now() - v.end < 6 * 3600000) done.push([key, v]);
+    if (!v || !v.end || v.end > Date.now() || Date.now() - v.end >= 6 * 3600000) continue;
+    const next = nextTurn(v); // work and rest by turns goes straight on (soundmore.js)
+    if (next) { localStorage.setItem(key, JSON.stringify(next)); safely(() => timerTurned(next)); continue; }
+    if (!v.told) { v.told = 1; localStorage.setItem(key, JSON.stringify(v)); safely(() => timerEnded(key, v)); }
+    done.push([key, v]);
   }
   const ringKey = done.map(([k]) => k).join();
   // A sound when a timer runs out, then again every 10 seconds for two minutes until it is answered
@@ -346,7 +508,7 @@ function checkTimers() {
   const answer = (key, next) => () => { localStorage.setItem(key, JSON.stringify(next())); timerRingKey = null; checkTimers(); update(); };
   box.replaceChildren(h('div.timerShade', { onclick: () => done.forEach(([k]) => answer(k, () => ({ left: 0 }))()) }), h('div.timerCards', null, done.map(([key, v]) => {
     const tile = ((panel() && panel().tiles) || []).find((x) => 'timer:' + x.id === key);
-    const name = (tile && tile.label) || 'Timer';
+    const name = v.name || (tile && tile.label) || 'Timer';
     return h('div.timerCard', null, icon('timer'), h('b', null, "Time's up"),
       h('span.sub', null, name + (v.length ? ', ' + (v.length >= 60 ? Math.round(v.length / 60) + ' min' : Math.round(v.length) + ' s') : '') + ', finished ' + new Date(v.end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
       h('div.timerButtons', null,
@@ -442,6 +604,11 @@ function screenPopup() {
   tick();
 }
 
+const queueSheet = () => openSheet('Up next', async () => [{ heading: 'Queue', note: 'Tap a song to skip to it' }, ...((S.data.ytm && S.data.ytm.queue) || []).map((t) => ({ title: t.title, sub: t.artist, img: t.art, tap: pick('ytm', 'queue', { value: t.index }) }))]);
+const playerSheet = () => openSheet('Player', async () => [{ heading: 'Open players', note: 'Which one this tile shows and controls' },
+  ...((S.data.media && S.data.media.players) || []).map((p) => ({ title: p.name, sub: p.playing ? 'Playing' : 'Paused', icon: p.playing ? 'play' : 'pause', active: p.id === S.data.media.player, tap: pick('media', 'choose', { id: p.id }) })),
+  { title: 'Follow Windows', sub: 'Whichever Windows says is in use', icon: 'music', tap: pick('media', 'choose', { id: '' }) }]);
+
 function face(tile, name, label) {
   const mark = icon(tile.icon || name), text = h('span.label', null, tile.label || label);
   return { mark, text, all: [mark, text] };
@@ -449,20 +616,38 @@ function face(tile, name, label) {
 
 // What a slider with nothing to control says where its number goes, so an empty tile does not look broken.
 const FADER_NONE = {
-  out: 'No device', in: 'No device', sonar: 'Not connected', app: 'Not playing', bright: 'Not available', light: 'Not connected',
+  out: 'No device', in: 'No device', sonar: 'Not connected', chatmix: () => (chatMix.got && !chatMix.got.on ? 'Off in Sonar' : 'Not connected'), app: 'Not playing', bright: 'Not available', light: 'Not connected',
   ytm: (d) => (d.ytm && !d.ytm.error && !d.ytm.status ? 'Nothing playing' : 'Not connected')
 };
 
 const TYPES = {
   fader: {
-    fields: [['source', 'Controls', 'select', sourceOptions], ...LOOK, ['steps', 'Script steps ($value holds the level)', 'steps', null, (t) => t.source === 'script']],
+    fields: [['source', 'Controls', 'select', sourceOptions], ...LOOK, ['steps', 'Script steps ($value holds the level)', 'steps', null, (t) => t.source === 'script'],
+      ['nudge', 'Show - and + buttons', 'check'], ['meter', 'Show the live level', 'check', null, (t) => /^(out|in|app:.*)?$/.test(t.source || '')]],
     build(t, node, spot) {
-      const s = source(t.source, t);
-      const f = fader({ ...s, label: t.label || s.label, icon: t.icon || s.icon, iconOff: t.icon ? null : s.iconOff, across: spot.w > spot.h });
+      const s = source(t.source, t), src = t.source || 'out', flow = src === 'out' || src === 'in' ? src : null;
+      const look = { label: t.label || s.label, icon: t.icon || s.icon, across: spot.w > spot.h };
+      const f = src === 'chatmix' ? chatMixSlider(look) : fader({ ...s, ...look, iconOff: t.icon ? null : s.iconOff });
       const number = f.node.querySelector('.number'), none = FADER_NONE[(t.source || 'out').split(':')[0]] || 'Not available';
       node.classList.add('faderTile');
       node.append(f.node);
+      const across = spot.w > spot.h, named = flow && (across ? spot.w >= 6 : spot.h >= 4) && deviceName(f, flow);
+      // Beside or under the slider: swap between your own outputs (once two are picked), and one step down or up.
+      const swap = src === 'out' && (across ? spot.w >= 5 : spot.h >= 4) && swapButton();
+      const side = h('div.faderSide', null, t.nudge ? press('remove', 'One step down', () => f.nudge(-2)) : null, t.nudge ? press('add', 'One step up', () => f.nudge(2)) : null, swap || null);
+      if (t.nudge || swap) node.append(side);
+      if (t.nudge && !across && spot.h < 3) node.classList.add('faderTight'); // the buttons leave no room for the name
+      node.classList.toggle('faderAcross', across);
+      if (t.meter && (flow || src.startsWith('app:'))) {
+        const m = h('i.meter');
+        let peak = 0;
+        f.node.append(m);
+        meterLoop(node, (l) => { peak = Math.max(Math.sqrt(l[src] || 0), peak * 0.7); m.style.setProperty('--peak', peak.toFixed(3)); });
+      }
       return (d) => {
+        if (named) named(d);
+        if (swap) swap.hidden = !canSwapOutput();
+        side.hidden = !t.nudge && !(swap && !swap.hidden);
         if (!t.label && t.source && t.source.startsWith('bright:')) { const m = monitorsOf(d).find((x) => t.source === 'bright:' + x.id); if (m) setText(f.label, m.name); }
         f.update(d);
         if (f.node.classList.contains('missing')) setText(number, typeof none === 'function' ? none(d) : none);
@@ -477,7 +662,13 @@ const TYPES = {
       const [label, on, off, get, set, details, offer] = TOGGLES[t.what] || TOGGLES.mic;
       const f = face(t, on, label);
       const status = h('span.sub');
-      let state, instead = null;
+      let state, instead = null, working = false;
+      // A hotspot or a radio can take many seconds: the tile says it is at it rather than looking as if the tap was missed.
+      const wait = (p) => {
+        if (!p || !p.then) return;
+        const slow = setTimeout(() => { working = true; node.classList.add('working'); update(); }, 500);
+        Promise.resolve(p).catch(() => {}).then(() => { clearTimeout(slow); working = false; node.classList.remove('working'); update(); });
+      };
       node.classList.add('switch');
       // A 2x2 switch keeps its name to one line and shows its state on the icon's ring (main.css), not in a line of text
       // that would sit on the tile's edge; words that offer something to tap still show.
@@ -486,7 +677,7 @@ const TYPES = {
       // state off the bottom; a long name steps down a size first, as on a 2x2.
       const oneLine = spot.h <= 2;
       node.classList.add('pressTile', ...(oneLine ? ['oneLine'] : []));
-      const main = h('button.press', { onclick: () => { if (typeof state === 'boolean') set(!state); else if (instead) instead[1](); } }, f.mark, h('span.words', null, f.text, status));
+      const main = h('button.press', { onclick: () => { if (typeof state === 'boolean') wait(set(!state)); else if (instead) instead[1](); } }, f.mark, h('span.words', null, f.text, status));
       node.append(main);
       if (details && spot.w > 2) node.append(press('more', 'Details', details));
       return (d) => {
@@ -495,7 +686,7 @@ const TYPES = {
         node.classList.toggle('on', state === true);
         node.classList.toggle('missing', typeof state !== 'boolean');
         status.classList.toggle('offer', !!instead);
-        setText(status, instead ? instead[0] : typeof state !== 'boolean' ? 'Not available' : t.what === 'wifi' && state && d.network.viaWifi ? d.network.connection : t.what === 'hotspot' && state ? d.network.hotspotClients + ' connected' : state ? 'On' : 'Off');
+        setText(status, working ? 'Working...' : instead ? instead[0] : typeof state !== 'boolean' ? 'Not available' : t.what === 'wifi' && state && d.network.viaWifi ? d.network.connection : t.what === 'hotspot' && state ? d.network.hotspotClients + ' connected' : state ? 'On' : 'Off');
         setIcon(f.mark, state ? t.iconOn || t.icon || on : t.icon || off);
         const name = state && t.labelOn ? t.labelOn : t.label || label;
         if (f.text.textContent !== name || !f.text.dataset.sized) {
@@ -519,34 +710,55 @@ const TYPES = {
         const box = h('div.inlineList');
         node.classList.add('inlineMenu');
         node.append(box);
-        let at = 0;
-        const fill = () => { if (!box.isConnected && at) return; at = Date.now(); inlineSheet = box; open(); inlineSheet = null; };
+        let at = 0, device = '';
+        const need = (MENU_NEEDS[t.what] || [])[0], flow = t.what === 'output' ? 'out' : t.what === 'input' ? 'in' : null;
+        const fill = () => {
+          if (!box.isConnected && at) return;
+          at = Date.now(); inlineSheet = box; inlineAsk = { why: '' };
+          try { open(); } finally { inlineSheet = inlineAsk = null; }
+        };
         // Tapping a row changes something: show the result shortly after.
         box.addEventListener('click', (e) => {
           const row = e.target.closest('.row');
           if (row && row.textContent.includes('Tap again')) return; // waiting for the confirming tap
           setTimeout(fill, 900);
         });
+        box.append(h('p.sub', null, 'Loading...'));
         setTimeout(fill, 0);
-        return () => { if (Date.now() - at > INLINE_MENUS[t.what] * 1000 && !S.editing) fill(); };
+        return (d) => {
+          const x = need && d[need], now = (flow && x && x[flow] && x[flow].id) || '', changed = !!device && !!now && now !== device; // reading it keeps the service awake
+          if (now) device = now;
+          if ((changed || Date.now() - at > INLINE_MENUS[t.what] * 1000) && !S.editing) fill();
+        };
       }
       const status = h('span.sub'), f = face(t, name, label);
       // menuTile: a chevron in the corner says a tap opens a list (pass-a.css).
       node.classList.add('pressTile', 'menuTile');
       node.append(h('button.press', { onclick: () => open() }, f.mark, h('span.words', null, f.text, status)));
+      // Room for one more button: the thing most often wanted from this list, without opening it.
+      const wide = spot.w >= 4 && !t.simple;
+      const swap = wide && t.what === 'output' && swapButton();
+      const quick = swap || (wide && t.what === 'power' && press('lock', 'Lock this PC', pick('power', 'lock')));
+      if (quick) { quick.classList.add('menuQuick'); node.append(quick); }
+      const connected = () => {
+        const all = Object.values(metrics()).filter((m) => m.id.startsWith('bat:'));
+        return all.slice(0, 2).map((m) => m.name.replace(/ \(charging\)/, '') + ' ' + Math.round(m.value) + '%').join(', ') + (all.length > 2 ? ', +' + (all.length - 2) : '');
+      };
       return (d) => {
+        if (swap) { swap.hidden = !canSwapOutput(); node.classList.toggle('hasQuick', !swap.hidden); } else if (quick) node.classList.add('hasQuick');
         const flow = t.what === 'output' ? 'out' : t.what === 'input' ? 'in' : null;
         // With no state of its own to show, the line under the name says what the list holds.
         // (.hint: a 2x2 tile leaves it out, as it would be cut.)
         const device = flow && d.audio && d.audio[flow] ? d.audio[flow].name.split(' (')[0] : '';
+        const more = t.what === 'hold' ? (holding() ? 'Until ' + holdUntil(holding().until) : '') : t.what === 'networks' ? d.network && d.network.viaWifi && d.network.connection : t.what === 'devices' && spot.w >= 4 ? connected() : '';
         status.classList.toggle('hint', !device);
-        setText(status, device || MENU_HINTS[t.what] || '');
+        setText(status, device || more || MENU_HINTS[t.what] || '');
       };
     }
   },
 
   media: {
-    fields: [['from', 'Player', 'select', () => [['ytm', 'YouTube Music'], ['spotify', 'Spotify'], ['windows', 'Anything playing in Windows']]]],
+    fields: [['from', 'Player', 'select', () => [['ytm', 'YouTube Music'], ['spotify', 'Spotify'], ['windows', 'Anything playing in Windows']]], ['noVolume', 'Hide the player\'s volume', 'check']],
     build(t, node, spot) {
       const spotify = t.from === 'spotify', ytm = t.from !== 'windows' && !spotify, service = ytm ? 'ytm' : spotify ? 'spotify' : 'media';
       const art = h('img', { alt: '' }), title = h('b'), artist = h('span.sub');
@@ -554,8 +766,16 @@ const TYPES = {
       const play = press('play', 'Play or pause', () => act(service, 'toggle'));
       play.classList.add('main');
       const like = ytm && press('like', 'Like', () => act('ytm', 'like'));
-      const shuffle = (ytm || spotify) && press('shuffle', 'Shuffle', () => act(service, 'shuffle'));
-      const repeat = spotify && press('repeat', 'Repeat', () => act('spotify', 'repeat'));
+      const roomy = spot.h >= 4 && spot.w >= 6; // room for every button
+      const shuffle = (ytm || spotify || roomy) && press('shuffle', 'Shuffle', () => act(service, 'shuffle'));
+      const repeat = (spotify || roomy) && press('repeat', 'Repeat', () => (ytm ? act('ytm', 'repeat', { value: ((Number(lastM.repeat) || 0) + 1) % 3 }) : act(service, 'repeat')));
+      const upNext = ytm && spot.w >= 8 && spot.h >= 6 && spot.w < 11 && press('list', 'Up next', () => queueSheet());
+      // The player's own volume, not the whole PC's. For Windows' player that is the app it belongs to.
+      const volApp = () => { const id = spotify ? 'spotify' : String(lastM.player || '').toLowerCase(); return id && ((S.data.audio && S.data.audio.apps) || []).find((a) => id.includes(a.id.toLowerCase())); };
+      const vol = !t.noVolume && spot.w >= 8 && spot.h >= 4 && fader(ytm ? { ...source('ytm'), label: 'Volume', icon: 'speaker' }
+        : { label: 'Volume', icon: 'speaker', iconOff: 'speakerOff', get: () => level(volApp()), set: (value) => { const a = volApp(); if (a) act('audio', 'appVolume', { app: a.id, value }); }, tap: (value) => { const a = volApp(); if (a) act('audio', 'appMute', { app: a.id, value }); } });
+      const players = !ytm && !spotify && spot.w >= 6 && spot.h >= 4 && h('div.playerPick');
+      let playersKey = '';
       const setup = h('button.pill', {
         onclick: async () => {
           if (spotify) return act('spotify', 'open');
@@ -567,6 +787,8 @@ const TYPES = {
       let held = false, artKey = '';
       seek.addEventListener('input', () => { held = true; setText(now, clock(seek.value)); paint(); });
       seek.addEventListener('change', () => { act(service, 'seek', { value: Number(seek.value) }); setTimeout(() => { held = false; }, 1500); });
+      // Let go where it started, there is no "change" to say so.
+      for (const end of ['pointerup', 'pointercancel']) seek.addEventListener(end, () => setTimeout(() => { held = false; }, 1500));
       const paint = () => seek.style.setProperty('--level', seek.max > 0 ? seek.value / seek.max : 0);
 
       // Shapes: short (one row), narrow (no art), tall (art on top), and with room to spare YouTube Music also lists what plays next.
@@ -578,13 +800,14 @@ const TYPES = {
       const queue = (shape === 'big' || shape === 'side') && h('div.queue');
       let queueKey = '';
       node.append(...[
-        h('button.art',{ 'aria-label': 'Browse music', onclick: () => { if (ytm) menus.music[2](); else if (spotify) act('spotify', 'open'); } }, art, icon('music')),
+        h('button.art',{ 'aria-label': 'Browse music', onclick: () => { if (ytm) menus.music[2](); else if (spotify) act('spotify', 'open'); else playerSheet(); } }, art, icon('music')),
         movie && movie.screen,
-        h('div.info', null, movie && movie.versions, title, artist, setup, openYtm),
+        h('div.info', null, movie && movie.versions, players || null, title, artist, setup, openYtm),
         h('div.seek', null, seek, h('div.times', null, now, total)),
-        h('div.controls', null, shuffle, press('previous', 'Previous', () => act(service, 'previous')), play, press('next', 'Next', () => act(service, 'next')), like || repeat),
-        queue
+        h('div.controls', null, upNext || null, shuffle || null, press('previous', 'Previous', () => act(service, 'previous')), play, press('next', 'Next', () => act(service, 'next')), ...(like && repeat ? [repeat, like] : [like || repeat || null])),
+        queue, vol && vol.node
       ].filter(Boolean)); // only YouTube Music has a video screen
+      if (vol) { vol.node.classList.add('mediaVol'); node.classList.add('withVol'); }
       let lastM = {};
       const showTime = () => {
         const x = lastM;
@@ -608,8 +831,9 @@ const TYPES = {
         const m = d[service] && !d[service].error ? d[service] : {};
         const idle = spotify ? { closed: 'Spotify is closed', idle: 'Spotify is open' }[m.status]
           : { setup: 'Connect YouTube Music', pairing: 'Code ' + m.code, closed: 'YouTube Music is closed' }[m.status];
-        setText(title, m.title || idle || 'Nothing playing');
-        setText(artist, m.title ? m.artist : (spotify ? { idle: 'Play a song in Spotify to control it from here' }
+        const failed = !!(d[service] && d[service].error), waiting = !(service in d);
+        setText(title, m.title || idle || (failed ? 'Could not be read' : waiting ? 'Loading...' : 'Nothing playing'));
+        setText(artist, m.title ? m.artist : failed ? (spotify ? 'Spotify' : ytm ? 'YouTube Music' : 'Windows') + ' did not say what is playing. Trying again.' : waiting ? '' : (spotify ? { idle: 'Play a song in Spotify to control it from here' }
           : { setup: 'In its settings, turn on companion authorization', pairing: 'Check it matches, then choose Allow in YouTube Music' })[m.status]
           || (m.title || idle ? '' : spotify ? 'Play a song in Spotify to control it here' : ytm ? 'Play a song in YouTube Music to control it here' : 'Play something on this PC to control it here'));
         setup.hidden = spotify ? m.status !== 'closed' : m.status !== 'setup';
@@ -620,8 +844,19 @@ const TYPES = {
         lastM = m;
         showTime();
         if (ytm) like.classList.toggle('lit', !!m.liked);
-        if (shuffle) shuffle.classList.toggle('lit', !!m.shuffle);
-        if (repeat) { repeat.classList.toggle('lit', m.repeat === 'list' || m.repeat === 'track'); setIcon(repeat.firstChild, m.repeat === 'track' ? 'repeatOne' : 'repeat'); }
+        // YouTube Music gives 0, 1 or 2; Windows' players none, list or track. A player that offers neither shows no dead button.
+        const again = ytm ? ['none', 'list', 'track'][Number(m.repeat) || 0] : m.repeat;
+        if (shuffle) { shuffle.classList.toggle('lit', !!m.shuffle); if (!ytm && !spotify) shuffle.hidden = !m.canShuffle; }
+        if (repeat) { repeat.classList.toggle('lit', again === 'list' || again === 'track'); setIcon(repeat.firstChild, again === 'track' ? 'repeatOne' : 'repeat'); if (!ytm && !spotify) repeat.hidden = !m.canRepeat; }
+        if (vol) { vol.update(d); node.classList.toggle('withVol', !vol.node.classList.contains('missing') && !!m.title); }
+        if (players) {
+          const open = m.players && m.players.length > 1 ? m.players : [], k = open.map((p) => p.id + p.playing).join('|') + m.player;
+          if (k !== playersKey) {
+            playersKey = k;
+            players.replaceChildren(...open.slice(0, spot.w >= 8 ? 3 : 2).map((p) => h('button.tileChip' + (p.id === m.player ? '.on' : ''), { onclick: () => act('media', 'choose', { id: p.id }) }, h('span', null, p.name))),
+              ...(open.length > (spot.w >= 8 ? 3 : 2) ? [h('button.tileChip', { onclick: playerSheet }, h('span', null, '+' + (open.length - (spot.w >= 8 ? 3 : 2))))] : []));
+          }
+        }
         if (ytm) setImage(art, m.art);
         else if ((m.art || '') !== artKey) { const key = artKey = m.art || '', got = await coverArt(service, key); if (artKey === key) setImage(art, got); }
       };
@@ -629,13 +864,23 @@ const TYPES = {
   },
 
   mixer: {
-    fields: [],
-    compact: { label: 'App mixer', icon: 'apps', when: (s) => s.w <= 2, summary: (d) => { const n = ((d.audio && d.audio.apps) || []).length; return n ? n + (n === 1 ? ' app' : ' apps') + ' playing' : 'Nothing playing'; } },
-    build(t, node) {
-      const columns = {}, list = h('div.columns');
+    fields: [['master', 'Add the speakers', 'check'], ['tools', 'Saved mixes, hear one app and the output, under the sliders', 'check'], ['sounds', 'Add Windows\' own sounds', 'check']],
+    compact: { label: 'App mixer', icon: 'apps', when: (s) => s.w <= 2, summary: (d) => { const n = ((d.audio && d.audio.apps) || []).length; return noSound(d) || (n ? n + (n === 1 ? ' app' : ' apps') + ' playing' : 'Nothing playing'); } },
+    build(t, node, spot) {
+      const columns = {}, list = h('div.columns'), fixed = [...(t.master ? [fader(source('out'))] : []), ...(t.sounds ? [chimes()] : [])];
+      const tools = (t.tools || spot.h >= 6) && spot.w >= 6 && !t.simple && mixerTools(spot);
+      const named = t.master && spot.h >= 4 && deviceName(fixed[0], 'out');
+      list.append(...fixed.map((f) => f.node));
       node.append(list);
+      if (tools) { node.classList.add('withTools'); node.append(tools); }
+      fixed.forEach(mixerName);
       watchMixerNames(list);
       return (d) => {
+        fixed.forEach((f) => f.update(d));
+        if (named) named(d);
+        if (tools) tools.update(d);
+        // Which apps are making sound right now, not only which could.
+        for (const a of (d.audio && d.audio.apps) || []) if (columns[a.id]) columns[a.id].node.classList.toggle('sounding', !!a.playing && !a.muted);
         const apps = (d.audio && d.audio.apps) || [];
         const had = Object.keys(columns).join();
         for (const a of apps) {
@@ -649,7 +894,8 @@ const TYPES = {
         for (const [id, f] of Object.entries(columns)) {
           if (!apps.some((a) => a.id === id)) { f.node.remove(); delete columns[id]; } else f.update(d);
         }
-        list.classList.toggle('none', !apps.length);
+        list.classList.toggle('none', !apps.length && (!fixed.length || !!noSound(d)));
+        list.dataset.none = noSound(d) || 'No app is making sound';
         // After the list has its final shape: the first apps arrive while "No app is making sound" still takes the room.
         if (Object.keys(columns).join() !== had) refitMixerNames(list);
       };
@@ -658,51 +904,50 @@ const TYPES = {
 
   // Like Sonar's mixer, for Windows itself: speakers, microphone and every app making sound, with live levels.
   winmixer: {
-    fields: [['noMic', 'Hide the microphone', 'check'], ['noMeters', 'Hide the level meters', 'check']],
+    fields: [['noMic', 'Hide the microphone', 'check'], ['noMeters', 'Hide the level meters', 'check'], ['tools', 'Saved mixes, hear one app and the output, under the sliders', 'check'], ['sounds', 'Add Windows\' own sounds', 'check']],
     compact: {
       // Speakers, microphone and each app playing need about 75 pixels apiece.
       label: 'Windows mixer', icon: 'mixer', when: (s, t) => (s.w * CELL) / ((t.noMic ? 1 : 2) + Math.max(1, ((S.data.audio && S.data.audio.apps) || []).length)) < 75,
       summary: (d) => { const o = d.audio && d.audio.out; return o ? 'Speakers ' + (o.muted ? 'muted' : o.volume + '%') : ''; }
     },
     build(t, node, spot) {
-      const born = Date.now(), list = h('div.columns.winmixer'), columns = {}, peaks = {};
+      const list = h('div.columns.winmixer'), columns = {}, peaks = {};
       const tall = spot.h > 3;
       const column = (id, f, extra) => {
         const meter = h('i.meter');
         if (!t.noMeters) f.node.append(meter);
-        const c = { f, meter, node: h('div.column', null, f.node, extra) };
+        const c = { f, meter, node: h('div.column' + (extra ? '.withRound' : ''), null, f.node, extra) };
         columns[id] = c;
         mixerName(f);
         return c;
       };
-      const out = column('out', fader(source('out')), tall && press('headphones', 'Choose the speakers or headphones', () => menus.output[2]()));
+      // Two outputs picked for swapping: the button swaps them, and holding it opens the list as before.
+      const choose = tall && press('headphones', 'Choose the speakers or headphones', () => { if (Date.now() - heldAt > 900) (canSwapOutput() ? swapOutput : menus.output[2])(); });
+      let heldAt = 0;
+      if (choose) choose.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); heldAt = Date.now(); menus.output[2](); });
+      const out = column('out', fader(source('out')), choose);
       const mic = !t.noMic && column('in', fader(source('in')), tall && press('mic', 'Choose the microphone', () => menus.input[2]()));
-      const apps = h('div.columns');
-      list.append(out.node, ...(mic ? [mic.node] : []), h('span.mixerLine'), apps);
+      const apps = h('div.columns'), own = t.sounds && column('sounds', chimes());
+      const names = tall ? [deviceName(out.f, 'out'), ...(mic ? [deviceName(mic.f, 'in')] : [])] : [];
+      const tools = (t.tools || spot.h >= 6) && spot.w >= 6 && !t.simple && mixerTools(spot);
+      list.append(out.node, ...(mic ? [mic.node] : []), ...(own ? [own.node] : []), h('span.mixerLine'), apps);
       node.append(list);
+      if (tools) { node.classList.add('withTools'); node.append(tools); }
       watchMixerNames(list);
 
       // Levels arrive several times a second while the tile is on screen; the bars fall back smoothly.
-      let metering = 0; // when the ask in flight was sent
-      const tick = async () => {
-        if (!node.isConnected) { if (Date.now() - born > 3000) clearInterval(timer); return; }
-        if (t.noMeters || !S.online || document.hidden || !node.checkVisibility({ visibilityProperty: true })) return;
-        if (Date.now() - metering < 2000) return; // one ask at a time (an answer lost for 2 s no longer blocks): slow answers must not pile up on the PC
-        let m;
-        const asked = metering = Date.now();
-        try { m = (await api('do', { service: 'audio', action: 'meters', args: {} })).result; } catch (e) { return; } finally { if (metering === asked) metering = 0; }
-        if (!m) return; // no answer (an older companion, or no audio device)
-        const levels = { out: m.out, in: m.in, ...Object.fromEntries(Object.entries(m.apps || {}).map(([k, v]) => ['app:' + k, v])) };
+      if (!t.noMeters) meterLoop(node, (levels) => {
         for (const [id, c] of Object.entries(columns)) {
           const now = Math.sqrt(levels[id] || 0); // closer to how loud it sounds
           peaks[id] = Math.max(now, (peaks[id] || 0) * 0.7);
           c.meter.style.setProperty('--peak', peaks[id].toFixed(3));
         }
-      };
-      const timer = setInterval(tick, 120);
+      });
 
       return (d) => {
         const running = (d.audio && d.audio.apps) || [];
+        names.forEach((n) => n(d));
+        if (tools) tools.update(d);
         const had = Object.keys(columns).join();
         for (const a of running) {
           if (columns['app:' + a.id]) continue;
@@ -716,6 +961,7 @@ const TYPES = {
           if (!running.some((a) => 'app:' + a.id === id)) { c.node.remove(); delete columns[id]; } else c.f.update(d);
         }
         apps.classList.toggle('none', !running.length);
+        apps.dataset.none = noSound(d) || 'No app is making sound';
         // The apps' share of the width, so every column is as wide as the speakers' and the mixer fills a wide tile.
         apps.style.setProperty('--apps', Math.max(1, running.length));
         // Names are fitted once the columns have their final widths. Fitted before (the first apps arriving while
@@ -727,7 +973,7 @@ const TYPES = {
   },
 
   sonar: {
-    fields: [['channels', 'Channels', 'checks', () => Object.entries(SONAR).map(([id, [name]]) => [id, name])]],
+    fields: [['channels', 'Channels', 'checks', () => Object.entries(SONAR).map(([id, [name]]) => [id, name])], ['presets', 'EQ presets under the sliders', 'check']],
     // Each slider needs about 80 pixels; with less, show the master level and open the full mixer when tapped.
     compact: {
       label: 'Sonar', icon: 'mixer',
@@ -736,14 +982,54 @@ const TYPES = {
     },
     build(t, node, spot) {
       const ids = t.channels && t.channels.length ? t.channels : Object.keys(SONAR);
+      // With streamer mode on, Sonar keeps two mixes: what you hear and what your viewers hear.
+      let viewers = false, picked = ids.find((id) => id !== 'master') || 'game', presets = [], askedAt = 0, drawn = '';
+      const canPick = (t.presets || spot.h >= 6) && spot.w >= 6 && spot.h >= 4 && !t.simple;
       const columns = ids.filter((id) => SONAR[id]).map((id) => {
-        const f = fader(source('sonar:' + id));
-        return { f, node: h('div.column', null, f.node, spot.h > 3 && press('mixer', SONAR[id][0] + ' presets and output', () => sonarSheet(id))) };
+        const s = source('sonar:' + id), mix = () => (viewers ? { mix: 'streaming' } : {});
+        const f = fader({ ...s, get: (d) => { const c = sonarChannel(d, id); return c && viewers ? { value: c.streamVolume, muted: c.streamMuted } : level(c); },
+          set: (value) => act('sonar', 'volume', { channel: id, value, ...mix() }), tap: (value) => act('sonar', 'mute', { channel: id, value, ...mix() }) });
+        // The preset in use, under its channel: a tap lists that channel's starred presets below, a second tap opens them all.
+        const now = canPick && id !== 'master' && h('button.sonarNow', { title: SONAR[id][0] + ' preset', onclick: () => { if (picked === id) sonarSheet(id); else { picked = id; drawn = ''; draw(); } } }, h('span', null, ''));
+        return { id, f, now, node: h('div.column', null, f.node, spot.h > 3 && press('mixer', SONAR[id][0] + ' presets and output', () => sonarSheet(id)), canPick ? now || h('span.sonarNow') : null) };
       });
+      const hear = h('div.sonarHear', { hidden: true }, ...[['You hear', false], ['Viewers hear', true]].map(([name, v]) => h('button.tileChip', { onclick: () => { viewers = v; mark(); update(); } }, h('span', null, name))));
+      const mark = () => [...hear.children].forEach((b, i) => b.classList.toggle('on', !!i === viewers));
+      mark();
+      const stars = h('div.sonarStars'), foot = h('div.mixerTools', null, stars, h('i.toolGap'), canSwapOutput() ? swapButton() : null);
+      const ask = async () => {
+        askedAt = Date.now();
+        try { presets = (await api('do', { service: 'sonar', action: 'presetsNow', args: {} })).result || []; }
+        catch (e) {
+          askedAt = Date.now() - 50000; // again in ten seconds
+          if (!drawn) stars.replaceChildren(h('span.sub', null, 'Presets could not be read. Trying again.'));
+          return;
+        }
+        draw();
+      };
+      const draw = () => {
+        const k = JSON.stringify([presets, picked]);
+        if (k === drawn) return;
+        drawn = k;
+        for (const c of columns) if (c.now) { const p = presets.find((x) => x.channel === c.id && x.active); setText(c.now.firstChild, p ? p.name : 'No preset'); c.now.classList.toggle('on', c.id === picked); }
+        const mine = presets.filter((p) => p.channel === picked && (p.favorite || p.active)), show = mine.slice(0, Math.max(2, Math.floor(spot.w / 2.4) - 1));
+        stars.replaceChildren(h('span.sub', null, SONAR[picked][0] + ' presets'), ...show.map((p) => h('button.tileChip' + (p.active ? '.on' : ''), { onclick: async () => {
+          if (await act('sonar', 'preset', { id: p.id }) === undefined) return;
+          presets = presets.map((x) => (x.channel === picked ? { ...x, active: x.id === p.id } : x)); draw();
+        } }, h('span', null, p.name))), h('button.tileChip.line', { onclick: () => sonarSheet(picked) }, h('span', null, mine.length > 1 ? 'All presets' : 'Star some in Sonar, or see all')));
+      };
+      let sheetWas = false;
       const problem = h('p.problem'), openGg = appButton('gg'); // while SteelSeries GG is closed (core.js)
       node.classList.add('sonarMix');
-      node.append(h('div.columns', null, columns.map((c) => c.node)), problem, openGg);
+      node.append(...(spot.h >= 4 && spot.w >= 4 ? [hear] : []), h('div.columns', null, columns.map((c) => c.node)), ...(canPick ? [foot] : []), problem, openGg);
+      if (canPick) node.classList.add('withTools');
       return (d) => {
+        const live = !!(d.sonar && d.sonar.streamer);
+        if (!live) viewers = false;
+        hear.hidden = !live;
+        node.classList.toggle('hearing', live);
+        if (canPick && d.sonar && !d.sonar.error && (Date.now() - askedAt > 60000 || (Date.now() - askedAt > 3000 && $('sheet').hidden && sheetWas)) && node.checkVisibility()) { sheetWas = false; ask(); }
+        if (!$('sheet').hidden) sheetWas = true; // a preset may have been changed in the list: asked again once it closes
         columns.forEach((c) => c.f.update(d));
         // No channels at all (Sonar not answering yet): say so, rather than six empty sliders and no word why.
         const none = !(d.sonar && d.sonar.error) && !((d.sonar && d.sonar.channels) || []).length;
@@ -757,8 +1043,16 @@ const TYPES = {
   sensor: {
     // Each style named with the job it does best, so the choice is easy.
     fields: [['ids', 'Readings', 'metrics'], ['style', 'Show as', 'select', () => [['number', 'Big numbers: the value at a glance'], ['bar', 'Bars: how full (storage, batteries)'], ['ring', 'Rings: a share of the whole'], ['graph', 'Graphs: the last minute, to see change'], ...VIEWS.map(([v, n]) => [v, n + (v === 'columns' ? ': compare readings side by side' : v === 'cards' ? ': several readings, each with a bar' : ': names and values only')])]],
-      ['diskUnit', 'Storage shown as', 'select', () => [['gb', 'GB free'], ['tb', 'TB free'], ['percent', 'Percent used']], (t) => (t.ids || []).some((i) => i.startsWith('disk:'))], ['label', 'Title', 'text']],
+      ['diskUnit', 'Storage shown as', 'select', () => [['gb', 'GB free'], ['tb', 'TB free'], ['percent', 'Percent used']], (t) => (t.ids || []).some((i) => i.startsWith('disk:'))],
+      ['span', 'Graphs show', 'select', () => [['', 'The last minute'], ['hour', 'The last hour']], (t) => t.style === 'graph'], ['label', 'Title', 'text']],
     build(t, node, spot) {
+      const pastOf = (id) => (t.span === 'hour' && S.hour[id] && S.hour[id].list.length > 1 ? S.hour[id].list : S.history[id]) || [];
+      // Why nothing shows, in words that say what to do about it.
+      const why = () => {
+        const id = (t.ids || [])[0] || '';
+        return !id ? 'Pick readings in this tile\'s settings' : id.startsWith('bat:') ? 'No battery found. Connect a wireless device'
+          : /fps/.test(id) ? 'No game running' : /^(icue|temp|nv):/.test(id) ? 'Waiting for the sensor' : 'No reading';
+      };
       const list = h('div.readings.' + (!t.style || t.style === 'number' ? 'plain' : t.style));
       // Room to spare: graphs also show the low, average and high of the last minute.
       const stats = t.style === 'graph' && spot.h >= 4 && spot.w >= 4 && !t.simple;
@@ -780,7 +1074,7 @@ const TYPES = {
             return r;
           });
           // Nothing to show: the words sit in the middle of the tile whatever its style (pass-a.css).
-          list.replaceChildren(...(rows.length ? rows.map((r) => r.node) : [h('span.sub.noReading', null, 'No reading')]));
+          list.replaceChildren(...(rows.length ? rows.map((r) => r.node) : [h('span.sub.noReading', null, why())]));
           list.classList.toggle('single', rows.length === 1);
           if (VIEWS.some(([v]) => v === t.style)) fitView(list, t.style, rows.length, spot, !!t.label);
           else if (t.style !== 'bar') fitFlow(list, t.style || 'number', rows.length, spot, !!t.label);
@@ -797,9 +1091,9 @@ const TYPES = {
           r.node.style.setProperty('--level', clamp(m.value / (m.max || Math.max(1, ...(S.history[m.id] || [1]))), 0, 1));
           const sev = readingSeverity(m);
           if ((r.node.dataset.sev || '') !== sev) { if (sev) r.node.dataset.sev = sev; else delete r.node.dataset.sev; }
-          if (r.line) r.line.setAttribute('points', graph(S.history[m.id] || [], m.max));
+          if (r.line) r.line.setAttribute('points', graph(pastOf(m.id), m.max));
           if (r.stats) {
-            const past = S.history[m.id] || [], f = (v) => reading({ ...m, value: v }, t)[0];
+            const past = pastOf(m.id), f = (v) => reading({ ...m, value: v }, t)[0];
             setText(r.stats, past.length > 1 ? 'Low ' + f(Math.min(...past)) + '   Average ' + f(past.reduce((a, b) => a + b, 0) / past.length) + '   High ' + f(Math.max(...past)) : '');
           }
         });
@@ -809,29 +1103,63 @@ const TYPES = {
 
   button: {
     fields: [...LOOK, ['steps', 'When tapped', 'steps'], ['toggles', 'Switches between on and off', 'check'],
-      ['stepsOff', 'When switched off', 'steps', null, (t) => t.toggles], ['labelOn', 'Name when on', 'text', null, (t) => t.toggles], ['iconOn', 'Icon when on', 'icon', null, (t) => t.toggles]],
-    build(t, node) {
-      const key = 'button:' + t.id;
+      ['stepsOff', 'When switched off', 'steps', null, (t) => t.toggles], ['labelOn', 'Name when on', 'text', null, (t) => t.toggles], ['iconOn', 'Icon when on', 'icon', null, (t) => t.toggles],
+      ['follow', 'Light up with', 'select', () => [['', 'Nothing'], ...Object.entries(TOGGLES).map(([id, x]) => [id, x[0]])]],
+      ['stepsHold', 'When held down', 'steps'], ['ask', 'Ask before running', 'check'],
+      ['answer', 'Show what a script or web request answers', 'check', null, (t) => [t.steps, t.stepsOff, t.stepsHold].some((x) => (x || []).some((s) => s.kind === 'powershell' || s.kind === 'http'))],
+      ['offAfter', 'Switch back by itself after (minutes): lights, sound, voice and scenes only', 'number', null, (t) => t.toggles && !t.follow]],
+    build(t, node, spot) {
+      const key = 'button:' + t.id, said = t.answer && spot.w >= 3 && spot.h >= 2 && h('span.sub.answer');
       const f = face(t, 'bolt', 'Button');
       node.classList.add('pressTile');
       if (t.toggles) node.classList.add('switch');
-      const isOn = () => t.toggles && localStorage.getItem(key) === '1';
+      const real = t.follow && TOGGLES[t.follow];
+      if (real) node.classList.add('switch');
+      // Following a real switch: the button shows what is so, whoever changed it, not just what it last did.
+      const isOn = () => (real ? real[3](S.data) === true : t.toggles && localStorage.getItem(key) === '1');
       const draw = () => {
         node.classList.toggle('on', !!isOn());
         setIcon(f.mark, (isOn() && t.iconOn) || t.icon || 'bolt');
         setText(f.text, (isOn() && t.labelOn) || t.label || 'Button');
       };
-      node.append(h('button.press', {
+      let askedAt = 0, asked = '', heldAt = 0, holding = 0, markTimer = 0;
+      // which: tap, off or hold. A yes counts only for the one that was asked about.
+      const run = async (steps, which) => {
+        if (t.ask && (asked !== which || Date.now() - askedAt > 4000)) { askedAt = Date.now(); asked = which; return toast((which === 'hold' ? 'Hold it again to run what holding ' + (t.label || 'this button') + ' does.' : 'Tap again to run ' + (t.label || 'this button') + '.')); }
+        askedAt = 0;
+        node.classList.add('busy');
+        const ok = await runSteps(steps, t.answer ? { answer: true } : undefined);
+        node.classList.remove('busy');
+        if (t.answer && ok !== undefined) { const words = typeof ok === 'string' && ok ? ok : 'Done, with no answer'; if (said) setText(said, words); else toast(words); }
+        // A short tick or cross, so a button with nothing to see still says how it went.
+        clearTimeout(markTimer);
+        node.dataset.ran = ok === undefined ? 'bad' : 'ok';
+        markTimer = setTimeout(() => { delete node.dataset.ran; }, 1500);
+        return ok;
+      };
+      const button = h('button.press', {
         onclick: async () => {
-          const steps = (isOn() ? t.stepsOff : t.steps) || [];
+          if (Date.now() - heldAt < 900) return; // the release of a long press
+          const steps = (isOn() && t.toggles ? t.stepsOff : t.steps) || [];
           if (!steps.length && !t.toggles) return toast('Choose what this button does in its settings.');
-          node.classList.add('busy');
-          const ok = await act('actions', 'run', { steps });
-          node.classList.remove('busy');
-          if (t.toggles && ok !== undefined) { localStorage.setItem(key, isOn() ? '0' : '1'); draw(); }
+          const was = isOn();
+          if (await run(steps, isOn() && t.toggles ? 'off' : 'tap') !== undefined && t.toggles && !real) { localStorage.setItem(key, was ? '0' : '1'); buttonBack(t, !was); draw(); }
         }
-      }, f.all));
+      }, said ? [f.mark, h('span.words', null, f.text, said)] : f.all);
+      // A long press set under Customise wins over this one.
+      if ((t.stepsHold || []).length && !(t.act && t.act.hold)) {
+        const stop = () => { clearTimeout(holding); holding = 0; };
+        const hold = () => { stop(); if (S.editing || Date.now() - heldAt < 900) return; heldAt = Date.now(); run(t.stepsHold, 'hold'); };
+        let from = null;
+        button.addEventListener('pointerdown', (e) => { if (S.editing || e.button > 0) return; from = [e.clientX, e.clientY]; holding = setTimeout(hold, 600); });
+        button.addEventListener('pointermove', (e) => { if (holding && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 10) stop(); });
+        button.addEventListener('pointerup', stop);
+        button.addEventListener('pointercancel', stop);
+        button.addEventListener('contextmenu', (e) => { if (S.editing) return; e.preventDefault(); hold(); });
+      }
+      node.append(button);
       draw();
+      return real ? draw : undefined;
     }
   },
 
@@ -844,8 +1172,14 @@ const TYPES = {
   },
 
   clock: {
-    fields: [['style', 'Show as', 'select', () => [['digital', 'Digits'], ['analog', 'Clock face']]], ['hour12', '12-hour clock', 'check', null, (t) => t.style !== 'analog'], ['noDate', 'Hide the date', 'check']],
+    fields: [['style', 'Show as', 'select', () => [['digital', 'Digits'], ['analog', 'Clock face']]], ['hour12', '12-hour clock', 'check', null, (t) => t.style !== 'analog'], ['noDate', 'Hide the date', 'check'],
+      ['zone', 'Second place', 'select', () => [['', 'None'], ...zoneNames().map((z) => [z, z.replace(/_/g, ' ').replace('/', ': ')])]],
+      ['week', 'Week number', 'check'], ['month', 'Month calendar (needs a tile 6 wide and 4 high)', 'check']],
     build(t, node, spot) {
+      if (t.month && spot.w >= 6 && spot.h >= 4) return clockMonth(t, node, spot);
+      return clockExtras(t, node, spot, this.face(t, node, spot));
+    },
+    face(t, node, spot) {
       if (t.style === 'analog') return analogClock(t, node, spot);
       const time = h('b'), date = h('span.sub'), secs = spot.w >= 6 && spot.h >= 4 && !t.simple && h('span.secs');
       if (t.noDate) date.hidden = true;
@@ -869,7 +1203,7 @@ const TYPES = {
   },
 
   weather: {
-    fields: [['city', 'Town or city', 'text'], ['fahrenheit', 'Fahrenheit', 'check'], ['plainSky', 'No sky effects (sun, clouds, rain, lightning)', 'check']],
+    fields: [['city', 'Town or city', 'text'], ['fahrenheit', 'Fahrenheit', 'check'], ['plainSky', 'No sky effects (sun, clouds, rain, lightning)', 'check'], ['mph', 'Wind in miles per hour', 'check']],
     build(t, node, spot) {
       const now = h('b'), text = h('span.sub'), range = h('span.sub'), mark = h('span.skyNow');
       // Room to spare: the next days, and on a tall tile the next hours too.
@@ -877,10 +1211,12 @@ const TYPES = {
       const hours = days && spot.h >= 6 && h('div.forecast.hours');
       // The sky right now, drawn behind everything: a few layers the CSS animates for each kind of weather.
       const fx = !t.plainSky && h('div.skyFx', { 'aria-hidden': 'true' }, h('i.skyGlow'), h('i.skyCloud.a'), h('i.skyCloud.b'), h('i.skyCloud.c'), h('i.skyFall'), h('i.skyFall.near'), h('i.skyFlash'));
+      const airy = days && (!hours || spot.h >= 7), strip = airy && h('div.weatherFacts'); // hours and days already fill a tile 6 high
       let key = '';
+      node.addEventListener('click', (e) => { if (!S.editing && t.city && !e.target.closest('button')) weatherSheet(t); });
       node.classList.add('clock', 'weather');
       if (!t.city && typeof tileWait === 'function') tileWait(t, node, 'No town chosen yet', 'weather'); // connections.js
-      node.append(...(fx ? [fx] : []), h('div.weatherNow', null, days ? mark : null, h('div.weatherText', null, now, text, range)), ...(hours ? [hours] : []), ...(days ? [days] : []));
+      node.append(...(fx ? [fx] : []), h('div.weatherNow', null, days ? mark : null, h('div.weatherText', null, now, text, range)), ...(strip ? [strip] : []), ...(hours ? [hours] : []), ...(days ? [days] : []));
       return () => {
         const w = weather(t.city, t.fahrenheit);
         if (fx) {
@@ -889,30 +1225,37 @@ const TYPES = {
         }
         setText(now, w.now);
         setText(text, w.text);
-        setText(range, w.range);
+        setText(range, w.stale ? 'From ' + w.at + ', no connection' : w.range);
         setText(mark, w.icon || '');
+        if (strip) { const facts = w.days ? weatherFacts(w, t) : []; setText(strip, facts.slice(0, spot.w >= 8 ? 4 : 2).join('   ')); }
         const next = JSON.stringify([w.days, w.hours]);
         if (!days || next === key) return;
         key = next;
-        days.replaceChildren(...(w.days || []).map((d) => h('div', null, h('span.sub', null, d.day), h('span.sky', null, d.icon), h('b', null, d.hi), h('span.sub', null, d.lo))));
-        if (hours) hours.replaceChildren(...(w.hours || []).slice(0, clamp(Math.floor(spot.w * 0.7), 4, 12)).map((x) => h('div', null, h('span.sub', null, x.time), h('span.sky', null, x.icon), h('b', null, x.temp))));
+        days.replaceChildren(...(w.days || []).map((d) => h('div', null, h('span.sub', null, d.day), h('span.sky', null, d.icon), h('b', null, d.hi), h('span.sub', null, d.lo), airy && spot.h >= 5 && d.rain >= 20 ? h('span.wet', null, d.rain + '%') : null)));
+        if (hours) hours.replaceChildren(...(w.hours || []).slice(0, clamp(Math.floor(spot.w * 0.7), 4, 12)).map((x) => h('div', null, h('span.sub', null, x.time), h('span.sky', null, x.icon), h('b', null, x.temp), airy && x.rain >= 20 ? h('span.wet', null, x.rain + '%') : null)));
       };
     }
   },
 
   timer: {
-    fields: [],
+    fields: [['label', 'Name', 'text']],
     build(t, node, spot) {
       const key = 'timer:' + t.id;
       const read = () => JSON.parse(localStorage.getItem(key) || '{"left":300}');
       const write = (v) => { localStorage.setItem(key, JSON.stringify(v)); draw(); };
       const left = (v) => (v.end ? Math.max(0, (v.end - Date.now()) / 1000) : v.left);
-      const time = h('b'), go = press('play', 'Start or pause', () => { const v = read(); write(v.end ? { left: left(v) } : { end: Date.now() + left(v) * 1000, length: left(v) }); });
-      const add = (s) => { const v = read(); write(v.end && left(v) > 0 ? { end: v.end + s * 1000 } : { left: (v.end ? 0 : v.left) + s }); };
+      const time = h('b', { role: 'button', title: 'Set a time', onclick: () => timerSheet(t, write) }), extra = spot.w >= 4 && spot.h >= 4 && !t.simple;
+      const ring = extra && h('i.timerBar'), ends = extra && h('span.sub.timerEnds'), name = t.label && spot.h >= 3 && h('span.sub', null, t.label);
+      const go = press('play', 'Start or pause', () => { const v = read(); if (!v.end && !(left(v) > 0)) return toast('Add some time first.'); write(v.end ? { left: left(v), length: v.length } : { end: Date.now() + left(v) * 1000, length: v.length > left(v) ? v.length : left(v) }); });
+      const add = (s) => { const v = read(); write(v.end && left(v) > 0 ? { end: v.end + s * 1000, length: (v.length || 0) + s } : { left: (v.end ? 0 : v.left) + s, length: !v.end && v.length ? v.length + s : undefined }); };
       const draw = () => {
         const v = read(), rest = left(v);
         setText(time, clock(Math.ceil(rest)));
         node.classList.toggle('done', !!v.end && rest === 0);
+        if (extra) {
+          ring.style.setProperty('--level', v.length ? clamp(rest / v.length, 0, 1).toFixed(3) : 0);
+          setText(ends, v.end && rest > 0 ? 'Ends at ' + new Date(v.end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : rest > 0 ? (v.length > rest ? 'Paused' : 'Tap the time to change it') : 'Tap the time to set it');
+        }
         setIcon(go.firstChild, v.end && rest > 0 ? 'pause' : 'play');
       };
       node.classList.add('timer', 'timerTile');
@@ -920,7 +1263,7 @@ const TYPES = {
       if (spot.w >= spot.h * 3) node.classList.add('beside');
       // A narrow timer keeps start and reset; +1 and +5 need more room.
       const roomy = spot.w >= 3;
-      node.append(time, h('div.controls', null, roomy && h('button.round', { onclick: () => add(60) }, '+1'), roomy && h('button.round', { onclick: () => add(300) }, '+5'), go, press('close', 'Reset', () => write({ left: 0 }))));
+      node.append(...(name ? [name] : []), time, ...(extra ? [ring, ends] : []), h('div.controls', null, roomy && h('button.round', { onclick: () => add(60) }, '+1'), roomy && h('button.round', { onclick: () => add(300) }, '+5'), go, press('close', 'Reset', () => write({ left: 0 }))));
       // Room to spare: one tap starts a common length.
       if (spot.w >= 6 && spot.h >= 4 && !t.simple) node.append(h('div.presets', null, [1, 3, 5, 10, 15, 30, 60].map((m) => h('button', { onclick: () => write({ end: Date.now() + m * 60000, length: m * 60 }) }, m < 60 ? m + ' min' : '1 hour'))));
       return draw;
@@ -928,7 +1271,7 @@ const TYPES = {
   },
 
   top: {
-    fields: [['style', 'Show as', 'select', () => [['bar', 'Bars'], ['ring', 'Rings'], ...VIEWS]], ['count', 'How many apps', 'select', () => [['', 'As many as fit'], ...[1, 2, 3, 4, 5, 6, 8].map((n) => [String(n), String(n)])]], ['label', 'Title', 'text']],
+    fields: [['by', 'Busiest by', 'select', () => [...TOP_BY.map(([id, name]) => [id, name]), ['auto', 'Whichever is under strain']]], ['style', 'Show as', 'select', () => [['bar', 'Bars'], ['ring', 'Rings'], ...VIEWS]], ['count', 'How many apps', 'select', () => [['', 'As many as fit'], ...[1, 2, 3, 4, 5, 6, 8].map((n) => [String(n), String(n)])]], ['label', 'Title', 'text']],
     build(t, node, spot) {
       const style = t.style || 'bar', two = style === 'bar' && spot.w >= 8 && spot.h >= 3;
       const list = h('div.readings.' + style + (two ? '.twoCols' : ''));
@@ -940,19 +1283,44 @@ const TYPES = {
       node.classList.add('sensor', 'topApps');
       // A tall list of bars: rows sit together under the title, in bigger text, rather than spread far apart.
       if (style === 'bar' && !two && spot.h >= 6) node.classList.add('tallList');
-      node.append(h('span.label', null, t.label || 'Busiest apps'), list);
+      // On a tile with room, one button moves between processor, memory and disk without opening the settings.
+      let by = t.by === 'auto' ? '' : t.by || '', auto = t.by === 'auto';
+      // Memory once it is nearly full, else the processor; a tap on the button takes over.
+      const strain = (d) => { const m = ((d.system && d.system.metrics) || []).find((x) => x.id === 'ram'); if (m) by = m.value >= (by === 'memory' ? 80 : 88) ? 'memory' : ''; };
+      const roomy = spot.w >= 4 && spot.h >= 4 && !t.simple, now = () => TOP_BY.find((x) => x[0] === by) || TOP_BY[0];
+      const change = roomy && h('button.tileChip', { onclick: () => { auto = false; by = TOP_BY[(TOP_BY.indexOf(now()) + 1) % TOP_BY.length][0]; update(); } }, h('span'));
+      const title = h('span.label', null, t.label || 'Busiest apps'), empty = h('span.sub.noReading', null, 'Measuring...');
+      let shown = [], toldAt = 0, told = '', since = 0;
+      // The PC looks at its processes only while this tile is on screen and says so. (Visibility is looked at last: it makes the browser work out every style.)
+      const tell = () => { if ((told !== by || Date.now() - toldAt > 10000) && S.online && !document.hidden && node.isConnected && node.checkVisibility()) { told = by; toldAt = Date.now(); api('do', { service: 'system', action: 'watchTop', args: { by } }).catch(() => {}); } };
+      node.append(change ? h('div.topHead', null, title, change) : title, list, empty);
       return (d) => {
-        const apps = ((d.system && d.system.top) || []).slice(0, count);
+        if (auto) strain(d);
+        tell();
+        const [, words, key, field] = now(), apps = shown = ((d.system && d.system[key]) || []).slice(0, count);
+        if (change) setText(change.firstChild, words);
+        if (empty.hidden !== apps.length > 0) empty.hidden = apps.length > 0;
+        if (apps.length) since = 0; else since = since || Date.now();
+        if (!apps.length) setText(empty, (d.system && d.system.error) || Date.now() - since > 15000 ? 'This PC could not be read just now' : 'Measuring...');
+        const most = Math.max(1, ...apps.map((a) => a[field] || 0));
         list.classList.toggle('single', apps.length === 1);
         if (VIEWS.some(([v]) => v === style)) fitView(list, style, apps.length, spot, true);
         // Rows are kept and only their text and level change, so the list never blinks as it updates.
         while (list.children.length > apps.length) list.lastChild.remove();
-        while (list.children.length < apps.length) list.append(h('div.reading', null, h('span.sub'), h('span.value', null, h('b'), h('small', null, '%'))));
+        while (list.children.length < apps.length) {
+          const at = list.children.length, pic = roomy && (style === 'bar' || style === 'list') && h('img.topPic', { alt: '', hidden: true });
+          const row = h('div.reading', { role: 'button', onclick: () => { if (!S.editing && shown[at] && shown[at].title) topAppSheet(shown[at]); } }, h('span.sub', null, pic || null, h('span')), h('span.value', null, h('b'), h('small', null, '%')));
+          row.pic = pic;
+          list.append(row);
+        }
         apps.forEach((a, i) => {
           const row = list.children[i];
-          setText(row.firstChild, topAppName(a.name));
-          setText(row.lastChild.firstChild, String(a.value));
-          const level = String(clamp(a.value / 100, 0, 1));
+          const v = a[field] || 0, [amount, unit] = field === 'mb' ? topAmount(v).split(' ') : [String(v), field === 'disk' ? 'MB/s' : '%'];
+          setText(row.firstChild.lastChild, a.title || topAppName(a.name));
+          if (row.pic) topIcon(a.name, row.pic);
+          setText(row.lastChild.firstChild, amount);
+          setText(row.lastChild.lastChild, unit);
+          const level = String(clamp(v / (field === 'value' ? 100 : most), 0, 1));
           if (row.style.getPropertyValue('--level') !== level) row.style.setProperty('--level', level);
         });
       };
@@ -965,6 +1333,62 @@ const TYPES = {
   }
 };
 
+// Any length, or an alarm at a time today or tomorrow, on a keypad: tiles have no keyboard on a touch screen.
+function timerSheet(t, write) {
+  const pop = popup(t.label || 'Timer'), out = h('b.timerTyped'), note = h('p.sub');
+  let typed = '', alarm = false;
+  const two = (s) => s.padStart(2, '0');
+  const value = () => {
+    const s = typed.padStart(alarm ? 4 : 6, '0');
+    if (!alarm) return Number(s.slice(0, 2)) * 3600 + Number(s.slice(2, 4)) * 60 + Number(s.slice(4));
+    const hh = Number(s.slice(0, 2)), mm = Number(s.slice(2));
+    if (typed.length < 3 || hh > 23 || mm > 59) return 0;
+    const at = new Date(); at.setHours(hh, mm, 0, 0);
+    if (at <= new Date()) at.setDate(at.getDate() + 1);
+    return (at - Date.now()) / 1000;
+  };
+  const start = (s) => { write({ end: Date.now() + s * 1000, length: s }); pop.close(); };
+  const go = h('button.pill', { onclick: () => { const s = value(); if (s > 0) start(s); } }, 'Start');
+  const kind = [['Timer', false], ['Ring at a time', true]].map(([name, v]) => h('button.chip', { onclick: () => { alarm = v; typed = ''; draw(); } }, name));
+  const draw = () => {
+    const s = typed.padStart(alarm ? 4 : 6, '0'), ok = value() > 0;
+    setText(out, alarm ? s.slice(0, 2) + ':' + s.slice(2) : s.slice(0, 2) + ':' + s.slice(2, 4) + ':' + s.slice(4));
+    kind.forEach((b, i) => b.classList.toggle('on', !!i === alarm));
+    go.disabled = !ok;
+    setText(note, !typed ? (alarm ? 'Type the time on a 24-hour clock, such as 0730' : 'Type hours, minutes and seconds: 130 is 1 minute 30') : ok ? 'Rings at ' + new Date(Date.now() + value() * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : 'That is not a time');
+  };
+  const type = (d) => { const n = (typed + d).replace(/^0+(?=\d)/, alarm ? '$&' : ''); if (n.length <= (alarm ? 4 : 6)) typed = n; draw(); };
+  pop.body.classList.add('timerSet');
+  pop.body.append(h('div.timerPad', null, [...'123456789'].map((d) => h('button', { onclick: () => type(d) }, d)), h('button', { onclick: () => { typed = ''; draw(); } }, 'Clear'), h('button', { onclick: () => type('0') }, '0'), h('button', { onclick: () => { typed = typed.slice(0, -1); draw(); } }, icon('back'))), h('div.timerSide', null, h('div.chips', null, kind), out, note, go,
+    h('div.chips', null, timerOwnChips(t, (v) => { write(v); pop.close(); }), [1, 3, 5, 10, 15, 20, 30, 45, 60].map((m) => h('button.chip', { onclick: () => start(m * 60) }, m < 60 ? m + ' min' : '1 hour')))));
+  draw();
+}
+
+// One app from Busiest apps: what it uses, and closing it.
+function topAppSheet(a) {
+  const close = (force) => async () => {
+    const r = await act('system', 'closeApp', { name: a.name, force });
+    if (r === 'closed') toast(a.title + ' is closed.');
+    else if (r === 'open') openSheet(a.title, async () => [{ heading: 'It is still open', note: 'It may be asking you to save something. Look at your PC first' },
+      { title: 'End it anyway', sub: 'Unsaved work in it is lost. Tap twice', icon: 'close', confirm: true, tap: close(true) }]);
+  };
+  openSheet(a.title, async () => [
+    { heading: 'Using now', note: a.value + '% processor, ' + topAmount(a.mb) + ' memory' + (a.disk == null ? '' : ', ' + a.disk + ' MB/s disk') },
+    ...(a.closes ? [{ title: 'Close ' + a.title, sub: 'Asks it to close, so it can offer to save. Tap twice', icon: 'close', confirm: true, tap: close(false) }]
+      : [{ title: 'This one stays open', sub: 'Windows, a game or this app needs it', icon: 'lock', stay: true }]),
+    { title: 'Open Task Manager', icon: 'chip', tap: pick('system', 'taskManager') }
+  ]);
+}
+const topAmount = (mb) => (mb >= 1000 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB');
+const topIcons = new Map(); // process name -> picture, asked for once each
+function topIcon(name, img) {
+  if (img.dataset.app === name) return;
+  img.dataset.app = name;
+  img.hidden = true;
+  if (!topIcons.has(name)) topIcons.set(name, api('do', { service: 'system', action: 'appIcon', args: { name } }).then((r) => r.result || '', () => ''));
+  topIcons.get(name).then((src) => { if (img.dataset.app === name && src) { img.src = src; img.hidden = false; } });
+}
+
 // Simple tiles whose text and buttons grow with the tile.
 for (const k of ['fader', 'toggle', 'menu', 'button', 'folder', 'sensor', 'clock', 'weather', 'timer', 'top']) TYPES[k].grow = true;
 // Tiles that add more on a big tile (a forecast, a queue, quick buttons); the editor offers to keep them plain.
@@ -976,9 +1400,9 @@ for (const k of ['sensor', 'clock', 'weather', 'timer', 'media', 'menu']) TYPES[
 // Commands (steps) are separate: they go in only when the person exporting ticks Include custom commands.
 // A type missing here shares nothing but its place; a type can also set share: [...] itself.
 const TILE_SHARE = {
-  fader: ['source'], toggle: ['what'], menu: ['what'], media: ['from'], mixer: [], winmixer: ['noMic', 'noMeters'], sonar: ['channels'],
-  sensor: ['ids', 'names', 'style', 'diskUnit'], button: ['toggles'], folder: [], clock: ['style', 'hour12', 'noDate'], weather: ['fahrenheit', 'plainSky'],
-  timer: [], top: ['style', 'count'], speed: [],
+  fader: ['source', 'nudge', 'meter'], toggle: ['what'], menu: ['what'], media: ['from', 'noVolume'], mixer: ['master', 'tools', 'sounds'], winmixer: ['noMic', 'noMeters', 'tools', 'sounds'], sonar: ['channels', 'presets'],
+  sensor: ['ids', 'names', 'style', 'diskUnit', 'span'], button: ['toggles', 'follow', 'ask'], folder: [], clock: ['style', 'hour12', 'noDate', 'week', 'month'], weather: ['fahrenheit', 'plainSky', 'mph'],
+  timer: [], top: ['style', 'count', 'by'], speed: [],
   bambu: ['camera'], bambuCam: [], buds: [], moments: ['noClips'], nvidia: ['noClips'], capbutton: ['what'], clips: ['from'],
   centerpiece: ['style'], fmmouse: ['style'], clip: [], discord: ['look', 'layout', 'style', 'noCards', 'confirmLeave'],
   stopwatch: [], note: ['size'], checklist: ['daily'], countdown: ['when'], worldclock: ['zones', 'hour12'],
@@ -988,6 +1412,45 @@ const TILE_SHARE = {
   // IT tiles: monitored hosts, status page addresses and the products searched for never travel (it.js).
   itstatus: ['services', 'quiet'], itmon: ['quiet'], itthreats: ['sources', 'alerts'], itmetrics: [], ittools: [], itlinks: []
 };
+
+const zoneNames = () => { try { return Intl.supportedValuesOf('timeZone'); } catch (e) { return ['Europe/London', 'Europe/Paris', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Asia/Dubai', 'Asia/Kolkata', 'Asia/Singapore', 'Asia/Tokyo', 'Australia/Sydney']; } };
+// ISO week: the one holding this week's Thursday.
+function weekNumber(date) {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
+  return Math.ceil(((d - Date.UTC(d.getUTCFullYear(), 0, 1)) / 86400000 + 1) / 7);
+}
+function clockLine(t) {
+  const now = new Date(), parts = t.week ? ['Week ' + weekNumber(now)] : [];
+  if (t.zone) try { parts.push(t.zone.split('/').pop().replace(/_/g, ' ') + ' ' + now.toLocaleTimeString([], { timeZone: t.zone, hour: t.hour12 ? 'numeric' : '2-digit', minute: '2-digit', hour12: !!t.hour12 })); } catch (e) { /* a zone this screen does not know */ }
+  return parts.join('   ');
+}
+function clockExtras(t, node, spot, tick) {
+  if (!t.week && !t.zone) return tick;
+  const line = h('span.sub.clockLine');
+  node.append(line);
+  node.classList.add('hasLine');
+  return (d) => { tick(d); setText(line, clockLine(t)); };
+}
+// The time on the left and this month on the right, with today marked. Drawn again only when the day changes.
+function clockMonth(t, node, spot) {
+  const side = h('div.clockSide'), grid = h('div.clockMonth');
+  node.classList.add('clock', 'withMonth');
+  const tick = clockExtras(t, side, spot, TYPES.clock.face({ ...t, noDate: false }, side, { w: Math.floor(spot.w / 2), h: spot.h }));
+  node.append(side, grid);
+  let day = '';
+  return (d) => {
+    tick(d);
+    const now = new Date(), key = now.toDateString();
+    if (key === day) return;
+    day = key;
+    const first = new Date(now.getFullYear(), now.getMonth(), 1), lead = (first.getDay() + 6) % 7, count = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    grid.replaceChildren(h('b.clockMonthName', null, now.toLocaleDateString([], { month: 'long', year: 'numeric' })),
+      ...Array.from({ length: 7 }, (_, i) => h('span.sub', null, new Date(2024, 0, i + 1).toLocaleDateString([], { weekday: 'narrow' }))), // 1 January 2024 was a Monday
+      ...Array.from({ length: lead }, () => h('i')),
+      ...Array.from({ length: count }, (_, i) => h('span.day' + (i + 1 === now.getDate() ? '.today' : ''), null, String(i + 1))));
+  };
+}
 
 // A clock face; the second hand is left off when the tile is kept simple.
 function analogClock(t, node, spot) {
@@ -1012,7 +1475,7 @@ function analogClock(t, node, spot) {
 
 /* ---------- Speed test: Cloudflare does the measuring, this draws it ---------- */
 
-function speedTile(t, node) {
+function speedTile(t, node, spot) {
   node.classList.add('speedTile');
   const canvas = h('canvas'), ctx = canvas.getContext('2d');
   const row = (name, unit) => {
@@ -1024,6 +1487,23 @@ function speedTile(t, node) {
   const stats = h('div.speedStats', null, Object.values(rows).map((r) => r.row), note);
   let s = {}, wasRunning = false;
   node.append(h('button.speedPress', { title: 'Speed test', onclick: () => act('speed', s.state === 'running' ? 'stop' : 'start') }, canvas, stats));
+
+  // Room to spare: who provides the connection, and the tests before this one.
+  const past = spot && spot.h >= 6 && spot.w >= 4 && !t.simple && h('div.speedPast');
+  if (past) { node.classList.add('withPast'); node.append(past); }
+  let pastKey = '';
+  const drawPast = (list, isp) => {
+    const k = JSON.stringify([list[0], list.length, isp]);
+    if (k === pastKey) return;
+    pastKey = k;
+    const top = Math.max(1, ...list.map((x) => x.down));
+    past.replaceChildren(h('span.sub', null, list.length ? 'Earlier tests' + (isp || list[0].isp ? ' on ' + (isp || list[0].isp) : '') : 'Your tests are kept here'),
+      ...list.slice(0, Math.max(2, Math.floor((spot.h - 4) * 1.6))).map((x) => {
+        const row = h('div.speedOld', null, h('span.sub', null, new Date(x.at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })), h('b', null, num(x.down)), h('b.up', null, num(x.up)), h('span.sub', null, num(x.latency) + ' ms'));
+        row.style.setProperty('--level', (x.down / top).toFixed(3));
+        return row;
+      }));
+  };
 
   const UP = '#e879f9', MAX = 2500, TICKS = [0, 10, 50, 100, 250, 500, 1000, 2500];
   const frac = (v) => clamp(Math.log10(1 + Math.max(0, v)) / Math.log10(1 + MAX), 0, 1);
@@ -1119,6 +1599,7 @@ function speedTile(t, node) {
     let big, caption;
     if (running && phase === 'latency') { big = s.latency != null ? num(s.latency) : '...'; caption = 'ms ping'; }
     else if (running) { big = num(shown); caption = phase === 'up' ? 'Mbps up' : 'Mbps down'; }
+    else if (s.state === 'error') { big = 'GO'; caption = 'Failed. Try again'; }
     else if (s.down != null) { big = num(shown); caption = 'Mbps down'; }
     else { big = 'GO'; caption = 'Tap to test'; }
     ctx.globalAlpha = 1; ctx.fillStyle = ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1163,11 +1644,15 @@ function speedTile(t, node) {
       setText(rows[k].v, num(s[k]));
       rows[k].row.classList.toggle('live', running && (s.phase === k || (k === 'latency' && s.phase === 'latency')));
     }
+    if (past && !running) drawPast(s.past || [], s.isp);
+    note.classList.toggle('says', s.state === 'error');
+    const last = (s.past || [])[0];
     const busy = [s.busyDown, s.busyUp].filter((v) => v != null).map((v) => Math.round(v));
     setText(note, running ? (s.phase === 'latency' ? 'Measuring ping' : s.phase === 'up' ? 'Measuring upload' : 'Measuring download') + ' - tap to stop'
       : s.state === 'error' ? s.error || 'The test failed.'
       : s.state === 'stopped' ? 'Stopped - tap to test again'
-      : s.state === 'done' ? (busy.length ? 'Ping under load ' + busy.join(' / ') + ' ms - ' : '') + s.at
+      : s.state === 'done' ? (busy.length ? 'Ping under load ' + busy.join(' / ') + ' ms - ' : '') + s.at + (s.usedMb ? ' - used ' + s.usedMb + ' MB' : '')
+      : last ? 'Last: ' + num(last.down) + ' down, ' + num(last.up) + ' up, ' + new Date(last.at).toLocaleDateString([], { day: 'numeric', month: 'short' })
       : 'Tap to test with Cloudflare');
     // Drawn again only when something on the dial changed (or while it runs): an idle dial was redrawn, with a style
     // read, after every reading the panel got.
@@ -1319,8 +1804,9 @@ function musicVideo(tile, node) {
 /* ---------- Weather (Open-Meteo, only when a town is set) ---------- */
 
 const forecasts = {};
-const SKY = [[0, 'Clear', '☀️'], [2, 'Partly cloudy', '⛅'], [3, 'Cloudy', '☁️'], [48, 'Fog', '🌫️'], [57, 'Drizzle', '🌦️'], [67, 'Rain', '🌧️'], [77, 'Snow', '❄️'], [82, 'Showers', '🌦️'], [86, 'Snow showers', '🌨️'], [99, 'Thunderstorm', '⛈️']];
+const SKY = [[0, 'Clear', '☀️'], [1, 'Mostly clear', '🌤️'], [2, 'Partly cloudy', '⛅'], [3, 'Cloudy', '☁️'], [48, 'Fog', '🌫️'], [57, 'Drizzle', '🌦️'], [67, 'Rain', '🌧️'], [77, 'Snow', '❄️'], [82, 'Showers', '🌦️'], [86, 'Snow showers', '🌨️'], [99, 'Thunderstorm', '⛈️']];
 const sky = (code) => SKY.find(([c]) => code <= c) || SKY[SKY.length - 1];
+const skyIcon = (code, night) => (night && code <= 1 ? '🌙' : night && code === 2 ? '☁️' : sky(code)[2]); // no sun after dark
 // The look behind the weather tile, from the WMO weather code.
 const skyMood = (code) => code <= 1 ? 'clear' : code === 2 ? 'partly' : code === 3 ? 'cloudy' : code <= 48 ? 'fog' : code <= 57 ? 'drizzle'
   : code <= 67 || (code >= 80 && code <= 82) ? 'rain' : code <= 86 ? 'snow' : 'storm';
@@ -1331,29 +1817,59 @@ function weather(city, fahrenheit) {
   const f = forecasts[key] || (forecasts[key] = { now: '--', text: 'Loading...', range: '', next: 0 });
   if (Date.now() > f.next) {
     f.next = Date.now() + 15 * 60000;
-    loadWeather(city, fahrenheit).then((w) => Object.assign(f, w), (e) => Object.assign(f, { text: e.message, next: Date.now() + 60000 }));
+    loadWeather(city, fahrenheit).then((w) => Object.assign(f, w, { stale: false, at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }),
+      // Once there is a forecast, an outage keeps it and says how old it is.
+      (e) => Object.assign(f, f.days ? { stale: true } : { text: e.message }, { next: e.unknown ? Infinity : Date.now() + 60000 })); // a town that does not exist is not asked for again
   }
   return f;
 }
 
+const towns = {};
 async function loadWeather(city, fahrenheit) {
   const get = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error('Weather is unavailable'); return r.json(); };
-  const found = await get('https://geocoding-api.open-meteo.com/v1/search?count=1&name=' + encodeURIComponent(city));
-  if (!found.results) throw new Error('Town not found');
-  const { latitude, longitude, name } = found.results[0];
+  // Where a town is never changes, so it is looked up once.
+  if (!towns[city]) {
+    const found = await get('https://geocoding-api.open-meteo.com/v1/search?count=1&name=' + encodeURIComponent(city));
+    if (!found.results) throw Object.assign(new Error('Town not found. Check its name in this tile\'s settings'), { unknown: true });
+    towns[city] = found.results[0];
+  }
+  const { latitude, longitude, name, admin1, country } = towns[city];
   const w = await get('https://api.open-meteo.com/v1/forecast?latitude=' + latitude + '&longitude=' + longitude +
-    '&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,weather_code&hourly=temperature_2m,weather_code&forecast_days=6&timezone=auto' + (fahrenheit ? '&temperature_unit=fahrenheit' : ''));
+    '&current=temperature_2m,weather_code,is_day,apparent_temperature,wind_speed_10m,wind_gusts_10m,relative_humidity_2m&daily=temperature_2m_max,temperature_2m_min,weather_code,sunrise,sunset,precipitation_probability_max,uv_index_max&hourly=temperature_2m,weather_code,precipitation_probability&minutely_15=precipitation&forecast_minutely_15=13&forecast_days=6&timezone=auto' + (fahrenheit ? '&temperature_unit=fahrenheit' : ''));
   const deg = (n) => Math.round(n) + '°';
   // The next twelve hours from now, in the place's own time.
   const nowHour = w.current.time ? w.current.time.slice(0, 13) : '';
   const from = Math.max(0, w.hourly.time.findIndex((x) => x.slice(0, 13) >= nowHour));
+  const first = (k) => (w.daily[k] || [])[0]; // the extras are never worth losing the forecast for
+  // Times are the place's own and written alike, so they compare as text.
+  const dark = (x) => { const i = w.daily.time.indexOf(x.slice(0, 10)), up = (w.daily.sunrise || [])[i], down = (w.daily.sunset || [])[i]; return !!up && !!down && (x < up || x >= down); };
+  const chance = w.hourly.precipitation_probability || [], wet = chance.slice(from, from + 12).findIndex((c) => c >= 50);
   return {
-    now: deg(w.current.temperature_2m), text: name + ', ' + sky(w.current.weather_code)[1].toLowerCase(), icon: sky(w.current.weather_code)[2],
+    // Rain by the quarter hour, for soundmore.js: [when it starts, mm in it]. Each figure is given for the 15 minutes before it.
+    zone: (w.utc_offset_seconds || 0) * 1000, quarters: ((w.minutely_15 || {}).time || []).slice(0, -1).map((x, i) => [x, (w.minutely_15.precipitation || [])[i + 1] || 0]),
+    place: [name, admin1, country].filter((x, i, all) => x && all.indexOf(x) === i).join(', '),
+    feels: deg(w.current.apparent_temperature), wind: w.current.wind_speed_10m, gusts: w.current.wind_gusts_10m, humidity: w.current.relative_humidity_2m,
+    sunrise: (first('sunrise') || '').slice(11, 16), sunset: (first('sunset') || '').slice(11, 16), uv: first('uv_index_max'), rainDay: first('precipitation_probability_max'),
+    rainAt: wet < 0 ? '' : wet === 0 ? 'now' : 'from ' + w.hourly.time[from + wet].slice(11, 16),
+    now: deg(w.current.temperature_2m), text: name + ', ' + sky(w.current.weather_code)[1].toLowerCase(), icon: skyIcon(w.current.weather_code, w.current.is_day === 0),
     mood: skyMood(w.current.weather_code), night: w.current.is_day === 0,
     range: 'High ' + deg(w.daily.temperature_2m_max[0]) + ', low ' + deg(w.daily.temperature_2m_min[0]),
-    days: w.daily.time.map((d, i) => ({ day: i === 0 ? 'Today' : new Date(d + 'T12:00').toLocaleDateString([], { weekday: 'short' }), icon: sky(w.daily.weather_code[i])[2], hi: deg(w.daily.temperature_2m_max[i]), lo: deg(w.daily.temperature_2m_min[i]) })),
-    hours: w.hourly.time.slice(from, from + 12).map((x, i) => ({ time: x.slice(11, 16), icon: sky(w.hourly.weather_code[from + i])[2], temp: deg(w.hourly.temperature_2m[from + i]) }))
+    days: w.daily.time.map((d, i) => ({ day: i === 0 ? 'Today' : new Date(d + 'T12:00').toLocaleDateString([], { weekday: 'short' }), icon: sky(w.daily.weather_code[i])[2], hi: deg(w.daily.temperature_2m_max[i]), lo: deg(w.daily.temperature_2m_min[i]), rain: (w.daily.precipitation_probability_max || [])[i], sky: sky(w.daily.weather_code[i])[1] })),
+    hours: w.hourly.time.slice(from, from + 12).map((x, i) => ({ time: x.slice(11, 16), icon: skyIcon(w.hourly.weather_code[from + i], dark(x)), temp: deg(w.hourly.temperature_2m[from + i]), rain: chance[from + i] }))
   };
+}
+const windText = (kmh, t) => (typeof kmh !== 'number' ? '-' : t.mph ? Math.round(kmh / 1.609) + ' mph' : Math.round(kmh) + ' km/h');
+const weatherFacts = (w, t) => [w.rainAt ? 'Rain likely ' + w.rainAt : (w.rainDay || 0) + '% chance of rain', 'Feels ' + w.feels, 'Wind ' + windText(w.wind, t), 'Sunset ' + w.sunset];
+function weatherSheet(t) {
+  const w = weather(t.city, t.fahrenheit), pop = popup(w.place || t.city);
+  if (!w.days) { pop.body.append(h('p.sub', null, w.text)); return; }
+  const fact = (name, value) => h('div.wxFact', null, h('span.sub', null, name), h('b', null, value));
+  pop.body.classList.add('wxSheet');
+  pop.body.append(h('div.wxNow', null, h('span.sky', null, w.icon), h('b', null, w.now), h('div', null, h('span', null, w.text.replace(/^.*, /, '').replace(/^./, (c) => c.toUpperCase())), h('span.sub', null, w.range + (w.stale ? '. From ' + w.at + ', no connection' : '')))),
+    h('div.wxFacts', null, fact('Feels like', w.feels), fact('Rain today', (w.rainDay || 0) + '%' + (w.rainAt ? ', ' + w.rainAt : '')), fact('Wind', windText(w.wind, t)), fact('Gusts', windText(w.gusts, t)),
+      fact('Humidity', Math.round(w.humidity) + '%'), fact('UV today', String(Math.round(w.uv || 0))), fact('Sunrise', w.sunrise), fact('Sunset', w.sunset)), ...weatherMore(t, w),
+    h('div.wxHours', null, w.hours.map((x) => h('div', null, h('span.sub', null, x.time), h('span.sky', null, x.icon), h('b', null, x.temp), h('span.wet', null, x.rain ? x.rain + '%' : '')))),
+    ...w.days.map((d) => h('div.wxDay', null, h('b', null, d.day), h('span.sky', null, d.icon), h('span', null, d.sky), h('span.wet', null, d.rain ? d.rain + '% rain' : ''), h('b', null, d.hi), h('span.sub', null, d.lo))));
 }
 
 /* ---------- What the Add screen offers: [group, name, icon, tile] ---------- */
@@ -1393,8 +1909,8 @@ const CATALOG_SECTIONS = CATALOG_GROUPS.map((g) => g.slice());
 
 const CATALOG = [
   ['Windows audio and media', 'Now playing', 'play', { type: 'media', from: 'windows', w: 6, h: 4 }],
-  ['Windows audio and media', 'Windows mixer', 'mixer', { type: 'winmixer', w: 8, h: 4 }],
-  ['Windows audio and media', 'App mixer', 'apps', { type: 'mixer', w: 6, h: 4 }],
+  ['Windows audio and media', 'Windows mixer', 'mixer', { type: 'winmixer', tools: true, w: 8, h: 4 }],
+  ['Windows audio and media', 'App mixer', 'apps', { type: 'mixer', master: true, tools: true, w: 7, h: 4 }],
   ['Windows audio and media', 'Volume slider', 'speaker', { type: 'fader', source: 'out', w: 2, h: 4 }],
   ['Windows audio and media', 'Audio output', 'headphones', { type: 'menu', what: 'output', w: 4, h: 2 }],
   ['Windows audio and media', 'Microphone switch', 'mic', { type: 'toggle', what: 'mic', w: 2, h: 2 }],
@@ -1402,7 +1918,7 @@ const CATALOG = [
   ['YouTube Music', 'YouTube Music player', 'music', { type: 'media', from: 'ytm', w: 8, h: 4 }],
   ['YouTube Music', 'Music library', 'playlist', { type: 'menu', what: 'music', w: 2, h: 2 }],
   ['YouTube Music', 'YouTube Music volume', 'music', { type: 'fader', source: 'ytm', w: 2, h: 4 }],
-  ['SteelSeries Sonar', 'Sonar mixer', 'mixer', { type: 'sonar', w: 8, h: 4 }],
+  ['SteelSeries Sonar', 'Sonar mixer', 'mixer', { type: 'sonar', presets: true, w: 9, h: 5 }],
   ['SteelSeries Sonar', 'Sonar channel slider', 'speaker', { type: 'fader', source: 'sonar:game', w: 2, h: 4 }],
   ['SteelSeries Sonar', 'Streamer mode', 'video', { type: 'toggle', what: 'streamer', w: 2, h: 2 }],
   ['Discord', 'Discord voice', 'chat', { type: 'discord', w: 7, h: 8 }],
@@ -1416,6 +1932,7 @@ const CATALOG = [
   ['Windows system tools', 'Storage', 'disk', { type: 'sensor', ids: ['disk:*'], style: 'bar', w: 4, h: 4 }],
   ['Windows system tools', 'Batteries', 'battery', { type: 'sensor', ids: ['bat:*'], style: 'bar', w: 4, h: 2 }],
   ['Windows system tools', 'Busiest apps', 'chip', { type: 'top', w: 4, h: 4 }],
+  ['Windows system tools', 'Memory by app', 'memory', { type: 'top', by: 'memory', w: 4, h: 4 }],
   ['Windows system tools', 'Speed test', 'gauge', { type: 'speed', w: 4, h: 2 }],
   ['Windows system tools', 'Switch', 'wifi', { type: 'toggle', what: 'wifi', w: 2, h: 2 }],
   ['Windows system tools', 'Brightness', 'brightness', { type: 'fader', source: 'bright', w: 2, h: 4 }],
@@ -1425,8 +1942,10 @@ const CATALOG = [
   ['Panel', 'Folder', 'folder', { type: 'folder', w: 2, h: 2 }],
   ['Shortcuts', 'Custom slider', 'script', { type: 'fader', source: 'script', w: 2, h: 4 }],
   ['Everyday', 'Clock', 'clock', { type: 'clock', w: 4, h: 2 }],
+  ['Everyday', 'Clock and month', 'calendar', { type: 'clock', month: true, week: true, w: 7, h: 4 }],
   ['Everyday', 'Weather', 'weather', { type: 'weather', w: 4, h: 2 }],
-  ['Everyday', 'Timer', 'timer', { type: 'timer', w: 4, h: 2 }]
+  ['Everyday', 'Timer', 'timer', { type: 'timer', w: 4, h: 2 }],
+  ['Everyday', 'Hold pop-ups', 'moon', { type: 'toggle', what: 'hold', w: 2, h: 2 }]
 ];
 
 // A starting layout: most useful first, keeping whatever fits the slot.

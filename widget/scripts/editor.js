@@ -41,6 +41,7 @@ function onScrollbar(e) {
 function stopEditing() {
   S.editing = false;
   S.selected = null;
+  undo = []; S.saved = null; // the next time starts from the layout as it is then
   closeDrawer();
   $('bar').hidden = true;
   layout();
@@ -69,6 +70,7 @@ function undoLast() {
 
 // Another screen saved a change while this one was editing.
 function configReplaced() {
+  undo = []; // those steps belong to the layout that was replaced
   S.saved = null;
   if (drawer) drawer();
 }
@@ -164,7 +166,7 @@ function drawBar() {
   const tool = (name, label, onclick, disabled) => h('button.tool', { onclick, disabled: !!disabled }, icon(name), h('span', null, label));
   $('bar').hidden = false;
   $('bar').replaceChildren(
-    tool('add', 'Add', openAdd), tool('apps', 'Pages', openPages), tool('layers', 'Top bar', openTopBar), tool('palette', 'Look', openLook), tool('rule', 'Rules', openRules), tool('bell', 'Alert sounds', () => openSounds()), tool('gauge', 'Sensors', () => sensorsSheet()), tool('download', 'Backups', openBackups), tool('restart', 'Updates', () => updateSheet()),
+    tool('add', 'Add', openAdd), typeof newSheet === 'function' ? tool('star', 'New', () => newSheet()) : '', tool('apps', 'Pages', openPages), tool('layers', 'Top bar', openTopBar), tool('palette', 'Look', openLook), tool('rule', 'Rules', openRules), tool('bell', 'Alert sounds', () => openSounds()), tool('gauge', 'Sensors', () => sensorsSheet()), tool('download', 'Backups', openBackups), tool('restart', 'Updates', () => updateSheet()),
     tool('plug', 'Connections', () => openConnections()),
     ...(inWidget ? [] : [tool('screen', 'Panels', openPanels)]),
     tool('undo', 'Undo', undoLast, !undo.length),
@@ -197,6 +199,7 @@ function closeDrawer() {
 
 function field(target, [key, label, kind, options, when], done, live) {
   if (when && !when(target)) return null;
+  if ((kind === 'select' || kind === 'checks') && Array.isArray(options)) { const list = options; options = () => list; } // a plain list will do as well
   const set = (value) => { if (value === '' || value === null) delete target[key]; else target[key] = value; };
   const apply = (value) => { set(value); done(); };
   const wrap = (...kids) => h('label.field.' + kind, null, h('span', null, label), ...kids);
@@ -224,6 +227,7 @@ function field(target, [key, label, kind, options, when], done, live) {
     case 'video': return videoField(target, label, done);
     case 'metrics': return metricsField(target, label, done);
     case 'steps': return stepsField(target, key, label, done);
+    case 'autosteps': return stepsField(target, key, label, done, true); // run with nobody tapping (happens.js autoSteps)
     // Kinds an app script adds (hass.js: hassEntity, hassArea): (target, key, label, value, apply, options).
     default: return window.FIELD_KINDS && FIELD_KINDS[kind] ? FIELD_KINDS[kind](target, key, label, value, apply, options) : null;
   }
@@ -433,11 +437,47 @@ const CONTROLS = [
   ['Brightness 100%', 'display.brightness', { value: 100 }], ['Brightness 30%', 'display.brightness', { value: 30 }],
   ['Night light on', 'display.nightLight', { value: true }], ['Night light off', 'display.nightLight', { value: false }],
   ['Keep awake on', 'power.awake', { value: true }], ['Keep awake off', 'power.awake', { value: false }], ['Turn screens off', 'power.screenOff', {}], ['Lock', 'power.lock', {}],
+  ['Pause what is playing', 'media.pause', {}], ['Play', 'media.play', {}],
+  ['Speakers volume to...', 'audio.volume', { flow: 'out', value: 30 }, 'level'], ['Microphone volume to...', 'audio.volume', { flow: 'in', value: 80 }, 'level'],
+  ...['master', 'game', 'chatRender', 'media', 'aux'].map((id) => ['Sonar ' + SONAR[id][0].toLowerCase() + ' volume to...', 'sonar.volume', { channel: id, value: 40 }, 'level']),
+  ['Brightness of all screens to...', 'display.brightness', { value: 50 }, 'level'],
+  ['Hold pop-ups for 30 minutes', 'panel.hold', { minutes: 30 }], ['Hold pop-ups for 1 hour', 'panel.hold', { minutes: 60 }], ['Hold pop-ups for 3 hours', 'panel.hold', { minutes: 180 }], ['Show pop-ups again', 'panel.holdEnd', {}],
+  ...(typeof MSI_MODES === 'undefined' ? [] : [...MSI_MODES.map(([value, name]) => ['Monitor picture: ' + name, 'msi.mode', { value }]),
+    ...['eyeCare', 'darkBoost'].flatMap((what) => MSI_CHOICES[what][1].map(([value, name]) => ['Monitor ' + MSI_CHOICES[what][0].toLowerCase() + ': ' + name.toLowerCase(), 'msi.set', { what, value }]))]),
   ...CONTROLS_EXTRA
 ];
+const CONTROL_GROUPS = { audio: 'Sound', sonar: 'Sonar', discord: 'Discord', ytm: 'Music', media: 'Music', display: 'Screens', msi: 'MSI monitor', power: 'This PC', lights: 'Nanoleaf lights', hass: 'Home Assistant', panel: 'This panel' };
 
-function stepsField(target, key, label, done) {
-  const steps = target[key] || [];
+// The controls named after what this PC has: its speakers and microphones, saved mixes, and Sonar's presets. Asked for once,
+// when steps are first opened in the editor.
+const pcControls = { at: 0, list: [] };
+async function pcControlsFetch() {
+  if (pcControls.at) return;
+  pcControls.at = Date.now();
+  const ask = (service, action, args) => api('do', { service, action, args: args || {} }).then((r) => (Array.isArray(r.result) ? r.result : [])).catch(() => []);
+  const [out, mic, presets] = await Promise.all([ask('audio', 'devices', { flow: 'out' }), ask('audio', 'devices', { flow: 'in' }), S.data.sonar ? ask('sonar', 'presetsNow') : []]);
+  pcControls.list = [...out.map((x) => ['Play sound on ' + x.name, 'audio.setDefault', { id: x.id }]), ...mic.map((x) => ['Use the microphone ' + x.name, 'audio.setDefault', { id: x.id }]),
+    ...presets.filter((x) => SONAR[x.channel]).map((x) => ['Sonar ' + SONAR[x.channel][0].toLowerCase() + ' preset: ' + x.name, 'sonar.preset', { id: x.id }])];
+  if (pcControls.list.length && drawer && !$('drawer').contains(document.activeElement)) drawer();
+}
+// The pages and folders of the panel being edited, for a step that goes to one.
+const viewControls = () => { const p = panel(); return !p ? [] : [...((p.pages || 1) > 1 ? Array.from({ length: p.pages }, (_, i) => ['Go to page ' + (i + 1), 'panel.page', { panel: S.panel, page: i }]) : []),
+  ...p.tiles.filter((t) => t.type === 'folder').map((t) => ['Open the folder ' + (t.label || 'Folder'), 'panel.page', { panel: S.panel, page: t.page || 0, folder: t.id }])]; };
+const controlList = (alone) => [...CONTROLS, ...viewControls(), ...mixesNow().map((name) => ['Mix: ' + name, 'audio.useMix', { name }]), ...pcControls.list]
+  .filter((c) => !alone || mayAlone({ kind: 'control', text: c[1], body: JSON.stringify(c[2]) }));
+// The control a step uses: the very same one, or the one whose level it changes.
+function controlOf(list, step) {
+  const same = list.findIndex((c) => c[1] === step.text && JSON.stringify(c[2]) === step.body);
+  if (same >= 0) return same;
+  let a = {};
+  try { a = JSON.parse(step.body || '{}'); } catch (e) { return -1; }
+  return list.findIndex((c) => c[3] === 'level' && c[1] === step.text && JSON.stringify({ ...c[2], value: 0 }) === JSON.stringify({ ...a, value: 0 }));
+}
+
+// alone: steps that run with nobody tapping, so only what such steps may do is offered (happens.js mayAlone).
+function stepsField(target, key, label, done, alone) {
+  const steps = target[key] || [], kinds = alone ? STEP_KINDS.filter(([id]) => ['control', 'wait', 'nanoleaf'].includes(id)) : STEP_KINDS;
+  pcControlsFetch();
   const changed = () => { target[key] = steps; done(); };
   const text = (step, name, hint, tag) => h(tag || 'input', { value: step[name] || '', placeholder: hint, 'aria-label': hint, spellcheck: false, onchange: (e) => { step[name] = e.target.value; changed(); } });
   const controls = (step) => {
@@ -451,9 +491,12 @@ function stepsField(target, key, label, done) {
         h('select', { 'aria-label': 'Method', onchange: (e) => { step.method = e.target.value; changed(); } }, ['POST', 'GET', 'PUT', 'DELETE'].map((m) => h('option', { value: m, selected: m === step.method }, m))),
         text(step, 'text', 'http://localhost:8123/api/...'), text(step, 'body', 'JSON to send (optional)', 'textarea')];
       case 'control': {
-        const now = CONTROLS.findIndex((c) => c[1] === step.text && JSON.stringify(c[2]) === step.body);
-        return [h('select', { 'aria-label': 'Control', onchange: (e) => { const c = CONTROLS[e.target.value]; step.text = c[1]; step.body = JSON.stringify(c[2]); changed(); } },
-          h('option', { value: '', disabled: true, selected: now < 0 }, 'Choose a control'), CONTROLS.map((c, i) => h('option', { value: i, selected: i === now }, c[0])))];
+        const list = controlList(alone), now = controlOf(list, step), groups = new Map();
+        list.forEach((c, i) => { const g = CONTROL_GROUPS[c[1].split('.')[0]] || 'Other'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(h('option', { value: i, selected: i === now }, c[0])); });
+        const args = now >= 0 && list[now][3] === 'level' ? JSON.parse(step.body) : null;
+        return [h('select', { 'aria-label': 'Control', onchange: (e) => { const c = list[e.target.value]; step.text = c[1]; step.body = JSON.stringify(c[2]); changed(); drawer(); } },
+          h('option', { value: '', disabled: true, selected: now < 0 }, step.text ? 'A control not found now' : 'Choose a control'), [...groups].map(([g, options]) => h('optgroup', { label: g }, options))),
+        args && h('input', { type: 'number', min: 0, max: 100, value: args.value, 'aria-label': 'Level, 0 to 100', onchange: (e) => { args.value = clamp(Math.round(Number(e.target.value)) || 0, 0, 100); e.target.value = args.value; step.body = JSON.stringify(args); changed(); } })].filter(Boolean);
       }
     }
     return [];
@@ -461,11 +504,12 @@ function stepsField(target, key, label, done) {
   return h('div.field.wide', null, h('span', null, label),
     h('div.steps', null, steps.map((step, i) => h('div.step', null,
       h('select', { 'aria-label': 'Step', onchange: (e) => { steps[i] = e.target.value === 'nanoleaf' ? nanoleafStep({ kind: 'control' }) : { kind: e.target.value }; changed(); drawer(); } },
-        STEP_KINDS.map(([id, name]) => h('option', { value: id, selected: id === (step.nl ? 'nanoleaf' : step.kind) }, name))),
+        kinds.map(([id, name]) => h('option', { value: id, selected: id === (step.nl ? 'nanoleaf' : step.kind) }, name))),
       ...controls(step), press('trash', 'Remove step', () => { steps.splice(i, 1); changed(); drawer(); })))),
     h('div.chips', null,
-      h('button', { onclick: () => { steps.push({ kind: 'open' }); changed(); drawer(); } }, 'Add step'),
-      steps.length ? h('button', { onclick: async () => { if (await act('actions', 'run', { steps, value: '50' }) !== undefined) toast('It ran.'); } }, 'Test') : null));
+      h('button', { onclick: () => { steps.push({ kind: alone ? 'control' : 'open' }); changed(); drawer(); } }, 'Add step'),
+      steps.length ? h('button', { onclick: async () => { if (await runSteps(steps, { value: '50' }) !== undefined) toast('It ran.'); } }, 'Test') : null),
+    alone ? h('small', null, 'These run by themselves, so they can change lights, sound, voice and scenes. They cannot press keys, open apps or run scripts.') : null);
 }
 
 /* ---------- Drawers ---------- */
@@ -700,13 +744,18 @@ function openRules() {
   openDrawer('Rules', (body) => {
     const rules = S.config.rules = S.config.rules || [];
     const all = Object.values(metrics());
-    body.append(h('p', null, 'Rules run while the panel is open on your Edge: reading rules each time a reading crosses its limit, app rules when an app comes to the front of your PC.'));
+    body.append(h('p', null, 'Rules run while the panel is open on your Edge: when something happens, each time a reading crosses its limit, or when an app comes to the front of your PC.'));
     body.append(h('div.field.wide', null, h('div.chips', null,
+      h('button', { onclick: () => { rules.push({ id: newId(), when: 'event', on: false, event: '', cooldown: 10, steps: [] }); commit(); drawer(); } }, icon('add'), 'Add "when this happens"'),
       h('button', { onclick: () => { rules.push({ id: newId(), on: false, metric: 'cpu', op: 'above', value: 90, cooldown: 60, steps: [] }); commit(); drawer(); } }, icon('add'), 'Add a reading rule'),
       h('button', { onclick: () => { rules.push({ id: newId(), when: 'foreground', on: true, app: '', panel: S.panel, show: 'page:' + S.page, back: true }); commit(); drawer(); } }, icon('add'), 'Add an app rule'))));
     if (!rules.length) body.append(h('p.sub', null, 'No rules yet. A reading rule can, say, run a script when the CPU runs hot; an app rule can show your games page when a game comes to the front.'));
+    const ideas = RULE_IDEAS().filter(([, r]) => !rules.some((x) => x.event === r.event && (x.only || '') === (r.only || '') && JSON.stringify((x.steps || []).map((s) => s.text)) === JSON.stringify(r.steps.map((s) => s.text))));
+    if (ideas.length) body.append(h('div.field.wide.ruleIdeas', null, h('span', null, 'Or start from one of these. It is added switched off.'), h('div.chips', null, ideas.map(([name, r]) =>
+      h('button', { onclick: () => { rules.push({ id: newId(), when: 'event', on: false, cooldown: 10, ...r }); commit(); drawer(); toast('Added below, switched off. Check it, then turn it on.'); } }, icon('add'), name)))));
     for (const rule of rules) {
       if (rule.when === 'foreground') { body.append(appRuleForm(rule)); continue; }
+      if (rule.when === 'event') { body.append(eventRuleForm(rule)); continue; }
       const options = () => (all.some((m) => m.id === rule.metric) ? all : [{ id: rule.metric, name: rule.metric }, ...all]).map((m) => [m.id, m.name]);
       body.append(h('div.rule', null, h('b.ruleTitle', null, 'When a reading crosses a limit'),
         field(rule, ['on', 'On', 'check'], commit), field(rule, ['metric', 'When', 'select', options], commit),
@@ -715,6 +764,24 @@ function openRules() {
         h('div.field.wide', null, h('div.chips', null, h('button', { onclick: () => { S.config.rules = rules.filter((r) => r !== rule); commit(); drawer(); } }, icon('trash'), 'Remove rule')))));
     }
   });
+}
+
+// When this happens, do that (happens.js): one of the things the tiles notice, and steps that may run by themselves.
+function eventRuleForm(rule) {
+  const all = HAPPENS.flatMap((x) => Object.entries(x.events).map(([id, e]) => ({ id, group: x.group, ...e }))), e = all.find((x) => x.id === rule.event);
+  const groups = [...new Set(all.map((x) => x.group))], pick = e && e.pick ? unwatched(() => { try { return e.pick() || []; } catch (x) { return []; } }) : null;
+  if (pick && rule.only && !pick.some(([id]) => id === rule.only)) pick.push([rule.only, rule.onlyName || rule.only]);
+  const change = (id) => { rule.event = id; delete rule.only; delete rule.onlyName; delete rule.days; if (id === 'clock') rule.only = '22:00'; commit(); drawer(); };
+  return h('div.rule.eventRule', null, h('b.ruleTitle', null, 'When this happens'),
+    field(rule, ['on', 'On', 'check'], commit),
+    h('label.field.select', null, h('span', null, 'When'), h('select', { onchange: (x) => change(x.target.value) }, h('option', { value: '', disabled: true, selected: !e }, rule.event && !e ? 'Something this version does not know' : 'Choose what'),
+      groups.map((g) => h('optgroup', { label: g }, all.filter((x) => x.group === g).map((x) => h('option', { value: x.id, selected: x.id === rule.event }, x.label)))))),
+    e && e.time ? h('label.field', null, h('span', null, 'At'), h('input', { type: 'time', value: rule.only || '', onchange: (x) => { if (x.target.value) { rule.only = x.target.value; commit(); } } })) : null,
+    e && e.time ? field(rule, ['days', 'On', 'select', () => [['', 'Every day'], ['work', 'Monday to Friday'], ['weekend', 'Saturday and Sunday']]], commit) : null,
+    pick && field(rule, ['only', 'Which', 'select', () => [['', 'Any'], ...pick]], () => { const p = pick.find(([id]) => id === rule.only); if (p) rule.onlyName = p[1]; else delete rule.onlyName; commit(); }),
+    e && !e.time ? field(rule, ['cooldown', 'Seconds before it can run again', 'number'], commit) : null,
+    field(rule, ['steps', 'Do this', 'autosteps'], commit),
+    h('div.field.wide', null, h('div.chips', null, h('button', { onclick: () => { S.config.rules = S.config.rules.filter((r) => r !== rule); commit(); drawer(); } }, icon('trash'), 'Remove rule'))));
 }
 
 // When an app comes to the front of the PC, show a page or a folder; and go back when it leaves (core.js, runAppRules).
@@ -765,6 +832,8 @@ function openSounds(focus) {
           h('button.pill.small', { onclick: () => { alertMute(kind, null); drawer(); } }, 'Turn back on')));
       }
     }
+    const hold = holding();
+    if (hold) body.append(section('Held pop-ups'), h('div.muteRow', null, h('span', null, 'Pop-ups wait until ' + holdUntil(hold.until)), h('button.pill.small', { onclick: () => { holdEnd(); drawer(); } }, 'Show them again')));
     body.append(section('For every alert'));
     const on = { value: !s.off };
     body.append(field(on, ['value', 'Alert sounds on', 'check'], () => { if (on.value) delete s.off; else s.off = true; commit(); drawer(); }));

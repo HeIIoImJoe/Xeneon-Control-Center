@@ -46,10 +46,19 @@ class MsiMonitorService : Service
         try { if (File.Exists(RefreshFile)) refreshedAt = DateTime.Parse(File.ReadAllText(RefreshFile).Trim(), null, System.Globalization.DateTimeStyles.RoundtripKind); } catch (Exception) { }
     }
 
+    // All 24 values are read from the monitor once a minute, and at once after a change here or when its tile comes back on
+    // screen; the turns between only look whether the cable is there.
+    object last; DateTime readAt, turnAt; int most; // most: how many values it has answered at once
+    internal static bool Due(DateTime readAt, DateTime turnAt, DateTime now) { return (now - readAt).TotalSeconds > 55 || (now - turnAt).TotalSeconds > 20; }
+
     protected override object Read()
     {
-        if (!Hid.Present(Product)) return J.O("present", false);
+        if (!Hid.Present(Product)) { last = null; return J.O("present", false); }
         lock (gate)
+        {
+            var now = DateTime.UtcNow; var due = Due(readAt, turnAt, now); turnAt = now;
+            if (last != null && !due) return last;
+            last = null;
             using (var link = Link.Open())
             {
                 if (link == null) return J.O("present", true, "busy", true);
@@ -57,9 +66,14 @@ class MsiMonitorService : Service
                 var values = new Dictionary<string, object>();
                 foreach (var s in settings) { var v = link.Get(s.Value.Item1); if (v >= 0) values[s.Key] = v; }
                 foreach (var s in readOnly) { var v = link.Get(s.Value); if (v >= 0) values[s.Key] = v; }
-                return J.O("present", true, "id", identity, "canChange", model == CheckedModel, "values", values,
+                readAt = now;
+                var read = J.O("present", true, "id", identity, "canChange", model == CheckedModel, "values", values,
+                    "later", later != null,
                     "refreshedAt", refreshedAt == DateTime.MinValue ? null : (object)refreshedAt.ToUniversalTime().ToString("o"));
+                if (values.Count >= most) { last = read; most = values.Count; } // some did not answer: read again at the next turn
+                return read;
             }
+        }
     }
 
     object Identify(Link link)
@@ -72,10 +86,55 @@ class MsiMonitorService : Service
         return J.O("name", name, "model", model, "firmware", fw, "panel", panel, "protocol", proto);
     }
 
+    // ---------- The panel refresh when the PC is locked: asked for once, run once ----------
+    // Two minutes after locking, so a lock by mistake changes nothing; unlocked before then, it waits for the next lock.
+    // Given up after a day, and not kept over a restart of this app.
+    internal class Later { public DateTime Asked, Locked = DateTime.MinValue; }
+    volatile Later later;
+    internal static string Step(Later l, bool locked, DateTime now) // "wait", "run" or "over"
+    {
+        if ((now - l.Asked).TotalHours >= 24) return "over";
+        if (!locked) { l.Locked = DateTime.MinValue; return "wait"; }
+        if (l.Locked == DateTime.MinValue) l.Locked = now;
+        return (now - l.Locked).TotalMinutes >= 2 ? "run" : "wait";
+    }
+
+    void WhenLocked()
+    {
+        var mine = later = new Later { Asked = DateTime.UtcNow };
+        new Thread(() =>
+        {
+            while (later == mine)
+            {
+                Thread.Sleep(5000);
+                Service f;
+                var step = Step(mine, Program.Services.TryGetValue("foreground", out f) && J.B(f.Snapshot, "locked"), DateTime.UtcNow);
+                if (later != mine || step == "wait") continue;
+                later = null; last = null;
+                if (step == "run") try { Do("panelRefresh", null); } catch (Exception e) { Log.Write("MSI monitor: the refresh after locking did not start: " + e.Message); }
+                return;
+            }
+        }) { IsBackground = true, Name = "msi refresh later" }.Start();
+    }
+
     public override object Do(string action, object a)
     {
+        if (action == "refreshLater")
+        {
+            if (!J.B(a, "on")) later = null;
+            else
+            {
+                if (!Hid.Present(Product)) throw new InvalidOperationException("The MSI monitor's USB cable is not connected to this PC.");
+                if (model != CheckedModel) throw new InvalidOperationException("Changing settings is only enabled for the MPG271QX QD-OLED so far.");
+                WhenLocked();
+            }
+            last = null; Refresh();
+            return null;
+        }
         if (!Hid.Present(Product)) throw new InvalidOperationException("The MSI monitor's USB cable is not connected to this PC.");
         lock (gate)
+        {
+            last = null;
             using (var link = Link.Open())
             {
                 if (link == null) throw new InvalidOperationException("The monitor is busy (MSI Gaming Intelligence may be using it). Close it and try again.");
@@ -109,6 +168,7 @@ class MsiMonitorService : Service
                     default: throw new ArgumentException("Unknown action: " + action);
                 }
             }
+        }
         Refresh();
         return null;
     }

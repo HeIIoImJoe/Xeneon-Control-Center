@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -20,7 +21,12 @@ class ClipService : Service
     volatile string status = "off", detail = "";
     volatile bool reloading;
     volatile byte[][] pictures = new byte[0][]; // one per line of titles
-    DateTime pictureAt, wantedAt = DateTime.MinValue;
+    volatile int[] changes = new int[0]; // goes up when that screen's picture is a different one, so a tile fetches only news
+    volatile DateTime[] taken = new DateTime[0];
+    readonly Dictionary<int, DateTime> asked = new Dictionary<int, DateTime>(); // when each screen was last looked at
+    readonly AutoResetEvent newScreen = new AutoResetEvent(false);
+    DateTime wantedAt = DateTime.MinValue;
+    int drawn;
     Process browser, signIn;
     Thread worker;
 
@@ -43,8 +49,17 @@ class ClipService : Service
         if (status == "signin" && signIn == null && worker == null && !SignInOpen()) { status = "off"; detail = ""; }
         var waiting = signIn != null || (status == "signin" && worker == null);
         return J.O("status", status, "detail", waiting ? "Sign in in the Edge window on your PC, then tap Done signing in." : detail, "url", Url,
-            "age", pictures.Length == 0 ? -1 : (int)(DateTime.UtcNow - pictureAt).TotalSeconds, "signingIn", waiting,
+            "at", taken.Select(Stamp).ToArray(), "shots", changes, "signingIn", waiting,
             "pages", Pages.Select(p => p[0]).ToArray());
+    }
+
+    // When a picture was taken, in ms since 1970, to the ten seconds: exact enough for "2 min ago", and not a change to send every time.
+    static object Stamp(DateTime at) { return at == DateTime.MinValue ? 0.0 : Math.Floor((at - new DateTime(1970, 1, 1)).TotalSeconds / 10) * 10000; }
+
+    // The screens to picture now: those looked at in the last 15 seconds (a tile asks at least every 9) that are not fresh.
+    internal static int[] Due(IDictionary<int, DateTime> asked, DateTime[] taken, int screens, DateTime now)
+    {
+        return Enumerable.Range(0, screens).Where(p => asked.ContainsKey(p) && (now - asked[p]).TotalSeconds < 15 && (p >= taken.Length || (now - taken[p]).TotalSeconds > 3)).ToArray();
     }
 
     // The newest picture of one screen; asking for it keeps the hidden browser running.
@@ -52,6 +67,12 @@ class ClipService : Service
     {
         var picture = Shot(page);
         wantedAt = DateTime.UtcNow;
+        lock (asked)
+        {
+            asked[page] = wantedAt;
+            var at = taken;
+            if (page < 0 || page >= at.Length || (wantedAt - at[page]).TotalSeconds > 10) newScreen.Set(); // just turned to: pictured now, not at the next turn
+        }
         lock (gate)
         {
             if (worker == null && signIn == null && Url != "")
@@ -65,6 +86,42 @@ class ClipService : Service
         return picture;
     }
 
+    // ---------- Look back: a picture every five minutes for the last hour, only while a tile asks for it ("back") ----------
+    // In memory only, for the screens being looked at; gone when the page or its titles change.
+    internal class Past { public DateTime At; public byte[] Picture; }
+    readonly Dictionary<int, List<Past>> past = new Dictionary<int, List<Past>>();
+    string pastOf = ""; int seenRevision = -1; bool keeps;
+    bool Keeps()
+    {
+        if (seenRevision != Store.Revision) { seenRevision = Store.Revision; keeps = TransportService.LayoutItems().Any(t => J.S(t, "type") == "clip" && J.B(t, "back")); }
+        return keeps;
+    }
+    internal static void Remember(List<Past> list, byte[] picture, DateTime now)
+    {
+        list.RemoveAll(x => (now - x.At).TotalMinutes > 62);
+        if (list.Count == 0 || (now - list[list.Count - 1].At).TotalMinutes >= 5) list.Add(new Past { At = now, Picture = picture });
+    }
+    void Remember(int page, byte[] picture)
+    {
+        lock (past)
+        {
+            var of = Url + "|" + J.S(Store.Config, "clip.titles");
+            if (of != pastOf || !Keeps()) { past.Clear(); pastOf = of; }
+            if (!Keeps()) return;
+            if (!past.ContainsKey(page)) past[page] = new List<Past>();
+            Remember(past[page], picture, DateTime.UtcNow);
+        }
+    }
+    object[] Pasts(int page)
+    {
+        lock (past)
+        {
+            var now = DateTime.UtcNow;
+            return !past.ContainsKey(page) || pastOf != Url + "|" + J.S(Store.Config, "clip.titles") ? new object[0]
+                : past[page].Where(x => (now - x.At).TotalMinutes <= 62).Select(x => (object)J.O("at", Math.Floor((x.At - new DateTime(1970, 1, 1)).TotalMilliseconds), "src", "data:image/jpeg;base64," + Convert.ToBase64String(x.Picture))).ToArray();
+        }
+    }
+
     byte[] Shot(int page) { var all = pictures; return page >= 0 && page < all.Length ? all[page] : null; }
 
     public override object Do(string action, object a)
@@ -73,6 +130,7 @@ class ClipService : Service
         {
             case "signIn": OpenSignIn(); return null;
             case "doneSignIn": FinishSignIn(); return null;
+            case "back": return Pasts((int)J.N(a, "page"));
             case "reload": lock (gate) { reloading = true; Close(); } return null;
         }
         return base.Do(action, a);
@@ -204,9 +262,13 @@ class ClipService : Service
                         // Charts draw in over a second or two after they appear.
                         if ((DateTime.UtcNow - loadedAt).TotalSeconds > 3 || status == "live")
                         {
-                            var shots = new byte[pages.Length][];
+                            var shots = new byte[pages.Length][]; var when = new DateTime[pages.Length]; var count = new int[pages.Length];
+                            if (pictures.Length == pages.Length) { pictures.CopyTo(shots, 0); taken.CopyTo(when, 0); changes.CopyTo(count, 0); }
+                            int[] due;
+                            lock (asked) due = Due(asked, when, pages.Length, DateTime.UtcNow);
                             for (int p = 0, at = 0; p < pages.Length; at += pages[p].Length, p++)
                             {
+                                if (!due.Contains(p)) continue;
                                 // The area around every part named for this screen.
                                 var parts = found.Skip(at).Take(pages[p].Length).Cast<object[]>().Select(b => b.Select(Convert.ToDouble).ToArray()).ToArray();
                                 double left = Math.Max(0, parts.Min(b => b[0])), top = Math.Max(0, parts.Min(b => b[1]));
@@ -216,10 +278,12 @@ class ClipService : Service
                                     "clip", J.O("x", left, "y", top, "width", Math.Min(3000, width), "height", Math.Min(2000, height), "scale", 1.5)));
                                 var stray = J.A(look, "heads").Cast<object[]>().Select(h => h.Select(Convert.ToDouble).ToArray())
                                     .Where(h => (int)h[0] != p && h[3] > left && h[1] < left + width && h[4] > top && h[2] < top + height).ToArray();
-                                shots[p] = Blank(Convert.FromBase64String(J.S(shot, "data")), stray, left, top, 1.5);
+                                var made = Blank(Convert.FromBase64String(J.S(shot, "data")), stray, left, top, 1.5);
+                                if (shots[p] == null || !made.SequenceEqual(shots[p])) count[p] = ++drawn;
+                                shots[p] = made; when[p] = DateTime.UtcNow;
+                                Remember(p, made);
                             }
-                            pictures = shots;
-                            pictureAt = DateTime.UtcNow;
+                            pictures = shots; taken = when; changes = count;
                             status = "live"; detail = "";
                         }
                     }
@@ -233,7 +297,7 @@ class ClipService : Service
                         status = "missing";
                         detail = titles.Length == 0 ? "Name the charts to show in the editor." : "Found " + J.N(look, "found") + " of " + titles.Length + " charts. Check their titles, or sign in again.";
                     }
-                    Thread.Sleep(status == "live" ? 4000 : 1500);
+                    newScreen.WaitOne(status == "live" ? 4000 : 1500);
                 }
             }
             if (status != "signin") { status = "off"; detail = ""; }

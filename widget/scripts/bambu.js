@@ -10,6 +10,40 @@ const BAMBU_STAGES = ['Printing', 'Levelling the bed', 'Heating the bed', 'Sweep
   'Calibrating motor noise', 'Paused: AMS lost', 'Paused: heatbreak fan too slow', 'Paused: chamber temperature problem', 'Cooling the chamber',
   'Paused by the G-code', 'Checking motor noise', 'Paused: nozzle covered in filament', 'Paused: cutter problem', 'Paused: first layer problem', 'Paused: nozzle clog'];
 
+// What the printer's error codes mean, worked out from Bambu Lab's own public list (e.bambulab.com/query.php, read
+// 2026-12-29). Codes that are not here are shown as they are. 0701 to 0707 are further AMS units with the same endings.
+const BAMBU_ERRORS = {
+  '0300-4000': 'Could not find the bed height, so the print stopped', '0300-4002': 'Bed levelling failed, so the print stopped', '0300-4005': 'The hotend fan is not running at the right speed',
+  '0300-4006': 'The nozzle is clogged', '0300-4008': 'The AMS could not change the filament', '0300-4009': 'Could not find the home position', '0300-400C': 'The print was cancelled',
+  '0300-400D': 'Could not carry on after the power cut', '0300-8000': 'Paused for an unknown reason. You can resume it', '0300-8001': 'Paused by you', '0300-8002': 'The first layer looks wrong. Check it before you resume',
+  '0300-8003': 'The print may have come loose (spaghetti). Check it before you resume', '0300-8004': 'The filament ran out. Load some more', '0300-8005': 'The front cover fell off. Put it back on',
+  '0300-8006': 'The build plate marker was not seen. Check the plate is straight', '0300-8007': 'The power went off during a print. Check it is still stuck down before you resume',
+  '0300-8008': 'Nozzle temperature problem', '0300-8009': 'Bed temperature problem', '0300-800A': 'Filament is piling up in the waste chute. Clear it', '0300-800B': 'The filament cutter is stuck',
+  '0300-800C': 'The printer missed some steps. Check nothing is blocking the print head', '0300-800D': 'Filament is not coming out properly', '0300-800E': 'The print file is gone. Check the storage card',
+  '0300-800F': 'The door is open', '0300-8010': 'The hotend fan is not running at the right speed', '0300-8011': 'The wrong build plate is fitted for this print', '0300-8013': 'Paused by the print file. Resume it when ready',
+  '0300-8014': 'The nozzle is covered in filament, or the build plate is not on properly', '0300-8016': 'The nozzle is clogged', '0300-8017': 'Something is on the bed. Clear it, then resume', '0300-8018': 'Chamber temperature problem',
+  '0300-8019': 'No build plate was found', '0500-4001': 'Could not reach Bambu Cloud', '0500-4003': 'The printer could not read the print file', '0500-4006': 'Not enough storage space for this print',
+  '0500-400B': 'The print file did not download. Check the network', '0500-400C': 'No storage card. Put one in and start again', '0500-400E': 'The print was cancelled', '0500-4015': 'Not enough storage space for this print',
+  '0500-4037': 'This file was sliced for another printer', '0500-4038': 'This file was sliced for another nozzle size', '0500-403F': 'The print did not download. Check the network', '0500-8013': 'The print file is gone. Check the storage card',
+  '0700-8001': 'Could not cut the filament. Check the cutter', '0700-8002': 'The filament cutter is stuck', '0700-8003': 'Could not pull the filament out of the extruder', '0700-8004': 'The AMS could not pull the filament back. Check the spool turns freely',
+  '0700-8005': 'The AMS could not feed the filament. Trim its end flat and put it back', '0700-8006': 'The filament is not reaching the extruder. Check for a tangle', '0700-8007': 'Filament is not coming out. The extruder may be clogged',
+  '0700-8010': 'The AMS motor is struggling. Check for a tangle or a stuck spool', '0700-8011': 'The AMS filament ran out. Put a new spool in the same slot', '0700-8013': 'Clearing out the old filament took too long. Check for a clog',
+  '07FF-8001': 'Could not cut the filament. Check the cutter', '07FF-8002': 'The filament cutter is stuck', '07FF-8004': 'Could not pull the filament back. Check the spool turns freely',
+  '07FF-8005': 'Could not feed the filament. Trim its end flat and check the spool', '07FF-8010': 'The spool on the back may be stuck', '07FF-8011': 'The filament on the back ran out. Load some more', '07FF-8013': 'Clearing out the old filament took too long. Check for a clog'
+};
+const bambuWords = (code) => BAMBU_ERRORS[String(code || '').replace(/^070[1-7]/, '0700')] || '';
+// Somebody cancelled or paused it: nothing is wrong.
+const bambuOwnDoing = (code) => /^(0300-400C|0500-400E|0300-8001)$/.test(code || '');
+// The printer's own messages (HMS) that are serious: the third group is 0001 or 0002 for those, higher for notes.
+const bambuSerious = (p) => ((p && p.alerts) || []).filter((a) => /^\w{4}-\w{4}-000[12]-/.test(a));
+// One line about what is wrong, or ''.
+function bambuTrouble(p) {
+  if (!p || !p.state) return '';
+  if (p.error && !bambuOwnDoing(p.error)) return bambuWords(p.error) || 'Error ' + p.error;
+  const a = bambuSerious(p);
+  return a.length ? 'Printer message ' + a[0] + (a.length > 1 ? ', +' + (a.length - 1) + ' more' : '') : '';
+}
+
 const bambuList = (d) => ((d || S.data).bambu && (d || S.data).bambu.printers) || [];
 const bambuFind = (serial, d) => { const all = bambuList(d); return all.find((p) => p.serial === serial) || (!serial ? all[0] : null) || null; };
 const bambuBusy = (p) => p && (p.state === 'running' || p.state === 'prepare' || p.state === 'pause');
@@ -19,14 +53,16 @@ function bambuStatus(p) {
   if (!p) return 'Not added';
   if (p.status === 'refused') return 'Access code refused';
   if (p.status === 'offline') return 'Offline';
-  if (!p.state) return 'Connecting...';
+  if (!p.state || p.status !== 'online') return 'Connecting...';
   if (p.error && p.state !== 'idle' && p.state !== 'finish') return 'Needs attention';
   if (bambuBusy(p) && p.stage > 0 && p.stage < BAMBU_STAGES.length) return BAMBU_STAGES[p.stage];
   return BAMBU_STATES[p.state] || p.state;
 }
 
-// "1 h 23 min left, done at 14:05"
+const bambuUp = (p) => !!p && p.status === 'online';
+// "1 h 23 min left, done at 14:05"; while the printer cannot be reached, when it was last heard.
 function bambuTime(p) {
+  if (p && p.state && !bambuUp(p)) return p.heard ? 'Last heard at ' + new Date(p.heard).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
   if (!p || !bambuBusy(p) || !p.remaining) return '';
   const m = Math.round(p.remaining), left = m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min';
   const done = new Date(Date.now() + m * 60000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -61,7 +97,8 @@ function bambuSheet(serial) {
   return openSheet(title, async () => {
     const p = bambuFind(serial);
     if (!p) return [{ title: 'No printer added yet', sub: 'Tap to add one', icon: 'printer', tap: () => { if (typeof connGo === 'function') connGo('bambu'); } }];
-    if (!p.state) return [{ title: bambuStatus(p), sub: p.problem || 'Waiting for the printer', icon: p.status === 'online' ? 'printer' : 'warning' }];
+    if (!p.state || !bambuUp(p)) return [{ title: bambuStatus(p), sub: p.problem || 'Waiting for the printer', icon: p.status === 'online' ? 'printer' : 'warning' },
+      ...(p.state ? [{ title: (BAMBU_STATES[p.state] || p.state) + (bambuBusy(p) ? ', ' + Math.round(p.percent) + '%' : '') + (p.job ? ': ' + p.job : ''), sub: bambuTime(p), icon: 'clock' }] : [])];
     const busy = bambuBusy(p);
     const watch = p.camera ? [{ title: 'Watch the camera', sub: 'Fills the screen; tap it to come back', icon: 'video', stay: true, tap: () => openCamera('bambu:' + p.serial) }] : [];
     const rows = [...watch,{ heading: 'Print', note: busy ? (p.job || 'Current print') + (p.layers ? ', layer ' + p.layer + ' of ' + p.layers : '') : 'Nothing printing right now' }];
@@ -71,9 +108,10 @@ function bambuSheet(serial) {
         : { title: 'Pause', sub: bambuTime(p), icon: 'pause', stay: true, tap: run('pause') });
       rows.push({ title: 'Stop the print', sub: 'Cancels it for good', icon: 'stop', confirm: true, stay: true, tap: run('stop') });
     } else rows.push({ title: bambuStatus(p), sub: p.job ? 'Last print: ' + p.job : '', icon: 'printer' });
+    if (tilesOfType('bambu').concat(tilesOfType('bambuCam')).some((t) => t.keepPrints)) rows.push({ title: 'Past prints', sub: 'With a picture of each', icon: 'clock', stay: true, tap: () => stillsSheet('print', 'bambu:' + p.serial, 'Past prints') });
     if (p.error || p.alerts.length) {
-      rows.push({ heading: 'Alerts', note: 'Codes from the printer; Bambu Handy and the printer screen explain them' });
-      if (p.error) rows.push({ title: 'Print error ' + p.error, icon: 'warning' });
+      rows.push({ heading: 'Alerts', note: 'Bambu Handy and the printer screen say more about each code' });
+      if (p.error) rows.push({ title: bambuWords(p.error) || 'Print error ' + p.error, sub: bambuWords(p.error) ? 'Code ' + p.error : '', icon: 'warning' });
       for (const a of p.alerts) rows.push({ title: 'HMS ' + a, icon: 'warning' });
     }
     rows.push({ heading: 'Speed', note: 'Changes the current print straight away' },
@@ -96,10 +134,58 @@ function bambuSheet(serial) {
 
 menus.bambu = ['3D printer', 'printer', () => bambuSheet('')];
 
-TOGGLES.bambuLight = ['Printer light', 'light', 'light', (d) => { const p = bambuFind('', d); return p && p.hasLight ? p.light : undefined; }, (on) => act('bambu', 'light', { on }), () => menus.bambu[2]()];
+TOGGLES.bambuLight = ['Printer light', 'light', 'light', (d) => { const p = bambuFind('', d); return bambuUp(p) && p.hasLight ? p.light : undefined; }, (on) => act('bambu', 'light', { on }), () => menus.bambu[2]()];
+
+// Pause, stop (second tap), light and speed for a tile, kept up to date by update(p).
+function bambuControls(t) {
+  const now = () => bambuFind(t.serial), serial = () => { const p = now(); return p ? p.serial : ''; };
+  const pause = h('button', { onclick: () => { const p = now(); act('bambu', p && p.state === 'pause' ? 'resume' : 'pause', { serial: serial() }); } }, icon('pause'), h('span', null, 'Pause'));
+  let armed = 0;
+  const calm = () => { setText(stop.lastChild, 'Stop'); stop.classList.remove('armed'); };
+  const stop = h('button', { onclick: () => {
+    if (Date.now() - armed > 3000) { armed = Date.now(); setText(stop.lastChild, 'Tap again'); stop.classList.add('armed'); setTimeout(calm, 3000); return; }
+    armed = 0;
+    calm();
+    act('bambu', 'stop', { serial: serial() });
+  } }, icon('stop'), h('span', null, 'Stop'));
+  const light = h('button', { onclick: () => { const p = now(); act('bambu', 'light', { serial: serial(), on: !(p && p.light) }); } }, icon('light'), h('span', null, 'Light'));
+  const speeds = BAMBU_SPEEDS.map(([v, name, note]) => h('button', { title: note, onclick: () => act('bambu', 'speed', { serial: serial(), value: v }) }, name));
+  const speed = h('button', { onclick: () => { const p = now(); openSheet('Print speed', async () => BAMBU_SPEEDS.map(([v, name, note]) => ({ title: name, sub: note, icon: 'gauge', active: !!p && p.speed === v, stay: true, choice: 'speed', tap: () => act('bambu', 'speed', { serial: serial(), value: v }) }))); } }, icon('gauge'), h('span', null, 'Speed'));
+  return { pause, stop, light, speed, speeds, update(p) {
+    const up = bambuUp(p), busy = bambuBusy(p) && up;
+    setIcon(pause.firstChild, p && p.state === 'pause' ? 'play' : 'pause');
+    setText(pause.lastChild, p && p.state === 'pause' ? 'Resume' : 'Pause');
+    pause.disabled = stop.disabled = speed.disabled = !busy;
+    light.hidden = !(p && p.hasLight);
+    light.disabled = !up;
+    light.classList.toggle('on', !!(p && p.light));
+    const set = BAMBU_SPEEDS.find(([v]) => p && p.speed === v);
+    setText(speed.lastChild, busy && set ? set[1] : 'Speed');
+    speeds.forEach((b, i) => { b.disabled = !busy; b.classList.toggle('on', busy && !!set && set[0] === BAMBU_SPEEDS[i][0]); });
+  } };
+}
+
+const BAMBU_POPS = [['popDone', 'Tell me when a print finishes', 'check'], ['popFailed', 'Tell me when a print fails', 'check'], ['popAttention', 'Tell me when the printer needs attention', 'check'],
+  ['popCool', 'Tell me when the plate has cooled', 'check'], ['coolAt', 'Cooled means a bed of', 'select', () => [['', '30\u00b0'], ['25', '25\u00b0'], ['35', '35\u00b0'], ['40', '40\u00b0']], (t) => t.popCool],
+  ['popLow', 'Tell me when a spool is nearly empty', 'check'],
+  ['popPhoto', 'Show the camera when a print ends', 'check', null, (t) => t.popDone || t.popFailed], ['photoLight', 'Turn the printer\'s light on for that picture', 'check', null, (t) => (t.popDone || t.popFailed) && (t.popPhoto || t.keepPrints)],
+  ['keepPrints', 'Keep a list of past prints (on this PC, pictures for 7 days)', 'check']];
+
+// Cooling after a print, for a tile that asks (popCool): the bed's temperature now, or 0 when it is cool, somebody is
+// heating it, or it has been two hours (a warm room may never get there).
+const bambuHot = {}; // serial: since when it has been seen cooling
+const bambuCoolAt = (t) => Number(t.coolAt) || 30;
+function bambuCooling(p, at) {
+  const over = p && (p.state === 'finish' || p.state === 'failed') && p.bed;
+  if (!over || p.bed.target > 0 || p.bed.now <= at) return 0;
+  const since = bambuHot[p.serial] || (bambuHot[p.serial] = Date.now());
+  return Date.now() - since > 7200000 ? 0 : p.bed.now;
+}
+const bambuKept = (key) => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch (e) { return {}; } };
+const bambuKeep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* storage off: only until a reload */ } };
 
 TYPES.bambu = {
-  fields: [['serial', 'Printer', 'select', () => [['', 'The first printer'], ...bambuList().map((p) => [p.serial, p.name])]], ['label', 'Title', 'text'], ['camera', 'Show the camera (hides itself when the printer sends no picture)', 'check']],
+  fields: [['serial', 'Printer', 'select', () => [['', 'The first printer'], ...bambuList().map((p) => [p.serial, p.name])]], ['label', 'Title', 'text'], ['camera', 'Show the camera (hides itself when the printer sends no picture)', 'check'], ...BAMBU_POPS],
   build(t, node, spot) {
     if (t.camera === undefined) t.camera = !t.noCamera; // on unless turned off
     const cam = h('div.bambuCam');
@@ -123,42 +209,43 @@ TYPES.bambu = {
       else if (Date.now() - born > 5000) clearInterval(watch); // the tile was replaced
     }, 2000);
     const title = h('b'), status = h('span.sub');
-    const percent = h('b'), job = h('span.bambuJob'), layer = h('span.sub'), time = h('span.sub');
+    const percent = h('b'), value = h('span.value', null, percent, h('small', null, '%')), job = h('span.bambuJob'), layer = h('span.sub'), time = h('span.sub');
     const temps = h('div.bambuTemps'), spools = h('div.bambuSpools');
-    const pause = h('button', { onclick: () => { const p = bambuFind(t.serial); act('bambu', p && p.state === 'pause' ? 'resume' : 'pause', { serial: p ? p.serial : '' }); } }, icon('pause'), h('span', null, 'Pause'));
-    let armed = 0;
-    const stop = h('button', { onclick: () => {
-      const p = bambuFind(t.serial);
-      if (Date.now() - armed > 3000) { armed = Date.now(); setText(stop.lastChild, 'Tap again'); setTimeout(() => setText(stop.lastChild, 'Stop'), 3000); return; }
-      armed = 0;
-      setText(stop.lastChild, 'Stop');
-      act('bambu', 'stop', { serial: p ? p.serial : '' });
-    } }, icon('stop'), h('span', null, 'Stop'));
-    const light = h('button', { onclick: () => { const p = bambuFind(t.serial); act('bambu', 'light', { serial: p ? p.serial : '', on: !(p && p.light) }); } }, icon('light'), h('span', null, 'Light'));
+    const c = bambuControls(t), trouble = h('span.bambuTrouble', { hidden: true });
+    // Every speed in one row where there is height for it; one button that opens them on a lower tile.
+    const speedRow = spot.w >= 8 && spot.h >= 5 ? h('div.bambuButtons.bambuSpeeds', null, ...c.speeds) : null;
+    const setup = typeof connSetupButton === 'function' ? connSetupButton('bambu', 'Add printer', 'add') : null;
     node.classList.add('bambu');
     node.classList.toggle('short', spot.h < 3);
     node.classList.toggle('narrow', spot.w < 6);
+    node.classList.toggle('low', spot.h === 3);
     node.append(cam, h('div.bambuInfo', null,
       h('div.top', null, icon('printer'), title, status, press('more', 'Printer controls', () => bambuSheet(t.serial))),
-      h('div.bambuMain', null, h('span.value', null, percent, h('small', null, '%')), h('div.bambuWhat', null, job, layer, time)),
+      h('div.bambuMain', null, value, h('div.bambuWhat', null, job, trouble, layer, time), setup),
       h('div.bambuBar'),
-      temps, spools,
-      h('div.bambuButtons', null, pause, stop, light)));
+      temps, spools, speedRow,
+      h('div.bambuButtons', null, c.pause, c.stop, c.light, spot.w >= 8 && !speedRow && c.speed)));
     return (d) => {
       const p = bambuFind(t.serial, d), busy = bambuBusy(p), shown = !!(p && p.state);
       // The camera sits beside the details when the tile has room for both.
       camera(p);
       setText(title, t.label || (p ? p.name : 'Bambu Lab printer'));
-      setText(status, bambuStatus(p));
+      const failed = !p && d && d.bambu && d.bambu.error;
+      setText(status, p ? bambuStatus(p) : failed ? 'Not answering' : d && d.bambu ? 'Not added' : '');
       node.classList.toggle('missing', !shown || p.status !== 'online');
       node.classList.toggle('idle', !busy);
-      node.classList.toggle('alert', !!(p && p.error));
+      const wrong = bambuTrouble(p);
+      node.classList.toggle('alert', !!(p && p.error) || !!wrong);
+      setText(trouble, wrong);
+      trouble.hidden = !wrong;
+      if (setup) setup.hidden = !!p || !(d && d.bambu) || !!failed;
       const pct = p && (busy || p.state === 'finish') ? p.percent : 0;
       node.style.setProperty('--level', pct / 100);
-      setText(percent, shown && (busy || p.state === 'finish') ? Math.round(pct) : '-');
-      setText(job, !p ? 'Add your printer under Connections' : !shown ? p.problem || 'Waiting for the printer' : p.job || (busy ? 'Printing' : 'Nothing printing'));
+      value.hidden = !(shown && (busy || p.state === 'finish'));
+      setText(percent, Math.round(pct));
+      setText(job, !p ? (failed ? 'The printer could not be read: ' + failed : d && d.bambu ? 'No printer added yet' : 'Loading') : !shown ? p.problem || 'Waiting for the printer' : p.job || (busy ? 'Printing' : 'Nothing printing'));
       setText(layer, busy && p.layers ? 'Layer ' + p.layer + ' of ' + p.layers : '');
-      setText(time, busy ? bambuTime(p) : p && p.state === 'finish' ? 'Finished' : '');
+      setText(time, busy || shown && !bambuUp(p) ? (spot.w < 5 ? bambuTime(p).replace(/, done at.*/, '') : bambuTime(p)) : t.popCool && bambuCooling(p, bambuCoolAt(t)) ? 'Cooling, ' + p.bed.now + '\u00b0' : p && p.state === 'finish' ? 'Finished' : '');
       const tempText = !shown ? [] : [...p.nozzles.map((n, i) => [p.nozzles.length > 1 ? (i === 0 ? 'R' : 'L') : 'Nozzle', n]), ['Bed', p.bed], ['Chamber', p.chamber]].filter(([, v]) => v);
       const key = JSON.stringify(tempText);
       if (temps.dataset.key !== key) {
@@ -175,11 +262,7 @@ TYPES.bambu = {
           return chip;
         }));
       }
-      setIcon(pause.firstChild, p && p.state === 'pause' ? 'play' : 'pause');
-      setText(pause.lastChild, p && p.state === 'pause' ? 'Resume' : 'Pause');
-      pause.disabled = stop.disabled = !busy;
-      light.hidden = !(p && p.hasLight);
-      light.classList.toggle('on', !!(p && p.light));
+      c.update(p);
     };
   }
 };
@@ -188,18 +271,113 @@ const bambuCameraName = (id) => ((bambuFind(id.slice(6)) || {}).name || 'Printer
 
 // Just the printer's camera, kept apart from the CCTV cameras.
 TYPES.bambuCam = {
-  fields: [['serial', 'Printer', 'select', () => [['', 'The first printer'], ...bambuList().map((p) => [p.serial, p.name])]]],
+  fields: [['serial', 'Printer', 'select', () => [['', 'The first printer'], ...bambuList().map((p) => [p.serial, p.name])]], ...BAMBU_POPS],
   build(t, node, spot) {
     let showing; // undefined, so the first draw happens even with no printer (id null)
     node.classList.add('camerasTile', 'bambuCamTile');
+    // A slim strip under the picture: how far the print is, and its light, pause and stop.
+    const c = bambuControls(t), percent = h('b'), left = h('span.sub');
+    const strip = h('div.bambuStrip', { hidden: true }, h('div.bambuStripText', null, percent, left), h('div.bambuButtons', null, c.light, c.pause, c.stop));
+    const room = spot.w >= 4 && spot.h >= 3;
+    node.classList.toggle('narrow', spot.w < 6);
     return (d) => {
-      const p = bambuFind(t.serial, d), id = p ? 'bambu:' + p.serial : null;
-      if (id === showing) return;
-      showing = id;
-      node.replaceChildren(id ? cameraWall([id], spot.w, spot.h, () => openCamera(id)) : h('p.problem', null, 'Add your printer in the editor under Connections.'));
+      const p = bambuFind(t.serial, d), failed = d && d.bambu && d.bambu.error, id = p ? 'bambu:' + p.serial : failed ? 'failed' : d && d.bambu ? null : 'loading';
+      if (id !== showing) {
+        showing = id;
+        node.replaceChildren(...(p ? [cameraWall([id], spot.w, spot.h, () => openCamera(id)), strip] : id ? [h('p.problem', null, failed ? 'The printer could not be read: ' + failed : 'Loading')]
+          : [h('div.camEmpty', null, h('b', null, 'No printer yet'), h('span', null, 'Add your Bambu Lab printer once and its camera shows here.'), typeof connSetupButton === 'function' && connSetupButton('bambu', 'Add printer', 'add'))]));
+      }
+      const up = bambuUp(p), busy = bambuBusy(p) && up, m = busy && p.remaining ? Math.round(p.remaining) : 0;
+      strip.hidden = !room || !p || !p.state;
+      if (strip.hidden) return;
+      setText(percent, busy ? Math.round(p.percent) + '%' : bambuStatus(p));
+      setText(left, !up ? bambuTime(p) : bambuTrouble(p) || (m ? (m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min') + ' left' : busy ? bambuStatus(p) : t.popCool && bambuCooling(p, bambuCoolAt(t)) ? 'Cooling, ' + p.bed.now + '\u00b0' : ''));
+      c.pause.hidden = c.stop.hidden = !busy;
+      c.update(p);
     };
   }
 };
+
+/* ---------- Pop-ups and sounds: finished, failed, needs attention ---------- */
+
+SOUND_KINDS.push(['bambu', '3D printer alerts', '3D printer']);
+SOUND_PARTS.bambu = [['done', 'A print finishes'], ['failed', 'A print fails'], ['attention', 'The printer needs attention'], ['cool', 'The plate has cooled'], ['low', 'A spool is nearly empty']];
+Object.assign(SOUND_DEFAULTS, { bambu_done: 'allclear', bambu_failed: 'pulse', bambu_attention: 'headsup' });
+Object.assign(SOUND_SUGGEST, { bambu_done: 'allclear', bambu_failed: 'pulse', bambu_attention: 'headsup' });
+ALERT_NAMES.bambu = '3D printer';
+
+// Only printers that a tile on this panel shows, and only what changes while the panel is open: the first look at a
+// printer just notes how it is. The companion sends such changes whatever page is up (Bambu.cs, Changed). Each kind is switched on by the tile: a newly added one has them on, one from before 2.59.0 stays quiet.
+const bambuWas = {}, BAMBU_FROM = 'cc-bambu-from', BAMBU_LOW = 'cc-bambu-low';
+// A print has ended: its camera in the pop-up and a line under Past prints, whichever the tile asks for. Gives back whether the pop-up showed.
+function bambuEnded(p, mine, asks, a) {
+  const from = bambuKept(BAMBU_FROM)[p.serial], m = from && from.job === p.job ? Math.round((Date.now() - from.at) / 60000) : 0;
+  const took = m > 0 ? 'Took ' + (m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min') : '', note = [p.state === 'finish' ? 'Finished' : bambuOwnDoing(p.error) ? 'Cancelled' : 'Failed', took.toLowerCase()].filter(Boolean).join(', ');
+  const id = 'bambu:' + p.serial, keeps = mine.some((t) => t.keepPrints), name = p.job || 'A print', shows = asks && mine.some((t) => t.popPhoto) && p.camera;
+  const lit = p.hasLight && !p.light && p.camera && (shows || keeps) && mine.some((t) => t.photoLight);
+  if (lit) act('bambu', 'light', { serial: p.serial, on: true });
+  const dark = () => { if (lit) act('bambu', 'light', { serial: p.serial, on: false }); };
+  const keep = (anyway) => keepPicture('print', id, name, note, anyway);
+  const shown = shows && cameraAlert({ kind: 'bambu', ...a, sub: a.sub || took, id, tap: () => bambuSheet(p.serial), tapLabel: 'Printer', keep: () => setTimeout(async () => { if (keeps) await keep(true); dark(); }, lit ? 4000 : 1500) });
+  if (shown === true) return true;
+  if (!keeps) dark(); else if (!p.camera) keep(true); else cameraReady(id, (live) => setTimeout(async () => { await keep(true); dark(); }, live ? 2500 : 0)); // nobody sees it, but the picture is wanted
+  return !!shown;
+}
+// Spools the printer itself can judge, once each until a fuller one is in that slot.
+function bambuLowSpools(p, mine) {
+  if (!mine.some((t) => t.popLow)) return;
+  const told = bambuKept(BAMBU_LOW);
+  let changed = false;
+  for (const s of p.spools || []) {
+    const key = p.serial + ':' + s.unit + '.' + s.slot, what = s.type + s.color;
+    if (s.empty || s.tagged === false || s.remain < 0) continue;
+    if (s.remain > 20 && told[key]) { delete told[key]; changed = true; }
+    if (s.remain > 10 || told[key] === what) continue;
+    told[key] = what; changed = true;
+    const name = s.name || s.type, list = typeof hassLists === 'function' ? hassLists()[0] : '';
+    devAlert({ kind: 'bambu', mark: '🧵', word: 'SPOOL NEARLY EMPTY', line: name + ', ' + bambuPlace(s), sub: 'About ' + s.remain + '% left, the printer says', color: '#f5a524', tap: () => bambuSheet(p.serial),
+      more: list ? ['Add to list', () => hassTodoAdd(list, name + ' filament')] : null });
+    alertSound('bambu', 'low:' + key + ':' + Date.now(), '', name + ' nearly empty');
+    break; // one pop-up at a time; another low spool follows on the next look
+  }
+  if (changed) bambuKeep(BAMBU_LOW, told);
+}
+const bambuPick = () => bambuList().map((p) => [p.serial, p.name]);
+watchFor({ group: '3D printer', needs: [], events: { 'bambu:done': { label: 'A print finishes', pick: bambuPick }, 'bambu:failed': { label: 'A print fails', pick: bambuPick }, 'bambu:start': { label: 'A print starts', pick: bambuPick } } });
+function checkBambu() {
+  const tiles = tilesOfType('bambu').concat(tilesOfType('bambuCam')), ruled = ruleOn('bambu:');
+  if (!tiles.length && !ruled) return;
+  for (const p of bambuList()) {
+    if (p.status !== 'online' || !p.state) continue;
+    const mine = tiles.filter((t) => bambuFind(t.serial) === p);
+    if (!mine.length && !ruled) continue;
+    const error = p.error && !bambuOwnDoing(p.error) ? p.error : '';
+    const stuck = p.state === 'pause' && /^Paused(:| by the G)/.test(BAMBU_STAGES[p.stage] || '') ? BAMBU_STAGES[p.stage].replace(/^Paused: (.)/, (x, c) => c.toUpperCase()) : '';
+    const now = { state: p.state, wrong: error || stuck }, was = bambuWas[p.serial];
+    bambuWas[p.serial] = now;
+    now.hot = Math.max(0, ...mine.filter((t) => t.popCool).map((t) => bambuCooling(p, bambuCoolAt(t))));
+    if (!/^(finish|failed)$/.test(p.state)) delete bambuHot[p.serial];
+    bambuLowSpools(p, mine);
+    if (!was) continue;
+    const busy = (s) => /^(running|prepare|pause)$/.test(s);
+    if (busy(p.state) !== busy(was.state) && (busy(p.state) || p.state === 'finish' || (p.state === 'failed' && !bambuOwnDoing(p.error)))) happened('bambu:' + (busy(p.state) ? 'start' : p.state === 'finish' ? 'done' : 'failed'), p.serial);
+    if ((p.state === 'running' || p.state === 'prepare') && !/^(running|prepare|pause)$/.test(was.state)) bambuKeep(BAMBU_FROM, { ...bambuKept(BAMBU_FROM), [p.serial]: { job: p.job, at: Date.now() } });
+    const ended = (now.state === 'finish' || now.state === 'failed') && was.state !== now.state && /^(running|prepare|pause)$/.test(was.state);
+    const pop = (part, key, mark, word, sub, color) => {
+      const asks = mine.some((t) => t[key]), line = p.name + (p.job ? ': ' + p.job : '');
+      const pictured = ended && (key === 'popDone' || key === 'popFailed') && bambuEnded(p, mine, asks, { mark, word, line, sub, color });
+      if (!asks) return;
+      if (!pictured) devAlert({ kind: 'bambu', mark, word, line, sub, color, tap: () => bambuSheet(p.serial) });
+      alertSound('bambu', part + ':' + p.serial + ':' + Date.now(), '', p.name + ' ' + word.toLowerCase());
+    };
+    if (now.state === 'finish' && was.state !== 'finish') pop('done', 'popDone', '✅', 'PRINT FINISHED', '', '#30a46c');
+    else if (was.hot && !now.hot && was.state === now.state && p.bed && !(p.bed.target > 0) && p.bed.now <= Math.max(...mine.filter((t) => t.popCool).map(bambuCoolAt))) pop('cool', 'popCool', '❄️', 'PLATE HAS COOLED', 'The bed is at ' + p.bed.now + '\u00b0', '#00a2c7');
+    else if (now.state === 'failed' && was.state !== 'failed') { if (bambuOwnDoing(p.error)) { if (ended) bambuEnded(p, mine, false, {}); } else pop('failed', 'popFailed', '❌', 'PRINT FAILED', error ? bambuTrouble(p) : '', '#e5484d'); }
+    else if (now.wrong && now.wrong !== was.wrong && p.state !== 'failed') pop('attention', 'popAttention', '⚠️', 'NEEDS ATTENTION', error ? bambuTrouble(p) : stuck, '#f5a524');
+  }
+}
+setInterval(() => { try { if (S.config && S.online) checkBambu(); } catch (e) { console.error(e); } }, 1000);
+Object.assign(TILE_SHARE, { bambu: ['camera', 'popDone', 'popFailed', 'popAttention', 'popCool', 'coolAt', 'popLow', 'popPhoto', 'photoLight', 'keepPrints'], bambuCam: ['popDone', 'popFailed', 'popAttention', 'popCool', 'coolAt', 'popLow', 'popPhoto', 'photoLight', 'keepPrints'] });
 
 // For the editor's Connections drawer.
 function bambuCard() {
@@ -247,7 +425,7 @@ function bambuCard() {
 }
 
 CATALOG.push(
-  ['Bambu Lab printers', '3D printer', 'printer', { type: 'bambu', w: 10, h: 4, camera: true }],
-  ['Bambu Lab printers', 'Printer camera', 'video', { type: 'bambuCam', w: 6, h: 4 }],
+  ['Bambu Lab printers', '3D printer', 'printer', { type: 'bambu', w: 10, h: 4, camera: true, popDone: true, popFailed: true, popAttention: true }],
+  ['Bambu Lab printers', 'Printer camera', 'video', { type: 'bambuCam', w: 6, h: 4, popDone: true, popFailed: true, popAttention: true }],
   ['Bambu Lab printers', 'Printer menu', 'printer', { type: 'menu', what: 'bambu', w: 2, h: 2 }],
   ['Bambu Lab printers', 'Printer light', 'light', { type: 'toggle', what: 'bambuLight', w: 2, h: 2 }]);

@@ -8,11 +8,12 @@ function tilesOfType(type) {
   return found;
 }
 
-// A small card at the top of the panel for a few seconds, with no sound. Tapping it runs tap().
+// A small card at the top of the panel for a few seconds, with no sound. Tapping it runs tap(). through: shown even while pop-ups are held.
 function devAlert(a) {
   if (inWidget && typeof slotIsReal === 'function' && !slotIsReal()) return;
   const kind = a.kind || 'controllers'; // which app it is from, for its Mute
   if (alertMuted(kind)) return;
+  if (!a.through && alertHold(kind, a)) return; // held for now: it is on the list (happens.js)
   const old = $('devAlert');
   if (old) old.remove();
   const box = h('div.spAlert.small.noSwipe.devAlert', { id: 'devAlert', style: { '--team': a.color || 'var(--accent)' } },
@@ -23,7 +24,7 @@ function devAlert(a) {
     a.more ? h('button.pill.saMore', { onclick: () => { close(); a.more[1](); } }, a.more[0]) : null);
   let gone = false;
   const close = () => { if (gone) return; gone = true; box.classList.add('out'); setTimeout(() => box.remove(), 350); };
-  alertControls(box, close, kind);
+  alertControls(box, close, kind, true);
   $('stage').append(box);
   alertLater(box, close, 6000);
 }
@@ -37,6 +38,21 @@ const padLow = new Set();
 function padBattery(p) {
   if (p.battery === null || p.battery === undefined) return p.power === 'notpresent' ? 'Wired' : 'Connected';
   return (p.power === 'charging' ? 'Charging ' : '') + p.battery + '%';
+}
+
+// "about 9 h left", once the companion has watched the level fall far enough to say (Controllers.cs).
+const padLeft = (p) => (p.left ? 'about ' + (p.left < 60 ? p.left + ' min' : Math.round(p.left / 30) / 2 + ' h') + ' left' : '');
+const padWord = (d) => { const c = (d || S.data).controllers; return !c ? 'Looking for controllers...' : c.error ? 'Controllers could not be read just now.' : 'No controller connected. Turn one on, or plug it in.'; };
+
+// Every controller, however many the tile has room for, and Windows' own pages for them.
+function padSheet() {
+  const go = (text, args) => pick('actions', 'run', { steps: [{ kind: 'open', text, args: args || '' }] });
+  return openSheet('Controllers', async () => [
+    ...(padsNow().length ? padsNow().map((p) => ({ title: p.name, sub: [p.scuf ? 'Battery not reported' : padBattery(p), padLeft(p), p.wireless ? 'Wireless' : 'Wired'].filter((x, i, all) => x && all.indexOf(x) === i).join(', '), icon: 'game', stay: true })) : [{ title: padWord(), icon: 'game', stay: true }]),
+    { heading: 'On your PC', note: 'These open on your main screen' },
+    { title: 'Test sticks and buttons', sub: 'Pick one there, then Properties', icon: 'gauge', tap: go('control.exe', 'joy.cpl') },
+    { title: 'Bluetooth settings', sub: 'To pair or connect a controller', icon: 'bluetooth', tap: go('ms-settings:bluetooth') }
+  ]);
 }
 
 // Sounds for these pop-ups, chosen under Sounds (silent until one is picked).
@@ -63,26 +79,34 @@ function checkControllers() {
 TYPES.controllers = {
   fields: [['label', 'Title', 'text'], ['warnAt', 'Warn at (% battery, 15 if empty)', 'number'], ['noPopups', 'Pop-up when a battery is low', 'checkOff']],
   compact: { label: 'Controllers', icon: 'game', when: (s) => s.w <= 3 && s.h <= 2,
-    summary: (d) => { const p = padsNow(d); return p.length ? p.map((x) => padBattery(x)).join(' · ') : 'None connected'; } },
+    summary: (d) => { const p = padsNow(d); return p.length ? p.map((x) => padBattery(x)).join(' · ') : !d.controllers || d.controllers.error ? 'No reading yet' : 'None connected'; } },
   build(t, node, spot) {
     const list = h('div.padList');
     node.classList.add('pads');
-    node.append(h('div.top', null, icon('game'), h('b', null, t.label || 'Controllers')), list);
+    node.append(h('div.top', null, icon('game'), h('b', null, t.label || 'Controllers'), press('more', 'All controllers and settings', padSheet)), list);
     let key = '';
     return (d) => {
-      const pads = padsNow(d);
-      const next = JSON.stringify(pads);
+      const pads = padsNow(d), word = padWord(d), here = () => key === next;
+      const next = JSON.stringify([pads, word]);
       if (next === key) return;
       key = next;
       node.classList.toggle('missing', !pads.length);
-      if (!pads.length) { list.replaceChildren(h('div.padEmpty.sub', null, 'No controller connected. Turn one on, or plug it in.')); return; }
-      list.replaceChildren(...pads.slice(0, Math.max(1, Math.floor(spot.h * 1.5))).map((p) => {
+      if (!pads.length) { list.replaceChildren(h('div.padEmpty.sub', null, word)); return; }
+      // The last place says how many more there are, when they do not all fit.
+      const draw = (fit) => list.replaceChildren(...pads.slice(0, fit).map((p) => {
         const known = p.battery !== null && p.battery !== undefined;
         return h('div.budsSide.padRow' + (known ? '' : '.unknown') + (known && p.battery <= (Number(t.warnAt) > 0 ? Number(t.warnAt) : 15) ? '.low' : ''), { style: { '--level': known ? p.battery / 100 : 0 } },
           h('span.budsKey', null, p.name),
           h('span.value', null, h('b', null, known ? String(p.battery) : 'On'), known ? h('small', null, '%') : null),
-          h('span.sub', null, known ? (p.power === 'charging' ? 'Charging' : p.wireless ? 'Wireless' : '') : p.scuf ? 'Battery not reported' : padBattery(p)));
-      }));
+          h('span.sub', null, known ? (p.power === 'charging' ? 'Charging' : padLeft(p) || (p.wireless ? 'Wireless' : '')) : p.scuf ? 'Battery not reported' : padBattery(p)));
+      }), pads.length > fit ? h('button.padMore', { onclick: padSheet }, '+' + (pads.length - fit) + ' more') : '');
+      const trim = (fit) => {
+        draw(fit);
+        const end = list.lastElementChild;
+        if (fit > 1 && end && end.getBoundingClientRect().bottom > list.getBoundingClientRect().bottom + 1) trim(fit - 1);
+      };
+      trim(pads.length);
+      requestAnimationFrame(() => { if (here()) trim(pads.length); }); // measured again once the tile is on the panel
     };
   }
 };
@@ -91,7 +115,7 @@ TYPES.controllers = {
 CATALOG.push(['Games and controllers', 'Controller battery', 'game', { type: 'controllers', w: 4, h: 3 }]);
 
 // Pop-ups run whatever page is showing, from the data the panel already polls.
-setInterval(() => { try { if (S.config) checkControllers(); } catch (e) { console.error(e); } }, 2000);
+setInterval(() => { try { if (S.config) { checkControllers(); checkBuds(); } } catch (e) { console.error(e); } }, 2000);
 
 /* ---------- Top bar part (bar.js): controller batteries ---------- */
-barSummaryPart('controllers', 'controllers', { label: 'Controller batteries', group: 'Games and controllers', quiet: ['None connected'] });
+barSummaryPart('controllers', 'controllers', { label: 'Controller batteries', group: 'Games and controllers', quiet: ['None connected', 'No reading yet'] });

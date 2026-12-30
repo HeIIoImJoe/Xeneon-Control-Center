@@ -13,6 +13,9 @@ const IT_FEEDS = [['kev', 'Exploited (CISA)'], ['high', 'High scores'], ['nvd', 
 const itData = (d) => (d || S.data).it || {};
 const IT_THREAT_MAP = 'https://securitycenter.sonicwall.com/m/page/capture-labs-threat-metrics';
 const itOpen = (url) => { act('it', 'open', { url }); toast('Opened in the browser on your PC.'); };
+// No answer for this tile yet: why, in place of "nothing set up". '' once the companion has answered for it.
+const itWait = (d, map, t) => { const it = itData(d); return (it[map] || {})[t.id] ? '' : it.error ? 'Could not be read' : 'Loading...'; };
+const itWaitBox = (why, d) => itEmpty(why, why === 'Loading...' ? 'Waiting for the first answer.' : itData(d).error);
 const itDot = (level) => h('i.itDot', { 'data-level': level });
 const itHead = (name, title, ...more) => h('div.top', null, icon(name), h('b', null, title), ...more);
 
@@ -90,19 +93,34 @@ function itStatusSummary(list) {
   if (bad) return bad + ' with problems';
   if (list.some((s) => s.level === 'wait')) return 'Checking...';
   const unknown = list.filter((s) => s.level === 'unknown').length;
-  return unknown ? unknown + ' not reachable' : list.length ? 'All running' : '';
+  if (unknown) return unknown + ' not reachable';
+  const maint = list.filter((s) => s.level === 'maint').length;
+  return maint ? maint + ' in maintenance' : list.length ? 'All running' : '';
+}
+
+// The trouble going on now, and the earlier ones this PC saw (kept by the companion).
+const itPast = (d, id) => ((itData(d).past || {})[id] || []);
+function itTroubleFor(d, s) {
+  const now = itPast(d, s.id)[0];
+  return now && !now.to && (s.level === 'major' || s.level === 'minor') ? 'for ' + (now.atLeast ? 'at least ' : '') + (Date.now() - now.from < 60000 ? 'under a minute' : itSince(now.from)) : '';
+}
+function itPastRow(x) {
+  const from = new Date(x.from), mins = Math.round((x.to - x.from) / 60000);
+  return { title: from.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + from.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' · ' + (x.atLeast ? 'at least ' : '') + (mins < 1 ? 'a minute' : itSince(Date.now() - mins * 60000)), sub: x.text, icon: 'clock', stay: true };
 }
 
 function itStatusSheet(s) {
   return openSheet(s.name, async () => {
-    const now = (itData().status || {})[s.id] || s;
+    const now = (itData().status || {})[s.id] || s, past = itPast(null, s.id).filter((x) => x.to), lasting = itTroubleFor(null, now);
     return [
-      { heading: now.text, note: now.items.length ? '' : 'Nothing listed on the status page' },
+      { heading: now.text, note: [lasting, now.items.length ? '' : 'Nothing listed on the status page'].filter(Boolean).join(' · ') },
       ...now.items.map((x) => ({ title: x.title, sub: x.sub, icon: 'warning', stay: !x.link, tap: x.link ? () => itOpen(x.link) : null })),
       { heading: 'Open' },
       { title: 'Open the status page', sub: 'In the browser on your PC', icon: 'open', tap: () => itOpen(now.link) },
       IT_GUIDE_FOR[now.id] ? { title: 'Quick fixes', sub: 'When it is your end, not theirs', icon: 'gauge', tap: () => itGuidePop(IT_GUIDE_FOR[now.id]) } : null,
-      { title: 'Check Downdetector', sub: 'Reports from other users, in the browser on your PC', icon: 'open', tap: () => itOpen('https://downdetector.co.uk/') }
+      { title: 'Check Downdetector', sub: 'Reports from other users, in the browser on your PC', icon: 'open', tap: () => itOpen('https://downdetector.co.uk/') },
+      ...((itData().loud || []).includes(now.id) ? itPauseRows(now.id, (itData().paused || {})[now.id], now.level === 'minor' || now.level === 'major') : []),
+      ...(past.length ? [{ heading: 'Earlier trouble', note: 'Seen by this PC while the app was running' }, ...past.map(itPastRow)] : [])
     ].filter(Boolean);
   });
 }
@@ -115,7 +133,7 @@ TYPES.itstatus = {
     ['nableRegions', 'N-able: only these regions (Americas, Europe, APAC). Global services always show. Empty for all', 'text'],
     ['nableProducts', 'N-able: only these products (e.g. N-central, N-sight, Cove, Take Control). Empty for all', 'text'],
     ['quiet', 'No pop-ups from this tile\'s services', 'check']],
-  compact: { label: 'Service status', icon: 'shield', when: (s) => s.w <= 3 && s.h <= 2, summary: (d, t) => itStatusSummary(itStatusList(d, t)) },
+  compact: { label: 'Service status', icon: 'shield', when: (s) => s.w <= 3 && s.h <= 2, summary: (d, t) => itWait(d, 'statusTiles', t) || itStatusSummary(itStatusList(d, t)) || 'Nothing pinned' },
   build(t, node) {
     const summary = h('span.sub'), body = h('div.itBody.itStatus');
     node.classList.add('itTile');
@@ -123,16 +141,19 @@ TYPES.itstatus = {
     return (d) => {
       const list = itStatusList(d, t).slice().sort((a, b) => IT_LEVELS[a.level] - IT_LEVELS[b.level]);
       setText(summary, itStatusSummary(list));
-      itDraw(body, list, () => list.length
-        ? list.map((s) => h('button.itCard', { 'data-level': s.level, onclick: () => itStatusSheet(s) }, itDot(s.level), h('div', null, h('b', null, s.name), h('span.sub', null, s.text))))
-        : [itEmpty('Nothing pinned', 'Choose services in this tile\'s settings.')]);
+      const lasting = list.map((s) => itTroubleFor(d, s)), held = list.map((s) => itPaused((itData(d).paused || {})[s.id]));
+      const why = itWait(d, 'statusTiles', t);
+      itDraw(body, [list, lasting, why, held], () => list.length
+        ? list.map((s, i) => h('button.itCard', { 'data-level': held[i] ? 'paused' : s.level, onclick: () => itStatusSheet(s) }, itDot(held[i] ? 'wait' : s.level), h('div', null, h('b', null, s.name), h('span.sub', null, [held[i], s.text].filter(Boolean).join(' · ')), lasting[i] ? h('span.sub.itLasting', null, lasting[i]) : null)))
+        : [why ? itWaitBox(why, d) : itEmpty('Nothing pinned', 'Choose services in this tile\'s settings.')]);
     };
   }
 };
 
 /* ---------- Monitors ---------- */
 
-const IT_KINDS = { ping: 'Ping', tcp: 'TCP port', http: 'Web', dns: 'DNS', tls: 'Certificate', snmp: 'SNMP' };
+const IT_KINDS = { ping: 'Ping', tcp: 'TCP port', http: 'Web', dns: 'DNS', tls: 'Certificate', snmp: 'SNMP', domain: 'Domain', support: 'Support date' };
+const itDated = (m) => m.kind === 'domain' || m.kind === 'support';
 
 const itMonList = (d, t) => {
   const it = itData(d);
@@ -167,46 +188,135 @@ function itSpark(values) {
   return svg;
 }
 
+// "99.8% · 24 h": checks answered, out of the hours there are checks for.
+const itUptime = (m) => { const u = m.uptime; return u && u.day !== null && u.dayChecks >= 5 ? u.day + '% · ' + (u.hours >= 23 ? 24 : u.hours) + ' h' : ''; };
+
+// Asks for a check, then draws the open sheet again with its answer.
+async function itCheckNow(key) {
+  const at = () => ((itData().monitors || {})[key] || {}).at, was = at(), top = $('sheet').firstChild;
+  toast('Checking it now.');
+  await act('it', 'check', { key });
+  for (let i = 0; i < 40 && at() === was; i++) await new Promise((r) => setTimeout(r, 500));
+  if (at() !== was && !$('sheet').hidden && $('sheet').firstChild === top && top) itMonSheet(key);
+}
+
+// "Working on it": pop-ups held back for a while. It is still checked, and there is no "for ever".
+const itPaused = (until) => (until === undefined || until === null ? '' : until ? 'Paused until ' + new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Paused until it is back');
+function itPauseRows(key, until, bad) {
+  const set = (minutes, said) => ({ icon: minutes < 0 ? 'bell' : 'timer', tap: async () => { if (await act('it', 'pause', { key, minutes }) !== undefined) toast(said); } });
+  if (itPaused(until)) return [{ heading: 'Pop-ups' }, { title: 'Turn its pop-ups back on', sub: itPaused(until) + '. It is still checked', ...set(-1, 'Its pop-ups are on again.') }];
+  const note = 'You are told if it is still not right when the pause ends';
+  return [{ heading: 'Working on it? Pause its pop-ups', note }, { title: 'For 30 minutes', ...set(30, 'Paused for 30 minutes.') }, { title: 'For 2 hours', ...set(120, 'Paused for 2 hours.') },
+    bad ? { title: 'Until it is back', sub: 'You are told when it is', ...set(0, 'Paused until it is back.') } : null].filter(Boolean);
+}
+
+// One tap runs the checks that belong together and says in a sentence what was seen.
+async function itDiagnose(key) {
+  const m = (itData().monitors || {})[key];
+  if (!m) return;
+  const pop = popup('What is wrong here?'), at = new Date();
+  pop.body.append(h('div.itResults', null, h('b', null, m.name), h('span.sub', null, 'Trying the name, ping, the port, the check itself and this PC\'s own internet. About five seconds...')));
+  const r = await act('it', 'diagnose', { key });
+  if (!pop.body.isConnected) return;
+  if (!r || r.error) { pop.body.replaceChildren(h('span.itNote', null, (r && r.error) || 'The checks could not be run. Try again.')); return; }
+  const time = (d) => d.toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const ticket = [m.name + ' (' + IT_KINDS[m.kind] + ' ' + m.target + ')', m.state === 'down' && m.since ? 'Down since ' + time(new Date(m.since)) + ', for ' + itSince(m.since) : '', 'Checked ' + time(at) + ' from this PC', '', r.answer, '',
+    ...r.rows.map((x) => x.name + ': ' + x.detail)].filter((x, i, l) => x || l[i - 1]).join('\n');
+  pop.body.replaceChildren(h('div.itResults.itWrong', null, h('b.itAnswer', null, r.answer), h('span.sub', null, m.name + ' · checked at ' + at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
+    h('div.itForm', null, h('button.pill', { onclick: () => itCopy(ticket) }, icon('copy'), 'Copy for the ticket'), h('button.pill.quiet', { onclick: () => { pop.close(); itDiagnose(key); } }, icon('restart'), 'Check again')),
+    ...r.rows.map((x) => h('div.itRow', null, itDot({ ok: 'ok', warn: 'warn', bad: 'down' }[x.level] || 'wait'), h('div', null, h('b', null, x.name), h('span.sub.itWrap', null, x.detail))))));
+}
+
+/* ---------- Waking another PC on this network ---------- */
+const itHostOf = (m) => { const s = String(m.target).replace(/^[a-z]+:\/\//i, '').replace(/[/?#].*$/, ''); return s.replace(/:\d+$/, ''); };
+const itOwnNetwork = (host) => /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d/.test(host) || /^[a-z0-9-]+(\.local|\.lan|\.home)?$/i.test(host) && !/^\d+$/.test(host);
+const itWakes = () => itData().wakes || [];
+async function itWakeSave(host, name) {
+  const r = await act('it', 'net.wakeSave', { host, name });
+  if (r) toast(r.error || (name || host) + ' can be woken from here now.');
+  return !!(r && !r.error);
+}
+// Sends the wake-up and waits, up to three minutes, for it to answer. Nothing is asked once the pop-up is closed.
+async function itWake(w) {
+  const pop = popup('Wake ' + w.name), said = h('b', null, 'Wake-up sent. Waiting for it to answer...'), sub = h('span.sub', null, '');
+  pop.body.append(h('div.itResults', null, said, sub));
+  const r = await act('it', 'net.wake', { host: w.ip }), from = Date.now();
+  if (!r || r.error) { setText(said, (r && r.error) || 'The wake-up could not be sent.'); return; }
+  while (Date.now() - from < 180000) {
+    const a = await act('it', 'net.awake', { host: w.ip });
+    if (!said.isConnected || $('sheet').hidden) return;
+    const s = Math.round((Date.now() - from) / 1000);
+    if (a && a.ms >= 0) { setText(said, s < 3 ? 'It is awake.' : 'Awake after ' + s + ' seconds.'); setText(sub, ''); return; }
+    if (!a || a.error) { setText(said, (a && a.error) || 'It could not be watched.'); return; }
+    setText(sub, s + ' seconds so far. A PC usually takes 20 to 90.');
+    await new Promise((done) => setTimeout(done, 3000));
+  }
+  setText(said, 'No answer after three minutes.');
+  setText(sub, 'Wake on LAN may be off in its Windows network settings or its BIOS, or it ignores ping.');
+}
+function itWakePop() {
+  const pop = popup('Wake a device'), list = h('div.itResults');
+  pop.body.append(list);
+  const draw = (devices) => list.replaceChildren(...(devices.length ? devices.map((w) => {
+    const wake = h('button.itTab', { onclick: () => { if (wake.dataset.sure) { pop.close(); itWake(w); } else { wake.dataset.sure = '1'; setText(wake, 'Tap again'); } } }, 'Wake');
+    return h('div.itWakeRow', null, h('div.itRow', null, h('div', null, h('b', null, w.name), h('span.sub', null, w.ip))), wake,
+      h('button.itTab', { onclick: async () => { if (await act('it', 'net.wakeForget', { host: w.ip })) draw(devices.filter((x) => x !== w)); } }, 'Forget'));
+  }) : [h('span.sub', null, 'None saved yet. Tap Find devices while it is on, then "Save to wake" beside it.')]));
+  draw(itWakes());
+}
+
 function itMonSheet(key) {
   const m = (itData().monitors || {})[key];
   if (!m) return;
   return openSheet(m.name, async () => {
-    const now = (itData().monitors || {})[key] || m, good = now.history.filter((v) => v >= 0);
+    const now = (itData().monitors || {})[key] || m, host = itHostOf(now), wake = itWakes().find((w) => w.ip === host || w.name === host), good = now.history.filter((v) => v >= 0);
     return [
       { heading: now.state === 'down' ? 'Down' : now.state === 'warn' ? 'Look at this' : now.state === 'up' ? 'Up' : 'Checking', note: now.since ? 'for ' + itSince(now.since) : '' },
-      { title: now.detail, sub: IT_KINDS[now.kind] + ' · ' + now.target + ' · every ' + (now.every < 120 ? now.every + ' s' : Math.round(now.every / 60) + ' min'), icon: now.state === 'down' ? 'warning' : 'check', stay: true },
+      { title: now.detail, sub: IT_KINDS[now.kind] + ' · ' + now.target + (itDated(now) ? ' · looked up once a day' : ' · every ' + (now.every < 120 ? now.every + ' s' : Math.round(now.every / 60) + ' min')), icon: now.state === 'down' || itDated(now) && now.state === 'warn' ? 'warning' : 'check', stay: true },
       good.length ? { title: 'Last ' + now.history.length + ' checks: ' + (now.history.length - good.length) + ' failed', sub: 'Average ' + Math.round(good.reduce((a, b) => a + b, 0) / good.length) + ' ms, slowest ' + Math.max(...good) + ' ms', icon: 'gauge', stay: true } : null,
-      { title: 'Check now', sub: 'Without waiting for the next turn', icon: 'restart', tap: () => act('it', 'check', { key }) },
+      now.uptime ? { title: 'Answered ' + (now.uptime.day === null ? 'no checks today' : now.uptime.day + '% in ' + (now.uptime.hours >= 23 ? 'the last day' : 'the last ' + now.uptime.hours + ' h')) + ', ' + now.uptime.month + '% in ' + (now.uptime.days > 1 ? now.uptime.days + ' days' : 'one day'),
+        sub: now.uptime.monthChecks.toLocaleString() + ' checks, counted only while the app was running', icon: 'gauge', stay: true } : null,
+      itDated(now) ? null : { title: 'What is wrong here?', sub: 'Name, ping, port and this PC\'s own internet, in one tap', icon: 'find', tap: () => itDiagnose(key) },
+      wake && now.state !== 'up' ? { title: 'Wake it up', sub: 'Asks it to switch on, then waits for its answer', icon: 'power', confirm: true, stay: false, tap: () => itWake(wake) } : null,
+      !wake && !itDated(now) && now.state === 'up' && itOwnNetwork(host) ? { title: 'Save it, to wake it later', sub: 'Keeps its network address on this PC, so it can be switched on from here', icon: 'power', tap: () => itWakeSave(host, now.name) } : null,
+      { title: 'Check now', sub: 'Without waiting for the next turn', icon: 'restart', stay: true, tap: () => itCheckNow(key) },
       now.kind === 'http' ? { title: 'Open in the browser', sub: 'On your PC', icon: 'open', tap: () => act('it', 'openMonitor', { key }) } : null,
-      { title: 'How to fix it', sub: 'Quick checks and commands', icon: 'gauge', tap: () => itGuidePop(IT_GUIDE_FOR[now.kind]) },
-      { title: 'Troubleshoot this host', sub: 'Trace, ports, certificate and more', icon: 'globe', tap: () => itToolsPop(now.target.replace(/:\d+$/, '')) },
+      itDated(now) ? null : { title: 'How to fix it', sub: 'Quick checks and commands', icon: 'gauge', tap: () => itGuidePop(IT_GUIDE_FOR[now.kind]) },
+      itDated(now) ? null : { title: 'Troubleshoot this host', sub: 'Trace, ports, certificate and more', icon: 'globe', tap: () => itToolsPop(now.target.replace(/:\d+$/, '')) },
+      ...(now.quiet ? [] : itPauseRows(key, now.paused, now.state === 'down')),
       ...(now.rows || []).map((r) => ({ title: r.name, sub: r.value, icon: r.level === 'warn' || r.level === 'bad' ? 'warning' : 'check', stay: true }))
     ].filter(Boolean);
   });
 }
 
-const IT_MONITOR_HELP = 'What to watch, one per line: "Router, ping 192.168.1.1", "tcp server:3389", "https://example.com keyword=Welcome", "dns example.com MX", "tls example.com", "snmp 192.168.1.2" (add profile=name or oid=1.3.6...). Add every=30s or every=5m before any keyword.';
+const IT_MONITOR_HELP = 'What to watch, one per line: "Router, ping 192.168.1.1", "tcp server:3389", "https://example.com keyword=Welcome", "dns example.com MX", "tls example.com", "domain example.com" (when it runs out), "support windows-server 2016" (when its updates stop), "snmp 192.168.1.2" (add profile=name or oid=1.3.6...). Add every=30s or every=5m before any keyword.';
 
 TYPES.itmon = {
-  fields: [['label', 'Title', 'text'], ['monitors', IT_MONITOR_HELP, 'textarea'], ['quiet', 'No pop-ups from this tile\'s monitors', 'check']],
+  fields: [['label', 'Title', 'text'], ['monitors', IT_MONITOR_HELP, 'textarea'], ['quiet', 'No pop-ups from this tile\'s monitors', 'check'],
+    ['certs', 'Also pop up when a certificate, domain or support date (tls, domain, support) has under 14 days left, and again at 3 days', 'check']],
+  share: ['quiet', 'certs'],
   // SNMP sign-ins are kept by the companion, encrypted, not in the layout.
   form(t, body) { itSnmpForm(body); },
-  compact: { label: 'Monitors', icon: 'gauge', when: (s) => s.w <= 3 && s.h <= 2, summary: (d, t) => itMonSummary(itMonList(d, t)) },
+  compact: { label: 'Monitors', icon: 'gauge', when: (s) => s.w <= 3 && s.h <= 2, summary: (d, t) => itWait(d, 'monitorTiles', t) || itMonSummary(itMonList(d, t)) || 'No monitors yet' },
   build(t, node, spot) {
     const summary = h('span.sub'), body = h('div.itBody.itMons');
     node.classList.add('itTile');
     node.classList.toggle('narrow', spot.w < 6);
-    node.append(itHead('gauge', t.label || 'Monitors', summary), body);
+    const again = spot.h > 2 ? press('restart', 'Check all of them now', () => { act('it', 'check', { tile: t.id }); toast('Checking them all now.'); }) : null;
+    if (again) again.classList.add('itAgain');
+    node.append(itHead('gauge', t.label || 'Monitors', summary, again), body);
     return (d) => {
       const list = itMonList(d, t), problems = (itData(d).problems || {})[t.id] || [];
+      if (again) again.hidden = !list.length;
       setText(summary, itMonSummary(list));
-      // Down ones first, otherwise the order they were written in.
-      const sorted = [...list.filter((m) => m.state === 'down'), ...list.filter((m) => m.state !== 'down')];
-      itDraw(body, [sorted, problems], () => [
-        ...sorted.map((m) => h('button.itMon', { 'data-level': m.state, onclick: () => itMonSheet(m.key) }, itDot(m.state),
-          h('div.itName', null, h('b', null, m.name), h('span.sub', null, m.detail)), itSpark(m.history), h('span.itMs', null, m.ms >= 0 ? m.ms + ' ms' : '-'))),
+      // Down ones first, then the ones to look at, otherwise the order they were written in.
+      const rank = (m) => (m.state === 'down' ? 0 : m.state === 'warn' ? 1 : 2), why = itWait(d, 'monitorTiles', t);
+      const sorted = [...list].sort((a, b) => rank(a) - rank(b));
+      itDraw(body, [sorted, problems, why], () => [
+        ...sorted.map((m) => h('button.itMon', { 'data-level': itPaused(m.paused) ? 'paused' : m.state, onclick: () => itMonSheet(m.key) }, itDot(itPaused(m.paused) ? 'wait' : m.state),
+          h('div.itName', null, h('b', null, m.name), h('span.sub', null, [itPaused(m.paused), m.detail].filter(Boolean).join(' · '))), spot.w >= 8 && itUptime(m) ? h('span.sub.itUp', null, itUptime(m)) : null, itSpark(m.history), h('span.itMs', null, m.ms >= 0 ? m.ms + ' ms' : itDated(m) ? '' : '-'))),
         ...problems.map((p) => h('span.sub.itNote', null, p)),
-        list.length || problems.length ? null : itEmpty('No monitors yet', 'Add hosts and sites in this tile\'s settings.')
+        list.length || problems.length ? null : why ? itWaitBox(why, d) : itEmpty('No monitors yet', 'Add hosts and sites in this tile\'s settings.')
       ]);
     };
   }
@@ -219,6 +329,24 @@ SOUND_KINDS.push(['monitors', 'Monitors down and back up'], ['status', 'Service 
 const IT_ALERTS = { monitor: 'monitors', status: 'status', threat: 'threats' };
 let itSeen = null;
 const itAlerts = [];
+
+// "When this happens, do that" (happens.js): a monitor or a service changing for the worse or the better. One whose
+// pop-ups are paused is being worked on, so it sets nothing off.
+const itNames = (map) => () => Object.values(itData()[map] || {}).map((x) => [x.name, x.name]);
+watchFor({ group: 'IT', needs: ['it'],
+  events: { 'monitor:down': { label: 'A monitor goes down', pick: itNames('monitors') }, 'monitor:up': { label: 'A monitor comes back', pick: itNames('monitors') },
+    'service:trouble': { label: 'A service has trouble', pick: itNames('status') }, 'service:ok': { label: 'A service is running again', pick: itNames('status') } },
+  check(d, say, memo) {
+    const it = d.it;
+    if (!it || it.error) return;
+    const look = (key, bad, known, paused, name, down, up) => {
+      if (!known) return;
+      if (memo[key] !== undefined && memo[key] !== bad && !paused) say(bad ? down : up, name);
+      memo[key] = bad;
+    };
+    for (const [k, m] of Object.entries(it.monitors || {})) if (!itDated(m)) look('m' + k, m.state === 'down', m.state !== 'wait', itPaused(m.paused), m.name, 'monitor:down', 'monitor:up');
+    for (const [k, s] of Object.entries(it.status || {})) look('s' + k, s.level === 'major' || s.level === 'minor', s.level !== 'wait' && s.level !== 'unknown', itPaused((it.paused || {})[k]), s.name, 'service:trouble', 'service:ok');
+  } });
 
 function itAlertTap(e) {
   if (e.kind === 'monitor') return itMonSheet(e.key);
@@ -250,16 +378,40 @@ const itThreats = (d, t) => (itData(d).threats || {})[t.id] || {};
 const itFeeds = (t) => IT_FEEDS.filter(([id]) => !t.sources || !t.sources.length || t.sources.includes(id));
 const itPicked = {}; // tile id -> the feed showing
 
-function itThreatSheet(x) {
+const itChance = (x) => (typeof x.chance !== 'number' ? '' : x.chance < 1 ? 'under 1%' : Math.round(x.chance) + '%');
+const itHandled = (t, x) => !!(t && x.id && (t.handled || []).includes(x.id));
+
+function itThreatSheet(x, t, after) {
   return openSheet(x.id || 'Advisory', async () => [
     { title: x.title, sub: [x.score ? 'CVSS ' + x.score.toFixed(1) : '', x.exploited ? 'exploited (listed by CISA)' : '', x.sub, x.date].filter(Boolean).join(' · '), icon: 'warning', stay: true },
-    { title: 'Read it in full', sub: 'In the browser on your PC', icon: 'open', tap: () => itOpen(x.link) }
-  ]);
+    itChance(x) ? { title: itChance(x) + ' chance of attacks using it in the next 30 days', sub: 'EPSS score from FIRST', icon: 'gauge', stay: true } : null,
+    { title: 'Read it in full', sub: 'In the browser on your PC', icon: 'open', tap: () => itOpen(x.link) },
+    t && x.id ? { title: itHandled(t, x) ? 'Not handled after all' : 'Mark as handled', sub: 'Dims it on this tile. Nothing is sent anywhere', icon: itHandled(t, x) ? 'undo' : 'check', tap: () => {
+      const rest = (t.handled || []).filter((id) => id !== x.id);
+      const next = itHandled(t, x) ? rest : [...rest, x.id].slice(-300);
+      if (next.length) t.handled = next; else delete t.handled;
+      save();
+      if (after) after();
+    } } : null
+  ].filter(Boolean));
 }
 
-function itThreatRows(feed, data) {
-  const row = (x) => h('button.itRow', { onclick: () => itThreatSheet(x) },
-    h('div', null, h('b', null, x.title), h('span.sub', null, [x.id, x.sub].filter(Boolean).join(' · '))),
+// "December: 2 Microsoft flaws already being used", until they are all handled or the next Patch Tuesday.
+const itPatchLine = (p, t) => {
+  if (!p) return '';
+  const left = p.items.filter((x) => !itHandled(t, x)).length, month = new Date(p.day).toLocaleDateString([], { month: 'long', timeZone: 'UTC' });
+  if (!p.items.length) return Date.now() - p.day < 7 * 86400000 ? month + ': no Microsoft flaws known to be in use' : '';
+  return left ? month + ': ' + left + ' Microsoft flaw' + (left > 1 ? 's' : '') + ' already being used' : '';
+};
+const itPatchSheet = (t, after) => openSheet('Patch Tuesday', async () => {
+  const p = itThreats(S.data, t).patch || { items: [] };
+  return [{ heading: 'Already being used', note: 'From Microsoft\'s update guide' }, ...p.items.slice().sort((a, b) => itHandled(t, a) - itHandled(t, b)).map((x) => ({ title: x.title,
+    sub: [itHandled(t, x) ? 'Handled' : '', x.id, x.score ? 'CVSS ' + x.score.toFixed(1) : '', x.exploited ? 'also on CISA\'s list' : '', x.sub].filter(Boolean).join(' · '), icon: itHandled(t, x) ? 'check' : 'warning', tap: () => itThreatSheet(x, t, after) }))];
+});
+
+function itThreatRows(feed, data, t, after) {
+  const row = (x) => h('button.itRow' + (itHandled(t, x) ? '.itDone' : ''), { onclick: () => itThreatSheet(x, t, after) },
+    h('div', null, h('b', null, x.title), h('span.sub', null, [itHandled(t, x) ? 'Handled' : '', x.id, itChance(x) && (feed !== 'kev' || x.chance >= 1) && itChance(x) + ' chance of attack', x.sub].filter(Boolean).join(' · '))),
     h('span.itDate', null, x.exploited && feed === 'high' ? h('i.itNew.itKev', null, 'Exploited') : x.fresh && feed !== 'high' ? h('i.itNew', null, 'New') : null, x.date),
     x.score ? h('i.itScore' + (x.score >= 9 ? '.crit' : ''), null, x.score.toFixed(1)) : null);
   if (feed === 'radar') {
@@ -279,12 +431,14 @@ function itThreatRows(feed, data) {
 }
 
 TYPES.itthreats = {
+  share: ['sources', 'alerts', 'patch'],
   fields: [['label', 'Title', 'text'], ['sources', 'Feeds', 'checks', () => IT_FEEDS],
     ['vendors', 'CISA: only these vendors or products (e.g. Microsoft, Fortinet, Cisco). Empty for all', 'text'],
     ['keywords', 'CVE search: product keywords, comma separated (up to 6)', 'text'],
     ['alerts', 'Pop-up when CISA adds an exploited vulnerability', 'select', () => [['', 'Only for the vendors above'], ['on', 'Always'], ['off', 'Never']]],
     ['minScore', 'High scores: lowest CVSS score to pull', 'select', () => [['', '8.5'], ['7', '7.0'], ['8', '8.0'], ['9', '9.0'], ['9.5', '9.5']]],
-    ['highAlerts', 'High scores: pop up', 'select', () => [['', 'When one becomes exploited'], ['new', 'Also for new ones (grouped, about 150 a day at 8.5)'], ['off', 'Never']]]],
+    ['highAlerts', 'High scores: pop up', 'select', () => [['', 'When one becomes exploited'], ['new', 'Also for new ones (grouped, about 150 a day at 8.5)'], ['off', 'Never']]],
+    ['patch', 'Patch Tuesday: a line with Microsoft\'s flaws that are already being used', 'check']],
   // The Radar token is kept by the companion, encrypted, not in the layout.
   form(t, body) {
     if (!itFeeds(t).some(([id]) => id === 'radar')) return;
@@ -295,8 +449,8 @@ TYPES.itthreats = {
         h('button', { onclick: (e) => { e.preventDefault(); save(''); } }, 'Remove'))));
   },
   compact: { label: 'Threat feeds', icon: 'warning', when: (s) => s.w <= 3 && s.h <= 2,
-    summary: (d, t) => { const x = itThreats(d, t), n = (x.kev || []).filter((e) => e.fresh).length; return n ? n + ' new exploited' : x.highCount ? x.highCount + ' high-score CVEs' : 'Tap to open'; } },
-  build(t, node) {
+    summary: (d, t) => { const x = itThreats(d, t), n = (x.kev || []).filter((e) => e.fresh && !itHandled(t, e)).length; return n ? n + ' new exploited' : x.highCount ? x.highCount + ' high-score CVEs' : itWait(d, 'threats', t) || 'Tap to open'; } },
+  build(t, node, spot) {
     const feeds = itFeeds(t), body = h('div.itBody.itFeed'), problem = h('span.sub.itNote');
     let feed = itPicked[t.id] && feeds.some(([id]) => id === itPicked[t.id]) ? itPicked[t.id] : (feeds[0] || [])[0];
     const tabs = h('div.itTabs.noSwipe', null, feeds.map(([id, name]) => h('button.itTab' + (id === feed ? '.on' : ''), { onclick: (e) => {
@@ -307,12 +461,15 @@ TYPES.itthreats = {
       itFitTabs(tabs);
     } }, name)));
     node.classList.add('itTile');
-    node.append(itHead('warning', t.label || 'Threat feeds'), tabs, body, problem);
+    const patch = t.patch && spot.h > 2 ? h('button.itPatch', { hidden: true, onclick: () => itPatchSheet(t, () => draw(S.data)) }) : null;
+    node.append(itHead('warning', t.label || 'Threat feeds'), ...(patch ? [patch] : []), tabs, body, problem);
     itFitTabs(tabs);
     const draw = (d) => {
       const data = { ...itThreats(d, t), connected: !!itData(d).radarConnected };
       setText(problem, (data.problems || []).join(' · '));
-      itDraw(body, [feed, data[feed], data.keywords, data.connected], () => itThreatRows(feed, data));
+      if (patch) { const say = itPatchLine(data.patch, t); patch.hidden = !say; setText(patch, say); }
+      const err = itData(d).error;
+      itDraw(body, [feed, data[feed], data.keywords, data.connected, t.handled, err], () => err ? [itWaitBox('Could not be read', d)] : itThreatRows(feed, data, t, () => draw(S.data)));
     };
     return draw;
   }
@@ -432,8 +589,8 @@ function itMetricsBody(data, view, pick) {
 
 TYPES.itmetrics = {
   fields: [['label', 'Title', 'text']],
-  compact: { label: 'Threat metrics', icon: 'warning', when: (s) => s.w <= 3 && s.h <= 2,
-    summary: (d) => { const k = ((itData(d).metrics || {}).kinds || [])[0], c = k ? itChange(k, 'ww') : null; return c === null ? 'Tap to open' : k.name + ' ' + (c > 0 ? '+' : '') + Math.round(c) + '%'; } },
+  compact: { label: 'Threat metrics', icon: 'warning', when: (s) => s.h <= 2,
+    summary: (d) => { const k = ((itData(d).metrics || {}).kinds || [])[0], c = k ? itChange(k, 'ww') : null; return !k ? (itData(d).error || (itData(d).metrics || {}).problem ? 'Could not be read' : 'Loading...') : c === null ? 'Tap to open' : k.name + ' ' + (c > 0 ? '+' : '') + Math.round(c) + '%'; } },
   build(t, node) {
     const view = itView[t.id] || (itView[t.id] = { region: 'ww', kind: '' });
     const body = h('div.itmBody'), problem = h('span.sub.itNote');
@@ -446,7 +603,7 @@ TYPES.itmetrics = {
       const data = itData(d).metrics || {};
       regions.querySelectorAll('.itTab').forEach((b, i) => b.classList.toggle('on', IT_REGIONS[i][0] === view.region));
       setText(problem, (data.kinds || []).length && data.problem ? data.problem : '');
-      itDraw(body, [view.region, view.kind, data], () => itMetricsBody(data, view, pick));
+      itDraw(body, [view.region, view.kind, data, itData(d).error], () => itData(d).error ? [itWaitBox('Could not be read', d)] : itMetricsBody(data, view, pick));
     };
     return draw;
   }
@@ -571,20 +728,42 @@ function itPasswordPop() {
   make();
 }
 
+// The checks that need nothing typed, run by one tap on the tile, with their answer in place of the addresses.
+const IT_RUNS = [['net.connect', 'Connection'], ['net.pc', 'PC health'], ['net.wifi', 'Wi-Fi']];
+const itRan = {}; // tile id -> { name, busy, at, rows, note, error }
+
 TYPES.ittools = {
   fields: [['label', 'Title', 'text']],
   compact: { label: 'IT tools', icon: 'globe', when: (s) => s.w <= 3 && s.h <= 2, summary: (d) => { const p = (itData(d).tools || {}).public; return (p && p.ip) || 'Tap to open'; } },
-  build(t, node) {
+  build(t, node, spot) {
     const body = h('div.itBody.itGrid');
+    const run = async (action, name) => {
+      if (itRan[t.id] && itRan[t.id].busy) return;
+      const mine = itRan[t.id] = { name, busy: true };
+      draw(S.data);
+      const r = await act('it', action, { host: '' });
+      if (itRan[t.id] !== mine) return; // closed meanwhile
+      itRan[t.id] = { name, at: Date.now(), rows: (r && r.rows) || [], note: (r && r.note) || '', error: !r ? 'It did not work.' : r.error || '' };
+      if (node.isConnected) draw(S.data);
+    };
+    const back = () => { delete itRan[t.id]; draw(S.data); };
+    const runs = spot.h < 3 ? [] : IT_RUNS.slice(0, spot.w >= 7 ? 3 : spot.w >= 5 ? 2 : 1).map(([action, name]) => h('button.itTab.itRun', { 'aria-label': 'Check: ' + name, onclick: () => run(action, name) }, icon('play'), name));
     node.classList.add('itTile');
-    node.append(itHead('globe', t.label || 'IT tools'), body,
+    node.append(itHead('globe', t.label || 'IT tools', h('span.itRuns', null, runs)), body,
       h('div.itTabs', null, h('button.itTab.on', { onclick: () => itToolsPop() }, 'Troubleshoot'), h('button.itTab', { onclick: () => itSmtpPop() }, 'SMTP test'), h('button.itTab', { onclick: () => itGuidePop() }, 'Quick fixes'), h('button.itTab', { onclick: itDnsPop }, 'DNS and whois'), h('button.itTab', { onclick: () => {
         const nic = ((itData().tools || {}).local || [])[0];
         itSubnetPop(nic && nic.ip ? nic.ip + '/' + nic.prefix : '');
       } }, 'Subnet'), h('button.itTab', { onclick: itPasswordPop }, 'Password')));
-    return (d) => {
-      const tools = itData(d).tools || {}, p = tools.public, local = tools.local || [];
-      itDraw(body, [p, local], () => {
+    const draw = (d) => {
+      const tools = itData(d).tools || {}, p = tools.public, local = tools.local || [], ran = itRan[t.id];
+      body.classList.toggle('itRanBody', !!ran);
+      node.classList.toggle('itRanTile', !!ran && spot.h <= 5); // the answer gets the room of the buttons below it
+      itDraw(body, ran ? [ran] : [p, local, itData(d).error], () => {
+        if (!ran && itData(d).error) return [itWaitBox('Could not be read', d)];
+        if (ran) return [
+          h('div.itRanTop', null, h('b', null, ran.name), h('span.sub', null, ran.busy ? 'Checking...' : ran.error || 'at ' + new Date(ran.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), h('button.itTab', { onclick: back }, 'Back')),
+          ...(ran.rows || []).map((x) => h('button.itRow', { onclick: () => itCopy(x.detail || x.name) }, itDot({ ok: 'ok', warn: 'warn', bad: 'down' }[x.level] || 'wait'), h('div', null, h('b', null, x.name), h('span.sub.itWrap', null, x.detail)))),
+          ran.note ? h('span.sub.itNote', null, ran.note) : null];
         const fact = (k, v) => v && h('button.itFact', { onclick: () => itCopy(v) }, h('span.sub', null, k), h('b', null, v));
         return [
           fact('Public IP', p ? p.ip || p.error : 'Checking...'), p && fact('Provider', p.isp && p.isp + (p.asn ? ' (' + p.asn + ')' : '')), p && fact('Near', p.place),
@@ -592,6 +771,7 @@ TYPES.ittools = {
         ];
       });
     };
+    return draw;
   }
 };
 
@@ -613,7 +793,7 @@ setInterval(() => {
 CATALOG_GROUPS.push(['IT and security', 'Status pages, your own monitors, security feeds and network tools: no setup needed']);
 CATALOG.push(
   ['IT and security', 'Service status', 'shield', { type: 'itstatus', services: IT_DEFAULT.slice(), w: 8, h: 4 }],
-  ['IT and security', 'Monitors', 'gauge', { type: 'itmon', w: 8, h: 4 }],
+  ['IT and security', 'Monitors', 'gauge', { type: 'itmon', certs: true, w: 8, h: 4 }],
   ['IT and security', 'Threat feeds', 'warning', { type: 'itthreats', w: 8, h: 4 }],
   ['IT and security', 'Threat metrics', 'warning', { type: 'itmetrics', w: 16, h: 8 }],
   ['IT and security', 'IT tools', 'globe', { type: 'ittools', w: 6, h: 4 }]);
@@ -627,7 +807,9 @@ barPart('itstatus', { label: 'Service status dot', group: 'IT and security', ico
       const list = Object.values(itData(d).status || {});
       node.hidden = !list.length;
       const bad = list.some((s) => s.level === 'major'), warn = list.some((s) => s.level === 'minor' || s.level === 'unknown');
-      dot.className = 'bpDot ' + (bad ? 'bad' : warn ? 'warn' : 'on');
-      setText(text, bad || warn ? itStatusSummary(list) : 'OK');
+      // Green only when every one has answered and runs; grey while asking, and for planned work.
+      const say = itStatusSummary(list), fine = say === 'All running';
+      dot.className = 'bpDot' + (bad ? ' bad' : warn ? ' warn' : fine ? ' on' : '');
+      setText(text, fine ? 'OK' : say);
     };
   } });

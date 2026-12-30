@@ -29,11 +29,7 @@ class IssService : Service
     public override bool AlwaysOn { get { return Home() != null && PopupTile(); } }
     static bool PopupTile()
     {
-        bool found = false;
-        Action<object> walk = null;
-        walk = t => { if (found || t == null) return; if (J.S(t, "type") == "issTracker" && !J.B(t, "noPopups")) found = true; foreach (var c in J.A(t, "tiles")) walk(c); };
-        foreach (var p in J.A(Store.Config, "panels")) foreach (var t in J.A(p, "tiles")) walk(t);
-        return found;
+        return TransportService.LayoutItems().Any(t => J.S(t, "type") == "issTracker" && !J.B(t, "noPopups"));
     }
 
     // Home from the panel's settings (Settings, Your location), or null.
@@ -56,7 +52,7 @@ class IssService : Service
 
     string[] tle; DateTime tleAt = DateTime.MinValue, tleTried = DateTime.MinValue;
     IssMath.Elements el;
-    object now; DateTime placeAt = DateTime.MinValue; string place = ""; bool land;
+    object now; DateTime nowTried = DateTime.MinValue, placeAt = DateTime.MinValue; string place = ""; bool land;
     object crew; DateTime crewAt = DateTime.MinValue;
     object[] passes = new object[0]; DateTime passesAt = DateTime.MinValue; string passesFor = "";
     readonly Dictionary<string, string> errors = new Dictionary<string, string>();
@@ -70,7 +66,9 @@ class IssService : Service
         if ((utc - tleAt).TotalHours >= 2 && (utc - tleTried).TotalHours >= 2) ReadTle(utc);
         if (Shown)
         {
-            Try("now", () => ReadNow(utc));
+            // Once a minute: the tile works out the station's place itself from the orbit, and this keeps it honest. Sooner
+            // after a failed try, and every turn while there is no orbit to work from.
+            if ((utc - nowTried).TotalSeconds >= (el == null ? 5 : errors.ContainsKey("now") ? 30 : 55)) { nowTried = utc; Try("now", () => ReadNow(utc)); }
             if ((utc - crewAt).TotalHours >= 6) { crewAt = utc; Try("crew", ReadCrew); }
         }
         var home = Home();

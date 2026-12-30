@@ -16,8 +16,20 @@ async function gmLoad() {
   if (r && r.games) { GM.games = r.games; GM.rev = r.rev; GM.avatar = r.avatar || ''; if (r.building) setTimeout(() => { GM.rev = -1; }, 3000); update(); }
 }
 
+// "When this happens, do that" (happens.js): a game from the library starting or closing.
+const gmPick = () => { if (!GM.games.length) gmLoad(); return GM.games.filter((g) => g.installed).map((g) => [g.key, g.name]); };
+watchFor({ group: 'Games', needs: ['games'],
+  events: { 'game:start': { label: 'A game starts', pick: gmPick }, 'game:stop': { label: 'A game closes', pick: gmPick } },
+  check(d, say, memo) {
+    if (!d.games || !d.games.running) return;
+    const now = d.games.running;
+    if (memo.was) { now.filter((k) => !memo.was.includes(k)).forEach((k) => say('game:start', k)); memo.was.filter((k) => !now.includes(k)).forEach((k) => say('game:stop', k)); }
+    memo.was = now;
+  } });
+
 const gmRunning = (g) => (gmData().running || []).includes(g.key);
 const gmDownload = (g) => (gmData().downloads || []).find((x) => x.key === g.key);
+const gmPercent = (dl) => dl.total ? Math.round(dl.done / dl.total * 100) + '%' : 'Waiting';
 const gmFav = (g) => (gmData().fav || []).includes(g.key);
 const gmHidden = (g) => (gmData().hidden || []).includes(g.key);
 const gmHours = (m) => m >= 60 ? Math.round(m / 60) + ' h played' : m > 0 ? Math.round(m) + ' min played' : '';
@@ -52,6 +64,23 @@ function gmRank(list) {
   return [...list].sort((a, b) => score(b) - score(a));
 }
 
+// Starts a game. A second tap while it is still opening does nothing, so it is not started twice.
+function gmPlay(g) {
+  if (Date.now() - ((GM.started || (GM.started = {}))[g.key] || 0) < 5000) return;
+  GM.started[g.key] = Date.now();
+  act('games', 'play', { key: g.key });
+  toast('Starting ' + g.name + '...');
+}
+const GM_PLAY_FROM = 130; // shorter posters have no room for a 44 px button beside the picture
+
+// Whatever cannot be taken back asks for a second tap within four seconds.
+let gmArmed = '';
+function gmTwice(what, words, run) {
+  if (gmArmed !== what) { gmArmed = what; toast(words); setTimeout(() => { if (gmArmed === what) gmArmed = ''; }, 4000); return; }
+  gmArmed = '';
+  run();
+}
+
 /* ---------- A poster ---------- */
 
 // Covers come through the companion, which keeps them on disk (iCUE's panel does not lazy-load pictures by itself).
@@ -65,7 +94,7 @@ function gmArt(url) {
   if (had) return typeof had === 'string' ? Promise.resolve(had) : had;
   const p = new Promise((done, fail) => gmArtWaiting.push({ url, done, fail }));
   GM_ART.set(url, p);
-  p.then((u) => { GM_ART.set(url, u); gmArtTrim(); }, () => { const none = Promise.reject(new Error('no picture')); none.catch(() => {}); GM_ART.set(url, none); });
+  p.then((u) => { GM_ART.set(url, u); gmArtTrim(); }, () => { const none = Promise.reject(new Error('no picture')); none.catch(() => {}); GM_ART.set(url, none); setTimeout(() => { if (GM_ART.get(url) === none) GM_ART.delete(url); }, 300000); }); // tried again after five minutes
   gmArtNext();
   return p;
 }
@@ -129,7 +158,7 @@ const GM_POSTERS = new Map();
 // slot: which row or list it is in; the same game can be in several rows at once.
 function gmPoster(t, g, height, slot) {
   const dl = gmDownload(g), fav = gmFav(g);
-  const sig = [g.name, g.installed, fav, gmRunning(g), !!dl, (g.friends || []).length, height].join('|');
+  const sig = [g.name, g.installed, fav, gmRunning(g), !!dl, (g.friends || []).length, height, g.leaving].join('|');
   const id = t.id + '|' + (slot || '') + '|' + g.key;
   const had = GM_POSTERS.get(id);
   if (had && had.sig === sig) {
@@ -142,13 +171,17 @@ function gmPoster(t, g, height, slot) {
   const box = h('div.gmArt', null, img, h('span.gmName', null, g.name));
   if (typeof GM_ART.get(g.art) === 'string') gmShowArt(img, g, box);
   const bar = dl ? h('i', { style: { width: (dl.total ? dl.done / dl.total * 100 : 0) + '%' } }) : null;
-  const node = h('button.gmPoster' + (g.installed ? '' : '.notHere') + (gmRunning(g) ? '.running' : ''), {
+  const node = h('button.gmPoster' + (g.installed ? '' : '.notHere') + (gmRunning(g) ? '.running' : '') + (g.leaving ? '.leaving' : ''), {
     style: { height: height + 'px', width: Math.round(height * 2 / 3) + 'px' }, 'aria-label': g.name, onclick: () => gmOpen(t, node._game)
   }, box,
     fav ? h('span.gmPin', { role: 'button', 'aria-label': 'Unpin', onclick: (e) => { e.stopPropagation(); gmPin(g, false); } }, icon('pin')) : null,
     h('span.gmSource.' + g.source, null, GM_LABEL[g.source] || ''),
     g.source === 'free' ? h('span.gmFree' + (g.freeNow ? '.now' : ''), null, g.freeNow ? 'FREE NOW · until ' + gmDay(g.until) : 'FREE FROM ' + gmDay(g.from)) : null,
+    g.leaving ? h('span.gmFree.now', null, 'LEAVING SOON') : null,
     gmRunning(g) ? h('span.gmRibbon', null, 'PLAYING') : null,
+    // A round Play button; the rest of the poster still opens the card. Not in Showcase, whose front game has its own.
+    g.installed && !gmRunning(g) && !dl && slot !== 'show' && height >= GM_PLAY_FROM ? h('span.gmPlay' + (height >= 190 ? '.big' : ''), { role: 'button', 'aria-label': 'Play ' + g.name,
+      onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); gmPlay(node._game); } }, icon('play')) : null,
     !g.installed && !dl && g.source !== 'free' ? h('span.gmGet', null, icon('download')) : null,
     dl ? h('span.gmBar', null, bar) : null,
     g.friends && g.friends.length ? h('span.gmFriends', null, g.friends.slice(0, 4).map((f) => h('img', { src: f.avatar, alt: f.name, title: f.name })), g.friends.length > 4 ? h('b', null, '+' + (g.friends.length - 4)) : null) : null);
@@ -167,8 +200,10 @@ function gmPoster(t, g, height, slot) {
 /* ---------- The tile ---------- */
 
 TYPES.games = {
+  share: ['layout', 'source', 'noHeader', 'now'],
   fields: [['label', 'Title', 'text'], ['layout', 'Layout', 'select', [['shelves', 'Shelves of posters'], ['showcase', 'Showcase: one game up front']]],
-    ['source', 'Show', 'select', GM_SOURCES.map(([v, l]) => [v, l === 'All' ? 'All games' : l])], ['noHeader', 'Hide the header', 'check']],
+    ['source', 'Show', 'select', GM_SOURCES.map(([v, l]) => [v, l === 'All' ? 'All games' : l])], ['noHeader', 'Hide the header', 'check'],
+    ['now', 'While a game runs, show your note and pinned achievements for it', 'check']],
   compact: {
     label: 'Games', icon: 'game', when: (s) => s.w < 5 || s.h < 3,
     summary: (d) => {
@@ -177,7 +212,8 @@ TYPES.games = {
       const playing = GM.games.find((g) => (x.running || []).includes(g.key));
       if (playing) return 'Playing ' + playing.name;
       const dl = (x.downloads || [])[0];
-      if (dl) return 'Downloading ' + dl.name + ' ' + Math.round(dl.done / dl.total * 100) + '%';
+      if (dl) return dl.paused ? dl.name + ' paused' + (dl.total ? ' at ' + gmPercent(dl) : '') : dl.total ? 'Downloading ' + dl.name + ' ' + gmPercent(dl) : dl.name + ' waiting to download';
+      if (!GM.games.length && GM.rev !== x.rev) return x.error || GM.retryAt > Date.now() ? 'Could not be read' : x.rev || GM.loading ? 'Finding your games...' : 'Loading...';
       const n = GM.games.filter((g) => g.installed).length;
       return n + ' installed';
     }
@@ -190,10 +226,18 @@ TYPES.games = {
     const who = h('span.gmWho');
     const chips = GM_SOURCES.map(([id, label]) => h('button.gmChip', { onclick: () => { GM.source[t.id] = id; key = ''; draw(); } }, label));
     const layoutBtn = h('button.gmRound', { 'aria-label': 'Change layout', onclick: () => { GM.layout[t.id] = layout() === 'showcase' ? 'shelves' : 'showcase'; key = ''; draw(); } }, icon('apps'));
-    const dlNote = h('button.gmDl', { onclick: () => { const dl = (gmData().downloads || [])[0]; const g = dl && GM.games.find((x) => x.key === dl.key); if (g) gmOpen(t, g); } });
-    const top = h('div.gmTop', null, avatar, who, h('div.gmChips.noSwipe.hStrip', null, chips), h('span.gmSpacer'), dlNote, layoutBtn,
+    const dlNote = h('button.gmDl' + (spot.w < 8 ? '.short' : ''), { onclick: () => {
+      const all = gmData().downloads || [], card = (dl) => { const g = GM.games.find((x) => x.key === dl.key); if (g) gmOpen(t, g); };
+      if (all.length > 1) openSheet('Downloads', async () => (gmData().downloads || []).map((x) => ({ title: x.name, sub: (x.paused ? 'Paused · ' : '') + gmPercent(x) + (x.total ? ' of ' + (x.total / 1073741824).toFixed(1) + ' GB' : ''), icon: 'download', tap: () => card(x) })));
+      else if (all[0]) card(all[0]);
+    } });
+    const friendsBtn = h('button.gmChip.gmOnline', { hidden: true, onclick: gmFriendsSheet });
+    const findBtn = h('button.gmFind' + (spot.w >= 18 ? '.wide' : ''), { 'aria-label': 'Search games', onclick: () => gmSearch(t) }, icon('search'), spot.w >= 18 ? h('span', null, 'Search games') : null);
+    const top = h('div.gmTop', null, avatar, who, h('div.gmChips.noSwipe.hStrip', null, chips), h('span.gmSpacer'), dlNote, friendsBtn, findBtn, layoutBtn,
       h('button.gmRound', { 'aria-label': 'Games settings', onclick: () => gmSettings(t) }, icon('settings')));
     if (!t.noHeader && spot.h >= 4) node.append(top);
+    const strip = t.now && spot.h >= 5 ? h('div.gmNow', { hidden: true }) : null; // your note and pinned achievements, one cell high
+    if (strip) node.append(strip);
     node.append(body);
     const layout = () => GM.layout[t.id] || t.layout || 'shelves';
 
@@ -208,6 +252,8 @@ TYPES.games = {
         if (g) { GM.waitAdd = null; gmOpen(t, g); }
         else if (Date.now() - w.since > 600000) GM.waitAdd = null;
       }
+      const playing = strip && GM.games.find(gmRunning);
+      if (strip) gmNowStrip(strip, playing, spot);
       const src = gmSrc(t);
       chips.forEach((c, i) => c.classList.toggle('on', GM_SOURCES[i][0] === src));
       const [name, pic] = gmAccount(src);
@@ -220,16 +266,19 @@ TYPES.games = {
       setText(who, name);
       const dl = (d.downloads || [])[0];
       dlNote.hidden = !dl;
-      if (dl) setText(dlNote, '↓ ' + dl.name + ' ' + (dl.total ? Math.round(dl.done / dl.total * 100) : 0) + '%');
+      if (dl) setText(dlNote, (dl.paused ? 'Paused ' : '↓ ') + gmPercent(dl) + (spot.w >= 8 ? ' ' + dl.name : '') + (d.downloads.length > 1 && spot.w >= 9 ? ' · +' + (d.downloads.length - 1) + ' more' : ''));
+      const on = d.friendsOnline || [];
+      friendsBtn.hidden = !on.length || spot.w < 16;
+      setText(friendsBtn, on.length + (on.length === 1 ? ' friend online' : ' friends online'));
       // Download progress moves the bars in place; only a download starting or ending redraws.
       for (const x of d.downloads || []) for (const [id, p] of GM_POSTERS) if (p.bar && id.endsWith('|' + x.key)) p.bar.style.width = (x.total ? x.done / x.total * 100 : 0) + '%';
-      const k = JSON.stringify([GM.rev, src, layout(), d.running, (d.downloads || []).map((x) => x.key), d.fav, d.hidden, d.cats, d.recent, d.settings, GM.games.length]);
+      const k = JSON.stringify([GM.rev, src, layout(), !!playing, d.running, (d.downloads || []).map((x) => x.key), d.fav, d.hidden, d.cats, d.recent, d.settings, GM.games.length]);
       if (k === key) return;
       key = k;
       // Nothing loaded yet: an icon and a title over the state, not a lone grey line.
       if (!GM.games.length) { body.replaceChildren(h('div.gmEmpty.gmWaiting', null, icon('game'), h('b', null, d.error ? 'Games could not be read' : 'Game library'), h('span', null, d.error ? d.error : GM.loading || d.rev ? 'Finding your games...' : 'Waiting for the companion...'))); return; }
-      if (layout() === 'showcase') gmShowcase(t, body, height);
-      else gmShelves(t, body, spot);
+      if (layout() === 'showcase') gmShowcase(t, body, height - (playing ? CELL : 0));
+      else gmShelves(t, body, playing ? { ...spot, h: spot.h - 1, head: spot.h >= 4 } : spot);
     };
     return draw;
   }
@@ -244,21 +293,179 @@ function gmAccount(src) {
   return [(prof && prof.name) || (d.steam || {}).user || '', (prof && prof.avatar) || GM.avatar];
 }
 
+// Steam friends who are online, those in a game first (needs the Steam key).
+function gmFriendsSheet() {
+  return openSheet('Friends online', async () => (gmData().friendsOnline || []).map((f) => ({ title: f.name, sub: f.game ? 'Playing ' + f.game : f.away ? 'Away' : 'Online', icon: f.game ? 'game' : 'person', stay: true })));
+}
+
+/* ---------- Search: the whole library by name ---------- */
+
+ICONS.search = 0xE721;
+const gmPlain = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+// Keys on the panel for a text box, so it can be filled by touch even where Windows shows no keyboard of its own.
+// They never take the focus from the box; what was typed is told to it like typing.
+function touchKeys(input, rows) {
+  const type = (f) => { input.value = f(input.value); input.dispatchEvent(new Event('input', { bubbles: true })); };
+  // data-words: a capital at the start of each word. data-sentence: only at the start and after a full stop.
+  const small = (v) => (input.dataset.words ? v && !v.endsWith(' ') : input.dataset.sentence && !/(^|[.!?\n]) *$/.test(v));
+  const key = (label, f, cls, name) => h('button.tkKey' + (cls || ''), { 'aria-label': name || label, onpointerdown: (e) => e.preventDefault(), onmousedown: (e) => e.preventDefault(), onclick: () => type(f) }, label);
+  return h('div.tkKeys.noSwipe', null, (rows || ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM']).map((row, i, all) => h('div.tkRow', null, [...row].map((c) => key(c, (v) => v + (small(v) ? c.toLowerCase() : c))),
+    i === all.length - 1 ? [key('Space', (v) => v + ' ', '.wide'), key('⌫', (v) => v.slice(0, -1), '.mid', 'Delete the last letter'), key('Clear', () => '', '.mid')] : null)));
+}
+
+// Every word typed must start a word of the name, or its letters stand somewhere in it ("cs2", "gta"); nearest first.
+function gmFindGames(text) {
+  const q = gmPlain(text), words = q.split(' ').filter(Boolean);
+  if (!words.length) return [];
+  const score = (g) => {
+    const name = gmPlain(g.name), parts = name.split(' ');
+    if (name.startsWith(q)) return 0;
+    if (words.every((w) => parts.some((p) => p.startsWith(w)))) return 1;
+    if (name.replace(/ /g, '').includes(q.replace(/ /g, ''))) return 2;
+    return parts.map((p) => /^\d+$/.test(p) ? p : p[0]).join('').startsWith(q.replace(/ /g, '')) ? 3 : 9;
+  };
+  return gmRank(GM.games.filter((g) => !gmHidden(g))).map((g) => [score(g), g]).filter(([s]) => s < 9).sort((a, b) => a[0] - b[0]).map(([, g]) => g);
+}
+
+function gmSearch(t) {
+  const { layer, close } = gmLayer();
+  const box = h('input.gmInput', { type: 'text', placeholder: 'Type a game\'s name', 'aria-label': 'Search games', autocomplete: 'off', spellcheck: false, maxLength: 60, oninput: () => draw(),
+    onkeydown: (e) => { if (e.key === 'Escape') close(); } });
+  const note = h('span.sub'), found = h('div.gmFound.hStrip');
+  const draw = () => {
+    const list = gmFindGames(box.value);
+    setText(note, !box.value.trim() ? 'All stores, installed or not' : !list.length ? 'No game with that name in your library' : list.length + (list.length === 1 ? ' game' : ' games') + (list.length > 40 ? ' · showing the nearest 40' : ''));
+    // Nothing typed yet: the games you are most likely after.
+    found.replaceChildren(...(box.value.trim() ? list.slice(0, 40) : gmRank(GM.games.filter((g) => g.installed && !gmHidden(g))).slice(0, 14)).map((g) => gmPoster(t, g, 200, 'find')));
+    found.scrollLeft = 0;
+    gmLazy(found);
+    setTimeout(() => gmLazy(found), 250);
+  };
+  layer.append(h('div.gmCard.gmSearch', null,
+    h('div.gmCardHead', null, icon('search'), box, h('button.gmBtn.quiet', { onclick: () => gmDeal(t) }, icon('game'), ' Pick for me'), h('button.gmRound', { 'aria-label': 'Close', onclick: close }, icon('close'))),
+    note, found, touchKeys(box)));
+  gmWatchLazy(found);
+  draw();
+  setTimeout(() => box.focus(), 50);
+}
+
+/* ---------- What shall we play? Three installed games, each for its own reason ---------- */
+
+function gmDealt(last) {
+  const all = GM.games.filter((g) => g.installed && !gmHidden(g) && !gmRunning(g)), taken = new Set(), out = [], old = Date.now() - 60 * 86400000;
+  const pick = (list, why) => {
+    const free = list.filter((g) => !taken.has(g.key)), fresh = free.filter((g) => !last.includes(g.key)), from = fresh.length ? fresh : free;
+    const g = from[Math.floor(Math.random() * from.length)];
+    if (g && out.length < 3) { taken.add(g.key); out.push([g, why(g)]); }
+  };
+  pick(all.filter((g) => (g.friends || []).length), (g) => g.friends.map((f) => f.name).slice(0, 2).join(' and ') + (g.friends.length > 2 ? ' and ' + (g.friends.length - 2) + ' more' : '') + (g.friends.length > 1 ? ' are in it now' : ' is in it now'));
+  pick(all.filter((g) => g.last > 0 && g.last < old), (g) => 'Not played since ' + new Date(g.last).toLocaleDateString([], { month: 'long', year: 'numeric' }));
+  pick(all.filter((g) => g.source === 'steam' && !g.last && !g.minutes), () => 'Never played'); // the others do not say
+  for (let i = 0; i < 3; i++) pick(all, (g) => (g.last ? 'Last played ' + gmDay(g.last) : 'Installed and ready'));
+  return out;
+}
+function gmDeal(t) {
+  const { layer, close } = gmLayer();
+  const row = h('div.gmDeal'), again = h('button.gmBtn.quiet', { onclick: () => draw() }, icon('repeat'), ' Another three');
+  let last = [];
+  const draw = () => {
+    const dealt = gmDealt(last);
+    last = dealt.map(([g]) => g.key);
+    again.hidden = GM.games.filter((g) => g.installed && !gmHidden(g) && !gmRunning(g)).length <= 3;
+    row.replaceChildren(...(dealt.length ? dealt.map(([g, why]) => h('div.gmDealt', null, gmPoster(t, g, 270, 'deal'), h('b', null, g.name), h('span.sub', null, why))) : [h('div.gmEmpty', null, 'No installed games to pick from.')]));
+    gmLazy(row);
+  };
+  layer.append(h('div.gmCard.gmSearch', null, h('div.gmCardHead', null, h('b', null, 'What shall we play?'), again, h('button.gmRound', { 'aria-label': 'Close', onclick: close }, icon('close'))), row));
+  draw();
+}
+
+/* ---------- Make room: installed games by size. Uninstalling stays in the game's own app ---------- */
+
+const gmGB = (n) => (n / 1073741824 >= 10 ? Math.round(n / 1073741824) : (n / 1073741824).toFixed(1)) + ' GB';
+function gmRoom() {
+  gmNoLayer();
+  return openSheet('Make room', async () => {
+    const list = GM.games.filter((g) => g.installed && g.size > 0).sort((a, b) => b.size - a.size), others = GM.games.filter((g) => g.installed && !(g.size > 0)).length;
+    if (!list.length) return [{ title: 'No sizes to show', sub: 'Only Steam says how much room its games take, and none of yours are installed', icon: 'game', stay: true }];
+    return [{ heading: gmGB(list.reduce((n, g) => n + g.size, 0)) + ' in ' + list.length + (list.length === 1 ? ' Steam game' : ' Steam games'), note: 'Tap one to uninstall it in Steam' + (others ? '. Other stores do not say sizes' : '') },
+      ...list.map((g) => ({ title: g.name, sub: gmGB(g.size) + ' · ' + (gmRunning(g) ? 'playing now' : g.last ? 'last played ' + new Date(g.last).toLocaleDateString([], { month: 'long', year: 'numeric' }) : 'never played'), icon: 'game',
+        tap: () => act('games', 'manage', { key: g.key }).then((r) => { if (r !== undefined) toast('Its page is open in Steam on the PC.'); }) }))];
+  });
+}
+
+/* ---------- Where was I? A note for each game, and up to three achievements to go for ---------- */
+
+const gmNote = (g) => (gmData().notes || {})[g.key] || '';
+const gmPins = (g) => (gmData().pins || {})[g.key] || [];
+
+function gmNoteEdit(g, done) {
+  const { layer, close } = gmLayer();
+  const box = h('textarea.gmInput.gmNoteBox', { rows: 3, maxLength: 300, 'aria-label': 'Note for ' + g.name, placeholder: 'Where you are up to, what is next', autocomplete: 'off' });
+  box.dataset.sentence = '1';
+  box.value = gmNote(g);
+  const end = () => { close(); if (done) done(); };
+  const keep = async (text) => { if (await act('games', 'note', { key: g.key, text }) !== undefined) { toast(text.trim() ? 'Note kept for ' + g.name + '.' : 'Note removed.'); end(); } };
+  layer.append(h('div.gmCard.gmSearch', null,
+    h('div.gmCardHead', null, h('b', null, g.name), gmNote(g) ? h('button.gmBtn.quiet', { onclick: () => gmTwice('note ' + g.key, 'Tap Remove again to remove this note.', () => keep('')) }, 'Remove') : null, h('button.gmBtn', { onclick: () => keep(box.value) }, 'Keep'), h('button.gmRound', { 'aria-label': 'Close', onclick: end }, icon('close'))),
+    box, touchKeys(box, ['1234567890', 'QWERTYUIOP', "ASDFGHJKL'", 'ZXCVBNM,.-'])));
+}
+
+// The full list for one game: read when it is opened, or by a tile showing pinned ones while the game runs.
+const GM_HUNT = {}; // game key -> { at, all, error, busy }
+function gmHuntRead(g, again) {
+  const x = GM_HUNT[g.key] || (GM_HUNT[g.key] = { at: 0 });
+  if (x.busy || Date.now() - x.at < (again && x.error ? 5000 : 300000)) return x.busy || Promise.resolve(x);
+  x.busy = act('games', 'hunt', { key: g.key }).then((r) => { Object.assign(x, { at: Date.now(), error: r ? r.error || '' : 'The list could not be read.', busy: null }); if (r && r.all) x.all = r.all; update(); return x; });
+  return x.busy;
+}
+const gmShare = (a) => (a.share >= 0 ? a.share + '% of players have it' : 'How many have it is not known');
+const gmNoLayer = () => { const l = $('gmLayer'); if (l) l.remove(); }; // a card would cover the sheet
+function gmHuntSheet(g) {
+  gmNoLayer();
+  return openSheet(g.name + ': achievements', async () => {
+    const x = await gmHuntRead(g, true), all = x.all || [], pins = gmPins(g);
+    if (!all.length) return [{ title: 'No achievements to show', sub: x.error || 'This game has none', icon: 'game', stay: true }];
+    const left = all.filter((a) => !a.done), again = () => setTimeout(() => gmHuntSheet(g), 250);
+    return [{ heading: left.length ? left.length + ' of ' + all.length + ' to go, easiest first' : 'All ' + all.length + ' done', note: left.length ? 'Tap up to three to pin them' : '' },
+      ...[...left.filter((a) => pins.includes(a.id)), ...left.filter((a) => !pins.includes(a.id))].map((a) => ({ title: a.name, sub: (a.how || 'The game keeps this one hidden') + ' · ' + gmShare(a), icon: pins.includes(a.id) ? 'pin' : 'game', active: pins.includes(a.id), stay: true,
+        tap: () => act('games', 'huntPin', { key: g.key, id: a.id, on: !pins.includes(a.id) }).then((r) => {
+          if (r === undefined) return;
+          if (!pins.includes(a.id)) toast(tilesOfType('games').some((t) => t.now) ? 'Pinned. It shows on the Games tile while you play.' : 'Pinned. To see it while you play, turn that on in the Games tile\'s settings.');
+          again();
+        }) })),
+      ...(left.length < all.length ? [{ heading: 'Done', note: '' }, ...all.filter((a) => a.done).map((a) => ({ title: a.name, sub: (a.at > 0 ? gmDay(a.at) + ' · ' : '') + gmShare(a), icon: 'check', stay: true }))] : [])];
+  }).then(() => { const list = [...$('sheet').querySelectorAll('.rows')].pop(); if (list) list.classList.add('gmHuntList'); });
+}
+
+function gmNowStrip(strip, g, spot) {
+  strip.hidden = !g;
+  if (!g) return;
+  const pins = gmPins(g), x = GM_HUNT[g.key] || {}, note = gmNote(g);
+  if (pins.length) gmHuntRead(g); // your progress, every five minutes, only while this is on screen and the game runs
+  const key = JSON.stringify([g.key, note, pins, x.at, x.error]);
+  if (strip._key === key) return;
+  strip._key = key;
+  const room = Math.max(1, Math.min(3, Math.floor((spot.w - 5) / 5)));
+  strip.replaceChildren(h('button.gmNowNote', { onclick: () => gmNoteEdit(g) }, icon('edit'), h('span', null, h('b', null, note || 'Where are you up to?'), h('span.sub', null, note ? g.name : 'Tap to leave yourself a note for ' + g.name))),
+    ...pins.slice(0, spot.w >= 10 ? room : 0).map((id) => { const a = (x.all || []).find((y) => y.id === id); return h('button.gmNowPin' + (a && a.done ? '.done' : ''), { onclick: () => gmHuntSheet(g) }, icon(a && a.done ? 'check' : 'pin'), h('span', null, h('b', null, a ? a.name : x.error ? 'Could not be read' : 'Loading...'), h('span.sub', null, !a ? x.error || '' : a.done ? 'Done' : a.how || 'The game keeps this one hidden'))); }));
+}
+
 /* ---------- Shelves: a row of posters for each group ---------- */
 
 const gmRowsOf = (n) => [...n.querySelectorAll('.gmShelf')].map((s) => [s.firstChild.firstChild.textContent, s.lastChild]);
 
 function gmShelves(t, body, spot) {
   const d = gmData(), list = gmList(t), byKey = (k) => list.find((g) => g.key === k);
-  gmSaveScroll(body); // before posters move into the new rows
   const src = gmSrc(t);
-  if (src === 'pinned') { gmGrid(t, body, spot, (d.fav || []).map(byKey).filter(Boolean), 'Pinned', 'hold a poster to unpin it', 'Nothing pinned yet. Hold any poster, or use Pin on a game\'s card.'); return; }
+  if (src === 'pinned') { gmSaveScroll(body); gmGrid(t, body, spot, (d.fav || []).map(byKey).filter(Boolean), 'Pinned', 'hold a poster to unpin it', 'Nothing pinned yet. Hold any poster, or use Pin on a game\'s card.'); return; }
   const rows = [];
   const add = (title, games, sub) => { if (games.length) rows.push([title, games, sub]); };
   const now = [...list.filter(gmRunning), ...list.filter((g) => gmDownload(g) && !gmRunning(g))];
   add(now.some(gmRunning) ? now.some(gmDownload) ? 'Playing and downloading' : 'Playing now' : 'Downloading', now);
   add('Pinned', (d.fav || []).map(byKey).filter(Boolean), 'Hold a poster to pin or unpin');
   add('Free on Epic', [...list.filter((g) => g.source === 'free' && g.freeNow), ...list.filter((g) => g.source === 'free' && !g.freeNow)], 'Claim them in the Epic launcher');
+  add('Leaving Game Pass soon', [...list.filter((g) => g.leaving && g.installed), ...list.filter((g) => g.leaving && !g.installed)], 'Microsoft does not say which day');
   const recent = [...new Set([...(d.recent || []).map(byKey).filter(Boolean), ...[...list].filter((g) => g.last > 0).sort((a, b) => b.last - a.last)])].slice(0, 14);
   add('Recently played', recent);
   for (const [name, keys] of Object.entries(d.cats || {})) add(name, (keys || []).map(byKey).filter(Boolean));
@@ -271,26 +478,49 @@ function gmShelves(t, body, spot) {
   const pass = list.filter((g) => g.source === 'pass');
   if (src !== 'xbox') add('PC Game Pass', pass, 'Tap to get it in the Xbox app');
   // Posters sized so whole rows fit: two on a tall tile, one on a short one.
-  const rowsFit = spot.h >= 7 ? 2 : 1, room = spot.h * CELL - (spot.h >= 4 && !t.noHeader ? 86 : 30);
+  const rowsFit = spot.h >= 7 ? 2 : 1, room = spot.h * CELL - ((spot.h >= 4 || spot.head) && !t.noHeader ? 86 : 30);
   const posterH = clamp(Math.floor(room / rowsFit - 66), 120, 300);
-  const shelves = h('div.gmShelves');
-  shelves.style.setProperty('--posterH', posterH + 'px');
-  shelves.append(...rows.map(([title, games, sub]) => h('section.gmShelf', null,
-    h('div.gmShelfHead', null, h('b', null, title), h('span.sub', null, games.length + (sub ? ' · ' + sub : ''))),
-    h('div.gmRow.hStrip', null, games.map((g) => gmPoster(t, g, posterH, title))))));
+  // A row whose posters are all the same stays where it is, so one game starting does not lay out the whole library again.
+  const live = body.querySelector('.gmShelves'), keep = live && live._height === posterH;
+  const old = keep ? [...live.children].filter((s) => s._posters) : [], used = new Set();
+  const section = (kind, title, note, posters) => {
+    const had = old.find((s) => s._slot === kind + title && !used.has(s));
+    if (had) used.add(had);
+    if (had && had._posters.length === posters.length && posters.every((p, i) => p === had._posters[i])) { setText(had.firstChild.lastChild, note); return had; }
+    const left = had && kind === 'row' ? had.lastChild.scrollLeft : 0;
+    const row = h(kind === 'row' ? 'div.gmRow.hStrip' : 'div.gmWrap', null, posters);
+    const made = h(kind === 'row' ? 'section.gmShelf' : 'section.gmPassGrid', null, h('div.gmShelfHead', null, h('b', null, title), h('span.sub', null, note)), row);
+    made._slot = kind + title;
+    made._posters = posters;
+    made._left = left;
+    return made;
+  };
+  const want = rows.map(([title, games, sub]) => section('row', title, games.length + (sub ? ' · ' + sub : ''), games.map((g) => gmPoster(t, g, posterH, title))));
   if (src === 'xbox' && pass.length) {
     const gridH = Math.round(posterH * 0.8);
-    shelves.append(h('section.gmPassGrid', null,
-      h('div.gmShelfHead', null, h('b', null, 'PC Game Pass'), h('span.sub', null, pass.length + ' games · Tap one to get it in the Xbox app')),
-      h('div.gmWrap', null, gmRank(pass).map((g) => gmPoster(t, g, gridH, 'grid:PC Game Pass')))));
+    want.push(section('grid', 'PC Game Pass', pass.length + ' games · Tap one to get it in the Xbox app', gmRank(pass).map((g) => gmPoster(t, g, gridH, 'grid:PC Game Pass'))));
   }
-  if (!rows.length && !(src === 'xbox' && pass.length)) shelves.append(h('div.gmEmpty', null, 'No games to show. Check Show in the tile settings, or hidden games in Games settings.'));
-  gmSwap(body, shelves);
+  if (!want.length) want.push(h('div.gmEmpty', null, 'No games to show. Check Show in the tile settings, or hidden games in Games settings.'));
+  if (!keep) {
+    const shelves = h('div.gmShelves', null, want);
+    shelves._height = posterH;
+    shelves.style.setProperty('--posterH', posterH + 'px');
+    body._scroll = null; // another list, or another size: from the top
+    gmSwap(body, shelves);
+    return;
+  }
+  const top = live.scrollTop;
+  for (const n of [...live.children]) if (!want.includes(n)) n.remove();
+  let at = live.firstChild;
+  for (const s of want) { if (s === at) at = at.nextSibling; else live.insertBefore(s, at); }
+  live.scrollTop = top;
+  for (const s of want) if (s._left) { s.lastChild.scrollLeft = s._left; s._left = 0; }
+  requestAnimationFrame(() => live.dispatchEvent(new Event('scroll'))); // its arrows, and covers now in view
 }
 
 // A wrapping grid that scrolls up and down: many games on one screen (Game Pass).
 function gmGrid(t, body, spot, games, title, sub, empty) {
-  const room = spot.h * CELL - (spot.h >= 4 && !t.noHeader ? 86 : 30);
+  const room = spot.h * CELL - ((spot.h >= 4 || spot.head) && !t.noHeader ? 86 : 30);
   const rowsFit = spot.h >= 7 ? 3 : spot.h >= 5 ? 2 : 1;
   const posterH = clamp(Math.floor((room - 40) / rowsFit - 16), 110, 240);
   const grid = h('div.gmShelves.gmGrid', null,
@@ -379,7 +609,7 @@ function gmShowcase(t, body, height) {
 // The main button for a game: Play, Install, Resume download, or Get on Game Pass.
 function gmMain(t, g) {
   if (gmRunning(g)) return h('button.gmBtn', { onclick: () => act('games', 'play', { key: g.key }) }, icon('game'), ' Switch to it');
-  if (g.installed) return h('button.gmBtn', { onclick: () => { act('games', 'play', { key: g.key }); toast('Starting ' + g.name + '...'); } }, icon('play'), ' Play');
+  if (g.installed) return h('button.gmBtn', { onclick: () => gmPlay(g) }, icon('play'), ' Play');
   if (gmDownload(g)) return h('button.gmBtn', { onclick: () => act('games', 'install', { key: g.key }) }, icon('download'), ' See download');
   if (g.source === 'custom') return h('button.gmBtn', { disabled: true }, icon('close'), ' The .exe is not there any more');
   if (g.source === 'free') return h('button.gmBtn', { onclick: () => { act('games', 'play', { key: g.key }); toast('Opening ' + g.name + ' in the Epic launcher.'); } }, icon('download'), g.freeNow ? ' Claim free on Epic' : ' See it on Epic');
@@ -411,31 +641,40 @@ function gmLayer() {
 
 function gmOpen(t, g) {
   const { layer, close } = gmLayer();
-  const card = h('div.gmCard');
+  const card = h('div.gmCard'), newCat = h('input.gmInput', { type: 'text', maxLength: 30, placeholder: 'New category', onkeydown: (e) => { if (e.key === 'Enter') makeCat(); } });
+  const makeCat = async () => {
+    const name = newCat.value.trim();
+    if (!name) { newCat.focus(); return; }
+    if (await act('games', 'addCategory', { name, keys: [g.key] })) { newCat.value = ''; toast(g.name + ' added to ' + name + '.'); setTimeout(draw, 300); }
+  };
+  let edit = null, editFor = '';
+  const state = () => { const dl = gmDownload(g); return dl ? (dl.paused ? 'Download paused: ' : 'Downloading: ') + gmPercent(dl) + (dl.total ? ' of ' + (dl.total / 1073741824).toFixed(1) + ' GB' : '') : ''; };
   // Details from the game's store, fetched once when the card opens.
   let info = null;
   act('games', 'info', { key: g.key }).then((r) => { info = r || { about: '' }; if (layer.isConnected) draw(); });
+  let more = null;
+  if (g.source === 'steam') act('games', 'more', { key: g.key }).then((r) => { more = r; if (r && layer.isConnected) draw(); });
   const draw = () => {
+    // The boxes being typed in are the same ones each time, so nothing typed is lost.
+    const typing = card.contains(document.activeElement) ? document.activeElement : null, was = card.querySelector('.gmCardText'), scrolled = was ? was.scrollTop : 0;
+    g = GM.games.find((x) => x.key === g.key) || g;
     const d = gmData(), fav = gmFav(g), run = gmRunning(g), dl = gmDownload(g);
+    const custom = g.source === 'custom' ? [g.name, g.art, g.guessed].join('|') : '';
+    if (custom !== editFor) { editFor = custom; edit = gmCustomEdit(t, g, close); }
     const cats = Object.entries(d.cats || {});
     const inCats = cats.filter(([, keys]) => (keys || []).includes(g.key)).map(([n]) => n);
     const setCats = (names) => act('games', 'category', { key: g.key, cats: names }).then(() => setTimeout(draw, 300));
     const cover = h('img.gmCover', { alt: '' });
     const art = h('div.gmCardArt', null, cover);
     gmShowArt(cover, g, null);
-    const newCat = h('input.gmInput', { type: 'text', maxLength: 30, placeholder: 'New category', onkeydown: (e) => { if (e.key === 'Enter') makeCat(); } });
-    const makeCat = async () => {
-      const name = newCat.value.trim();
-      if (!name) { newCat.focus(); return; }
-      if (await act('games', 'addCategory', { name, keys: [g.key] })) { toast(g.name + ' added to ' + name + '.'); setTimeout(draw, 300); }
-    };
     card.replaceChildren(art, h('div.gmCardText', null,
       h('div.gmCardHead', null, h('b', null, g.name), h('button.gmRound', { 'aria-label': 'Close', onclick: close }, icon('close'))),
       h('span.sub', null, [gmWhere(g), g.installed ? 'Installed' : 'Not installed', gmHours(g.minutes), g.last ? 'Last played ' + new Date(g.last).toLocaleDateString() : ''].filter(Boolean).join(' · ')),
       run ? h('p.gmState.on', null, 'Playing now') : null,
-      dl ? h('p.gmState', null, 'Downloading: ' + (dl.total ? Math.round(dl.done / dl.total * 100) : 0) + '% of ' + (dl.total / 1073741824).toFixed(1) + ' GB') : null,
+      dl ? h('p.gmState.gmLoads', null, state()) : null,
       g.friends && g.friends.length ? h('p.gmState', null, 'Friends playing: ' + g.friends.map((f) => f.name).join(', ')) : null,
-      g.source === 'custom' ? gmCustomEdit(t, g, close) : null,
+      edit,
+      g.installed || gmNote(g) ? h('button.gmNote', { onclick: () => gmNoteEdit(g, () => gmOpen(t, g)) }, h('b', null, gmNote(g) || 'Add a note'), h('span.sub', null, gmNote(g) ? 'Your note. Tap to change it' : 'Where you are up to, for next time')) : null,
       h('div.gmButtons', null, gmMain(t, g), run ? h('button.gmBtn.danger', { onclick: () => gmClose(g) }, icon('close'), ' Close game') : null,
         h('button.gmBtn.quiet' + (fav ? '.lit' : ''), { onclick: () => act('games', 'fav', { key: g.key, on: !fav }).then(() => setTimeout(draw, 300)) }, icon('pin'), fav ? ' Pinned' : ' Pin'),
         h('button.gmBtn.quiet', { onclick: () => act('games', 'store', { key: g.key }) }, icon('link'), { steam: ' Steam page', epic: ' Epic page', free: ' Epic page', bnet: ' Battle.net', custom: ' Show in folder' }[g.source] || ' Xbox app page'),
@@ -443,10 +682,32 @@ function gmOpen(t, g) {
       h('span.gmGroup', null, 'Categories'),
       h('div.gmCats', null, cats.map(([name]) => h('button.gmChip' + (inCats.includes(name) ? '.on' : ''), { onclick: () => setCats(inCats.includes(name) ? inCats.filter((x) => x !== name) : [...inCats, name]) }, name)),
         h('span.gmNewCat', null, newCat, h('button.gmRound', { 'aria-label': 'Make the category', onclick: makeCat }, icon('add')))),
-      gmInfo(info)));
+      gmMore(g, more), gmInfo(info)));
+    card.querySelector('.gmCardText').scrollTop = scrolled;
+    if (typing && typing.tagName === 'INPUT' && card.contains(typing)) typing.focus();
   };
   layer.append(card);
   draw();
+  // While the card is open it follows the game: a download moves in place, and starting, stopping or installing redraws it.
+  const now = () => { const x = GM.games.find((y) => y.key === g.key) || g, d = gmData(); return JSON.stringify([x, gmRunning(x), !!gmDownload(x), gmFav(x), d.cats]); };
+  let seen = now();
+  const follow = setInterval(() => {
+    if (!layer.isConnected) { clearInterval(follow); return; }
+    const next = now(), line = card.querySelector('.gmLoads');
+    if (next !== seen) { seen = next; draw(); } else if (line) setText(line, state());
+  }, 1500);
+}
+
+// Steam only: how many achievements you have, and the game's latest news and updates.
+function gmMore(g, more) {
+  if (!more) return null;
+  const a = more.achievements, news = more.news || [], day = (ms) => ms > 0 ? gmDay(ms) : '';
+  if (!a && !news.length) return null;
+  return h('div.gmMoreInfo', null,
+    a ? h('div.gmAch', null, h('span.gmGroup', null, 'Achievements'), h('b', null, a.done + ' of ' + a.total), h('span.gmAchBar', null, h('i', { style: { width: a.done / a.total * 100 + '%' } })), h('button.gmBtn.quiet', { onclick: () => gmHuntSheet(g) }, a.done < a.total ? 'What is left' : 'See them all'),
+      (a.last || []).length ? h('span.sub', null, 'Latest: ' + a.last.map((x) => x.name).join(', ')) : null) : null,
+    news.length ? h('div.gmNews', null, h('span.gmGroup', null, 'News and updates'), news.map((n, i) => h('button.gmStory', { onclick: () => act('games', 'news', { key: g.key, n: i }).then((r) => { if (r) toast('Opened in the browser on your PC.'); }) },
+      h('b', null, n.title), h('span.sub', null, (n.update ? 'Update · ' : '') + day(n.at))))) : null);
 }
 
 // The store's description and facts, under the buttons.
@@ -475,7 +736,7 @@ function gmCustomEdit(t, g, close) {
     h('div.gmButtons', null,
       h('button.gmBtn.quiet', { onclick: () => act('games', 'coverCustom', { key: g.key }).then((r) => { if (r) { toast('Choose the picture in the window on your PC.'); GM.waitAdd = { t, since: Date.now() - 1, ok: (x) => x.art !== g.art }; close(); } }) }, icon('picture'), ' Choose cover'),
       ownCover ? h('button.gmBtn.quiet', { onclick: () => act('games', 'coverCustom', { key: g.key, reset: true }).then(() => { toast('Using the cover found by name.'); close(); }) }, 'Find cover by name') : null,
-      h('button.gmBtn.quiet.danger', { onclick: () => act('games', 'removeCustom', { key: g.key }).then((r) => { if (r !== undefined) { toast(g.name + ' removed from the library. Its files are untouched.'); close(); } }) }, icon('remove'), ' Remove')));
+      h('button.gmBtn.quiet.danger', { onclick: () => gmTwice('game ' + g.key, 'Tap Remove again to take ' + g.name + ' out of the library.', () => act('games', 'removeCustom', { key: g.key }).then((r) => { if (r !== undefined) { toast(g.name + ' removed from the library. Its files are untouched.'); close(); } })) }, icon('remove'), ' Remove')));
 }
 
 // Settings: adding a game by its .exe.
@@ -496,7 +757,7 @@ function gmSettings(t) {
   const box = h('div.gmCard.gmSettings');
   let draw = () => {
     const d = gmData(), s = d.settings || {}, st = d.steam || {}, prof = st.profile;
-    const toggle = (k, label, sub) => h('button.gmToggle' + (s[k] !== false ? '.on' : ''), { onclick: () => act('games', 'settings', { [k]: s[k] === false }).then(() => setTimeout(draw, 400)) },
+    const toggle = (k, label, sub, off) => h('button.gmToggle' + ((off ? s[k] === true : s[k] !== false) ? '.on' : ''), { onclick: () => act('games', 'settings', { [k]: off ? !s[k] : s[k] === false }).then(() => setTimeout(draw, 400)) },
       h('span.gmSwitch'), h('span', null, h('b', null, label), h('span.sub', null, sub)));
     const keyBox = h('input.gmInput', { type: 'password', placeholder: st.key ? 'Key saved. Paste a new one to replace it' : 'Steam Web API key (optional)', autocomplete: 'off' });
     const hidden = GM.games.filter(gmHidden);
@@ -510,6 +771,8 @@ function gmSettings(t) {
           toggle('pass', 'PC Game Pass', 'Every game in PC Game Pass, to get in the Xbox app'),
           toggle('free', 'Free games on Epic', 'This week\'s free games and the next ones, to claim in the Epic launcher'),
           toggle('bnet', 'Games on Battle.net', 'Blizzard and Call of Duty games, to install or buy in Battle.net'),
+          toggle('leaving', 'Leaving Game Pass soon', 'Games about to go get a mark and a row of their own, yours first', true),
+          h('div.gmButtons', null, h('button.gmBtn.quiet', { onclick: gmRoom }, icon('apps'), ' Make room: games by size')),
           h('span.gmGroup', null, 'Steam'),
           prof ? h('p.sub', null, 'Signed in as ' + prof.name + (prof.playing ? ', playing ' + prof.playing : '')) : st.user ? h('p.sub', null, 'Steam account: ' + st.user) : h('p.sub', null, st.found ? '' : 'Steam is not installed, so its status and Big Picture buttons are not shown. Install Steam on this PC to use them.'),
           // Without Steam its buttons would do nothing: only the Xbox app's stays.
@@ -521,13 +784,13 @@ function gmSettings(t) {
           h('span.gmGroup', null, 'Steam Web API key'),
           h('p.sub', null, 'Optional. Adds your Steam profile, every game you own with play time, and friends playing. Get one at steamcommunity.com/dev/apikey; it stays on this PC.'),
           h('div.gmKeyRow', null, keyBox, h('button.gmBtn', { onclick: async () => { if (!keyBox.value.trim()) { keyBox.focus(); return; } if (await act('games', 'steamKey', { key: keyBox.value })) { } keyBox.value = ''; toast('Key saved. Steam details arrive within a minute.'); setTimeout(draw, 600); } }, 'Save'),
-            st.key ? h('button.gmBtn.quiet', { onclick: () => act('games', 'steamKey', { key: '' }).then(() => { toast('Key removed.'); setTimeout(draw, 400); }) }, 'Remove') : null),
+            st.key ? h('button.gmBtn.quiet', { onclick: () => gmTwice('steam key', 'Tap Remove again to remove the Steam key.', () => act('games', 'steamKey', { key: '' }).then(() => { toast('Key removed.'); setTimeout(draw, 400); })) }, 'Remove') : null),
           d.problem ? h('p.gmState.bad', null, d.problem) : null,
           ...(t ? gmAddSection(t) : []),
           ...gmXboxSignIn(d, draw),
           ...gmEpicSignIn(d, draw),
           cats.length ? h('span.gmGroup', null, 'Categories') : null,
-          cats.length ? h('div.gmCats', null, cats.map((c) => h('button.gmChip', { onclick: () => act('games', 'removeCategory', { name: c }).then(() => { toast(c + ' removed. Its games stay in your library.'); setTimeout(draw, 300); }) }, c, ' ×'))) : null,
+          cats.length ? h('div.gmCats', null, cats.map((c) => h('button.gmChip', { onclick: () => gmTwice('category ' + c, 'Tap ' + c + ' again to delete the category.', () => act('games', 'removeCategory', { name: c }).then(() => { toast(c + ' removed. Its games stay in your library.'); setTimeout(draw, 300); })) }, c, ' ×'))) : null,
           h('span.gmGroup', null, 'Hidden games'),
           hidden.length ? h('div.gmCats', null, hidden.map((g) => h('button.gmChip', { onclick: () => act('games', 'hide', { key: g.key, on: false }).then(() => setTimeout(draw, 300)) }, g.name, ' ↺')), h('button.gmChip.on', { onclick: () => act('games', 'unhideAll').then(() => setTimeout(draw, 300)) }, 'Show all')) : h('p.sub', null, 'None. Hide a game from its card.'))));
   };
@@ -554,7 +817,7 @@ function gmXboxSignIn(d, draw) {
     h('p.sub', null, 'Signed in' + (x.name ? ' as ' + x.name : '') + '. ' + (x.games ? x.games + ' Xbox games found' + (x.owned ? ', ' + x.owned + ' of them bought' : '') + '; the ones that run on PC and are not installed are in the library.' : 'Fetching your Xbox games...')),
     x.problem ? h('p.gmState.bad', null, x.problem) : null,
     h('div.gmButtons', null, h('button.gmBtn.quiet', { onclick: () => act('games', 'libraryRefresh').then(() => toast('Checking your Xbox, Epic and Steam games again...')) }, 'Refresh'),
-      h('button.gmBtn.quiet', { onclick: () => act('games', 'xboxSignOut').then(() => { toast('Signed out of Xbox.'); setTimeout(draw, 400); }) }, 'Sign out'))];
+      h('button.gmBtn.quiet', { onclick: () => gmTwice('xbox', 'Tap Sign out again to sign out of Xbox.', () => act('games', 'xboxSignOut').then(() => { toast('Signed out of Xbox.'); setTimeout(draw, 400); })) }, 'Sign out'))];
   if (p && p.until > Date.now()) return [h('span.gmGroup', null, 'Xbox library'),
     h('p.sub', null, 'On your phone or this PC, go to ' + p.url.replace(/^https:\/\/(www\.)?/, '') + ', enter this code and sign in with your Microsoft account:'),
     h('b.gmCode', null, p.code),
@@ -572,7 +835,7 @@ function gmEpicSignIn(d, draw) {
   if (e.signedIn) return [h('span.gmGroup', null, 'Epic Games'),
     h('p.sub', null, 'Signed in' + (e.name ? ' as ' + e.name : '') + '. ' + (e.games ? e.games + ' games you own are in the library.' : 'Fetching the games you own...')),
     e.problem ? h('p.gmState.bad', null, e.problem) : null,
-    h('div.gmButtons', null, h('button.gmBtn.quiet', { onclick: () => act('games', 'epicSignOut').then(() => { toast('Signed out of Epic.'); setTimeout(draw, 400); }) }, 'Sign out'))];
+    h('div.gmButtons', null, h('button.gmBtn.quiet', { onclick: () => gmTwice('epic', 'Tap Sign out again to sign out of Epic.', () => act('games', 'epicSignOut').then(() => { toast('Signed out of Epic.'); setTimeout(draw, 400); })) }, 'Sign out'))];
   const code = h('input.gmInput', { type: 'text', placeholder: 'Paste the code from Epic\'s page', autocomplete: 'off', spellcheck: false });
   const save = async () => {
     if (!code.value.trim()) { code.focus(); return; }

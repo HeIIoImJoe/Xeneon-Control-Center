@@ -59,6 +59,7 @@ function cpSkins() {
   at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, 'Keyboard skins'),
     h('button.pill.quiet', { onclick: () => { act('centerpiece', 'refresh'); setTimeout(loadFolders, 1200); } }, 'Refresh'), // also looks through the skin folders again
     typeof wpSetFrom === 'function' ? h('button.pill.quiet', { onclick: () => wpSetFrom({ to: 'cp' }) }, 'Wallpaper Engine') : null, // wallpapers.js
+    h('button.pill.quiet', { onclick: setupsSheet }, 'Game set-ups'),
     typeof kfFromStudio === 'function' ? h('button.pill.quiet', { onclick: kfFromStudio }, 'Interactive (beta)') : null, // keyfx.js
     h('button.pill', { onclick: () => { act('centerpiece', 'add'); toast('Choose skins in the window on your PC.'); } }, 'Add from PC')), body);
   let backgrounds = null, shown = '';
@@ -1019,6 +1020,29 @@ TYPES.centerpiece = {
     const more = (b) => { b.classList.add('cpMore'); return b; };
     const keysBtn = press('gauge', 'Key actuation', cpKeys);
     const wide = node.classList.contains('cpWide') && style !== 'strip';
+    // On the picture of the skin: the overlay's own switch, and the keyboard's profiles. The profiles are read from the keyboard
+    // only when asked for, by the tap on Profiles.
+    const overlayKey = h('button.chip.cpQuick', { onclick: (e) => { e.stopPropagation(); const o = (cpNow() || {}).overlay; act('centerpiece', 'overlaySet', { on: !(o && o.on) }); } }, 'Overlay');
+    const profileKeys = h('div.cpChips.cpQuickProfiles');
+    const quickRow = style !== 'strip' && spot.w >= 6 && spot.h >= 4 ? h('div.cpQuickRow.noSwipe', { onclick: (e) => e.stopPropagation() }, overlayKey, profileKeys) : null;
+    if (quickRow) hero.append(quickRow);
+    let quickKey = '';
+    const drawQuick = (c) => {
+      const k = c && c.plugged ? JSON.stringify([c.overlay && !!c.overlay.on, c.tuning && [c.tuning.profile, c.tuning.profiles]]) : '';
+      quickRow.hidden = !k;
+      overlayKey.hidden = !k || !c.overlay;
+      profileKeys.hidden = !k;
+      if (k === quickKey) return;
+      quickKey = k;
+      if (!k) return;
+      overlayKey.classList.toggle('on', !!(c.overlay && c.overlay.on));
+      setText(overlayKey, 'Overlay ' + (c.overlay && c.overlay.on ? 'on' : 'off'));
+      const slow = async (button, action, args) => { profileKeys.classList.add('busy'); await act('centerpiece', action, args); profileKeys.classList.remove('busy'); };
+      const list = (c.tuning && c.tuning.profiles) || [];
+      profileKeys.replaceChildren(...(!c.tuning ? [h('button.chip', { title: 'Read the keyboard\'s profiles', onclick: (e) => slow(e.currentTarget, 'readKeys') }, 'Profiles')]
+        : list.length < 2 ? [] : list.map((p) => h('button.chip' + (p.n === c.tuning.profile ? '.on' : ''), { title: p.name || 'Profile ' + p.n, 'aria-label': 'Keyboard profile ' + p.n + (p.name ? ', ' + p.name : ''),
+          onclick: (e) => { if (p.n !== cpNow().tuning.profile) slow(e.currentTarget, 'keysProfile', { value: p.n }); } }, spot.w >= 12 && p.name ? p.name : 'P' + p.n))));
+    };
     node.append(...[
       h('div.top', null, ...[icon('keyboard'), title, status,
         style === '' ? press('mouse', 'Mouse settings', cpMouse) : null, style === '' ? more(keysBtn) : keysBtn, more(press('screen', 'Keyboard overlay', cpOverlay)), legendsBtn, press('layers', 'Skins', cpSkins),
@@ -1035,6 +1059,7 @@ TYPES.centerpiece = {
       setText(title, t.label || (style === 'keyboard' || style === 'strip' ? 'Centerpiece' : 'Finalmouse'));
       mouseRow.hidden = !c || !c.mouse;
       setText(mouseText, c && c.mouseNow ? cpMouseLine(c.mouseNow) : 'Mouse: tap to see its settings');
+      if (quickRow) drawQuick(c);
       node.classList.toggle('missing', !c || !c.plugged);
       if (c && c.slots) cpAsked = false; // it knows the keyboard: if that is ever forgotten (a companion restart), read it once more
       else if (c && c.plugged && !c.doing && !cpAsked) { cpAsked = true; act('centerpiece', 'refresh'); }
@@ -1070,8 +1095,9 @@ TYPES.centerpiece = {
       if (key === shown) return;
       shown = key;
       if (!c || !c.plugged) {
-        setText(status, 'Not plugged in');
-        heroName.textContent = 'Plug in the Centerpiece keyboard';
+        const failed = c && c.error && c.plugged === undefined;
+        setText(status, !c ? 'Loading' : failed ? 'Could not be read' : 'Not plugged in');
+        heroName.textContent = !c ? 'Loading' : failed ? c.error : 'Plug in the Centerpiece keyboard';
         cpPic('', hero); strip.replaceChildren(); msg.replaceChildren();
         return;
       }
@@ -1094,15 +1120,36 @@ TYPES.centerpiece = {
 
 // Just a Finalmouse mouse, for anyone without the keyboard. It reads the mouse once when it first shows and then every
 // ten minutes (for the battery); it never changes anything itself. Tapping it opens the mouse settings.
-let fmAskedAt = 0;
+let fmAskedAt = 0, fmFailed = false; // fmFailed: the mouse did not answer the last read (asleep, or out of reach)
 function fmRead(c) {
   if (!c || !c.mouse || !(c.mice || []).length || Date.now() - fmAskedAt < 10 * 60 * 1000) return;
   fmAskedAt = Date.now();
-  api('do', { service: 'centerpiece', action: 'readMouse', args: { which: c.mice[0] } }).catch(() => {});
+  api('do', { service: 'centerpiece', action: 'readMouse', args: { which: c.mice[0] } }).then(() => { fmFailed = false; }, () => { fmFailed = true; });
 }
+// The mouse the shown settings came from.
+const fmWhich = (m) => (/ulx/i.test((m && m.family) || '') ? 'ulx' : 'slx');
+
+// One pop-up when the mouse drops to 20%, and again only after it has been above 30%. It uses the reading the tile already
+// has: nothing extra is asked of the mouse.
+SOUND_KINDS.push(['fmmouse', 'Mouse battery low', 'Centerpiece and Finalmouse']);
+SOUND_DEFAULTS.fmmouse = SOUND_SUGGEST.fmmouse = 'lowbatt';
+ALERT_NAMES.fmmouse = 'Mouse';
+const fmLow = new Set();
+function checkFmMouse() {
+  const tiles = tilesOfType('fmmouse'), m = tiles.length && (cpNow() || {}).mouseNow;
+  if (!m || m.battery == null) return;
+  if (m.battery > 30) fmLow.delete(m.family);
+  else if (m.battery <= 20 && !fmLow.has(m.family)) {
+    if (!tiles.some((t) => t.popLowBattery)) return; // switched on later, it still tells
+    fmLow.add(m.family);
+    devAlert({ kind: 'fmmouse', mark: '🖱️', word: 'LOW BATTERY', line: m.family, sub: m.battery + '% left', color: '#e0a100', tap: () => cpMouse() });
+    alertSound('fmmouse', m.family + ':' + Date.now(), '', m.family + ' at ' + m.battery + '%');
+  }
+}
+setInterval(() => { try { if (S.config && S.online) checkFmMouse(); } catch (e) { console.error(e); } }, 5000);
 
 TYPES.fmmouse = {
-  fields: [['label', 'Title', 'text'], ['style', 'Show as', 'select', () => [['', 'A card'], ['line', 'One line'], ['button', 'A button']]]],
+  fields: [['label', 'Title', 'text'], ['style', 'Show as', 'select', () => [['', 'A card'], ['line', 'One line'], ['button', 'A button']]], ['popLowBattery', 'Pop-up when the battery is low', 'check']],
   build(t, node, spot) {
     const style = t.style || '';
     node.classList.add('fmTileMouse', 'fmStyle-' + (style || 'card'));
@@ -1125,41 +1172,77 @@ TYPES.fmmouse = {
       return shown;
     };
     node.setAttribute('role', 'button');
-    node.addEventListener('click', (e) => { if (!e.target.closest('.top button')) cpMouse(); });
+    node.addEventListener('click', (e) => { if (!e.target.closest('button, .fmPick')) cpMouse(); });
+    // Changing DPI, polling or profile here: a tap on that figure swaps the figures for its choices, a second picks one.
+    let picking = '', saving = false, draw = () => {};
+    const open = (what) => { picking = picking === what ? '' : what; draw(); };
+    const choose = async (what, value, same) => {
+      if (saving) return;
+      if (same) { picking = ''; draw(); return; }
+      saving = true;
+      stats.classList.add('busy');
+      await act('centerpiece', 'setMouse', { which: fmWhich((cpNow() || {}).mouseNow), what, value });
+      saving = false;
+      stats.classList.remove('busy');
+      picking = '';
+      draw();
+    };
+    const choices = (m) => {
+      const now = (m.profiles || []).find((p) => p.active);
+      const list = picking === 'dpi' ? [...new Set([400, 800, 1600, 3200, 6400, m.dpi])].filter(Boolean).sort((a, b) => a - b).map((v) => [v, String(v), m.dpi === v])
+        : picking === 'polling' ? [500, 1000, 2000, 4000, 8000].map((v) => [v, v + ' Hz', m.polling === v]) : (m.profiles || []).map((p) => [p.index, p.name || 'Profile ' + (p.index + 1), p === now]);
+      return [h('div.fmPick', null, h('div.fmPickTop', null, h('span', null, picking === 'dpi' ? 'DPI' : picking === 'polling' ? 'Polling' : 'Profile')), ...list.map(([v, label, on]) => h('button.chip' + (on ? '.on' : ''), { onclick: () => choose(picking, v, on) }, label)),
+        h('button.chip', { 'aria-label': 'Back', onclick: () => open('') }, icon('close')))];
+    };
     if (style === 'button') node.append(icon('mouse'), title, sub);
     else if (style === 'line') node.append(icon('mouse'), title, line);
     else node.append(h('div.top', null, icon('mouse'), title, sub, press('settings', 'Mouse settings', cpMouse)), h('div.fmTileBody', null, art, battery, stats));
+    if (!style) { sub.setAttribute('role', 'button'); sub.addEventListener('click', (e) => { const m = (cpNow() || {}).mouseNow; if (m && sub.classList.contains('fmProfiles')) { e.stopPropagation(); open('profile'); } }); }
     let shown = '';
-    return (d) => {
+    const update = (d) => {
       const c = cpNow(d);
       fmRead(c);
       const m = c && c.mouseNow;
       setText(title, t.label || (m ? m.family : 'Finalmouse'));
       node.classList.toggle('missing', !c || !c.mouse);
-      const key = JSON.stringify([c && c.mouse, m]);
+      draw = () => { shown = ''; update(S.data); };
+      // It did not answer the last time it was asked: the figures are from before, and say from when.
+      const old = m && fmFailed && !(c.mouseAt > fmAskedAt) ? (c.mouseAt ? 'Last read ' + new Date(c.mouseAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Not answering') : '';
+      node.classList.toggle('old', !!old);
+      const lost = !c ? 'Loading' : c.error && !c.mice ? 'The mouse could not be read' : !c.mouse ? 'No Finalmouse plugged in' : '';
+      const key = JSON.stringify([lost, m, picking, !m && fmFailed, old]);
       if (key === shown) return;
       shown = key;
-      if (!c || !c.mouse) { setText(sub, 'No Finalmouse plugged in'); setText(line, 'No Finalmouse plugged in'); stats.replaceChildren(); level.textContent = ''; cell.style.height = '0%'; return; }
-      if (!m) { setText(sub, 'Reading the mouse...'); setText(line, 'Tap to see its settings'); return; }
+      if (lost) { setText(sub, lost); setText(line, lost); stats.replaceChildren(); level.textContent = ''; cell.style.height = '0%'; return; }
+      if (!m) {
+        setText(sub, fmFailed ? 'The mouse did not answer' : 'Reading the mouse...');
+        setText(line, fmFailed ? 'The mouse did not answer. Click it, then tap here' : 'Tap to see its settings');
+        stats.replaceChildren(...(fmFailed && !style ? [h('p.problem', null, 'It may be asleep. Click it, then tap here to read it.')] : []));
+        return;
+      }
       const active = (m.profiles || []).find((p) => p.active);
-      setText(sub, style === 'button' ? (m.battery != null ? m.battery + '%' : 'Settings') : (active ? active.name : m.firmware || ''));
+      sub.classList.toggle('fmProfiles', !old && !style && (m.profiles || []).length > 1); // tap it to change profile
+      setText(sub, old || (style === 'button' ? (m.battery != null ? m.battery + '%' : 'Settings') : active ? active.name : m.firmware || ''));
       // The name is already the title beside it (it showed twice), so the line starts with the settings; a title of
       // the tile's own keeps the mouse's name in the line.
-      setText(line, [t.label ? m.family : '', cpMouseLine(Object.assign({}, m, { family: '' })), active ? active.name : ''].filter(Boolean).join(' · '));
+      setText(line, [t.label ? m.family : '', cpMouseLine(Object.assign({}, m, { family: '' })), active ? active.name : '', old].filter(Boolean).join(' · '));
       const b = m.battery != null ? m.battery : 0;
       cell.style.height = b + '%';
       cell.classList.toggle('low', b <= 20);
       level.textContent = m.battery != null ? m.battery + '%' : '';
-      const stat = (label, value) => (value == null || value === '' ? null : h('div.fmTileStat', null, h('span', null, label), h('b', null, String(value))));
+      // A figure with choices is a button that opens them in place; the rest open the mouse settings, as the whole tile does.
+      const stat = (label, value, what) => (value == null || value === '' ? null : h((what ? 'button' : 'div') + '.fmTileStat', what ? { onclick: () => open(what), 'aria-label': 'Change ' + label } : null, h('span', null, label), h('b', null, String(value))));
+      if (picking && !style) { stats.style.gridTemplateColumns = 'minmax(0, 1fr)'; stats.replaceChildren(...choices(m)); return; }
       const click = m.clicks && (m.clicks.l || m.clicks.r);
       stats.replaceChildren(...fitStats([
-        stat('DPI', m.dpi),
+        stat('DPI', m.dpi, 'dpi'),
         stat('LOD', m.lod != null ? m.lod + ' mm' : null),
-        m.polling ? stat('Polling', m.polling + ' Hz') : null,
+        m.polling ? stat('Polling', m.polling + ' Hz', 'polling') : null,
         click ? stat('Clicks', click.mode === 'mechanical' ? 'Mechanical' : click.mode === 'ultraclick' ? 'Ultraclick' : (click.depth != null ? click.depth.toFixed(2) + ' mm' : 'Analog')) : null,
         stat('Bhop', CP_BHOP[m.bhop] || null)
       ].filter(Boolean)));
     };
+    return update;
   }
 };
 
@@ -1198,6 +1281,124 @@ barPart('cpLegends', { label: 'Keyboard legends: on or off', group: 'Centerpiece
     };
   } });
 
+/* ---------- A set-up for a game: keyboard skin, key profile, mouse and lights, offered when that program comes to the front ---------- */
+
+// Kept in S.config.setups: { id, app, name, skin: { id, name }, keys, mouse, dpi, polling, look }, each part only when it was picked.
+// Nothing changes until the card is tapped, and then only what differs. The same settings as the buttons on these pages use.
+ALERT_NAMES.setup = 'Game set-ups';
+const setups = () => (S.config && S.config.setups) || [];
+const setupState = { app: '', at: 0, open: 0, seen: [] }; // seen: programs that came to the front, newest first, on this screen only
+const setupFor = (app) => setups().find((s) => appName(s.app) === app);
+keepService('foreground', () => setups().length > 0 || Date.now() - setupState.open < 60000);
+keepService('centerpiece', () => Date.now() - setupState.open < 60000 || (!!setupFor(setupState.app) && Date.now() - setupState.at < 30000));
+const setupLook = (id) => (typeof lightLooks === 'function' ? lightLooks() : []).find((l) => l.id === id);
+const setupKeys = (c, n) => { const p = ((c.tuning || {}).profiles || []).find((x) => x.n === n); return (p && p.name) || 'Profile ' + n; };
+
+// What would change, as { word, run }. A setting not read yet counts as different, and is read before it is written.
+function setupDiff(s) {
+  const c = cpNow() || {}, out = [], m = c.mouseNow && fmWhich(c.mouseNow) === s.mouse ? c.mouseNow : null;
+  if (s.dpi && (c.mice || []).includes(s.mouse) && (!m || m.dpi !== s.dpi)) out.push({ word: s.dpi + ' DPI', run: () => act('centerpiece', 'setMouse', { which: s.mouse, what: 'dpi', value: s.dpi }) });
+  if (s.polling && (c.mice || []).includes(s.mouse) && (!m || m.polling !== s.polling)) out.push({ word: s.polling + ' Hz', run: () => act('centerpiece', 'setMouse', { which: s.mouse, what: 'polling', value: s.polling }) });
+  if (s.keys && c.plugged && (!c.tuning || c.tuning.profile !== s.keys)) out.push({ word: 'keys: ' + setupKeys(c, s.keys), run: async () => {
+    const t = c.tuning || await act('centerpiece', 'readKeys');
+    return t && t.profile === s.keys ? true : t ? act('centerpiece', 'keysProfile', { value: s.keys }) : undefined;
+  } });
+  if (s.look && setupLook(s.look)) out.push({ word: 'lights: ' + setupLook(s.look).name, run: () => playLook(setupLook(s.look)) });
+  if (s.skin && c.plugged && c.slots) {
+    const slot = c.slots.find((x) => x.id === s.skin.id && !x.empty);
+    if (!slot) out.push({ word: s.skin.name + ' is no longer on the keyboard', gone: true, run: () => true });
+    else if (slot.slot !== c.active) out.push({ word: s.skin.name, run: () => act('centerpiece', 'select', { slot: slot.slot }) }); // last: it runs on by itself
+  }
+  return out;
+}
+async function setupUse(s) {
+  const failed = [];
+  for (const x of setupDiff(s)) if (await x.run() === undefined && !/^lights/.test(x.word)) failed.push(x.word);
+  toast(failed.length ? 'Not changed: ' + failed.join(', ') + '.' : s.name + ' set-up is on.');
+}
+const SETUP_DAY_KEY = 'cc-setup-day';
+function setupToday(id, mark) { // offered already today?
+  const day = new Date().toDateString();
+  let x = {};
+  try { x = JSON.parse(localStorage.getItem(SETUP_DAY_KEY) || '{}'); } catch (e) { /* unreadable: starts again */ }
+  if (x.day !== day) x = { day, ids: [] };
+  if (mark && !x.ids.includes(id)) { x.ids.push(id); try { localStorage.setItem(SETUP_DAY_KEY, JSON.stringify(x)); } catch (e) { /* storage off */ } }
+  return x.ids.includes(id);
+}
+function setupCard(s, diff) {
+  if (alertMuted('setup')) return;
+  const old = $('setupAlert');
+  if (old) old.remove();
+  const box = h('div.spAlert.small.noSwipe.devAlert', { id: 'setupAlert', style: { '--team': 'var(--accent)' } },
+    h('button.saCard', { onclick: () => { close(); setupUse(s); } }, h('span.saFx', null, icon('keyboard')),
+      h('div.saText', null, h('b.saWord', null, 'USE YOUR SET-UP?'), h('span.saLine', null, s.name), h('span.sub', null, diff.map((x) => x.word).join(', ')))));
+  let gone = false;
+  const close = () => { if (gone) return; gone = true; box.classList.add('out'); setTimeout(() => box.remove(), 350); };
+  alertControls(box, close, 'setup');
+  $('stage').append(box);
+  alertLater(box, close, 15000);
+}
+function checkSetups() {
+  if (!inWidget || popout || !slotIsReal() || (!setups().length && Date.now() - setupState.open > 60000)) return;
+  const f = unwatched(() => S.data.foreground), app = appName(f && f.app), now = Date.now();
+  if (!app) return;
+  if (app !== setupState.app) {
+    setupState.app = app; setupState.at = now;
+    setupState.seen = [{ app: f.app, name: f.name || f.app }, ...setupState.seen.filter((x) => appName(x.app) !== app)].slice(0, 8);
+  }
+  const s = setupFor(app);
+  if (!s || S.editing || f.locked || now - setupState.at < 2000 || now - setupState.at > 30000 || setupToday(s.id)) return;
+  if (!unwatched(cpNow)) return; // asked for now, here in a moment
+  const diff = unwatched(() => setupDiff(s));
+  if (!diff.some((x) => !x.gone)) return;
+  setupToday(s.id, true);
+  setupCard(s, diff);
+}
+setInterval(() => { if (S.config) safely(checkSetups); }, 2000);
+
+const setupWords = (s) => [s.skin && s.skin.name, s.keys && 'keys: ' + setupKeys(cpNow() || {}, s.keys), s.dpi && s.dpi + ' DPI', s.polling && s.polling + ' Hz', s.look && setupLook(s.look) && 'lights: ' + setupLook(s.look).name].filter(Boolean).join(', ');
+function setupsSheet() {
+  setupState.open = Date.now();
+  return openSheet('Game set-ups', () => [
+    { heading: 'Your set-ups', note: 'Offered for 15 seconds when the game comes to the front, once a day. Nothing changes until you tap' },
+    ...setups().map((s) => ({ title: s.name, sub: setupWords(s), icon: 'keyboard', stay: true, tap: () => setupOne(s) })),
+    { title: 'Save how it is now for a game', sub: 'Keyboard skin, key profile, mouse and a saved light look', icon: 'add', stay: true, tap: setupSave }
+  ], true);
+}
+const setupOne = (s) => openSheet(s.name, () => [{ title: 'Use it now', sub: setupWords(s), icon: 'check', tap: () => setupUse(s) },
+  { title: 'Delete', icon: 'trash', confirm: true, tap: () => { S.config.setups = setups().filter((x) => x.id !== s.id); save(); closeSheet(); setupsSheet(); } }], true);
+async function setupSave() {
+  setupState.open = Date.now();
+  const pop = popup('Save how it is now'), body = pop.body;
+  body.classList.add('hassAdd');
+  body.append(h('p.sub', null, 'Reading the keyboard and the mouse...'));
+  for (let i = 0; i < 12 && !(S.data.centerpiece && S.data.foreground); i++) await new Promise((ok) => setTimeout(ok, 250));
+  const c = cpNow() || {}, which = (c.mice || [])[0], quiet = (action, args) => api('do', { service: 'centerpiece', action, args }).then((r) => r.result, () => null);
+  const m = which ? await quiet('readMouse', { which }) || c.mouseNow : null, t = c.plugged ? await quiet('readKeys', {}) || c.tuning : null;
+  if (!body.isConnected) return;
+  checkSetups(); // the program in front now is among those to pick from
+  const skin = (c.slots || []).find((x) => x.slot === c.active && !x.empty), looks = typeof lightLooks === 'function' ? lightLooks() : [];
+  const parts = [skin && ['Skin: ' + skin.name, { skin: { id: skin.id, name: skin.name } }], t && t.profile && ['Keys: ' + setupKeys({ tuning: t }, t.profile), { keys: t.profile }],
+    m && m.dpi && [m.dpi + ' DPI', { mouse: which, dpi: m.dpi }], m && m.polling && [m.polling + ' Hz', { mouse: which, polling: m.polling }]].filter(Boolean);
+  const on = new Set(parts);
+  let app = null, look = '';
+  const chip = (label, isOn, tap) => { const b = h('button' + (isOn() ? '.on' : ''), { onclick: () => { tap(); redraw(); } }, label); b.isOn = isOn; return b; };
+  const redraw = () => body.querySelectorAll('.chips button').forEach((b) => b.classList.toggle('on', b.isOn()));
+  const typed = h('input', { type: 'text', maxLength: 60, placeholder: 'Or type its program, such as cs2', 'aria-label': 'The game\'s program', autocomplete: 'off', spellcheck: false, oninput: () => { app = null; redraw(); } });
+  const save1 = h('button.pill', { onclick: () => {
+    const name = typed.value.trim(), who = app || (name && { app: name, name: name.replace(/\.exe$/i, '') });
+    if (!who) return toast('Choose the game first.');
+    if (!on.size && !look) return toast('Choose at least one thing to keep.');
+    const s = Object.assign({ id: newId(), app: who.app, name: who.name }, ...[...on].map((x) => x[1]), look ? { look } : {});
+    S.config.setups = [...setups().filter((x) => appName(x.app) !== appName(s.app)), s];
+    save(); toast('Saved for ' + s.name + '.'); closeSheet(); setupsSheet();
+  } }, 'Save');
+  body.replaceChildren(h('b', null, 'For which game?'), setupState.seen.length ? h('div.chips', null, setupState.seen.map((x) => chip(x.name, () => app === x, () => { app = x; typed.value = ''; }))) : '', h('div.step', null, typed, save1),
+    h('b', null, 'What to keep'), parts.length ? h('div.chips', null, parts.map((x) => chip(x[0], () => on.has(x), () => (on.has(x) ? on.delete(x) : on.add(x))))) : h('p.sub', null, 'The keyboard and the mouse did not answer. Wake them and open this again.'),
+    ...(looks.length ? [h('b', null, 'Lights, as you saved them'), h('div.chips', null, looks.map((l) => chip(l.name, () => look === l.id, () => { look = look === l.id ? '' : l.id; })))] : []));
+}
+menus.setups = ['Game set-ups', 'keyboard', setupsSheet];
+
 // Its Add section, 'Centerpiece and Finalmouse', is listed in tiles.js (CATALOG_GROUPS).
 CATALOG.push(
   ['Centerpiece and Finalmouse', 'Keyboard legends', 'keyboard', { type: 'toggle', what: 'cpLegends', w: 2, h: 2 }],
@@ -1205,6 +1406,7 @@ CATALOG.push(
   ['Centerpiece and Finalmouse', 'Finalmouse (wide)', 'keyboard', { type: 'centerpiece', w: 14, h: 4 }],
   ['Centerpiece and Finalmouse', 'Centerpiece keyboard', 'keyboard', { type: 'centerpiece', style: 'keyboard', w: 6, h: 4 }],
   ['Centerpiece and Finalmouse', 'Centerpiece skin row', 'layers', { type: 'centerpiece', style: 'strip', w: 10, h: 2 }],
-  ['Centerpiece and Finalmouse', 'Finalmouse mouse', 'mouse', { type: 'fmmouse', w: 6, h: 3 }],
-  ['Centerpiece and Finalmouse', 'Finalmouse mouse (line)', 'mouse', { type: 'fmmouse', style: 'line', w: 8, h: 1 }],
-  ['Centerpiece and Finalmouse', 'Finalmouse mouse button', 'mouse', { type: 'fmmouse', style: 'button', w: 2, h: 2 }]);
+  ['Centerpiece and Finalmouse', 'Game set-ups', 'keyboard', { type: 'menu', what: 'setups', w: 2, h: 2 }],
+  ['Centerpiece and Finalmouse', 'Finalmouse mouse', 'mouse', { type: 'fmmouse', w: 6, h: 3, popLowBattery: true }],
+  ['Centerpiece and Finalmouse', 'Finalmouse mouse (line)', 'mouse', { type: 'fmmouse', style: 'line', w: 8, h: 1, popLowBattery: true }],
+  ['Centerpiece and Finalmouse', 'Finalmouse mouse button', 'mouse', { type: 'fmmouse', style: 'button', w: 2, h: 2, popLowBattery: true }]);

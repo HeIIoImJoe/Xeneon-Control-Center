@@ -10,11 +10,12 @@ partial class CenterpieceService
 {
     static void RegisterAppAddins()
     {
-        RegisterObs(); RegisterHass(); RegisterCalendar(); RegisterStreams(); RegisterPuffco(); RegisterPuffcoDabs(); RegisterWhatsApp(); RegisterIt();
+        RegisterObs(); RegisterHass(); RegisterPrinter(); RegisterHouse(); RegisterCalendar(); RegisterStreams(); RegisterPuffco(); RegisterPuffcoDabs(); RegisterWhatsApp(); RegisterIt();
         RegisterCooler(); // CenterpieceAddinCooler.cs (from the pump-lcd work)
         RegisterTransport(); // CenterpieceAddinTransport.cs (next train, trip time)
         RegisterWorld(); // CenterpieceAddinWorld.cs (where the ISS is, biggest earthquake today)
         RegisterWorldWatch(); // CenterpieceAddinWorldWatch.cs (disaster alerts)
+        RegisterLoadouts(); // Loadouts.cs (a COD build and its attachments)
     }
 
     static string Duration(long seconds)
@@ -112,6 +113,54 @@ partial class CenterpieceService
                     state = char.ToUpper(state[0]) + state.Substring(1);
                 Color tone = state == "On" || state == "Open" ? t.Accent : state == "Unavailable" ? t.Dim : t.Text;
                 c.Stat(g, r, c.Opt("name") != "off" ? J.S(e, "n").ToUpperInvariant() : "", state + (unit != "" ? " " + unit : ""), J.S(e, "area"), -1, tone);
+            }
+        });
+    }
+
+    // ----- 3D printer: how far the print is; the printer that is printing first when there are more -----
+    static void RegisterPrinter()
+    {
+        Func<AddinContext, object> pick = c =>
+        {
+            var all = J.A(c.Snap("bambu"), "printers");
+            return all.FirstOrDefault(p => J.S(p, "status") == "online" && (J.S(p, "state") == "running" || J.S(p, "state") == "pause" || J.S(p, "state") == "prepare")) ?? all.FirstOrDefault(p => J.S(p, "status") == "online") ?? all.FirstOrDefault();
+        };
+        OverlayAddins.Register(new OverlayAddin
+        {
+            Id = "bambu", Name = "3D printer", W = 260, H = 104, Wants = new[] { "bambu" },
+            Model = c => { var p = pick(c); return p == null ? "none" : J.S(p, "name") + "|" + J.S(p, "status") + "|" + J.S(p, "state") + "|" + (int)J.N(p, "percent") + "|" + (int)J.N(p, "remaining") + "|" + J.S(p, "job"); },
+            Draw = (c, g, r) =>
+            {
+                var t = c.Theme; var p = pick(c);
+                if (p == null) { c.Text(g, "Add a printer on the panel first", 12, FontStyle.Regular, t.Dim, r, StringAlignment.Center, true, StringAlignment.Center); return; }
+                string state = J.S(p, "state"), name = J.S(p, "name").ToUpperInvariant(); int left = (int)J.N(p, "remaining");
+                if (J.S(p, "status") != "online") { c.Stat(g, r, name, "Not connected", "", -1, t.Dim); return; }
+                if (state == "running" || state == "pause")
+                    c.Stat(g, r, name, (int)J.N(p, "percent") + "%", state == "pause" ? "Paused" : left <= 0 ? J.S(p, "job") : "Ready in " + (left >= 60 ? left / 60 + " h " : "") + left % 60 + " min", J.N(p, "percent") / 100, state == "pause" ? t.Hot : t.Accent);
+                else c.Stat(g, r, name, state == "prepare" ? "Getting ready" : state == "finish" ? "Finished" : state == "failed" ? "Failed" : "Ready", state == "idle" ? "" : J.S(p, "job"), -1, state == "failed" ? t.Hot : state == "finish" ? t.Good : t.Text);
+            }
+        });
+    }
+
+    // ----- House check: what is open, unlocked or on in the whole home. Asking keeps Home Assistant's lists fresh for 20 seconds. -----
+    static void RegisterHouse()
+    {
+        Func<AddinContext, object> house = c => { if (HassService.Instance != null) HassService.Instance.Do("house", J.O()); return J.S(c.Snap("hass"), "status") == "connected" ? J.Get(c.Snap("hass"), "house") : null; };
+        Func<object, string, int> on = (h, kind) => J.A(h, "on." + kind).Length;
+        OverlayAddins.Register(new OverlayAddin
+        {
+            Id = "hassHouse", Name = "House check", W = 260, H = 104, Wants = new[] { "hass" },
+            Model = c => { var h = house(c); return h == null ? "none|" + J.S(c.Snap("hass"), "status") : string.Join("|", new[] { "alarm", "locks", "open", "lights" }.Select(k => on(h, k).ToString())) + "|" + J.A(h, "lost").Length; },
+            Draw = (c, g, r) =>
+            {
+                var t = c.Theme; var h = house(c);
+                if (h == null) { c.Text(g, J.S(c.Snap("hass"), "status") == "connected" ? "Looking round the house" : "Home Assistant not connected", 12, FontStyle.Regular, t.Dim, r, StringAlignment.Center, true, StringAlignment.Center); return; }
+                int alarm = on(h, "alarm"), open = on(h, "open"), locks = on(h, "locks"), lights = on(h, "lights"), lost = J.A(h, "lost").Length;
+                var words = new List<string>();
+                if (open > 0) words.Add(open + " open");
+                if (locks > 0) words.Add(locks + " unlocked");
+                if (words.Count == 0 && lost > 0) words.Add(lost + (lost == 1 ? " does not answer" : " do not answer"));
+                c.Stat(g, r, "HOUSE", alarm > 0 ? "Smoke, gas or leak" : words.Count > 0 ? string.Join(", ", words) : "All closed", lights == 0 ? "Lights off" : lights + (lights == 1 ? " light on" : " lights on"), -1, alarm > 0 ? t.Hot : words.Count > 0 ? t.Accent : t.Good);
             }
         });
     }

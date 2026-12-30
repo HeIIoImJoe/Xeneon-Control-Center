@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Windows.UI.Notifications;
@@ -74,7 +75,7 @@ class FoodService : Service
             var fromWeb = new HashSet<string>(web.Select(o => J.S(o, "app")));
             var all = web.Concat(Orders().Where(o => !fromWeb.Contains(J.S(o, "app")))).Where(o => !hidden.Contains(J.S(o, "key")))
                 .OrderByDescending(o => Convert.ToInt64(J.Get(o, "updated"))).ToArray();
-            return J.O("access", status.ToString(), "phoneLink", Running("PhoneExperienceHost"), "orders", all, "web", Web.State());
+            return J.O("access", status.ToString(), "phoneLink", Running("PhoneExperienceHost"), "orders", all, "web", Web.State(), "usual", FoodUsual.View());
         }
     }
 
@@ -222,9 +223,64 @@ class FoodService : Service
     public override object Do(string action, object a)
     {
         if (action == "dismiss") { lock (gate) hidden.Add(J.S(a, "key")); return null; }
+        if (action == "open")
+        {
+            var page = Web.PageOf(J.S(a, "key"));
+            if (page == null) throw new ArgumentException("That order's page is not known.");
+            Process.Start(new ProcessStartInfo(page) { UseShellExecute = true });
+            return true;
+        }
+        if (action == "usual") { var url = FoodUsual.PageOf(J.S(a, "key")); if (url == null) throw new ArgumentException("That order's page is not known."); Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); return true; }
+        if (action == "usualForget") { FoodUsual.Forget(); return null; }
         if (action == "phoneLink") { Process.Start("explorer.exe", "ms-phone:"); return null; }
         if (action == "signin") { Web.SignIn(J.S(a, "site")); return null; }
         if (action == "signout") { Web.SignOut(J.S(a, "site")); return null; }
         return base.Do(action, a);
     }
+}
+
+// ---------- The last places ordered from: only while a food tile asks for them, on this PC only ----------
+// Each keeps the page of its last order, where the service itself offers to order again. Nothing is ordered or paid here.
+static class FoodUsual
+{
+    static readonly string file = Path.Combine(Store.Dir, "food-usual.json");
+    static readonly object gate = new object();
+    static List<object> places;
+
+    static bool On { get { return TransportService.LayoutItems().Any(t => J.S(t, "type") == "food" && J.B(t, "usual")); } }
+
+    static List<object> Places()
+    {
+        if (places != null) return places;
+        places = new List<object>();
+        try { if (File.Exists(file)) places = J.A(J.Parse(File.ReadAllText(file)), "places").ToList(); } catch (Exception e) { Log.Write("food: the last places could not be read: " + e.GetType().Name); }
+        return places;
+    }
+
+    public static void Saw(string app, string place, string url)
+    {
+        if (string.IsNullOrEmpty(place) || url == null) return;
+        lock (gate)
+        {
+            var first = Places().FirstOrDefault();
+            if (first != null && J.S(first, "place") == place && J.S(first, "app") == app && J.S(first, "url") == url || !On) return;
+            places.RemoveAll(x => J.S(x, "place") == place && J.S(x, "app") == app);
+            places.Insert(0, J.O("app", app, "place", place, "url", url));
+            if (places.Count > 5) places.RemoveAt(5);
+            Save();
+        }
+    }
+
+    static void Save()
+    {
+        try { File.WriteAllText(file, J.Text(J.O("places", places.ToArray()))); } catch (Exception e) { Log.Write("food: the last places could not be saved: " + e.GetType().Name); }
+    }
+
+    static string Key(object x) { return J.S(x, "app") + ":" + J.S(x, "place"); }
+    public static object[] View() { lock (gate) return !On ? new object[0] : Places().Select(x => (object)J.O("key", Key(x), "app", J.S(x, "app"), "place", J.S(x, "place"))).ToArray(); }
+    public static string PageOf(string key)
+    {
+        lock (gate) { var x = Places().FirstOrDefault(p => Key(p) == key); return x == null ? null : FoodWeb.SafePage(J.S(x, "url"), J.S(x, "app") == "Deliveroo" ? Scrapers.S("deliveroo.site") : Scrapers.S("uber.order").Replace("{id}", "x")); }
+    }
+    public static void Forget() { lock (gate) { Places().Clear(); Save(); } }
 }

@@ -24,11 +24,11 @@ class WorldWatchService : Service
     int seenRevision = -1;
     // What the tiles on the layout ask for.
     HashSet<string> tileViews = new HashSet<string>(), tileLayers = new HashSet<string>(), tileFeeds = new HashSet<string>(), tileRegions = new HashSet<string>();
-    bool tileWeek, alerts, areaAlerts, watchAlerts;
+    bool tileWeek, alerts, areaAlerts, watchAlerts, wordAlerts; // wordAlerts: a feed tile pops up headlines with its words
     // What pop-ups showed lately ("see"): view or layer -> until.
     readonly Dictionary<string, DateTime> seen = new Dictionary<string, DateTime>();
     readonly Dictionary<string, DateTime> countryWanted = new Dictionary<string, DateTime>(); // country pages open: their ETF quotes
-    public override bool AlwaysOn { get { return alerts || seenRevision != Store.Revision; } }
+    public override bool AlwaysOn { get { return alerts || wordAlerts || seenRevision != Store.Revision; } }
 
     static readonly string[] OverviewLayers = { "quakes", "natural", "fires", "conflict", "protests", "weather" };
     static readonly Dictionary<string, string[]> ViewLayers = new Dictionary<string, string[]> {
@@ -81,7 +81,7 @@ class WorldWatchService : Service
         if (seenRevision == Store.Revision) return;
         seenRevision = Store.Revision;
         var views = new HashSet<string>(); var layers = new HashSet<string>(); var feeds = new HashSet<string>(); var regions = new HashSet<string>();
-        bool week = false, loud = false, areas = false, watching = false;
+        bool week = false, loud = false, areas = false, watching = false, words = false; var symbols = new List<string>();
         var panels = J.Get(Store.Config, "panels") as IDictionary<string, object>;
         var tiles = panels == null ? new List<object>() : panels.Values.SelectMany(p => J.A(p, "tiles")).ToList();
         foreach (var t in tiles)
@@ -96,13 +96,33 @@ class WorldWatchService : Service
             if (view == "news" || view == "feed" || type == "worldwatch") foreach (var f in TileFeeds(t)) feeds.Add(f);
             regions.Add(Regions.ContainsKey(J.S(t, "region")) ? J.S(t, "region") : "europe");
             if (J.S(t, "range") == "7d") week = true;
+            if (type == "worldmarkets") symbols.AddRange(Symbols(J.S(t, "symbols")));
+            // A feed's pop-ups are off unless turned on: red alerts, and its own watch list.
+            if (type == "worldfeed")
+            {
+                if (J.B(t, "popRed")) loud = true;
+                if (J.S(t, "words").Trim().Length > 1) words = true;
+                if (Regex.IsMatch(J.S(t, "watch"), "[A-Za-z]{2}")) { loud = true; watching = true; }
+            }
             if (type != "worldwatch") continue;
             // Pop-ups (on unless turned off): red alerts; a watch list; watch areas.
             if (!J.B(t, "noPopRed")) loud = true;
             if (!J.B(t, "noPopWatch") && Regex.IsMatch(J.S(t, "watch"), "[A-Za-z]{2}")) { loud = true; watching = true; }
             if (!J.B(t, "noPopAreas") && J.S(t, "areas").Trim().Length > 0) areas = true;
         }
-        lock (gate) { tileViews = views; tileLayers = layers; tileFeeds = feeds; tileRegions = regions; tileWeek = week; alerts = loud || areas; areaAlerts = areas || watching; watchAlerts = watching; }
+        symbols = symbols.Distinct().Take(12).ToList();
+        lock (gate)
+        {
+            if (symbols.Except(tileSymbols).Any()) S_("markets").Next = DateTime.MinValue;
+            tileSymbols = symbols;
+        }
+        lock (gate) { tileViews = views; tileLayers = layers; tileFeeds = feeds; tileRegions = regions; tileWeek = week; alerts = loud || areas; wordAlerts = words; areaAlerts = areas || watching; watchAlerts = watching; }
+    }
+    // The user's own symbols on a Markets tile ("AAPL, MSFT").
+    List<string> tileSymbols = new List<string>();
+    internal static IEnumerable<string> Symbols(string text)
+    {
+        return Regex.Split((text ?? "").ToUpperInvariant(), @"[\s,;]+").Where(s => Regex.IsMatch(s, @"^[A-Z0-9][A-Z0-9.\-]{0,11}$")).Distinct().Take(12);
     }
     static IEnumerable<string> TileFeeds(object t)
     {
@@ -128,7 +148,7 @@ class WorldWatchService : Service
         if (Wants("natural") || (Wants("fires") && Store.Secret("wwFirmsKey").Length == 0)) Due("eonet", 30, ReadEonet);
         if (Wants("fires") && Store.Secret("wwFirmsKey").Length > 0) Due("firms", 60, ReadFirms);
         if (Wants("weather") || (alerts && watchAlerts)) Due("weather", 30, ReadWeather);
-        if (Wants("news")) Due("news", 15, ReadNews);
+        if (Wants("news") || wordAlerts) Due("news", 15, ReadNews);
         if (WantsView("markets") || Seen("country")) Due("markets", 15, ReadMarkets);
         if (Wants("aircraft")) Due("aircraft", 20, ReadAircraft);
         if (Wants("sats")) Due("sats", 120, ReadSats);
@@ -402,7 +422,12 @@ class WorldWatchService : Service
             var last = day(0); var before = day(1);
             foreach (var kv in last) if (EcbCurrencies.Contains(kv.Key)) rates[kv.Key] = new object[] { kv.Value, before.ContainsKey(kv.Key) ? before[kv.Key] : 0.0 };
             foreach (var code in new[] { "USD", "GBP", "JPY", "CHF", "CNY" })
-                if (rates.ContainsKey(code)) { var r = (object[])rates[code]; quotes.Add(Quote("EUR/" + code, "fx", (double)r[0], (double)r[1], "", code == "JPY" ? 2 : 4, "ECB, " + ratesDay)); }
+                if (rates.ContainsKey(code))
+                {
+                    var r = (object[])rates[code];
+                    var q = Quote("EUR/" + code, "fx", (double)r[0], (double)r[1], "", code == "JPY" ? 2 : 4, "ECB, " + ratesDay);
+                    quotes.Add(WithPast(q, EcbPast(ecbText, code)));
+                }
         }
         catch (Exception e) { Log.Write("worldwatch ecb: " + Why(e)); }
         try
@@ -412,7 +437,7 @@ class WorldWatchService : Service
             {
                 var t = J.Get(k, p[0]);
                 if (t == null) continue;
-                quotes.Add(Quote(p[1], "crypto", Num(J.A(t, "c")[0]), Num(J.Get(t, "o")), "$", 0, "Kraken, since the day's open"));
+                quotes.Add(WithPast(Quote(p[1], "crypto", Num(J.A(t, "c")[0]), Num(J.Get(t, "o")), "$", 0, "Kraken, since the day's open"), KrakenPast(p[0])));
             }
         }
         catch (Exception e) { Log.Write("worldwatch kraken: " + Why(e)); }
@@ -422,11 +447,12 @@ class WorldWatchService : Service
             {
                 try
                 {
-                    var obs = J.A(GetJson("https://api.stlouisfed.org/fred/series/observations?series_id=" + s[0] + "&api_key=" + Uri.EscapeDataString(fred) + "&file_type=json&sort_order=desc&limit=6"), "observations")
+                    var obs = J.A(GetJson("https://api.stlouisfed.org/fred/series/observations?series_id=" + s[0] + "&api_key=" + Uri.EscapeDataString(fred) + "&file_type=json&sort_order=desc&limit=90"), "observations")
                         .Where(o => J.S(o, "value") != ".").ToArray();
                     if (obs.Length == 0) continue;
                     var last = Num(J.Get(obs[0], "value")); var prev = obs.Length > 1 ? Num(J.Get(obs[1], "value")) : 0;
-                    quotes.Add(Quote(s[1], s[2] == "%" ? "yield" : "fred", last, prev, s[2], 2, "FRED, " + J.S(obs[0], "date")));
+                    quotes.Add(WithPast(Quote(s[1], s[2] == "%" ? "yield" : "fred", last, prev, s[2], 2, "FRED, " + J.S(obs[0], "date")),
+                        obs.Reverse().Select(o => new KeyValuePair<string, double>(J.S(o, "date"), Num(J.Get(o, "value")))).ToList()));
                 }
                 catch (Exception e) { Log.Write("worldwatch fred " + s[0] + ": " + Why(e)); if (e.Message.Contains("400")) break; }
             }
@@ -439,13 +465,18 @@ class WorldWatchService : Service
             lock (gate) countries = new HashSet<string>(countryWanted.Where(kv => kv.Value > DateTime.UtcNow).Select(kv => kv.Key));
             foreach (var iso in WatchedCountries()) countries.Add(iso);
             foreach (var iso in countries.Take(12)) { string sym; if (CountryFunds.TryGetValue(iso, out sym) && !symbols.Any(x => x[0] == sym)) symbols.Add(new[] { sym, sym, iso }); }
+            List<string> own;
+            lock (gate) own = tileSymbols;
+            foreach (var sym in own) if (!symbols.Any(x => x[0] == sym && x[2] == "")) symbols.Add(new[] { sym, sym, "", "own" });
             foreach (var s in symbols)
             {
                 try
                 {
-                    var q = GetJson("https://finnhub.io/api/v1/quote?symbol=" + s[0], new Dictionary<string, string> { { "X-Finnhub-Token", finnhub } });
+                    var q = GetJson("https://finnhub.io/api/v1/quote?symbol=" + Uri.EscapeDataString(s[0]), new Dictionary<string, string> { { "X-Finnhub-Token", finnhub } });
                     if (J.N(q, "c") <= 0) continue;
                     var quote = Quote(s[1], "fund", J.N(q, "c"), J.N(q, "pc"), "$", 2, "Finnhub, can be delayed");
+                    quote["symbol"] = s[0];
+                    if (s.Length > 3) quote["own"] = true; // shown only on the tiles that list it
                     if (s[2].Length > 0) funds[s[2]] = quote; else quotes.Add(quote);
                 }
                 catch (Exception e) { Log.Write("worldwatch finnhub " + s[0] + ": " + Why(e)); if (e.Message.Contains("401") || e.Message.Contains("403")) break; }
@@ -454,8 +485,41 @@ class WorldWatchService : Service
         if (quotes.Count == 0 && rates.Count == 0) throw new Exception("No market source answered");
         return J.O("quotes", quotes.ToArray(), "rates", rates, "ratesDay", ratesDay, "funds", funds);
     }
+    // The past 90 days of a price, oldest first, for its small chart: the values, and the first and last day.
+    static Dictionary<string, object> WithPast(Dictionary<string, object> quote, List<KeyValuePair<string, double>> days)
+    {
+        days = days.Where(d => d.Value > 0 || (string)quote["unit"] == "%").ToList();
+        if (days.Count >= 2) { quote["past"] = days.Select(d => (object)d.Value).ToArray(); quote["pastFrom"] = days[0].Key; quote["pastTo"] = days[days.Count - 1].Key; }
+        return quote;
+    }
+    internal static List<KeyValuePair<string, double>> EcbPast(string xml, string code)
+    {
+        return Regex.Matches(xml ?? "", "<Cube time=['\"](\\d{4}-\\d{2}-\\d{2})['\"]>(.*?)(?=<Cube time|$)", RegexOptions.Singleline).Cast<Match>()
+            .Select(d => new { day = d.Groups[1].Value, m = Regex.Match(d.Groups[2].Value, "currency=['\"]" + code + "['\"] rate=['\"]([0-9.]+)['\"]") })
+            .Where(d => d.m.Success).Select(d => new KeyValuePair<string, double>(d.day, Num(d.m.Groups[1].Value))).OrderBy(d => d.Key, StringComparer.Ordinal).ToList();
+    }
+    // Kraken's daily prices, asked for again every 6 hours; without them the price simply has no chart.
+    readonly Dictionary<string, List<KeyValuePair<string, double>>> krakenPast = new Dictionary<string, List<KeyValuePair<string, double>>>();
+    readonly Dictionary<string, DateTime> krakenAt = new Dictionary<string, DateTime>();
+    List<KeyValuePair<string, double>> KrakenPast(string pair)
+    {
+        DateTime at;
+        if (!krakenAt.TryGetValue(pair, out at) || (DateTime.UtcNow - at).TotalHours >= 6)
+        {
+            krakenAt[pair] = DateTime.UtcNow;
+            try { krakenPast[pair] = KrakenDays(GetJson("https://api.kraken.com/0/public/OHLC?pair=" + pair + "&interval=1440&since=" + (Ms(DateTime.UtcNow.AddDays(-90)) / 1000).ToString(CultureInfo.InvariantCulture)), pair); }
+            catch (Exception e) { Log.Write("worldwatch kraken past: " + Why(e)); }
+        }
+        List<KeyValuePair<string, double>> got;
+        return krakenPast.TryGetValue(pair, out got) ? got : new List<KeyValuePair<string, double>>();
+    }
+    internal static List<KeyValuePair<string, double>> KrakenDays(object data, string pair)
+    {
+        return J.A(J.Get(data, "result"), pair).OfType<object[]>().Where(r => r.Length > 4)
+            .Select(r => new KeyValuePair<string, double>(new DateTime(1970, 1, 1).AddSeconds(Num(r[0])).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), Num(r[4]))).ToList();
+    }
     static double Num(object o) { double v; return double.TryParse(Convert.ToString(o, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out v) ? v : 0; }
-    static object Quote(string label, string kind, double now, double before, string unit, int places, string note)
+    static Dictionary<string, object> Quote(string label, string kind, double now, double before, string unit, int places, string note)
     {
         double change = unit == "%" ? (before != 0 ? now - before : 0) : before > 0 ? (now / before - 1) * 100 : 0;
         return J.O("label", label, "kind", kind, "value", now, "before", before, "unit", unit, "places", places, "change", Math.Round(change, 2), "note", note);
@@ -682,21 +746,58 @@ class WorldWatchService : Service
     }
 
     // ---------- Live news channels: a YouTube channel's current live video ----------
-    readonly Dictionary<string, Tuple<DateTime, string>> liveVideo = new Dictionary<string, Tuple<DateTime, string>>();
-    string LiveVideo(string channel)
+    // Read when it was, the video ("" when not live), its title, and whether YouTube answered at all.
+    readonly Dictionary<string, Tuple<DateTime, string, string, bool>> liveVideo = new Dictionary<string, Tuple<DateTime, string, string, bool>>();
+    static string YouTube(string path)
     {
-        lock (gate) { Tuple<DateTime, string> got; if (liveVideo.TryGetValue(channel, out got) && (DateTime.UtcNow - got.Item1).TotalMinutes < 10) return got.Item2; }
-        string video = "";
+        // The consent cookie skips YouTube's cookie page in Europe.
+        return GetText("https://www.youtube.com/channel/" + path, "text/html", new Dictionary<string, string> { { "Cookie", "CONSENT=YES+1; SOCS=CAI" }, { "Accept-Language", "en" } });
+    }
+    // keep: how many minutes an answer is good for. To play it, 10; to say what is on, 30.
+    object LiveVideo(string channel, int keep)
+    {
+        Tuple<DateTime, string, string, bool> got;
+        lock (gate) if (liveVideo.TryGetValue(channel, out got) && (DateTime.UtcNow - got.Item1).TotalMinutes < (got.Item4 ? keep : 2)) return J.O("video", got.Item2, "title", got.Item3, "known", got.Item4);
+        string video = "", title = ""; bool known = false;
         try
         {
-            // The channel's /live page names its live stream; the consent cookie skips YouTube's cookie page in Europe.
-            var html = GetText("https://www.youtube.com/channel/" + channel + "/live", "text/html", new Dictionary<string, string> { { "Cookie", "CONSENT=YES+1" }, { "Accept-Language", "en" } });
+            // The channel's /live page names its live stream.
+            var html = YouTube(channel + "/live");
             var m = Regex.Match(html, "<link rel=\"canonical\" href=\"https://www\\.youtube\\.com/watch\\?v=([A-Za-z0-9_-]{11})\"");
-            if (m.Success && (html.Contains("\"isLiveNow\":true") || html.Contains("\"isLive\":true"))) video = m.Groups[1].Value;
+            if (m.Success && (html.Contains("\"isLiveNow\":true") || html.Contains("\"isLive\":true")))
+            {
+                video = m.Groups[1].Value;
+                title = Clean(WebUtility.HtmlDecode(Regex.Match(html, "<meta name=\"title\" content=\"([^\"]*)\"").Groups[1].Value), 120);
+            }
+            known = html.Contains(channel); // a page about something else (a cookie or error page) says nothing either way
         }
         catch (Exception e) { Log.Write("worldwatch live " + channel + ": " + Why(e)); }
-        lock (gate) liveVideo[channel] = Tuple.Create(DateTime.UtcNow, video);
-        return video;
+        lock (gate) liveVideo[channel] = Tuple.Create(DateTime.UtcNow, video, title, known);
+        return J.O("video", video, "title", title, "known", known);
+    }
+
+    // NASA's camera on the space station: the live stream of that name among NASA's streams ("" when there is none).
+    // Asked for by a tap on the ISS tile, kept 10 minutes.
+    string issVideo = ""; DateTime issVideoAt = DateTime.MinValue;
+    object IssCamera()
+    {
+        lock (gate) if ((DateTime.UtcNow - issVideoAt).TotalMinutes < 10) return J.O("video", issVideo);
+        string video;
+        try { video = StationStream(YouTube("UCLA_DiR1FfKNvjuUpBHmylQ/streams")); }
+        catch (Exception e) { Log.Write("worldwatch iss camera: " + Why(e)); throw new InvalidOperationException("YouTube did not answer. Try again in a minute."); }
+        lock (gate) { issVideo = video; issVideoAt = DateTime.UtcNow; }
+        return J.O("video", video);
+    }
+    internal static string StationStream(string html)
+    {
+        foreach (Match m in Regex.Matches(html ?? "", "\"lockupMetadataViewModel\":\\{\"title\":\\{\"content\":\"(Live [^\"]*International Space Station[^\"]*)\""))
+        {
+            // Its picture (with the video's id) and its LIVE badge come just before the title.
+            var before = html.Substring(Math.Max(0, m.Index - 9000), Math.Min(9000, m.Index));
+            var ids = Regex.Matches(before, "/vi/([A-Za-z0-9_-]{11})/");
+            if (ids.Count > 0 && before.IndexOf("BADGE_STYLE_LIVE", ids[ids.Count - 1].Index, StringComparison.Ordinal) > 0) return ids[ids.Count - 1].Groups[1].Value;
+        }
+        return "";
     }
 
     // ---------- Actions from the panel ----------
@@ -720,7 +821,14 @@ class WorldWatchService : Service
             {
                 var id = J.S(a, "id");
                 if (!Regex.IsMatch(id, "^UC[A-Za-z0-9_-]{22}$")) throw new ArgumentException("That is not a YouTube channel id.");
-                return J.O("video", LiveVideo(id));
+                return LiveVideo(id, J.B(a, "check") ? 30 : 10);
+            }
+            case "issLive": return IssCamera();
+            case "qr":
+            {
+                Uri page;
+                if (!Uri.TryCreate(J.S(a, "url"), UriKind.Absolute, out page) || (page.Scheme != "https" && page.Scheme != "http")) throw new ArgumentException("That is not a web address.");
+                return J.O("rows", Qr.Make(page.AbsoluteUri));
             }
             case "open":
             {

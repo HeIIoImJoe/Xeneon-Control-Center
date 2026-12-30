@@ -23,16 +23,15 @@ partial class TransportService
         return J.O("key", Store.Secret("railKey") != "", "boards", boards.ToDictionary(p => p.Key, p => p.Value));
     }
 
-    void ReadBoard(RailAsk ask)
+    void ReadBoard(RailAsk ask, bool shown)
     {
-        var key = ask.Crs + "|" + ask.To;
+        var key = ask.Crs + "|" + ask.To + (ask.From != "" ? "|" + ask.From : "");
         if (Store.Secret("railKey").Trim() == "") { lock (gate) boards[key] = J.O("crs", ask.Crs, "to", ask.To, "problem", "", "needsKey", true, "trains", new object[0]); return; }
-        bool shown = Shown;
         lock (gate) { DateTime t; if (boardTried.TryGetValue(key, out t) && (DateTime.UtcNow - t).TotalSeconds < (shown ? 60 : 120)) return; boardTried[key] = DateTime.UtcNow; }
         try
         {
             var url = TransportWeb.Base("rail", RailBase) + "/GetDepBoardWithDetails/" + ask.Crs + "?numRows=9&timeWindow=119"
-                + (ask.To != "" ? "&filterCrs=" + ask.To + "&filterType=to" : "");
+                + (ask.To != "" ? "&filterCrs=" + ask.To + "&filterType=to" : "") + (ask.From != "" ? "&timeOffset=" + Offset(ask.From, DateTime.Now.TimeOfDay) : "");
             var o = J.Parse(TransportWeb.Send("GET", url, null, new Dictionary<string, string> { { "x-apikey", Store.Secret("railKey").Trim() } }, 15000));
             var board = ParseBoard(o, ask);
             lock (gate) boards[key] = board;
@@ -54,6 +53,16 @@ partial class TransportService
             }
             if (f == null && !(e is WebException)) Log.Write("transport: rail board " + e.Message);
         }
+    }
+
+    // Later trains: minutes from now to "HH:mm" (across midnight too), at most the 119 the board allows; a time gone by is now.
+    internal static int Offset(string from, TimeSpan now)
+    {
+        TimeSpan at;
+        if (!TimeSpan.TryParseExact(from ?? "", @"hh\:mm", CultureInfo.InvariantCulture, out at)) return 0;
+        var d = (int)Math.Floor((at - now).TotalMinutes);
+        if (d < -720) d += 1440;
+        return Math.Max(0, Math.Min(119, d));
     }
 
     // One board: each train's time, expected time, platform, delay and cancellation (field names as the API sends them).

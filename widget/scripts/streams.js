@@ -21,7 +21,7 @@ const stPic = (url) => (url ? API.replace(/\/api$/, '') + '/media/streams?u=' + 
 // A channel's page, or (YouTube) a video's.
 function stUrl(p, name, video) {
   if (p === 'youtube') return video ? 'https://www.youtube.com/watch?v=' + encodeURIComponent(video) : 'https://www.youtube.com/' + (name.startsWith('UC') ? 'channel/' + encodeURIComponent(name) : '@' + encodeURIComponent(name.replace(/^@/, '')));
-  return (p === 'kick' ? 'https://kick.com/' : 'https://www.twitch.tv/') + encodeURIComponent(name);
+  return (p === 'kick' ? 'https://kick.com/' : 'https://www.twitch.tv/') + (p === 'twitch' && video ? 'videos/' : '') + encodeURIComponent(p === 'twitch' && video ? video : name);
 }
 // Twitch's embed accepts only a page on localhost (its frame-ancestors rule), so not iCUE's widget (a file page).
 // Kick's and YouTube's players play inside the companion's player page wherever the panel runs.
@@ -80,6 +80,20 @@ function stProblems(d) {
   return list;
 }
 
+// Why there is nothing to say about who is live: nothing pinned, a site to set up, a failed check, or no check yet. Null
+// once the checks work, so "Nobody is live" is only ever said when it is known. t: the tile.
+function stBlocked(d, t) {
+  const s = stData(d), pins = stPinned(), has = (p) => pins.some((x) => x.p === p) || (p === 'twitch' && !!(t && t.follows));
+  if (!pins.length && !(t && t.follows)) return { mark: '📺', title: 'Nothing pinned', short: 'Nothing pinned', lines: ['Pin Twitch and Kick streamers and YouTube channels in this tile\'s settings.'] };
+  const lines = [...new Set(['twitch', 'kick', 'youtube'].filter((p) => has(p) && s[p] && s[p].problem).map((p) => s[p].problem))];
+  const setup = has('twitch') && s.twitch && s.twitch.problem && !s.twitch.signedIn ? 'twitch' : has('kick') && s.kick && s.kick.problem && !s.kick.app ? 'kick' : has('youtube') && s.youtube && s.youtube.problem && !s.youtube.key ? 'youtube' : '';
+  if (setup) return { mark: '🔌', title: 'Live checks need setting up', short: 'Needs setting up', lines, setup };
+  if (lines.length || s.error) return { mark: '📡', title: 'Who is live could not be checked', short: 'Could not check', lines: lines.length ? lines : ['It tries again by itself.'] };
+  return s.at ? null : { mark: '📡', title: 'Checking who is live...', short: 'Checking...', lines: [] };
+}
+const stBlockedCard = (x) => h('div.calEmpty', null, h('span.calMark', null, x.mark), h('b', null, x.title), ...x.lines.map((l) => h('span.sub', null, l)),
+  x.setup && typeof connSetupButton === 'function' ? connSetupButton(x.setup) : null);
+
 function stAvatar(e, cls) {
   const img = h('img.stAvatar' + (cls || ''), { alt: '' });
   if (e.avatar) setImage(img, stPic(e.avatar)); else img.style.visibility = 'hidden';
@@ -118,9 +132,27 @@ function stPinForm(t, body) {
 
 /* ---------- Watching ---------- */
 
+// Where past Twitch streams were left (on this screen), and the newest one of a channel, asked for on a tap.
+const stVods = (() => { try { return JSON.parse(localStorage.getItem('cc-st-vods') || '{}'); } catch (e) { return {}; } })();
+function stVodAt(id, secs) {
+  const at = Math.max(0, Math.floor(secs) - 5);
+  if (stVods[id] === at || (!at && !stVods[id])) return;
+  delete stVods[id];
+  if (at) stVods[id] = at;
+  for (const old of Object.keys(stVods).slice(0, -20)) delete stVods[old];
+  try { localStorage.setItem('cc-st-vods', JSON.stringify(stVods)); } catch (e) { /* it starts from the beginning next time */ }
+}
+async function stLastStream(e) {
+  const v = await act('streams', 'lastStream', { channel: e.name });
+  if (v === undefined) return;
+  if (!v) return toast((e.display || e.name) + ' keeps no past streams on Twitch.');
+  stWatch({ p: 'twitch', name: e.name, display: e.display, title: (e.display || e.name) + ': ' + (v.title || 'last stream') + (v.at ? ' (' + stAgo(v.at) + ')' : ''), video: v.id });
+}
+const stLastButton = (e, cls) => h('button.pill.quiet.stLast' + (cls || ''), { onclick: (ev) => { ev.stopPropagation(); stLastStream(e); } }, icon('play'), h('span', null, 'Last stream'));
+
 // The player page for a channel, on the companion (it has a web address that Twitch accepts).
 const stPlayerSrc = (p, name, opts) => ST_PLAYER + '/stream.html?p=' + p + '&c=' + encodeURIComponent(name) + '&muted=' + (opts.muted ? 1 : 0)
-  + (opts.video ? '&v=' + encodeURIComponent(opts.video) : '')
+  + (opts.video ? '&v=' + encodeURIComponent(opts.video) + (p === 'twitch' && stVods[opts.video] ? '&t=' + stVods[opts.video] : '') : '')
   + (opts.chat ? '&chat=1' : '') + (opts.only ? '&only=chat' : '') + (opts.volume != null ? '&volume=' + opts.volume : '');
 
 // Sandboxed, and the sites' players inside inherit it: no pop-ups and no navigating the panel away. The panel is an Edge
@@ -152,6 +184,7 @@ function stControls(p, frame, startMuted, onProblem) {
     if (s.problem && onProblem) onProblem(s.problem);
     if (typeof s.muted === 'boolean') state.muted = s.muted;
     if (typeof s.volume === 'number') state.volume = s.volume;
+    if (s.video && typeof s.time === 'number') stVodAt(String(s.video), s.time);
     if (s.qualities && s.qualities.length) {
       const now = [...quality.options].map((o) => o.value).join();
       if (now !== s.qualities.map((x) => x.id).join()) quality.replaceChildren(...s.qualities.map((x) => h('option', { value: x.id }, x.name)));
@@ -177,15 +210,19 @@ function stWatch(e) {
   let chatOn = false, frame = null, controls = null, chatBox = null, chatView = null;
   const stage = h('div.stWatchStage'), side = h('div.stWatchChat', { hidden: true });
   // YouTube has chat only while live.
-  const chatBtn = h('button.pill.quiet', { hidden: p === 'youtube' && !e.since, onclick: () => { chatOn = !chatOn; drawChat(); } }, icon('chat'), h('span', null, 'Chat'));
+  const chatBtn = h('button.pill.quiet', { hidden: (p === 'youtube' && !e.since) || (p === 'twitch' && !!video), onclick: () => { chatOn = !chatOn; drawChat(); } }, icon('chat'), h('span', null, 'Chat'));
   const out = h('button.pill.quiet', { onclick: () => stPopOut(p, name, video) }, icon('open'), h('span', null, 'Pop out'));
+  // Someone you follow, not pinned yet: one tap keeps them, with their go-live pop-up.
+  const pin = p !== 'youtube' && !stPinned().some((x) => x.p === p && x.name === name) ? h('button.pill.quiet.stPin', { onclick: () => {
+    stCfg().pinned = [...stPinned(), { p, name, alert: true }]; save(); act('streams', 'check'); pin.remove(); toast((display || name) + ' is pinned.');
+  } }, icon('pin'), h('span', null, 'Pin')) : null;
   const leave = () => { if (controls) controls.forget(); if (chatView) chatView.stop(); at.close(); };
   // Age-gated or sign-in-only: the same stream in the signed-in window, where a sign-in stays.
   // Named for what it opens, so it does not read as a "you are signed in" state.
   const signed = h('button.pill.quiet', { title: 'Watch in the signed-in window, which keeps your sign-in', onclick: () => { leave(); stSignedIn(p, name, video); } },
     icon('person'), h('span', null, 'Signed-in window'));
   const top = h('div.sheetTop', null, press('back', 'Back', leave),
-    h('b', null, p === 'youtube' && e.title ? e.title : display || name), h('span.stSite', { 'data-site': p }, ST_SITES[p]));
+    h('b', null, video && e.title ? e.title : display || name), h('span.stSite', { 'data-site': p }, ST_SITES[p]), pin);
   if (stNeedsSignIn(e)) {
     // Not yet: our own card, rather than Twitch's sign-in gate, which the panel cannot keep a sign-in for.
     stage.append(h('div.stCannot', null, h('b', null, '18+ stream: sign in once to watch'),
@@ -498,6 +535,10 @@ function stChatWanted() {
   for (const t of [...stChatHolders(), ...[...stViews].map((v) => v.tile)]) for (const c of stParse(t.channels)) want[c.p].add(c.name);
   return want;
 }
+// Whether a chat tile of this panel that shows the person's own Twitch channel has a switch on.
+const stMe = () => String((stData().twitch || {}).login || '').toLowerCase();
+const stShowsMe = (t) => !!stMe() && stParse(t.channels).some((c) => c.p === 'twitch' && c.name === stMe());
+const stSwitched = (field) => stChatHolders().some((t) => t[field] && stShowsMe(t));
 let stWatchKey = '', stWatchSent = 0;
 setInterval(() => {
   try {
@@ -506,10 +547,10 @@ setInterval(() => {
     if ([...want.twitch].join() !== [...stChat.want].join()) { stChat.want = want.twitch; stChatSync(); }
     if ([...want.kick].join() !== [...stKick.want].join()) { stKick.want = want.kick; stKickSync(); }
     // The companion hears which chats are open (for moderation: StreamsMod.cs) when that changes, and every minute.
-    const key = [...want.twitch].sort().join() + '|' + [...want.kick].sort().join();
+    const follows = stSwitched('newFollows'), key = [...want.twitch].sort().join() + '|' + [...want.kick].sort().join() + (follows ? '|follows' : '');
     if (key !== stWatchKey || (key !== '|' && Date.now() - stWatchSent > 60000)) {
       stWatchKey = key; stWatchSent = Date.now();
-      api('do', { service: 'streams', action: 'watch', args: { twitch: [...want.twitch], kick: [...want.kick] } }).catch(() => { });
+      api('do', { service: 'streams', action: 'watch', args: { twitch: [...want.twitch], kick: [...want.kick], ...(follows ? { follows: true } : {}) } }).catch(() => { });
     }
   } catch (e) { console.error(e); }
 }, 2000);
@@ -544,10 +585,22 @@ function stLine(msg, opts) {
     msg.first ? h('span.stFirst', null, 'First message') : null);
 }
 
-// A chatter's own colour, lightened when it would be too dark to read on the panel (as Twitch itself does).
+// Whether the look on screen has dark text (a light theme), looked at again at most every 5 seconds.
+let stDarkText = { at: 0, on: false };
+function stLightLook() {
+  if (Date.now() - stDarkText.at > 5000) {
+    const c = (getComputedStyle(document.body).color.match(/[\d.]+/g) || []).map(Number);
+    stDarkText = { at: Date.now(), on: c.length > 2 && c[0] + c[1] + c[2] < 384 };
+  }
+  return stDarkText.on;
+}
+
+// A chatter's own colour, lightened when it would be too dark to read on the panel (as Twitch itself does), and darkened
+// when it would be too pale on a light theme.
 function stReadable(hex) {
   if (!hex) return 'var(--accent)';
   const n = parseInt(hex.slice(1), 16), lum = (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+  if (stLightLook()) return lum > 0.35 ? 'color-mix(in srgb, ' + hex + ' ' + Math.round(75 - lum * 35) + '%, black)' : hex;
   return lum < 0.45 ? 'color-mix(in srgb, ' + hex + ' ' + Math.round(30 + lum * 80) + '%, white)' : hex;
 }
 
@@ -564,15 +617,15 @@ function stChatView(t, opts) {
   const modBar = h('div.stModBar', { hidden: true }), heldBox = h('div.stHeldBox', { hidden: true });
   const list = vScroll(h('div.stLines')), paused = h('button.pill.stPaused', { hidden: true, onclick: () => { stick = true; unseen = 0; paused.hidden = true; scrollDown(true); } });
   const status = h('div.stStatus');
-  const holder = h('div.stLinesBox', null, list, paused);
+  const holder = h('div.stLinesBox', null, list, paused), strip = h('div.stStrip.hStrip', { hidden: true }), ready = h('div.stStrip.hStrip', { hidden: true });
   const send = h('form.stSend', { hidden: true });
-  node.append(tabs, modBar, heldBox, status, holder, send);
+  node.append(tabs, modBar, strip, heldBox, status, holder, ready, send);
   let stick = true, unseen = 0, lastTouch = 0, queue = [], frame = 0;
   const max = opts.compact ? 120 : 300;
   const shownCh = () => (tab ? [tab] : channels);
   const shown = () => shownCh().map((c) => c.p + ':' + c.name);
   const multi = () => shown().length > 1;
-  const passes = (m) => !filter || (typeof ST_FILTERS === 'object' && ST_FILTERS[filter] ? ST_FILTERS[filter].test(m) : true);
+  const passes = (m) => (m.kind !== 'follow' || !!t.newFollows) && (!filter || (typeof ST_FILTERS === 'object' && ST_FILTERS[filter] ? ST_FILTERS[filter].test(m) : true));
   const lineOpts = () => ({ multi: multi(), times: t.times });
   // The channel the send box and the tools act on: the tab showing, or the only channel.
   const target = () => tab || (channels.length === 1 ? channels[0] : null);
@@ -630,6 +683,7 @@ function stChatView(t, opts) {
     setText(status, parts.join(' '));
     if (slow) status.append(' ', h('button.pill.quiet', { onclick: retry }, 'Retry'));
     status.hidden = !parts.length;
+    if (typeof stDrawStrip === 'function') stDrawStrip({ strip, t, shown: shown(), filter, layered: () => node.closest('#sheet'), setFilter: (f) => { filter = f; redraw(); drawStatus(); } });
     if (typeof stDrawModBar === 'function') stDrawModBar({ bar: modBar, held: heldBox, modView, target: target(), shown: sc, filter, layered: () => node.closest('#sheet'), setFilter: (f) => { filter = f; redraw(); drawStatus(); } });
   };
   if (tab) {
@@ -642,6 +696,7 @@ function stChatView(t, opts) {
     const s = stData(), to = target();
     const can = opts.tools && to && (to.p === 'twitch' ? stHas('twitch', 'user:write:chat') : s.kick && s.kick.signedIn && stHas('kick', 'chat:write'));
     send.hidden = !can;
+    if (typeof stDrawReady === 'function') stDrawReady(ready, t, can ? to : null);
     if (!can || send.dataset.to === to.p + ':' + to.name) return;
     send.dataset.to = to.p + ':' + to.name;
     const box = h('input', { type: 'text', maxLength: 500, placeholder: 'Message ' + to.name + ' on ' + ST_SITES[to.p], 'aria-label': 'Message', autocomplete: 'off' });
@@ -663,7 +718,7 @@ function stChatView(t, opts) {
     const line = e.target.closest('.stLine');
     if (!line || S.editing) return false;
     const msg = (stChat.lines.get(line.dataset.key) || []).find((m) => m.id === line.dataset.id);
-    if (msg && msg.uid) { stModCard(msg, node.closest('#sheet')); return true; }
+    if (msg && msg.uid) { stModCard(msg, node.closest('#sheet'), !!t.keep); return true; }
     return false;
   };
   list.addEventListener('click', openCard);
@@ -880,14 +935,28 @@ function stFitCards(body, thumbs) {
   fit();
 }
 
+// "Tue 19:00" (or "today 19:00") for a stream still to come.
+function stWhen(ms) {
+  const d = new Date(ms), days = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
+  return (days === 0 ? 'today' : days === 1 ? 'tomorrow' : days < 7 ? d.toLocaleDateString([], { weekday: 'short' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short' })) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+// Everyone a tile counts as live: the pinned ones, most viewers first, then (when it asks for them) the rest you follow.
+function stLiveNow(d, t) {
+  const s = stData(d), pinned = (s.live || []).slice().sort((a, b) => b.viewers - a.viewers);
+  return [...pinned, ...(t && t.follows ? (s.follows || []).filter((f) => !pinned.some((e) => e.p === f.p && e.name === f.name)) : [])];
+}
+
 // Who's live: the pinned streamers who are live, with thumbnail, title, game, viewers and time live.
 TYPES.streamslive = {
   fields: [['label', 'Title', 'text'], ['show', 'Show', 'select', () => [['', 'Live streamers only'], ['all', 'Offline pinned streamers too']]],
+    ['catchUp', 'Watch last stream, on offline Twitch channels', 'check', null, (t) => t.show === 'all'],
+    ['follows', 'Everyone I follow on Twitch who is live, after the pinned ones (needs a Twitch sign-in from this version or later)', 'check'],
     ['noThumbs', 'Leave out thumbnails', 'check'], ['noVideos', 'Show new videos from pinned YouTube channels (last 2 days)', 'checkOff'], ['noShorts', 'Leave out YouTube Shorts', 'check'],
     ['noPopups', 'Pop-up when a pinned streamer goes live', 'checkOff'], ['noUploads', 'Pop-up when a pinned YouTube channel posts a new video', 'checkOff']],
   form: stPinForm,
   compact: { label: 'Who\'s live', icon: 'video', when: (s) => s.w <= 3 && s.h <= 2,
-    summary: (d) => { const n = (stData(d).live || []).length; return n ? n + ' live' : stPinned().length ? 'Nobody live' : ''; } },
+    summary: (d, t) => { const n = stLiveNow(d, t).length; return n ? n + ' live' : (stBlocked(d, t) || { short: 'Nobody live' }).short; } },
   build(t, node, spot) {
     const body = vScroll(h('div.stLive')), sub = h('span.sub');
     node.classList.add('stTile');
@@ -895,18 +964,22 @@ TYPES.streamslive = {
     stFitCards(body, !t.noThumbs);
     let key = '';
     return (d) => {
-      const s = stData(d), live = (s.live || []).slice().sort((a, b) => b.viewers - a.viewers), off = t.show === 'all' ? s.off || [] : [];
+      const s = stData(d), live = stLiveNow(d, t), off = t.show === 'all' ? s.off || [] : [];
       const vids = t.noVideos ? [] : (s.videos || []).filter((v) => Date.now() - v.at < 2 * 86400000 && !(t.noShorts && v.short)).sort((a, b) => b.at - a.at).slice(0, 8);
       setText(sub, live.length ? live.length + ' live' : '');
-      const next = JSON.stringify([live, off, vids, stProblems(d), stPinned().length, Math.floor(Date.now() / 60000)]);
+      // The soonest streams still to come, from the channels' own Twitch schedules.
+      const coming = (s.off || []).filter((e) => e.next > Date.now()).sort((a, b) => a.next - b.next).slice(0, 3);
+      const askAgain = t.follows && s.twitch && !(s.twitch.scopes || []).includes('user:read:follows'), blocked = stBlocked(d, t);
+      const next = JSON.stringify([live, off, vids, coming, askAgain, stProblems(d), blocked, stPinned().length, Math.floor(Date.now() / 60000)]);
       if (next === key) return;
       key = next;
-      const problems = stProblems(d).map((p) => h('p.stProblem', null, p));
-      if (!stPinned().length) return body.replaceChildren(h('div.calEmpty', null, h('span.calMark', null, '📺'), h('b', null, 'Nothing pinned'), h('span.sub', null, 'Pin Twitch and Kick streamers and YouTube channels in this tile\'s settings.')));
-      // Nothing can be checked yet (no sign-in or app): the steps to take, not "Nobody is live".
-      if (!live.length && !off.length && !vids.length && problems.length) return body.replaceChildren(h('div.calEmpty', null, h('span.calMark', null, '🔌'), h('b', null, 'Live checks need setting up'),
-        ...stProblems(d).map((p) => h('span.sub', null, p))));
-      const nobody = h('div.calEmpty', null, h('span.calMark', null, '🌙'), h('b', null, 'Nobody is live'), h('span.sub', null, s.at ? 'Checked at ' + new Date(s.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Checking...'));
+      const problems = [...stProblems(d), ...(askAgain ? [(s.twitch.signedIn ? 'Sign in to Twitch again' : 'Sign in to Twitch') + ' under Connections to see everyone you follow.'] : [])].map((p) => h('p.stProblem', null, p));
+      // Nothing can be said yet (no sign-in or app, a failed check): why, and what to do, not "Nobody is live".
+      if (blocked && (!stPinned().length && !t.follows || !live.length && !off.length && !vids.length)) return body.replaceChildren(stBlockedCard(blocked));
+      const nobody = h('div.calEmpty', null, h('span.calMark', null, '🌙'), h('b', null, 'Nobody is live'), h('span.sub', null, 'Checked at ' + new Date(s.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
+        ...coming.map((e) => h('span.sub', null, 'Next: ' + (e.display || e.name) + ', ' + stWhen(e.next))),
+        askAgain ? h('span.sub', null, (s.twitch.signedIn ? 'Sign in to Twitch again' : 'Sign in to Twitch') + ' to see everyone you follow.') : null,
+        askAgain && typeof connSetupButton === 'function' ? connSetupButton('twitch', 'Sign in to Twitch') : null);
       if (!live.length && !off.length && !vids.length) return body.replaceChildren(nobody);
       const videoCards = vids.map((v) => h('div.stCard.stVideo', { onclick: () => stWatch(v) },
         t.noThumbs ? null : h('div.stThumb', null, h('img', { src: stPic(v.thumb), alt: '' }), h('span.stLiveTag.new', null, v.short ? 'SHORT' : 'NEW')),
@@ -923,7 +996,10 @@ TYPES.streamslive = {
               t.noThumbs ? null : h('span.stWatching', null, ' · ' + stViewers(e.viewers) + ' watching'))),
           h('button.round.stOut', { 'aria-label': 'Pop out', onclick: (ev) => { ev.stopPropagation(); stPopOut(e.p, e.name, e.video); } }, icon('open'))))),
       ...off.map((e) => h('div.stCard.off', { onclick: () => stPopOut(e.p, e.name) }, h('div.stInfo', null, stAvatar(e),
-        h('div.stWords', null, h('b', null, e.display || e.name, ' ', h('span.stSite', { 'data-site': e.p }, ST_SITES[e.p])), h('span.sub', null, e.missing ? 'Channel not found' : 'Offline'))))),
+        h('div.stWords', null, h('b', null, e.display || e.name, ' ', h('span.stSite', { 'data-site': e.p }, ST_SITES[e.p])), h('span.sub', null, e.missing ? 'Channel not found' : e.next > Date.now() ? 'Next: ' + stWhen(e.next) + (e.nextTitle ? ' · ' + e.nextTitle : '') : 'Offline')),
+        t.catchUp && e.p === 'twitch' && !e.missing ? stLastButton(e) : null,
+        // Says what a tap does: the page opens in the PC's browser.
+        e.missing ? null : h('span.stOut.stOpens', { 'aria-hidden': 'true' }, icon('open'))))),
       ...videoCards);
     };
   }
@@ -934,61 +1010,127 @@ TYPES.streamschat = {
   fields: [['label', 'Title', 'text'], ['channels', 'Channels: twitch:name or kick:name, separated by commas (no site means Twitch)', 'text'],
     ['view', 'Several channels', 'select', () => [['', 'Merged into one list'], ['tabs', 'A tab per channel']]],
     ['mod', 'Moderator view: compact, with filters, AutoMod and the channel\'s mod tools', 'check'], ['font', 'Text size', 'select', () => ST_FONTS], ['times', 'Show the time of each message', 'check'],
-    ['words', 'Alert words and names, separated by commas (your Twitch name is included when signed in)', 'text'], ...ST_CHAT_POPS.map(([k, l]) => [k, l, 'checkOff'])],
+    ['words', 'Alert words and names, separated by commas (your Twitch name is included when signed in)', 'text'], ...ST_CHAT_POPS.map(([k, l]) => [k, l, 'checkOff']),
+    ['keep', 'Questions to answer: keep a message from its card, and show only messages with a question mark', 'check'],
+    ['lines', 'Your ready messages, with | between them (a tap, then a second tap sends)', 'text'],
+    ['newFollows', 'Your own channel: a line when someone follows', 'check'], ['polls', 'Your own channel: polls, in Mod tools (Twitch affiliates and partners)', 'check'],
+    ['ads', 'Your own channel: when the next ad runs, with Snooze (Twitch affiliates and partners)', 'check']],
   compact: { label: 'Chat', icon: 'chat', when: (s) => s.w <= 3 && s.h <= 2, summary: (d, t) => stParse(t.channels).map((c) => c.name).join(', ') || 'No channels' },
   build(t, node, spot) {
     node.classList.add('stTile', 'stChatTile');
-    const names = stParse(t.channels).map((c) => c.name).join(', ');
-    node.append(h('div.top', null, icon('chat'), h('b', null, t.label || 'Chat'), h('span.sub', null, names)));
+    const channels = stParse(t.channels), names = channels.map((c) => c.name).join(', '), sub = h('span.sub', null, names);
+    // One Twitch channel on a wide tile: chat modes, Clip and Marker in the header (streamsmod.js), where the sign-in allows them.
+    const tools = channels.length === 1 && channels[0].p === 'twitch' && spot.w >= 8 && typeof stHeadTools === 'function' ? stHeadTools(channels[0].name) : null;
+    node.append(h('div.top', null, icon('chat'), h('b', null, t.label || 'Chat'), sub, tools && tools.node));
     const view = stChatView(t, { tools: spot.h >= 5, compact: spot.h < 8 });
     node.append(view.node);
-    return () => view.update();
+    return (d) => {
+      const s = stData(d), on = channels.length === 1 ? [...(s.live || []), ...(s.follows || [])].find((e) => e.p === channels[0].p && e.name === channels[0].name) : null;
+      setText(sub, names + (on ? ' · ' + stViewers(on.viewers) + ' watching' + (on.since ? ' · ' + stUptime(on.since) : '') : ''));
+      if (tools) tools.update(!!on);
+      view.update();
+    };
   }
 };
 
-// A player on the panel: one channel, or whichever pinned streamer is live (most viewers first).
+// A player on the panel: one channel, or whichever pinned streamer is live (most viewers first). An automatic pick stays
+// until that streamer goes offline or another face is tapped, so it never changes the stream someone is watching.
+const stPicks = new Map(); // tile id -> 'site:name', until the panel reloads
+const stPaused = new Map(); // the same, for a tile whose stream was paused: it stays so when the page is drawn again
+const stOnPanel = () => !$('sheet').hidden && !!$('sheet').querySelector('iframe.stFrame'); // a stream is playing over the page
 TYPES.streamsplayer = {
   fields: [['label', 'Title', 'text'], ['channel', 'Channel: twitch:name or kick:name (empty: the pinned streamer with the most viewers who is live)', 'text'],
-    ['sound', 'Start with sound', 'check'], ['noPopups', 'Pop-up when a pinned streamer goes live', 'checkOff']],
-  build(t, node) {
+    ['sound', 'Start with sound', 'check'], ['chat', 'Chat beside the video (tiles 12 or more wide)', 'check'], ['catchUp', 'While the chosen Twitch channel is offline: Watch last stream', 'check', null, (t) => (stParse(t.channel)[0] || {}).p === 'twitch'], ['noPopups', 'Pop-up when a pinned streamer goes live', 'checkOff']],
+  build(t, node, spot) {
     node.classList.add('stTile', 'stPlayerTile');
-    const box = h('div.stPlayerBox'), bar = h('div.stPlayerBar');
-    node.append(box, bar);
-    let showing = null, controls = null; // null, so the first draw always happens (an empty pick is '')
-    return (d) => {
-      const s = stData(d), fixed = stParse(t.channel)[0];
-      const pick = fixed || ((s.live || []).slice().sort((a, b) => b.viewers - a.viewers)[0]);
-      const want = pick ? pick.p + ':' + pick.name : '';
-      if (want === showing) return;
-      showing = want;
+    const box = h('div.stPlayerBox'), side = h('div.stPlayerChat', { hidden: true }), bar = h('div.stPlayerBar'), faces = h('div.stSwitch.hStrip');
+    node.classList.toggle('stSnug', !!spot && spot.w < 12);
+    const wide = !!spot && spot.w >= 12, roomy = !!spot && spot.w >= 8;
+    node.append(h('div.stPlayerMain', null, box, side), bar);
+    let showing = null, controls = null, faceKey = '', chatView = null, chatKey = '', anyway = '', away = false, blocked = null, pick = null; // null, so the first draw always happens (an empty pick is '')
+    const idOf = (e) => e.p + ':' + e.name;
+    const choose = (e) => { stPicks.set(t.id, idOf(e)); update(); };
+    const live = () => (stData().live || []).slice().sort((x, y) => y.viewers - x.viewers);
+    const pickSheet = () => openSheet('Live now', async () => live().map((e) => ({ title: e.display || e.name, sub: [ST_SITES[e.p], e.game, stViewers(e.viewers) + ' watching'].filter(Boolean).join(' · '), icon: 'video', active: !!pick && idOf(pick) === idOf(e), tap: () => choose(e) })));
+    // The chat beside the video: ours for Twitch and Kick, YouTube's own for its live streams.
+    const drawChat = () => {
+      const on = wide && !!t.chat && !!pick && (pick.p !== 'youtube' || !!pick.video), key = on ? idOf(pick) + (pick.video || '') : '';
+      if (key === chatKey) return;
+      chatKey = key;
+      if (chatView) { chatView.stop(); chatView = null; }
+      side.hidden = !on;
+      if (!on) return side.replaceChildren();
+      if (pick.p === 'youtube') return side.replaceChildren(stFrame(stPlayerSrc('youtube', pick.name, { only: true, video: pick.video })));
+      chatView = stChatView({ id: 'player-' + t.id, channels: idOf(pick), font: '' }, { tools: spot.h >= 5, compact: true, own: true });
+      side.replaceChildren(chatView.node);
+    };
+    const say = (title, text, ...buttons) => h('div.stCannot', null, h('b', null, title), text ? h('span.sub', null, text) : null, buttons.length ? h('div.stFailButtons', null, ...buttons.filter(Boolean)) : null);
+    const button = (ic, word, tap, quiet) => h('button.pill' + (quiet ? '.quiet' : ''), { onclick: tap }, icon(ic), h('span', null, word));
+    const draw = (offline) => {
       if (controls) { controls.forget(); controls = null; }
+      away = false;
+      if (!pick && blocked) { box.replaceChildren(stBlockedCard(blocked)); bar.replaceChildren(); return; }
       if (!pick) { box.replaceChildren(h('div.calEmpty', null, h('span.calMark', null, '🌙'), h('b', null, 'Nobody is live'), h('span.sub', null, 'Your pinned streamers show here when they go live.'))); bar.replaceChildren(); return; }
-      const out = h('button.round', { 'aria-label': 'Pop out', onclick: () => stPopOut(pick.p, pick.name, pick.video) }, icon('open'));
-      const big = h('button.round', { 'aria-label': 'Full panel', onclick: () => stWatch(pick) }, icon('full'));
-      if (stNeedsSignIn(pick)) {
-        box.replaceChildren(h('div.stCannot', null, h('b', null, (pick.display || pick.name) + ' is an 18+ stream'),
-          h('span.sub', null, 'Twitch asks you to sign in to watch it, and the panel forgets sign-ins when it closes. The signed-in window keeps yours.'),
-          h('button.pill', { onclick: () => stSignedIn(pick.p, pick.name) }, icon('person'), h('span', null, 'Watch in the signed-in window'))));
-        bar.replaceChildren(h('b', null, pick.display || pick.name), h('span.stSite', { 'data-site': pick.p }, ST_SITES[pick.p]), h('span.stGrow'), out);
-        return;
+      const p = pick, name = p.display || p.name;
+      const out = h('button.round', { 'aria-label': 'Pop out', onclick: () => stPopOut(p.p, p.name, p.video) }, icon('open'));
+      const big = h('button.round', { 'aria-label': 'Full panel', onclick: () => { stWatch(p); if (box.querySelector('iframe') && stOnPanel()) elsewhere(); } }, icon('full'));
+      const site = h('span.stSite', { 'data-site': p.p }, ST_SITES[p.p]);
+      // With an automatic pick the name opens the list of who is live, for tiles too narrow for the faces.
+      const title = fixed ? h('b', null, name) : h('button.stWho', { 'aria-label': name + '. Tap to switch streamer', onclick: pickSheet }, h('b', null, name));
+      const chat = wide && (p.p !== 'youtube' || p.video) ? h('button.round' + (t.chat ? '.on' : ''), { 'aria-label': 'Chat beside the video', onclick: () => { t.chat = !t.chat || undefined; save(); chat.classList.toggle('on', !!t.chat); drawChat(); } }, icon('chat')) : null;
+      const fill = (...more) => bar.replaceChildren(...[title, site, roomy && !fixed ? faces : h('span.stGrow'), ...more, chat, out].filter(Boolean));
+      if (offline) { // a pinned channel known to be offline: no player to load for it
+        box.replaceChildren(say(name + ' is offline', p.next > Date.now() ? 'Next stream: ' + stWhen(p.next) + '.' : 'It plays here when the stream starts.', t.catchUp && p.p === 'twitch' ? stLastButton(p) : null, button('play', 'Load anyway', () => { anyway = idOf(p); update(); }, true)));
+        return fill();
       }
-      if (!stCanEmbed(pick.p)) {
-        box.replaceChildren(h('div.stCannot', null, h('b', null, pick.display || pick.name), h('span.sub', null, 'Twitch plays here only when the panel runs in its own window, not in iCUE.'),
-          h('button.pill', { onclick: () => stPopOut(pick.p, pick.name) }, icon('open'), h('span', null, 'Pop out'))));
-        bar.replaceChildren();
-        return;
+      if (stNeedsSignIn(p)) {
+        box.replaceChildren(say(name + ' is an 18+ stream', 'Twitch asks you to sign in to watch it, and the panel forgets sign-ins when it closes. The signed-in window keeps yours.', button('person', 'Watch in the signed-in window', () => stSignedIn(p.p, p.name))));
+        return fill();
       }
-      const frame = stFrame(stPlayerSrc(pick.p, pick.name, { muted: !t.sound, video: pick.video }));
-      // The player page's own message runs past the frame's edges on a small tile; show it here instead, wrapped to fit
-      // (Pop out stays in the bar underneath).
-      const failed = (text) => {
-        if (box.querySelector('.stPlayerProblem')) return;
-        box.append(h('div.stPlayerProblem', null, h('span.sub', null, text)));
+      if (!stCanEmbed(p.p)) {
+        box.replaceChildren(say(name, 'Twitch plays here only when the panel runs in its own window, not in iCUE.', button('open', 'Pop out', () => stPopOut(p.p, p.name))));
+        return fill();
+      }
+      const clear = () => { if (controls) controls.forget(); controls = null; };
+      // Over the page now: one player is enough. It plays here again when that closes (see below).
+      const elsewhere = () => { clear(); away = true; box.replaceChildren(say(name, 'Playing over the panel.')); fill(big); };
+      const rest = () => { clear(); box.replaceChildren(say(name, 'Paused. Play carries on from the live moment.', button('play', 'Play', () => { stPaused.delete(t.id); load(!t.sound); }))); fill(big); };
+      const load = (muted) => {
+        if (controls) controls.forget();
+        const frame = stFrame(stPlayerSrc(p.p, p.name, { muted, video: p.video }));
+        // The player page's own message runs past the frame's edges on a small tile; show it here instead, wrapped to fit.
+        const failed = (text) => {
+          if (box.querySelector('.stPlayerProblem')) return;
+          box.append(h('div.stPlayerProblem', null, h('span.sub', null, text), button('restart', 'Try again', () => load(muted))));
+        };
+        controls = stControls(p.p, frame, muted, failed);
+        box.replaceChildren(frame);
+        controls.listen();
+        // Pause takes the player off the page, so it uses no internet or graphics; Play picks the stream up live.
+        const pause = h('button.round', { 'aria-label': 'Pause', onclick: () => { stPaused.set(t.id, idOf(p)); rest(); } }, icon('pause'));
+        fill(pause, ...controls.nodes, big);
       };
-      controls = stControls(pick.p, frame, !t.sound, failed);
-      box.replaceChildren(frame);
-      controls.listen();
-      bar.replaceChildren(h('b', null, pick.display || pick.name), h('span.stSite', { 'data-site': pick.p }, ST_SITES[pick.p]), h('span.stGrow'), ...controls.nodes, big, out);
+      if (stPaused.get(t.id) === idOf(p)) return rest();
+      stPaused.delete(t.id);
+      if (stOnPanel() && !box.closest('#sheet')) return elsewhere();
+      load(!t.sound);
+    };
+    let fixed = null;
+    return (d) => {
+      const s = stData(d), list = live();
+      fixed = stParse(t.channel)[0] || null;
+      const known = fixed && [...(s.live || []), ...(s.off || [])].find((e) => idOf(e) === idOf(fixed)), offline = !!fixed && (s.off || []).some((e) => idOf(e) === idOf(fixed) && !e.missing) && anyway !== idOf(fixed);
+      pick = fixed ? { ...(known || {}), ...fixed } : list.find((e) => idOf(e) === stPicks.get(t.id)) || list[0] || null;
+      if (!fixed && pick) stPicks.set(t.id, idOf(pick)); // stays with this one
+      const want = pick ? idOf(pick) + (offline ? ' offline' : '') : JSON.stringify(blocked = stBlocked(d));
+      if (want !== showing || (away && !stOnPanel())) { showing = want; draw(offline); }
+      drawChat();
+      if (chatView) chatView.update();
+      const key = fixed || !roomy ? '' : JSON.stringify([list.map((e) => [e.p, e.name, e.avatar]), want]);
+      if (key !== faceKey) {
+        faceKey = key;
+        faces.replaceChildren(...(list.length > 1 && key ? list.map((e) => h('button.stFace' + (pick && idOf(e) === idOf(pick) ? '.on' : ''), { 'aria-label': 'Watch ' + (e.display || e.name), onclick: () => choose(e) }, stAvatar(e))) : []));
+      }
     };
   }
 };
@@ -1003,12 +1145,12 @@ CATALOG.push(
   ['Streaming', 'Chat moderation', 'shield', { type: 'streamschat', w: 6, h: 6, mod: true, label: 'Mod chat' }],
   ['Streaming', 'Stream player', 'play', { type: 'streamsplayer', w: 8, h: 5 }]);
 // What a layout pack may carry (tiles.js): never channels, words or the pinned list, which are the person's own.
-Object.assign(TILE_SHARE, { streamslive: ['show', 'noThumbs', 'noVideos', 'noShorts', 'noPopups', 'noUploads'], streamschat: ['view', 'mod', 'font', 'times', 'noMention', 'noFirst', 'noRaid', 'noSub', 'noAutomod'], streamsplayer: ['sound', 'noPopups'] });
+Object.assign(TILE_SHARE, { streamslive: ['show', 'follows', 'catchUp', 'noThumbs', 'noVideos', 'noShorts', 'noPopups', 'noUploads'], streamschat: ['view', 'mod', 'font', 'times', 'noMention', 'noFirst', 'noRaid', 'noSub', 'noAutomod', 'keep', 'newFollows', 'polls', 'ads'], streamsplayer: ['sound', 'chat', 'noPopups', 'catchUp'] });
 
 /* ---------- Top bar part (bar.js): how many are live, with their pictures ---------- */
 
 barPart('streams', { label: 'Live streamers', group: 'Streaming', icon: 'video', cells: 3,
-  fields: [['always', 'Show when nobody is live', 'check'], ['noPopups', 'Pop-up when a pinned streamer goes live', 'checkOff'],
+  fields: [['always', 'Show when nobody is live', 'check'], ['ads', 'When your own channel\'s next ad runs (Twitch affiliates and partners)', 'check'], ['noPopups', 'Pop-up when a pinned streamer goes live', 'checkOff'],
     ['noUploads', 'Pop-up when a pinned YouTube channel posts a new video', 'checkOff']],
   render(node, part) {
     const faces = h('span.stFaces'), text = h('span.bpText'), dot = h('span.bpDot.bad.obsPulse');
@@ -1016,9 +1158,10 @@ barPart('streams', { label: 'Live streamers', group: 'Streaming', icon: 'video',
     let key = '';
     return (d) => {
       const live = (stData(d).live || []).slice().sort((a, b) => b.viewers - a.viewers);
-      node.hidden = !live.length && !(part.always && stPinned().length);
+      const ad = part.ads && typeof stAdWords === 'function' ? stAdWords() : '';
+      node.hidden = !live.length && !ad && !(part.always && stPinned().length);
       dot.hidden = !live.length;
-      setText(text, live.length ? live.length + ' live' : 'Nobody live');
+      setText(text, [live.length ? live.length + ' live' : ad ? '' : 'Nobody live', ad].filter(Boolean).join(' · '));
       const next = live.slice(0, 3).map((e) => e.p + e.name + e.avatar).join();
       if (next !== key) { key = next; faces.replaceChildren(...live.slice(0, 3).map((e) => stAvatar(e, '.small'))); }
     };
@@ -1040,12 +1183,13 @@ function streamsCard() {
       h('li', null, 'Copy its Client ID into the box below and press Save. A Client ID is not a secret; there is no secret to copy.')),
     tw.builtIn ? null : h('div.step', null, clientId, h('button', { onclick: async () => { if (await act('streams', 'twitchClient', { id: clientId.value }) !== undefined) { toast('Twitch Client ID saved.'); redraw(); } } }, 'Save')),
     tw.code ? h('p.stCode', null, 'On twitch.tv/activate (open in your browser), sign in and enter ', h('b', null, tw.code), '.') : null,
-    h('label.field.check', null, h('span', null, 'Chat tools: sending messages, and moderating where you are the broadcaster or a moderator (delete, timeouts, bans, warnings, chat modes, AutoMod, unban requests, shoutouts, raids)'), tools),
+    h('label.field.check', null, h('span', null, 'Chat tools: sending messages, and moderating where you are the broadcaster or a moderator (delete, timeouts, bans, warnings, chat modes, AutoMod, unban requests, shoutouts, raids), clips and stream markers'), tools),
     h('div.step', null,
       h('button', { disabled: !tw.clientId, onclick: async () => { if (await act('streams', 'twitchSignIn', { tools: tools.checked }) !== undefined) { toast('Twitch opened in your browser. Enter the code shown here.'); redraw(); } } }, tw.signedIn ? 'Sign in again' : 'Sign in to Twitch'),
       tw.signedIn ? h('button.quiet', { onclick: async () => { await act('streams', 'twitchSignOut'); redraw(); } }, 'Sign out') : null),
     tw.codeProblem ? h('p', null, tw.codeProblem) : tw.problem && tw.signedIn ? h('p', null, tw.problem) : null,
     tw.signedIn && tw.tools && !(tw.scopes || []).includes('moderator:manage:chat_settings') ? h('p', null, 'This sign-in is from before the moderation tools: press Sign in again (chat tools ticked) to add them.') : null,
+    tw.signedIn && !(tw.scopes || []).includes('user:read:follows') ? h('p', null, 'To see everyone you follow who is live' + (tw.tools ? ', and to make clips and stream markers' : '') + ', press Sign in again once.') : null,
     h('p', null, 'You sign in on twitch.tv itself; this app never sees your password. Signing in lets it see which pinned streamers are live (every 90 seconds). Chat reads without any sign-in.'));
   const kickId = h('input', { type: 'text', placeholder: k.app ? 'Client ID saved (paste to change)' : 'Client ID', 'aria-label': 'Kick Client ID', autocomplete: 'off' });
   const kickSecret = h('input', { type: 'password', placeholder: k.app ? 'Secret saved' : 'Client Secret', 'aria-label': 'Kick Client Secret', autocomplete: 'off' });

@@ -26,6 +26,22 @@ class ControllersService : Service
 
     bool listening;
 
+    // Time left: worked out from how fast the level has fallen since this app first saw the controller on battery. Nothing
+    // is said until it has fallen 10 points over at least half an hour; charging, a rise or a gap starts the count again.
+    internal class Run { public int First, Last; public DateTime From, Seen; }
+    readonly Dictionary<string, Run> runs = new Dictionary<string, Run>();
+    internal static object Left(Dictionary<string, Run> runs, string id, object battery, string power, DateTime now)
+    {
+        if (battery == null || power != "discharging") { runs.Remove(id); return null; }
+        int level = (int)battery;
+        Run r;
+        if (!runs.TryGetValue(id, out r) || level > r.Last || (now - r.Seen).TotalMinutes > 10) runs[id] = r = new Run { First = level, From = now };
+        r.Last = level; r.Seen = now;
+        double minutes = (now - r.From).TotalMinutes;
+        if (r.First - level < 10 || minutes < 30) return null;
+        return (int)Math.Max(10, Math.Round(level * minutes / (r.First - level) / 10) * 10); // to ten minutes
+    }
+
     public ControllersService() : base("controllers", 60000) { }
 
     // The low-battery pop-up shows whatever page is up; a read a minute costs almost nothing.
@@ -69,7 +85,7 @@ class ControllersService : Service
             }
             string id;
             try { id = c.NonRoamableId; } catch (Exception) { id = key.ToString("X8"); }
-            list.Add(J.O("id", id, "name", name, "wireless", c.IsWireless, "battery", battery, "power", power,
+            list.Add(J.O("id", id, "name", name, "wireless", c.IsWireless, "battery", battery, "power", power, "left", Left(runs, id, battery, power, DateTime.UtcNow),
                 "scuf", c.HardwareVendorId == 0x1B1C || c.HardwareVendorId == 0x2E95));
         }
         return J.O("list", list.ToArray());

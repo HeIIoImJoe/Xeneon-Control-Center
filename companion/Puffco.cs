@@ -62,7 +62,16 @@ partial class PuffcoService : Service
     volatile bool stay = true, hadLink;
     DateTime quietAt = DateTime.MinValue;
     object quiet;
-    public override bool AlwaysOn { get { return stay && hadLink; } }
+    public override bool AlwaysOn { get { return stay && (hadLink || Ruled()); } }
+    // A rule that waits for the Puffco: read as off screen (every 30 seconds, and a small look every 3), never as if a screen
+    // showed it, and only with Stay connected on. Off, a rule only hears a Puffco that is connected anyway.
+    int ruledRev = -1; volatile bool ruled;
+    bool Ruled()
+    {
+        if (ruledRev == Store.Revision) return ruled;
+        ruledRev = Store.Revision;
+        return ruled = J.A(Store.Config, "rules").Any(r => J.B(r, "on") && J.S(r, "when") == "event" && J.S(r, "event").StartsWith("puffco:") && J.A(r, "steps").Length > 0);
+    }
 
     void SaveSettings()
     {
@@ -331,12 +340,14 @@ partial class PuffcoService : Service
                 {
                     var hot = new Dictionary<string, object>(was);
                     hot["state"] = l.U8("/p/app/stat/id");
+                    if (st != 7 && hot["state"] is int && (int)hot["state"] == 7) addedTemp = addedTime = 0; // a new session straight after the last
                     hot["elapsed"] = l.Num("/p/app/stat/elap", 200);
                     hot["readAt"] = (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds;
                     hot["heater"] = HeaterTemp(l, true, was["heater"]);
                     hot["total"] = l.Num("/p/app/stat/tott", 200);
                     Warmth(l, hot);
                     live = hot;
+                    NoteHeat(hot); // PuffcoDabs.cs: kept only while heat notes are on
                     return;
                 }
                 var v = J.O(
@@ -464,7 +475,8 @@ partial class PuffcoService : Service
     // Devices without vapour control (no path, or a Peak without a 3D chamber) just run without it; Extreme runs as Intense unless the 3DXL chamber is on.
     void RunVapor(Lorax l, double v)
     {
-        if (v < 0 || !VaporOk()) return;
+        if (!VaporOk()) return;
+        if (v < 0) v = 0; // none chosen: Smooth, as the tile and the editor show it, not whatever ran last
         if (v > 1) { chamber = l.U8("/p/htr/chmt"); if (!ExtremeOk()) v = 1; }
         try { l.Write("/p/app/thc/intn", l.Encode(v, 256)); } catch (Lorax.LoraxError e) { Log.Write("puffco: vapour on the temporary profile: error " + e.Code); }
     }
@@ -582,6 +594,8 @@ partial class PuffcoService : Service
             case "dabsCleaned":
             case "dabsSnooze":
             case "dabsSettings":
+            case "heatLike":
+            case "heatForget":
                 DabsDo(action, args); // app-side only, as in puffco.app: nothing is written to the device
                 Refresh();
                 return Current();

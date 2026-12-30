@@ -256,7 +256,8 @@ partial class TransportService
                 double lat, lon;
                 if (double.TryParse(f[col["stop_lat"]], NumberStyles.Float, CultureInfo.InvariantCulture, out lat) && double.TryParse(f[col["stop_lon"]], NumberStyles.Float, CultureInfo.InvariantCulture, out lon))
                     t.Where[id] = new[] { lat, lon };
-                if (want.Contains(id)) { t.Names[id] = f[col["stop_name"]]; t.Covers.Add(id); }
+                t.Names[id] = f[col["stop_name"]]; // every stop on these trips, for a bus's next stops
+                if (want.Contains(id)) t.Covers.Add(id);
             }
             // A pinned stop the file does not have still counts as looked for, so it is not downloaded again and again.
             foreach (var s in want) t.Covers.Add(s);
@@ -439,7 +440,7 @@ partial class TransportService
                     if (i == x.Stops.Count - 1) continue; // the bus ends here: nothing to catch
                     var sched = day.AddSeconds(x.Secs[i]);
                     if (sched < now.AddMinutes(-30) || sched > now.AddHours(3)) continue;
-                    DateTime est = DateTime.MinValue; bool seen = false, gone = false; string vehicle = "";
+                    DateTime est = DateTime.MinValue; bool seen = false, gone = false; string vehicle = ""; int nearAt = -1; double metres = -1;
                     if (live != null)
                     {
                         var start = day.AddSeconds(x.Secs[0]);
@@ -459,7 +460,9 @@ partial class TransportService
                             }
                             if (near >= 0 && best < 3000)
                             {
-                                seen = true;
+                                seen = true; nearAt = near;
+                                double[] here;
+                                if (tt.Where.TryGetValue(atco, out here)) metres = Metres(bus.Lat, bus.Lon, here[0], here[1]);
                                 vehicle = bus.Vehicle;
                                 if (near > i) gone = true;
                                 else
@@ -478,10 +481,50 @@ partial class TransportService
                     // Without a live bus, a scheduled time more than two minutes ago has most likely gone.
                     if (!seen && sched < now.AddMinutes(-2)) continue;
                     rows.Add(J.O("line", x.Route, "dest", x.Headsign != "" ? x.Headsign : StopName(tt, x.Stops[x.Stops.Count - 1]), "sched", Ms(sched.ToUniversalTime()),
-                        "est", seen ? Ms(est.ToUniversalTime()) : 0, "live", seen, "dir", x.Dir, "vehicle", vehicle));
+                        "est", seen ? Ms(est.ToUniversalTime()) : 0, "live", seen, "dir", x.Dir, "vehicle", vehicle,
+                        "trip", x.Id, "day", DateNum(day), "stopsAway", nearAt < 0 ? -1 : i - nearAt, "metres", Math.Round(metres)));
                 }
             }
         return rows.OrderBy(r => J.B(r, "live") ? J.N(r, "est") : J.N(r, "sched")).Take(20).Cast<object>().ToList();
+    }
+
+    // One bus's stops: from where it is now (seen live) or from the pinned stop (timetable only) to the end of its trip.
+    object BusTrip(string atco, string trip, int day)
+    {
+        Timetable tt = null; object row = null;
+        lock (gate)
+        {
+            object board;
+            if (buses.TryGetValue(atco, out board)) row = J.A(board, "departures").FirstOrDefault(r => J.S(r, "trip") == trip && (int)J.N(r, "day") == day);
+            if (row != null) timetables.TryGetValue(J.S(board, "region"), out tt);
+        }
+        var x = tt == null ? null : tt.Trips.FirstOrDefault(t => t.Id == trip);
+        if (x == null) return J.O("stops", new object[0]);
+        return J.O("stops", TripStops(tt, x, atco, day, J.B(row, "live") ? J.N(row, "est") - J.N(row, "sched") : 0, (int)J.N(row, "stopsAway"), NaptanName));
+    }
+    internal static object[] TripStops(Timetable tt, TTrip x, string atco, int day, double lateMs, int stopsAway, Func<string, string> otherName)
+    {
+        var midnight = new DateTime(day / 10000, day / 100 % 100, day % 100, 0, 0, 0, DateTimeKind.Local);
+        int mine = x.Stops.IndexOf(atco), from = Math.Max(0, mine - Math.Max(0, stopsAway));
+        if (mine < 0) return new object[0];
+        return Enumerable.Range(from, x.Stops.Count - from).Select(i =>
+        {
+            var name = StopName(tt, x.Stops[i]);
+            var sched = Ms(midnight.AddSeconds(x.Secs[i]).ToUniversalTime());
+            return (object)J.O("name", name != "" ? name : otherName(x.Stops[i]), "sched", sched, "at", sched + lateMs, "mine", i == mine);
+        }).ToArray();
+    }
+    // Names missing from a timetable saved by an older version: from the stop list already on this PC, if it is there.
+    string NaptanName(string atco)
+    {
+        lock (naptan)
+        {
+            if (naptan.Count == 0)
+                foreach (var file in Directory.GetFiles(Store.Dir, "transport-naptan-*.csv"))
+                    try { NaptanRows(Path.GetFileNameWithoutExtension(file).Substring(17).Replace("-", ","), file); } catch (Exception) { }
+            foreach (var rows in naptan.Values) { var r = rows.FirstOrDefault(v => v[0] == atco); if (r != null) return r[1]; }
+        }
+        return "";
     }
 
     static string StopName(Timetable tt, string id) { string n; return tt.Names.TryGetValue(id, out n) ? n : ""; }
@@ -495,6 +538,14 @@ partial class TransportService
     // ---------- Stop search (NaPTAN, by area) ----------
 
     readonly Dictionary<string, List<string[]>> naptan = new Dictionary<string, List<string[]>>();
+
+    List<string[]> NaptanRows(string area, string file)
+    {
+        var all = File.ReadAllLines(file, Encoding.UTF8);
+        var col = Header(all[0]);
+        return naptan[area] = all.Skip(1).Select(Csv).Where(f => f.Count >= col.Count && new[] { "BCT", "BCS", "BCQ" }.Contains(f[col["StopType"]]) && f[col["Status"]] != "inactive")
+            .Select(f => new[] { f[col["ATCOCode"]], f[col["CommonName"]], f[col["Indicator"]], f[col["LocalityName"]], f[col["Street"]], f[col["Bearing"]] }).ToList();
+    }
 
     object[] BusSearch(string q, string area)
     {
@@ -513,11 +564,7 @@ partial class TransportService
                     try { TransportWeb.Download(TransportWeb.Base("naptan", "https://naptan.api.dft.gov.uk") + "/v1/access-nodes?dataFormat=csv&atcoAreaCodes=" + area, file, 120000); }
                     catch (Exception) { if (!File.Exists(file)) throw; }
                 }
-                var all = File.ReadAllLines(file, Encoding.UTF8);
-                var col = Header(all[0]);
-                rows = all.Skip(1).Select(Csv).Where(f => f.Count >= col.Count && new[] { "BCT", "BCS", "BCQ" }.Contains(f[col["StopType"]]) && f[col["Status"]] != "inactive")
-                    .Select(f => new[] { f[col["ATCOCode"]], f[col["CommonName"]], f[col["Indicator"]], f[col["LocalityName"]], f[col["Street"]], f[col["Bearing"]] }).ToList();
-                naptan[area] = rows;
+                rows = NaptanRows(area, file);
             }
         }
         var words = q.ToLowerInvariant().Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries);

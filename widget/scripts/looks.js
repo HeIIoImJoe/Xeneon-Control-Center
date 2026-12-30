@@ -57,7 +57,7 @@ const LOOK_TYPES = {
 };
 const LOOK_ADDINS = {
   media: ['media'], clock: ['clock'], worldclock: ['clock'], timer: ['timer'], stopwatch: ['timer'], countdown: ['timer'], parcels: ['parcels'], discord: ['discord'],
-  controllers: ['batteries'], buds: ['batteries'], obs: ['obs'], obsscenes: ['obs'], obsstats: ['obs'], obsaudio: ['obs'], obsbutton: ['obs'], hass: ['hass'], hassroom: ['hass'],
+  controllers: ['batteries'], buds: ['batteries'], obs: ['obs'], obsscenes: ['obs'], obsstats: ['obs'], obsaudio: ['obs'], obsbutton: ['obs'], hass: ['hass'], hassroom: ['hass'], hasshouse: ['hassHouse'],
   calendar: ['calendar'], calendarNext: ['calendar'], calendarWeek: ['calendar'], streamslive: ['streams'], streamschat: ['streams'], puffco: ['puffco'], puffcoDabs: ['puffcoDabs'],
   whatsapp: ['whatsapp'], itstatus: ['it'], itmon: ['it'], railBoard: ['train'], tripTime: ['trip'], issTracker: ['issNow'], liveQuakes: ['quakeBig'], worldwatch: ['worldwatch'], speed: ['network'], top: ['monitors']
 };
@@ -184,7 +184,7 @@ function lookActs(t, node) {
     if (what === 'full') openTileSheet(t, tileName(t));
     else if (what === 'popout') lookPopOut(t);
     else if (what === 'customise') openCustomise(t);
-    else if (what === 'settings') { if (!S.editing) startEditing(); S.selected = t.id; layout(); openTile(t); }
+    else if (what === 'settings') { S.editing = true; S.selected = t.id; layout(); openTile(t); }
   };
   if (a.hold) {
     const stop = () => { clearTimeout(held); held = 0; from = null; };
@@ -306,7 +306,7 @@ function openCustomise(tile) {
         done(); toast('Back to the theme\'s look.');
       } }, icon('restart'), 'Reset to default'),
       h('button', { onclick: () => { lookCopying = { look: true, layout: false, to: new Set() }; drawer(); } }, icon('copy'), 'Copy style to other tiles'),
-      S.editing ? null : h('button', { onclick: () => { startEditing(); S.selected = t.id; layout(); openTile(t); } }, icon('edit'), 'Tile settings'))));
+      S.editing ? null : h('button', { onclick: () => { S.editing = true; S.selected = t.id; layout(); openTile(t); } }, icon('edit'), 'Tile settings'))));
 
     const l = t.custom || {}, a = t.act || {};
     body.append(section('Look', 'On top of the theme: anything left on Theme follows the panel\'s look'));
@@ -421,7 +421,7 @@ function lookBehaviour(t, body, a, A, done) {
         done();
       }));
     }
-    body.append(h('div.field.wide', null, h('div.chips', null, h('button', { onclick: () => { if (!S.editing) startEditing(); openTopBar(); } }, icon('layers'), 'Top bar settings'))));
+    body.append(h('div.field.wide', null, h('div.chips', null, h('button', { onclick: () => { if (!S.editing) { S.editing = true; layout(); } openTopBar(); } }, icon('layers'), 'Top bar settings'))));
   }
   lookKeyboard(t, body);
 }

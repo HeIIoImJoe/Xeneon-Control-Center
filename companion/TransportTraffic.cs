@@ -10,7 +10,7 @@ using System.Threading;
 
 // ---------- Driving time (service "traffic") ----------
 // Pinned trips (home to work and the like) with a driving time read every 5 to 10 minutes, only while a trip tile or
-// bar part is on a screen. Live traffic comes from Google's Routes API (your own key, billing on) or TomTom's free tier;
+// bar part is on a screen: the trips it shows, and those a Trip time tile has pop-ups on for. Live traffic comes from Google's Routes API (your own key, billing on) or TomTom's free tier;
 // without either, OpenRouteService gives a time without traffic. Waze has no public travel-time API, so "Open in Waze"
 // and "Open in Google Maps" open the route on the PC, or on a phone through a QR code.
 //
@@ -30,6 +30,7 @@ class TrafficService : Service
     class Reading
     {
         public double Seconds, NoTraffic, Meters; public bool Live; public string Provider = "", Problem = "";
+        public object[] Why = new object[0]; // what holds the drive up (TomTom only): { what, mins }, never where
         public DateTime At = DateTime.MinValue, Tried = DateTime.MinValue;
     }
 
@@ -128,18 +129,45 @@ class TrafficService : Service
 
     // ---------- Reading ----------
 
+    // The trips a screen shows now, by id ("*": every one, for the keyboard's first trip): it says so once a minute, and
+    // that lasts 2.5 minutes.
+    readonly Dictionary<string, DateTime> looks = new Dictionary<string, DateTime>();
+    // follow: someone waits for this drive to clear, so it is read whatever page shows, until the panel stops asking.
+    readonly Dictionary<string, DateTime> follows = new Dictionary<string, DateTime>();
+    bool Following(string id) { lock (gate) { DateTime until; return follows.TryGetValue(id, out until) && until > DateTime.UtcNow; } }
+    public override bool AlwaysOn { get { lock (gate) return follows.Values.Any(u => u > DateTime.UtcNow); } }
+    internal void Look(IEnumerable<string> ids, bool follow = false)
+    {
+        bool isNew = false;
+        lock (gate)
+            foreach (var id in ids)
+            {
+                if (follow && (follows.ContainsKey(id) || follows.Count < 12)) follows[id] = DateTime.UtcNow.AddSeconds(150);
+                if (!looks.ContainsKey(id) || looks[id] < DateTime.UtcNow) { isNew = true; if (looks.Count >= 60) looks.Remove(looks.OrderBy(p => p.Value).First().Key); }
+                looks[id] = DateTime.UtcNow.AddSeconds(150);
+            }
+        if (isNew) Refresh();
+    }
+    bool Looked(string id) { lock (gate) return new[] { id, "*" }.Any(k => { DateTime at; return looks.TryGetValue(k, out at) && at > DateTime.UtcNow; }); }
+    // A Trip time tile with a pop-up on covers this trip (one with no trip chosen covers them all).
+    static bool Watched(Trip t)
+    {
+        return TransportService.LayoutItems().Any(x => J.S(x, "type") == "tripTime" && (!J.B(x, "noSlow") || (!J.B(x, "noLeave") && t.ArriveBy != ""))
+            && (J.S(x, "trip") == "" || J.S(x, "trip") == t.Id || J.S(x, "trip2") == t.Id));
+    }
+
     protected override object Read()
     {
-
         var provider = Provider();
         var list = Trips().ToList();
         LoadHistory();
         int every = EveryMinutes(provider);
-        // Only while a screen shows a trip (Service.Shown), and one trip per turn, so a slow provider never piles up.
-        if (Shown && provider != "")
+        // Only while a screen shows a trip (Service.Shown), only trips shown or with pop-ups on, and one trip per turn, so a
+        // slow provider never piles up. A failed read is tried again sooner, but not with Google: each one counts there.
+        if ((Shown || AlwaysOn) && provider != "")
         {
-            var due = list.Where(t => t.From != "" && t.To != "").Select(t => new { t, r = ReadingOf(t.Id) })
-                .Where(x => (DateTime.UtcNow - x.r.Tried).TotalMinutes >= (x.r.Problem != "" ? Math.Max(2, every / 2) : every) || x.r.Provider != provider)
+            var due = list.Where(t => t.From != "" && t.To != "" && (Shown ? Looked(t.Id) || Watched(t) : Following(t.Id))).Select(t => new { t, r = ReadingOf(t.Id) })
+                .Where(x => (DateTime.UtcNow - x.r.Tried).TotalMinutes >= (x.r.Problem != "" && provider != "google" ? Math.Max(2, every / 2) : every) || x.r.Provider != provider)
                 .OrderBy(x => x.r.Tried).FirstOrDefault();
             if (due != null) Measure(due.t, provider);
         }
@@ -159,6 +187,7 @@ class TrafficService : Service
                     "km", r != null && r.Meters > 0 ? Math.Round(r.Meters / 100.0) / 10.0 : -1,
                     "live", r != null && r.Live, "provider", r == null ? "" : r.Provider, "problem", r == null ? "" : r.Problem,
                     "at", r == null || r.At == DateTime.MinValue ? 0 : Ms(r.At), "slow", slow,
+                    "why", r == null ? new object[0] : r.Why,
                     "arriveBy", t.ArriveBy, "days", t.Days, "leaveBy", LeaveBy(t, mins, now));
             }).ToArray();
         return J.O("provider", provider, "every", every, "trips", shown,
@@ -221,25 +250,130 @@ class TrafficService : Service
         r.Tried = DateTime.UtcNow;
         try
         {
-            double seconds, noTraffic, meters; bool live;
-            switch (provider)
-            {
-                case "google": Google(t, out seconds, out noTraffic, out meters); live = true; break;
-                case "tomtom": TomTom(t, out seconds, out noTraffic, out meters); live = true; break;
-                default: Ors(t, out seconds, out meters); noTraffic = seconds; live = false; break;
-            }
+            var x = Ask(t, provider, false)[0];
             lock (gate)
             {
-                r.Seconds = seconds; r.NoTraffic = noTraffic; r.Meters = meters; r.Live = live; r.Provider = provider; r.Problem = ""; r.At = DateTime.Now;
+                r.Seconds = x.Seconds; r.NoTraffic = x.NoTraffic; r.Meters = x.Meters; r.Why = x.Why; r.Live = provider != "ors"; r.Provider = provider; r.Problem = ""; r.At = DateTime.Now;
             }
-            Remember(t.Id, seconds / 60.0);
+            Remember(t.Id, x.Seconds / 60.0);
         }
         catch (Exception e)
         {
-            var text = e is TransportProblem ? e.Message : e is HttpFail ? Friendly((HttpFail)e, provider) : e is System.Net.WebException ? "Could not reach " + ProviderName(provider) + "." : "That did not work.";
-            lock (gate) { r.Problem = Clean(text, t); r.Provider = provider; }
+            lock (gate) { r.Problem = Problem(e, t, provider); r.Provider = provider; }
             Log.Write("traffic: " + ProviderName(provider) + " failed (" + e.GetType().Name + (e is HttpFail ? " " + ((HttpFail)e).Status : "") + ")");
         }
+    }
+
+    static string Problem(Exception e, Trip t, string provider)
+    {
+        return Clean(e is TransportProblem ? e.Message : e is HttpFail ? Friendly((HttpFail)e, provider) : e is System.Net.WebException ? "Could not reach " + ProviderName(provider) + "." : "That did not work.", t);
+    }
+
+    // One route: Via is the road names, given only as the answer to a tap (they can point at an address), never in the state.
+    internal class Route { public double Seconds, NoTraffic, Meters; public string Via = ""; public object[] Why = new object[0]; }
+    List<Route> Ask(Trip t, string provider, bool others, DateTime? leave = null)
+    {
+        return provider == "google" ? Google(t, others, leave) : provider == "tomtom" ? TomTom(t, others, leave) : Ors(t);
+    }
+
+    // Asked for with a tap: the ways to drive a trip now, or back again. One check, kept for a minute.
+    readonly Dictionary<string, object> asked = new Dictionary<string, object>();
+    readonly Dictionary<string, DateTime> askedAt = new Dictionary<string, DateTime>();
+    object Routes(string id, bool back)
+    {
+        var t = Trips().FirstOrDefault(x => x.Id == id);
+        if (t == null || t.From == "" || t.To == "") throw new ArgumentException("That trip is gone.");
+        var provider = Provider();
+        if (provider == "") throw new ArgumentException("Needs a route service: add a key in Connections, under Travel.");
+        var key = Hash(t.From + "|" + t.To + "|" + provider + (back ? "|back" : ""));
+        lock (gate)
+        {
+            DateTime at;
+            if (askedAt.TryGetValue(key, out at) && (DateTime.UtcNow - at).TotalSeconds < 60) return asked[key];
+        }
+        LoadHistory();
+        try
+        {
+            if (provider != "google") Locate(t, provider);
+            var way = !back ? t : new Trip { Id = t.Id, Name = t.Name, From = t.To, To = t.From, FromLat = t.ToLat, FromLon = t.ToLon, ToLat = t.FromLat, ToLon = t.FromLon, GeoFor = Hash(t.To + "|" + t.From) };
+            var answer = J.O("provider", provider, "live", provider != "ors", "routes", Ask(way, provider, true).OrderBy(r => r.Seconds).Take(3).Select(r => (object)J.O(
+                "mins", Math.Round(r.Seconds / 60.0), "noTraffic", r.NoTraffic > 0 ? Math.Round(r.NoTraffic / 60.0) : -1, "km", r.Meters > 0 ? Math.Round(r.Meters / 100.0) / 10.0 : -1,
+                "via", Clean(r.Via, t), "why", r.Why)).ToArray());
+            lock (gate) { asked[key] = answer; askedAt[key] = DateTime.UtcNow; }
+            return answer;
+        }
+        catch (Exception e)
+        {
+            Log.Write("traffic: " + ProviderName(provider) + " failed (" + e.GetType().Name + ")");
+            throw new TransportProblem(Problem(e, t, provider));
+        }
+    }
+
+    // Asked for with a tap: the same drive leaving in 30 minutes, 1, 2 and 3 hours (four checks), kept for five minutes.
+    internal static readonly int[] LaterMins = { 30, 60, 120, 180 };
+    object Later(string id)
+    {
+        var t = Trips().FirstOrDefault(x => x.Id == id);
+        if (t == null || t.From == "" || t.To == "") throw new ArgumentException("That trip is gone.");
+        var provider = Provider();
+        if (provider != "google" && provider != "tomtom") throw new ArgumentException("Needs live traffic: add a Google or TomTom key in Connections, under Travel.");
+        var key = Hash(t.From + "|" + t.To + "|" + provider + "|later");
+        lock (gate)
+        {
+            DateTime at;
+            if (askedAt.TryGetValue(key, out at) && (DateTime.UtcNow - at).TotalMinutes < 5) return asked[key];
+        }
+        LoadHistory();
+        var times = new List<object>(); var problem = ""; var from = DateTime.UtcNow;
+        foreach (var m in LaterMins)
+            try
+            {
+                var leave = from.AddMinutes(m);
+                times.Add(J.O("at", Ms(leave.ToLocalTime()), "mins", Math.Round(Ask(t, provider, false, leave)[0].Seconds / 60.0)));
+            }
+            catch (Exception e)
+            {
+                problem = Problem(e, t, provider);
+                Log.Write("traffic: " + ProviderName(provider) + " failed (" + e.GetType().Name + ")");
+                break; // the next would fail too, and each is a check
+            }
+        if (times.Count == 0) throw new TransportProblem(problem);
+        var answer = J.O("provider", provider, "times", times.ToArray(), "problem", problem);
+        if (problem == "") lock (gate) { asked[key] = answer; askedAt[key] = DateTime.UtcNow; }
+        return answer;
+    }
+
+    // Asked for with a tap: the drive from a trip's start to a place that is not kept, logged or put in the state.
+    object Place(string id, string to)
+    {
+        var t = Trips().FirstOrDefault(x => x.Id == id);
+        if (t == null || t.From == "") throw new ArgumentException("That trip is gone.");
+        to = Short(to, 160);
+        if (to.Length < 3) throw new ArgumentException("Copy an address or postcode first.");
+        var provider = Provider();
+        if (provider == "") throw new ArgumentException("Needs a route service: add a key in Connections, under Travel.");
+        LoadHistory();
+        var way = new Trip { Id = "", Name = "", From = t.From, To = to };
+        try
+        {
+            if (provider != "google")
+            {
+                Locate(t, provider);
+                var there = Geocode(to, provider, "copied");
+                way.FromLat = t.FromLat; way.FromLon = t.FromLon; way.ToLat = there[0]; way.ToLon = there[1]; way.GeoFor = Hash(way.From + "|" + way.To);
+            }
+            var r = Ask(way, provider, false)[0];
+            return J.O("provider", provider, "routes", new object[] { J.O("mins", Math.Round(r.Seconds / 60.0), "km", r.Meters > 0 ? Math.Round(r.Meters / 100.0) / 10.0 : -1) });
+        }
+        catch (Exception e)
+        {
+            Log.Write("traffic: " + ProviderName(provider) + " failed (" + e.GetType().Name + ")");
+            throw new TransportProblem(Problem(e, way, provider));
+        }
+    }
+    internal static string PlaceLink(string to, string app)
+    {
+        return app == "waze" ? "https://waze.com/ul?navigate=yes&q=" + Uri.EscapeDataString(to) : "https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=" + Uri.EscapeDataString(to);
     }
 
     static string ProviderName(string p) { return p == "google" ? "Google" : p == "tomtom" ? "TomTom" : p == "ors" ? "OpenRouteService" : "the route service"; }
@@ -261,7 +395,8 @@ class TrafficService : Service
 
     // ---------- Providers ----------
 
-    void Google(Trip t, out double seconds, out double noTraffic, out double meters)
+    static string Iso(DateTime utc) { return utc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture); }
+    List<Route> Google(Trip t, bool others, DateTime? leave = null)
     {
         lock (gate)
         {
@@ -271,16 +406,22 @@ class TrafficService : Service
             googleCalls++;
         }
         SaveHistory();
-        var body = J.Text(J.O("origin", J.O("address", t.From), "destination", J.O("address", t.To), "travelMode", "DRIVE",
-            "routingPreference", "TRAFFIC_AWARE", "languageCode", "en-GB", "regionCode", "GB", "units", "METRIC"));
-        var text = TransportWeb.Send("POST", TransportWeb.Base("google", "https://routes.googleapis.com") + "/directions/v2:computeRoutes", body,
-            new Dictionary<string, string> { { "X-Goog-Api-Key", Key("googleRoutesKey") }, { "X-Goog-FieldMask", "routes.duration,routes.staticDuration,routes.distanceMeters" } });
-        var route = J.Get(J.Parse(text), "routes.0");
-        if (route == null) throw new TransportProblem("Google found no driving route between these places.");
-        seconds = GoogleSeconds(J.S(route, "duration"));
-        noTraffic = GoogleSeconds(J.S(route, "staticDuration"));
-        meters = J.N(route, "distanceMeters");
-        if (seconds <= 0) throw new TransportProblem("Google sent no driving time.");
+        var ask = J.O("origin", J.O("address", t.From), "destination", J.O("address", t.To), "travelMode", "DRIVE",
+            "routingPreference", "TRAFFIC_AWARE", "languageCode", "en-GB", "regionCode", "GB", "units", "METRIC");
+        if (others) ask["computeAlternativeRoutes"] = true;
+        if (leave != null) ask["departureTime"] = Iso(leave.Value);
+        var text = TransportWeb.Send("POST", TransportWeb.Base("google", "https://routes.googleapis.com") + "/directions/v2:computeRoutes", J.Text(ask),
+            new Dictionary<string, string> { { "X-Goog-Api-Key", Key("googleRoutesKey") }, { "X-Goog-FieldMask", "routes.duration,routes.staticDuration,routes.distanceMeters" + (others ? ",routes.description" : "") } });
+        return GoogleRoutes(J.Parse(text));
+    }
+    internal static List<Route> GoogleRoutes(object data)
+    {
+        var all = J.A(data, "routes");
+        if (all.Length == 0) throw new TransportProblem("Google found no driving route between these places.");
+        var list = all.Select(r => new Route { Seconds = GoogleSeconds(J.S(r, "duration")), NoTraffic = GoogleSeconds(J.S(r, "staticDuration")), Meters = J.N(r, "distanceMeters"), Via = J.S(r, "description") })
+            .Where(r => r.Seconds > 0).ToList();
+        if (list.Count == 0) throw new TransportProblem("Google sent no driving time.");
+        return list;
     }
 
     static double GoogleSeconds(string s)
@@ -320,19 +461,29 @@ class TrafficService : Service
 
     static string LL(double a, double b) { return a.ToString("0.######", CultureInfo.InvariantCulture) + "," + b.ToString("0.######", CultureInfo.InvariantCulture); }
 
-    void TomTom(Trip t, out double seconds, out double noTraffic, out double meters)
+    List<Route> TomTom(Trip t, bool others, DateTime? leave = null)
     {
         Locate(t, "tomtom");
         var text = TransportWeb.Send("GET", TransportWeb.Base("tomtom", "https://api.tomtom.com") + "/routing/1/calculateRoute/" + LL(t.FromLat, t.FromLon) + ":" + LL(t.ToLat, t.ToLon)
-            + "/json?traffic=true&travelMode=car&computeTravelTimeFor=all&routeType=fastest&key=" + Uri.EscapeDataString(Key("tomtomKey")));
-        var s = J.Get(J.Parse(text), "routes.0.summary");
-        if (s == null) throw new TransportProblem("TomTom found no driving route between these places.");
-        seconds = J.N(s, "travelTimeInSeconds");
-        noTraffic = J.N(s, "noTrafficTravelTimeInSeconds");
-        meters = J.N(s, "lengthInMeters");
+            + "/json?traffic=true&travelMode=car&computeTravelTimeFor=all&routeType=fastest&sectionType=traffic" + (others ? "&maxAlternatives=2" : "") + (leave != null ? "&departAt=" + Uri.EscapeDataString(Iso(leave.Value)) : "") + "&key=" + Uri.EscapeDataString(Key("tomtomKey")));
+        return TomTomRoutes(J.Parse(text));
+    }
+    // The delays on a route by kind ("Roadworks", 6 minutes), longest first; under a minute is left out.
+    internal static List<Route> TomTomRoutes(object data)
+    {
+        var words = new Dictionary<string, string> { { "JAM", "Queues" }, { "ROAD_WORK", "Roadworks" }, { "ROAD_CLOSURE", "A closed road" }, { "OTHER", "Other delays" } };
+        var list = J.A(data, "routes").Where(r => J.Get(r, "summary") != null).Select(r => new Route
+        {
+            Seconds = J.N(r, "summary.travelTimeInSeconds"), NoTraffic = J.N(r, "summary.noTrafficTravelTimeInSeconds"), Meters = J.N(r, "summary.lengthInMeters"),
+            Why = J.A(r, "sections").Where(s => J.S(s, "sectionType") == "TRAFFIC").GroupBy(s => words.ContainsKey(J.S(s, "simpleCategory")) ? words[J.S(s, "simpleCategory")] : words["OTHER"])
+                .Select(g => new { what = g.Key, mins = Math.Round(g.Sum(s => J.N(s, "delayInSeconds")) / 60.0) }).Where(g => g.mins >= 1).OrderByDescending(g => g.mins).Take(3)
+                .Select(g => (object)J.O("what", g.what, "mins", g.mins)).ToArray()
+        }).ToList();
+        if (list.Count == 0) throw new TransportProblem("TomTom found no driving route between these places.");
+        return list;
     }
 
-    void Ors(Trip t, out double seconds, out double meters)
+    List<Route> Ors(Trip t)
     {
         Locate(t, "ors");
         var body = J.Text(J.O("coordinates", new object[] { new object[] { t.FromLon, t.FromLat }, new object[] { t.ToLon, t.ToLat } }));
@@ -340,8 +491,7 @@ class TrafficService : Service
             new Dictionary<string, string> { { "Authorization", Key("orsKey") } });
         var s = J.Get(J.Parse(text), "routes.0.summary");
         if (s == null) throw new TransportProblem("OpenRouteService found no driving route between these places.");
-        seconds = J.N(s, "duration");
-        meters = J.N(s, "distance");
+        return new List<Route> { new Route { Seconds = J.N(s, "duration"), NoTraffic = J.N(s, "duration"), Meters = J.N(s, "distance") } };
     }
 
     static string Hash(string s)
@@ -485,6 +635,7 @@ class TrafficService : Service
                 Refresh();
                 return null;
             }
+            case "look": Look(J.A(a, "ids").OfType<string>().Where(x => Regex.IsMatch(x, "^[A-Za-z0-9_-]{1,40}$")).Take(20), J.B(a, "follow")); return null;
             case "refresh":
             {
                 // At most once a minute per trip, whatever is tapped.
@@ -495,9 +646,14 @@ class TrafficService : Service
                 Refresh();
                 return null;
             }
+            case "routes": return Routes(J.S(a, "id"), J.B(a, "back"));
+            case "later": return Later(J.S(a, "id"));
+            case "place": return Place(J.S(a, "id"), J.S(a, "to"));
             case "open":
             case "qr":
             {
+                var place = Short(J.S(a, "place"), 160);
+                if (action == "qr" && place.Length >= 3) return J.O("rows", Qr.Make(PlaceLink(place, J.S(a, "app"))));
                 var t = Trips().FirstOrDefault(x => x.Id == J.S(a, "id"));
                 if (t == null || t.To == "") throw new ArgumentException("That trip is gone.");
                 var app = J.S(a, "app") == "waze" ? "waze" : "google";

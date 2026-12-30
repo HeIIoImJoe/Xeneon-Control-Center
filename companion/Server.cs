@@ -200,10 +200,16 @@ static class Server
             {
                 case "state":
                     Interlocked.Exchange(ref lastSeen, clock.ElapsedMilliseconds);
-                    // ?want=a,b names the services the screen is showing; a screen that does not say gets them all.
+                    // ?want=a,b names the services the screen is showing ("want=" for none); a screen that does not say gets
+                    // them all. "ping" is no service of its own but the part of "system" that asks the internet.
                     var want = c.Request.QueryString["want"];
                     if (want == null) foreach (var s in Program.Services.Values) s.Want();
-                    else foreach (var n in want.Split(',')) { Service s; if (Program.Services.TryGetValue(n, out s)) s.Want(); }
+                    else foreach (var n in want.Split(','))
+                    {
+                        Service s;
+                        if (!Program.Services.TryGetValue(n == "ping" ? "system" : n, out s)) continue;
+                        if (n == "ping") s.Want(); else s.WantRead();
+                    }
                     // ?after=N waits briefly for something newer, so changes reach the screen as they happen.
                     long after;
                     var version = long.TryParse(c.Request.QueryString["after"], out after) ? Changes.Wait(after, 1500) : Changes.Version;
@@ -212,6 +218,9 @@ static class Server
                     var head = J.Text(new Dictionary<string, object> { { "rev", Store.Revision }, { "pages", pages }, { "version", version } });
                     var all = new StringBuilder(head, 0, head.Length - 1, 1 << 16);
                     foreach (var s in Program.Services.Values) all.Append(',').Append(J.Text(s.Name)).Append(':').Append(s.SnapshotText);
+                    // Which of them are new since "after", so a screen need not draw again for one it does not show. (An "after"
+                    // from before this app restarted says nothing.)
+                    if (after > 0 && after <= version) all.Append(",\"changed\":").Append(J.Text(Program.Services.Values.Where(s => s.TextVersion > after).Select(s => (object)s.Name).ToArray()));
                     all.Append(",\"pairing\":").Append(J.Text(Pairing.Waiting())).Append('}');
                     Reply(c, 200, all.ToString());
                     break;
@@ -236,12 +245,11 @@ static class Server
                     {
                         // A screen saving over a layout it never saw (changed elsewhere since) is turned away; it reloads instead.
                         int seen;
-                        if (int.TryParse(c.Request.QueryString["base"], out seen) && seen != Store.Revision)
+                        if (!Store.SaveConfig(body, int.TryParse(c.Request.QueryString["base"], out seen) ? seen : (int?)null))
                         {
                             Reply(c, 409, J.Text(J.O("error", "The layout changed on another screen.", "rev", Store.Revision)));
                             break;
                         }
-                        Store.SaveConfig(body);
                     }
                     Reply(c, 200, J.Text(J.O("rev", Store.Revision, "config", c.Request.HttpMethod == "POST" ? null : Store.Config)));
                     break;
@@ -274,7 +282,7 @@ static class Server
                     Service service;
                     if (!Program.Services.TryGetValue(J.S(body, "service"), out service)) throw new ArgumentException("Unknown service.");
                     var result = service.Do(J.S(body, "action"), J.Get(body, "args"));
-                    service.Refresh();
+                    if (!service.OnlyAsks(J.S(body, "action"))) service.Refresh();
                     Reply(c, 200, J.Text(J.O("result", result)));
                     break;
                 default:

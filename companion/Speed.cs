@@ -44,7 +44,33 @@ class SpeedService : Service
     double live, progress, loadSince, pushedAt;
     long used;
 
-    public SpeedService() : base("speed", 5000) { }
+    public SpeedService() : base("speed", 5000)
+    {
+        try { if (File.Exists(pastFile)) past = ((object[])J.Parse(File.ReadAllText(pastFile))).ToList(); }
+        catch (Exception e) { Log.Write("speed-tests.json could not be read: " + e.Message); }
+    }
+
+    // The last 20 finished tests, kept in data\\speed-tests.json, and who provided the connection in the last one.
+    static readonly string pastFile = Path.Combine(Store.Dir, "speed-tests.json");
+    List<object> past = new List<object>();
+    string isp = "";
+    internal static Func<string> AskProvider = () => Web.Send("GET", "https://ipinfo.io/json"); // the tests answer for themselves
+    void Remember()
+    {
+        object now;
+        lock (gate) if (state != "done") return;
+        now = Read();
+        if (J.Get(now, "down") == null) return;
+        var provider = "";
+        try { provider = Regex.Replace(J.S(J.Parse(AskProvider()), "org"), @"^AS\d+\s+", ""); } catch (Exception) { }
+        lock (gate)
+        {
+            isp = provider;
+            past.Insert(0, J.O("at", DateTime.Now.ToString("yyyy-MM-ddTHH:mm"), "down", J.Get(now, "down"), "up", J.Get(now, "up"), "latency", J.Get(now, "latency"), "jitter", J.Get(now, "jitter"), "isp", isp));
+            if (past.Count > 20) past.RemoveRange(20, past.Count - 20);
+            try { Store.WriteWhole(pastFile, System.Text.Encoding.UTF8.GetBytes(J.Text(past.ToArray()))); } catch (Exception e) { Log.Write("speed-tests.json: " + e.Message); }
+        }
+    }
 
     // The test runs in a hidden Edge when there is one: the browser times requests far more precisely than this app can,
     // and talks to Cloudflare over HTTP/2 or 3 exactly like speed.cloudflare.com does in your own browser.
@@ -63,11 +89,11 @@ class SpeedService : Service
             if (remote != null)
             {
                 var d = new Dictionary<string, object>(remote);
-                d["state"] = state; d["error"] = error; d["at"] = at;
+                d["state"] = state; d["error"] = error; d["at"] = at; d["past"] = past.ToArray(); d["isp"] = isp;
                 if (state != "running") { d["phase"] = ""; d["live"] = 0; }
                 return d;
             }
-            return J.O("state", state, "phase", phase, "progress", Math.Round(progress, 3), "live", Math.Round(live, 1),
+            return J.O("past", past.ToArray(), "isp", isp, "state", state, "phase", phase, "progress", Math.Round(progress, 3), "live", Math.Round(live, 1),
                 "down", Mbps(down), "up", Mbps(up), "latency", Median(pings), "jitter", Jitter(pings),
                 "busyDown", Median(busyDown), "busyUp", Median(busyUp), "usedMb", Math.Round(used / 1e6), "at", at, "error", error);
         }
@@ -180,7 +206,7 @@ class SpeedService : Service
             state = "running"; phase = "latency"; error = null; live = 0; progress = 0; used = 0; remote = null;
             cancel = false;
             var inBrowser = edge != null && File.Exists(engine);
-            worker = new Thread(inBrowser ? (ThreadStart)RunInBrowser : Run) { IsBackground = true, Name = "speed test" };
+            worker = new Thread(() => { if (inBrowser) RunInBrowser(); else Run(); Remember(); Refresh(); }) { IsBackground = true, Name = "speed test" };
             worker.Start();
         }
         return null;

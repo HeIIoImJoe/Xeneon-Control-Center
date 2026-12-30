@@ -381,5 +381,81 @@
     "})"
    ]
   }
+ },
+ "loadouts": {
+  "about": "ggranked.com, for COD loadouts (Loadouts.cs). Only pages the site lists itself.",
+  "site": "https://ggranked.com",
+  "pages": {
+   "wz": "/games/call-of-duty-warzone/meta/builds",
+   "br": "/games/call-of-duty-warzone/modes/battle-royale/meta/builds",
+   "res": "/games/call-of-duty-warzone/modes/resurgence/meta/builds",
+   "mw": "/games/call-of-duty-modern-warfare-4/meta/builds",
+   "wzGuns": "/games/call-of-duty-warzone/meta",
+   "mwGuns": "/games/call-of-duty-modern-warfare-4/meta"
+  },
+  "gun": {
+   "wz": "/games/call-of-duty-warzone/meta/weapons/",
+   "mw": "/games/call-of-duty-modern-warfare-4/meta/weapons/"
+  },
+  "drop": "(?is)<(script|style|svg|head|noscript)\\b.*?</\\1>|<!--.*?-->",
+  "bit": "<(?:\"[^\"]*\"|[^\">])*>|[^<]+",
+  "link": "^<a\\b(?:\"[^\"]*\"|[^\">])*?\\shref=\"(?:https://ggranked\\.com)?/games/call-of-duty-(?:warzone|modern-warfare-4)/meta/weapons/([a-z0-9-]+)\"",
+  "slots": [
+   "Optic",
+   "Muzzle",
+   "Barrel",
+   "Underbarrel",
+   "Magazine",
+   "Rear Grip",
+   "Stock",
+   "Laser",
+   "Ammunition",
+   "APEX",
+   "Fire Mods",
+   "Bolt",
+   "Comb",
+   "Trigger Action",
+   "Guard",
+   "Carry Handle"
+  ],
+  "classes": [
+   "AR",
+   "SMG",
+   "Shotgun",
+   "LMG",
+   "Marksman",
+   "Sniper",
+   "Pistol",
+   "Melee",
+   "Launcher"
+  ],
+  "tag": "APEX",
+  "stats": {
+   "Kill Share": "share",
+   "K/D": "kd",
+   "Accuracy": "acc",
+   "Headshot Rate": "hs",
+   "Kills": "kills",
+   "Players": "players"
+  },
+  "lastStat": "Players",
+  "change": "^[+−-]?\\d+\\.\\d+$",
+  "fewest": 6,
+  "tier": "^[SABCDF]$",
+  "updated": "Last updated: ?(\\d{1,2} [A-Z][a-z]+ \\d{4}(?:, \\d{1,2}:\\d{2})?)",
+  "players": "Stats from ([\\d,]+) players",
+  "over": "Stats from [\\d,]+ players over the (last \\d+ \\w+)",
+  "gunNumber": "^#\\d{1,2}$",
+  "gunBuilds": "^Most Popular (.+) Builds$",
+  "gunParts": "^.+ Attachments$",
+  "gunTier": "\\bTier ([SABCDF])\\b",
+  "gunRank": "Rank # ?(\\d+)",
+  "gunOf": "Rank # ?\\d+ of (\\d+)",
+  "gunShare": "Tier [SABCDF] Kill Share ([\\d.]+%)",
+  "gunKd": "Tier [SABCDF] Kill Share .*?K/D ([\\d.]+)",
+  "gunAcc": "Tier [SABCDF] Kill Share .*?Accuracy ([\\d.]+%)",
+  "gunPlayers": "Tier [SABCDF] Kill Share .*?Players ([\\d,]+)",
+  "gunChange": "Last changed ([A-Z][a-z]+) \\d{1,2} [A-Z][a-z]+ \\d{4}",
+  "gunChanged": "Last changed [A-Z][a-z]+ (\\d{1,2} [A-Z][a-z]+ \\d{4})"
  }
 }

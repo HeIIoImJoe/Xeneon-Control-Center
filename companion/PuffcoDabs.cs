@@ -138,6 +138,54 @@ partial class PuffcoService
         }
     }
 
+    // ----- Which heats were used (off until switched on; kept in the same file, on this PC only) -----
+    // One line for a session that got as far as Ready: { at, name, temp, time, liked }. Only sessions this PC was connected for.
+    const int KeepHeats = 300;
+    Dictionary<string, object> heatNow;
+
+    void NoteHeat(Dictionary<string, object> v)
+    {
+        int st = v["state"] is int ? (int)v["state"] : -1;
+        if (st == 7) { heatNow = null; return; }
+        if (st == 8)
+        {
+            if (heatNow == null)
+            {
+                int p = v["profile"] is int ? (int)v["profile"] : -2;
+                var name = "";
+                if (p >= 0 && profiles != null && p < profiles.Length) name = J.S(profiles[p], "name");
+                else if (p == -1) lock (libGate) name = customs.Where(c => c.Id == runningCustom).Select(c => c.Name).FirstOrDefault() ?? "";
+                heatNow = J.O("at", (double)NowMs(), "name", name, "temp", 0.0, "time", 0.0, "liked", false);
+            }
+            if (v.ContainsKey("base") && v["base"] is double) heatNow["temp"] = Math.Round((double)v["base"], 1);
+            if (Finite(v["total"]) is double) heatNow["time"] = Math.Round((double)v["total"]);
+            return;
+        }
+        if (st == 9 || heatNow == null || st < 0) return;
+        var done = heatNow; heatNow = null;
+        lock (dabsGate)
+        {
+            if (!J.B(Dabs(), "notes") || J.N(done, "temp") <= 0) return;
+            var r = Record(DeviceKey(linkAddress), true);
+            r["heats"] = J.A(r, "heats").Concat(new object[] { done }).Reverse().Take(KeepHeats).Reverse().ToArray();
+            SaveDabs();
+        }
+    }
+
+    // Counted by name and temperature together: a profile changed since is another heat.
+    static object MostOf(IEnumerable<object> heats)
+    {
+        return heats.GroupBy(h => J.S(h, "name") + "|" + Math.Round(J.N(h, "temp"))).OrderByDescending(g => g.Count()).ThenByDescending(g => g.Max(h => J.N(h, "at")))
+            .Select(g => (object)J.O("name", J.S(g.First(), "name"), "temp", J.N(g.First(), "temp"), "count", g.Count())).FirstOrDefault();
+    }
+
+    static object HeatNotes(object all, object r)
+    {
+        if (!J.B(all, "notes")) return null;
+        var heats = J.A(r, "heats");
+        return J.O("count", heats.Length, "used", MostOf(heats), "liked", MostOf(heats.Where(h => J.B(h, "liked"))), "list", heats.Reverse().Take(20).ToArray());
+    }
+
     // The tracker for the connected device, else the last one seen: totals, the last 30 days and the reminder.
     void AddDabs(Dictionary<string, object> snapshot, bool connected)
     {
@@ -162,7 +210,7 @@ partial class PuffcoService
             bool snoozing = NowMs() < J.N(r, "snoozeUntil");
             bool dueDabs = every > 0 && since >= every + snooze;
             bool dueDays = cleanDays > 0 && daysSince >= cleanDays && !snoozing;
-            snapshot["tracker"] = J.O("connected", connected, "total", J.N(r, "hits"), "today", today, "week", week,
+            snapshot["tracker"] = J.O("heats", HeatNotes(all, r), "connected", connected, "total", J.N(r, "hits"), "today", today, "week", week,
                 // The device's own figure (a lifetime average: 0.13 a day on a Peak read live) until a week has been counted here.
                 "average", dpd >= 0 && tracked < 7 ? dpd : Math.Round(counted / tracked, 1), "averageFrom", dpd >= 0 && tracked < 7 ? "device" : "here", "trackedDays", tracked,
                 "days", last30, "since", since, "every", every, "cleanDays", cleanDays, "daysSince", daysSince, "cleanedAt", J.N(r, "cleanedAt"),
@@ -181,6 +229,7 @@ partial class PuffcoService
             if (action == "dabsSettings")
             {
                 if (J.Get(args, "every") != null) all["every"] = Math.Max(0, Math.Min(999, Math.Round(J.N(args, "every"))));
+                if (J.Get(args, "notes") != null) all["notes"] = J.B(args, "notes");
                 if (J.Get(args, "days") != null) all["days"] = Math.Max(0, Math.Min(365, Math.Round(J.N(args, "days"))));
                 SaveDabs();
                 return true;
@@ -200,6 +249,13 @@ partial class PuffcoService
                 if (every > 0 && since >= every) r["snooze"] = Math.Max(J.N(r, "snooze"), since - every) + SnoozeDabs;
                 r["snoozeUntil"] = (double)(NowMs() + 86400000L);
             }
+            else if (action == "heatLike")
+            {
+                var heat = J.A(r, "heats").FirstOrDefault(h => J.N(h, "at") == J.N(args, "at")) as Dictionary<string, object>;
+                if (heat == null) throw new ArgumentException("That session is no longer on the list.");
+                heat["liked"] = J.B(args, "value");
+            }
+            else if (action == "heatForget") r.Remove("heats");
             else return null;
             SaveDabs();
             return true;

@@ -1,0 +1,380 @@
+/* Tile overhaul, group c: styles for tiles changed in 2.59. */
+
+/* ---------- Home and devices (tile overhaul): lights, layouts, Home Assistant, cameras, printer, Puffco, Finalmouse ---------- */
+.lightKey { flex: none; min-width: 44px; height: 44px; max-width: 200px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 14px; border-radius: 22px; background: var(--line); font-weight: 600; font-size: 0.86em; white-space: nowrap; }
+.lightKey > span:not(.icon) { overflow: hidden; text-overflow: ellipsis; }
+.lightKey:active { transform: scale(0.96); }
+.lightKey.on { color: var(--ink); background: var(--accent); }
+.lightKey:disabled { opacity: 0.45; }
+.lightDot { flex: none; width: 44px; height: 44px; border-radius: 50%; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--text) 22%, transparent); }
+.lightDot:active { transform: scale(0.94); }
+.tile.withBar { flex-direction: column; }
+.lightBar { flex: none; display: flex; gap: 8px; height: 60px; padding: 16px 18px 0; overflow: hidden; }
+.lightDots { flex: none; display: flex; gap: 8px; margin-left: 8px; }
+/* The last scenes: whole names only, the ones that do not fit wrap out of sight. */
+.lightRecent { flex: 1; min-width: 0; height: 44px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; overflow: hidden; }
+.tile.withBar > .columns { width: 100%; min-height: 0; padding: 10px 18px 16px; }
+.lightKey[hidden], .pdLike[hidden] { display: none; }
+.pdLike { flex: none; min-height: 44px; display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; border-radius: 22px; background: var(--line); font-weight: 600; }
+.puffDabs .pdLike.small { width: 44px; padding: 0; justify-content: center; } .pdLike.small span:last-child { display: none; } .puffDabs .top:has(.pdLike:not([hidden])) > b { flex: 1 0 auto; }
+.pdLike.on { color: var(--ink); background: var(--accent); }
+.lightSide { flex: none; align-self: center; display: flex; flex-direction: column; justify-content: center; gap: 8px; width: 88px; margin-right: 18px; }
+.lightSide .lightKey { padding: 0 6px; }
+#stage .columns > .lwEmpty { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; }
+.columns > .lwEmpty > .connSetup { align-self: center; margin-top: 0; }
+.hueBar, .warmBar { -webkit-appearance: none; appearance: none; height: 26px; border-radius: 13px; }
+.hueBar { background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+.warmBar { background: linear-gradient(to right, #ffc98a, #ffe3c4 34%, #eef4ff); }
+:is(.hueBar, .warmBar)::-webkit-slider-thumb { -webkit-appearance: none; width: 34px; height: 34px; border-radius: 50%; border: 4px solid #fff; background: transparent; box-shadow: 0 0 0 1px rgb(0 0 0 / 45%), inset 0 0 0 1px rgb(0 0 0 / 45%); }
+.anyColour input { min-height: 44px; }
+/* Light layouts: each card holds its picture (opens scenes), its switch and its brightness. */
+.nlTileFace { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; align-items: stretch; text-align: left; }
+.nlTileKeys { flex: none; display: flex; gap: 8px; align-items: center; min-height: 44px; }
+.nlTileKeys .round { width: 44px; height: 44px; background: var(--line); }
+.nlTileKeys .round.on { color: var(--ink); background: var(--accent); }
+.nlTileKeys .fader { height: 44px; }
+.nlTileMore { flex: none; display: flex; flex-wrap: wrap; gap: 8px; height: 44px; overflow: hidden; }
+.nlTileMore:empty { display: none; }
+.nlTiles.nlTiles { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.nlTile .nlTileFace > svg { flex: 1 1 60px; height: 60px; min-height: 60px; }
+.nlTileKeys .fader .icon { display: none; }
+.nlTileKeys .face .label { display: block; }
+.tile.withBar > .nlTiles { width: 100%; padding: 10px 18px 16px; }
+/* Where cards with a slider do not all fit: the picture with its switch in the corner, whole. */
+.nlTile.tight { position: relative; }
+.nlTile.tight .nlTileFace b { line-height: 44px; margin-right: 50px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nlTile.tight .nlTileFace > svg { flex: 1 1 24px; height: 24px; min-height: 24px; }
+.nlTile.tight .nlTileKeys { position: absolute; top: 0; right: 0; }
+.nlTile.tight :is(.nlTileKeys .fader, .nlTileMore) { display: none; }
+.nlMore { display: grid; place-items: center; min-height: 44px; border-radius: calc(var(--radius) * 0.6); background: var(--line); }
+.nlTile.withMore .nlTileFace > .sub { visibility: hidden; } /* the switch shows whether it is on */
+.nlTile.withMore > .nlMore { position: absolute; right: 0; bottom: 0; height: 44px; padding: 0 12px; }
+/* A light that can only be switched from here */
+.lightSwitch { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 8px; border-radius: var(--radius); background: var(--line); text-align: center; }
+.lightSwitch b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lightWhy.warn { color: color-mix(in srgb, #ffc46b 40%, var(--text)); }
+.lightSwitch.on { color: var(--ink); background: var(--accent); }
+
+/* Home Assistant */
+.hassStrip { flex: none; display: flex; gap: 10px; }
+.hassStrip .hassSwatch { width: 44px; height: 44px; }
+.hassSteps { display: flex; flex-direction: column; gap: 6px; }
+.hassStep { display: flex; align-items: center; gap: 8px; }
+.hassStep .round { flex: none; width: 44px; height: 44px; }
+.hassStep .round:disabled { opacity: 0.35; }
+button.hassTargetBox { min-height: 44px; justify-content: center; border-radius: 12px; background: var(--line); }
+.hassMode { min-height: 44px; }
+/* Three wide or two high: the reading goes up beside the name, and one row holds the rest. */
+.hassTile.snug > .top .hassState { flex: none; font-weight: 600; font-family: var(--numbers); }
+.hassTile.snug > .hassClimate { flex-wrap: nowrap; gap: 6px; margin-top: auto; }
+.hassTile.snug .hassSteps { flex: 1; min-width: 0; }
+.hassTile.snug .hassStep { gap: 4px; }
+.hassTile.snug .hassTargetBox { flex: 1; min-width: 0; }
+.hassTile.snug .hassTargetBox small { white-space: nowrap; }
+.hassTile.snug .hassMode { flex: none; width: 44px; padding: 0; margin: 0; display: grid; place-items: center; }
+.hassNow { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; }
+.hassNow > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hassMedia { flex: none; display: flex; justify-content: center; gap: 14px; }
+.hassMedia .round { width: 48px; height: 48px; background: var(--line); }
+.tile.hass-media_player > .fader { flex: none; height: 48px; width: 100%; border-radius: calc(var(--radius) * 0.7); background: var(--line); }
+.hassLock { align-self: stretch; margin-top: 0; min-height: 44px; padding-block: 0; }
+.hassOff { flex: none; align-self: center; margin: 0; height: 44px; padding: 0 16px; display: inline-flex; align-items: center; gap: 8px; font-size: 0.86em; white-space: nowrap; }
+.hassOff.armed { color: var(--ink); background: var(--accent); }
+.hassChip.has { grid-column: span 2; cursor: pointer; padding: 4px 6px 4px 12px; gap: 4px; }
+.hassChip.has > span:not(.icon) { flex: 1; margin-left: 6px; }
+.hassChip.has .round { width: 44px; height: 44px; font-size: 0.86em; background: color-mix(in srgb, currentColor 12%, transparent); }
+.hassChip .round.up .icon { transform: rotate(90deg); }
+.hassChip .round.down .icon { transform: rotate(-90deg); }
+.hassChips { grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); grid-auto-rows: minmax(50px, auto); grid-auto-flow: dense; }
+.hassChip { padding-block: 2px; }
+.hassOff.armed:not(:has(> span:nth-child(2))) { background: #c6342f; color: #fff; }
+.hassRoomReadings { flex: none; }
+.hassGraph .mark { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 5; vector-effect: non-scaling-stroke; }
+.hassRunning { flex: none; font-weight: 600; }
+.hassTile:has(> .hassRunning + .hassGraph) > .hassBig { flex: none; }
+.hassTile.hass-vacuum .hassBig .hassState, .hassTile.counting .hassBig .hassState { font-family: inherit; font-size: 1.15em; font-weight: 600; }
+.hassRoom > .top .round { flex: none; width: 44px; height: 44px; }
+.hassHouse .hassChips { grid-template-columns: repeat(auto-fill, minmax(min(168px, 100%), 1fr)); }
+.hassChip.alert small { color: inherit; opacity: 0.85; }
+.hassTile .round.armed { color: var(--ink); background: var(--accent); }
+.hassHouseLine { flex: none; display: flex; flex-wrap: wrap; gap: 2px 14px; overflow: hidden; }
+.hassHouseLine[hidden], .hassTile > .hassChips[hidden], .hassTile > .problem[hidden] { display: none; }
+.hassHouseLine .warn { color: var(--bad, #e5484d); }
+.hassHouse.alarm .hassHouseLine .warn { color: inherit; }
+.hassTodo { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); grid-auto-rows: 48px; align-content: start; gap: 4px 12px; }
+.hassItem { min-width: 0; display: flex; align-items: center; gap: 12px; padding: 0 10px; border-radius: 12px; text-align: left; background: var(--line); }
+.hassItem i { flex: none; width: 22px; height: 22px; border: 2px solid var(--muted); border-radius: 50%; }
+.hassItem:active i { background: var(--accent); border-color: var(--accent); }
+.hassItem span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hassItem small { flex: none; color: var(--muted); }
+.hassAdd { display: flex; flex-direction: column; gap: 14px; }
+.hassAdd input { flex: 1; min-width: 0; min-height: 48px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--tile); color: var(--text); font: inherit; }
+.hassAdd .step > .pill { flex: none; min-width: 110px; min-height: 48px; }
+.hassAdd .chips button { min-height: 44px; max-width: 100%; padding: 0 16px; border-radius: 22px; background: var(--line); color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hassAdd .chips button.on { background: var(--accent); color: var(--ink); }
+@container (max-height: 190px) { .hassNow .sub { display: none; } }
+#grid > .tile.hassTile { padding: 15px 18px; }
+#grid > .tile.hassTile.notchPush { padding-top: var(--notch-push, 15px); }
+
+/* Cameras */
+.doorCell { position: relative; }
+.doorRing { position: absolute; z-index: 1; left: 10px; top: 10px; padding: 4px 12px; border-radius: 10px; font-size: 0.8em; color: #fff; background: rgb(0 0 0 / 62%); }
+.doorRing:empty { display: none; }
+.lowCams .doorCell > .camera > :is(.icon, .sub) { display: none; }
+.lowCams .doorRing { left: 6px; right: 6px; top: 6px; padding: 4px 6px; text-align: center; }
+.lowCams .camera > .sub { inset: 0 4px 36px; display: grid; place-items: center; font-size: 0.75em; }
+.lowCams .camera > .sub:empty { display: none; }
+.doorCell > .talk { position: absolute; z-index: 1; right: 14px; bottom: 14px; margin: 0; min-height: 44px; padding: 0 22px; }
+.doorCell > .talk.alert { color: #fff; background: #c6342f; }
+.cameras + .camTools { position: absolute; z-index: 2; right: 24px; bottom: 20px; display: flex; gap: 10px; }
+:is(#sheet, .sheetLayer):has(> .camTools) > .cameras { margin-top: -14px; }
+.camTools .pill { margin: 0; height: 48px; padding: 0 20px; display: inline-flex; align-items: center; gap: 8px; }
+/* A pop-up with a live picture, and the pictures kept */
+.camAlert .saCard { align-items: stretch; gap: 20px; max-width: min(1180px, 88%); padding: 14px; cursor: default; }
+.camAlert .camera { flex: none; width: min(640px, 48vw); aspect-ratio: 16 / 9; background: rgb(0 0 0 / 35%); }
+.camAlert .camera > .sub { color: #fff; }
+.camAlertSide { min-width: 0; flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; }
+.camAlert .saLine { white-space: normal; }
+.camAlertButtons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.camAlertButtons .pill { margin: 0; min-height: 52px; padding: 0 16px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
+.stills { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-content: start; padding-bottom: 16px; }
+.still { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 8px; border-radius: 14px; background: var(--line); text-align: left; }
+.still b, .still .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stillPic { aspect-ratio: 16 / 9; display: grid; place-items: center; overflow: hidden; border-radius: 10px; background: rgb(0 0 0 / 25%); color: var(--muted); }
+.stillPic img { width: 100%; height: 100%; object-fit: cover; }
+.stillBig { flex: 1; min-height: 0; display: grid; place-items: center; }
+.stillBig img { max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; border-radius: 14px; }
+.sheetTop .stillWipe { margin-left: auto; min-height: 44px; }
+.sheetTop .stillWipe[hidden] { display: none; }
+.sheetTop .stillWipe.armed { color: var(--ink); background: var(--accent); }
+@media (orientation: portrait) { .camAlert .saCard { flex-direction: column; } .camAlert .camera { width: 80vw; } }
+.camTools .pill.quiet { color: #fff; background: rgb(0 0 0 / 62%); }
+
+/* 3D printer */
+.bambuTrouble { font-weight: 600; font-size: 0.9em; line-height: 1.25; color: color-mix(in srgb, #ff4d3d 62%, var(--text)); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.bambu.short .bambuTrouble { -webkit-line-clamp: 1; }
+.bambu.short .bambuWhat:has(.bambuTrouble:not([hidden])) .bambuJob { display: none; }
+.bambuMain > .connSetup { flex: none; align-self: center; margin: 0; }
+.bambuButtons button.armed { color: var(--ink); background: var(--accent); }
+.bambuSpeeds button { height: 44px; }
+.bambu.withCam .bambuButtons { font-size: 0.94em; }
+.bambu.withCam .bambuButtons:not(.bambuSpeeds) button:nth-child(4) .icon { display: none; }
+/* Three rows high: the words ran over each other. The filament moves beside the temperatures, as dots. */
+.bambu.low .bambuInfo { gap: 6px; }
+.bambu.low .top .round { width: 44px; height: 44px; }
+.bambu.low .bambuButtons button { height: 44px; }
+.bambu.low .bambuButtons { padding: 2px; }
+.bambu.low .bambuWhat { gap: 0; line-height: 1.2; }
+.bambu.low .bambuMain .value b { font-size: 2.4em; }
+.bambu.low .bambuSpools { align-self: flex-end; gap: 4px; margin-top: -30px; font-size: 0; }
+.bambu.low .bambuSpool { padding: 3px; }
+.bambu.low .bambuWhat:has(.bambuTrouble:not([hidden])) .bambuJob { display: none; }
+.bambu.low .bambuTrouble { -webkit-line-clamp: 1; }
+.bambuCamTile { position: relative; flex-direction: column; }
+.bambuCamTile > .cameras { width: 100%; }
+.bambuStrip { position: absolute; z-index: 1; left: 12px; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 16px; border-radius: 30px; min-width: 0; color: #fff; background: rgb(0 0 0 / 66%); --muted: rgb(255 255 255 / 78%); --line: rgb(255 255 255 / 14%); }
+.bambuCamTile:has(> .bambuStrip:not([hidden])) .camera .label { bottom: calc(var(--pic-y) + 78px); }
+.bambuStripText { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.bambuStripText > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bambuStrip .bambuButtons { flex: none; }
+.bambuStrip .bambuButtons button { height: 44px; min-width: 52px; padding: 0 14px; }
+.bambuCamTile.narrow .bambuButtons button:not(.armed) span:not(.icon) { display: none; }
+
+/* Puffco */
+.puffco.puffLow .puffProfiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.puffRecent { flex: none; display: flex; gap: 10px; height: 44px; }
+.puffMoodDot { flex: none; width: 44px; height: 44px; border-radius: 50%; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--text) 22%, transparent); }
+.puffMoodDot:active { transform: scale(0.94); }
+
+.puffco .puffButtons button { min-height: 44px; }
+.puffco .top .round.round.round { width: 44px; height: 44px; }
+.puffco.narrow .puffButtons button.puffHeat.puffHeat:not(.armed) span:not(.icon) { display: inline; }
+/* Four or five wide: every profile stays tall enough to tap, in rows of three when there are more than four. */
+.puffco.narrow:not(.short) { --dial: min(26cqh, 60cqw); }
+.puffco.narrow:not(.short).many .puffProfiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.puffco.narrow:not(.short).many .puffProfile { padding: 0 6px; font-size: 0.78em; column-gap: 5px; }
+.puffco.narrow.many.heating:not(.short) .puffState { display: none; } /* the time left goes there */
+.puffco.short:not(.narrow) .puffProfile { padding: 2px 6px; column-gap: 5px; font-size: 0.84em; }
+.puffco.short:not(.narrow) .puffDot { width: 6px; height: 6px; }
+/* Two rows high: one row of the device's profiles, then the controls. */
+#grid > .tile.puffco.flat { padding-block: 10px; gap: 4px; }
+.puffco.flat .puffLive { gap: 6px; }
+.puffco.flat.flat .puffProfiles { grid-template-columns: none; grid-template-rows: minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.puffco.flat .puffProfile { justify-content: center; padding: 0 4px; }
+.puffco.flat .puffProfile .puffDot { display: none; }
+.puffco.flat .puffProfile b { grid-column: 1 / -1; }
+.puffco.flat .puffProfile:not(.on) { border-color: color-mix(in srgb, var(--puff, var(--muted)) 55%, transparent); }
+.puffDabs .pdClean button { min-height: 44px; }
+#grid > .tile.puffDabs.short { padding-block: 10px; gap: 2px; }
+.puffDabs.short .pdBody { gap: 2px; }
+.puffDabs.short .pdStat b { font-size: 1.25em; }
+
+/* Finalmouse */
+.centerpiece .cpMouseRow { min-height: 44px; }
+.centerpiece.tiny.tiny .cpSlot:not(.on) { display: none; } /* two by two: the skin that is on; Skins has the rest */
+.centerpiece.tiny .top { gap: 6px; }
+.centerpiece.tiny .top .round { width: 44px; height: 44px; }
+.fmTileMouse.old :is(.fmTileBattery, .fmTileStats) { opacity: 0.5; }
+.fmTileMouse.narrow.old .top .sub { display: block; }
+.fmTileMouse.narrow.old:not(.fmStyle-button):not(.fmStyle-line) .top b { display: none; }
+.fmStyle-card.tiny .fmTileStat { padding: 6px; }
+.fmStyle-card.tiny button.fmTileStat > span::after { content: none; }
+/* Two by two: the battery is what people look for. */
+.fmStyle-card.tiny .fmTileBattery { display: flex; flex-direction: row; font-size: 1em; font-weight: 700; }
+.fmStyle-card.tiny .fmTileCell { flex: none; height: 44px; }
+.cpQuickRow { position: absolute; z-index: 3; right: 10px; bottom: 10px; max-width: 72%; display: flex; align-items: center; gap: 8px; }
+.cpHero:has(> .cpQuickRow:not([hidden])) > .cpHeroName { max-width: 26%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#grid > .centerpiece.noStatus:not(.tiny) .top .round { width: 44px; height: 44px; }
+#grid > .centerpiece.noStatus:not(.tiny) .top b { margin-right: 2px; }
+.cpQuickRow .chip { flex: none; height: 44px; min-width: 44px; padding: 0 14px; border-radius: 22px; font-weight: 600; font-size: 0.86em; color: #fff; background: rgb(0 0 0 / 66%); white-space: nowrap; }
+.cpQuickRow .chip.on { color: var(--ink); background: var(--accent); }
+.cpQuickRow > .cpQuickProfiles { flex: none; flex-wrap: nowrap; }
+.cpQuickProfiles.busy, .fmTileStats.busy { opacity: 0.5; pointer-events: none; }
+button.fmTileStat { text-align: left; cursor: pointer; min-height: 44px; }
+button.fmTileStat > span::after { content: " \25BE"; }
+.fmTileMouse.narrow .top > .round { margin-left: auto; }
+.fmTileMouse .top > .fmProfiles { flex: none; max-width: 50%; min-height: 44px; display: flex; align-items: center; margin-left: auto; padding: 0 14px; border-radius: 22px; background: var(--line); cursor: pointer; }
+.fmPick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fmPickTop { flex: 0 0 100%; font-size: 0.8em; color: var(--muted); }
+.fmTileMouse.short .fmPickTop { display: none; }
+.fmPick .chip { height: 44px; min-width: 44px; padding: 0 14px; border-radius: 22px; font-weight: 600; font-size: 0.86em; background: var(--line); }
+.fmPick .chip.on { color: var(--ink); background: var(--accent); }
+/* ---------- end of Home and devices ---------- */
+
+/* ---------- Travel tiles (transport.js) ---------- */
+
+/* Title-row buttons: 44 px to tap without making the row taller, so nothing below them moves. */
+.trTile > .top > .trHdr { width: 44px; height: 44px; margin: -10px -4px -10px 2px; font-size: 0.8em; }
+/* Themes give round buttons a disc, which would touch the row below and the tile's edge. */
+:root:root:root #grid .trTile.tile > .top > .trHdr.trHdr:not(:active) { background: none; box-shadow: none; border-color: transparent; }
+.trTile > .top > .trHdr + .trHdr { margin-left: 0; }
+.trTile > .top > .trWarn { color: #f5a524; }
+:root[data-mode="light"] .trTile > .top > .trWarn { color: #a35a00; }
+/* Line status: TfL's reason under a disrupted line, when the whole list still fits. */
+.trLine:has(> .trWhy) { flex-wrap: wrap; row-gap: 2px; }
+.trWhy { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; flex: 1 1 100%; padding-left: 22px; font-size: 0.8em; line-height: 1.3; white-space: normal; }
+.trLines.one .trWhy { -webkit-line-clamp: 1; }
+/* Train departures: the row that asks for later trains. */
+.trMore { justify-content: center; font-weight: 600; }
+/* TfL's notices are sentences: the whole text shows. */
+#sheet .trNews > .row { height: auto; min-height: 56px; padding-block: 10px; grid-column: 1 / -1; }
+#sheet .trNews > .row span { white-space: normal; overflow: visible; }
+/* A list cut at a whole row (transport.js trWhole): how many more there are. */
+.trLeft { flex: none; font-size: 0.62em; line-height: 1.3; }
+.trLeft[hidden] { display: none; }
+.trCut { flex-shrink: 1; }
+/* From your walking time: when to set off for the first one you can catch; those you cannot are dimmed. */
+.trSetOff { color: var(--accent); margin-right: 0.6em; }
+.trWhenBoth { flex: none; display: flex; flex-direction: column; align-items: flex-end; margin-left: auto; }
+.trWhenBoth > .sub { white-space: nowrap; }
+.trWhenBoth .trSetOff { margin-right: 0.35em; }
+/* One line over a board: a disrupted line at a stop, or train against car. */
+.trStrip { flex: none; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; margin: 0 0 6px; padding: 4px 12px; border-radius: 12px; text-align: left; background: color-mix(in srgb, var(--accent) 10%, transparent); border: 1px solid var(--line); color: var(--text); }
+.trStrip[hidden] { display: none; }
+.trStrip > b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trStrip > .sub { flex: 1 1 0; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trStrip[data-state="bad"] { background: color-mix(in srgb, #dc3c3d 18%, transparent); border-color: color-mix(in srgb, #dc3c3d 55%, transparent); }
+.trStrip[data-state="warn"] { background: color-mix(in srgb, #f5a524 18%, transparent); border-color: color-mix(in srgb, #f5a524 55%, transparent); }
+.trRow.gone { opacity: 0.45; }
+/* The dot of a bus seen by its GPS stands still: the list already moves when something changes. */
+.trRow .trLive { animation: none; }
+
+/* ---------- ISS Tracker ---------- */
+
+/* The glow around the station, still: it moves with the station. */
+.issStation .aura { animation: none; transform: scale(1.05); opacity: 0.7; }
+
+.issTile > .top > .issCam { width: 44px; height: 44px; flex: none; margin-left: auto; }
+.issTile > .top > .issCam + .wmHomeBtn { margin-left: 6px; }
+.issTile > .top > .issCrew { margin-block: 0; display: inline-flex; align-items: center; }
+.issPass { position: relative; }
+/* Where to look for a pass: the sky as a circle. */
+.issSkyBox { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: center; }
+.issSkyMap { width: 100%; max-height: 480px; }
+.issSkyMap .ring { fill: none; stroke: var(--line); stroke-width: 0.8; }
+.issSkyMap .rim { fill: color-mix(in srgb, var(--accent) 7%, transparent); stroke: var(--muted); }
+.issSkyMap .way { fill: var(--muted); font-size: 11px; text-anchor: middle; }
+.issSkyMap .path { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-dasharray: 3 3; }
+.issSkyMap .seen { stroke: var(--accent); stroke-width: 3; stroke-dasharray: none; stroke-linecap: round; }
+.issSkyMap .spot { fill: var(--text); }
+.issSkySay { display: grid; gap: 10px; justify-items: start; }
+.issSkySay > div { display: grid; }
+.issSkySay > .pill { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+.issSkySay > div > b { font-family: var(--numbers); font-size: 1.3em; }
+.issDial { position: absolute; right: 10px; top: 8px; width: 2.1em; height: 2.1em; border: 2px solid currentColor; border-radius: 50%; }
+.issDial[hidden] { display: none; }
+.issDial i { position: absolute; left: 50%; top: 50%; width: 3px; height: 0.85em; margin: -0.85em 0 0 -1.5px; border-radius: 2px; background: currentColor; transform: rotate(var(--az, 0deg)); transform-origin: 50% 100%; }
+.issDial i::before { content: ""; position: absolute; left: 50%; top: -2px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: currentColor; }
+.issDial small { position: absolute; left: 0; right: 0; top: -0.1em; text-align: center; font-size: 0.42em; font-weight: 700; opacity: 0.8; }
+@container (max-height: 280px) { .issDial { width: 1.5em; height: 1.5em; } .issDial i { height: 0.6em; margin-top: -0.6em; } }
+
+/* ---------- Live Earthquakes ---------- */
+
+/* Rings stand still, as they looked half way through a pulse; one that has just come in pulses a few times. */
+.quRing { animation: none; transform: scale(1.5); opacity: 0.5; }
+.quRing.quAge3 { opacity: 0.35; }
+.quRing.new { animation: qu-pulse 3s ease-out 4; }
+
+.quRange { flex: none; height: 44px; margin: 0 0 0 10px; padding: 0 14px; gap: 8px; display: inline-flex; align-items: center; }
+.quRange > span:not(.icon) { font-size: 0.85em; white-space: nowrap; }
+.quTile.narrow .quRange > .icon { display: none; }
+.quTile.narrow > .top > .quRange { margin-left: auto; }
+.quTile.narrow > .top > .quRange + .wmHomeBtn { margin-left: 6px; }
+.quTile.narrow > .top > b { flex: 0 1 auto; min-width: 0; }
+.quMeter[hidden] { display: none; }
+.quLatest { display: none; }
+.quTile.hasLatest .quSide { grid-template-rows: auto minmax(0, 1fr) auto; }
+.quTile.hasLatest .quLatest { display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow: hidden; }
+.quLatest > * { flex: none; }
+.quRow { display: grid; grid-template-columns: 2.9em minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 44px; padding: 4px 10px; text-align: left; font-size: 0.66em; border-radius: calc(var(--radius) * 0.4); background: color-mix(in srgb, var(--text) 6%, transparent); box-shadow: inset 3px 0 0 var(--c); }
+.quRow b { font-variant-numeric: tabular-nums; }
+.quRow span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- World Watch, World feed, Markets, Live news ---------- */
+
+/* The wide tile's strip of watched countries and views, in the title row. */
+.wwTile > .top > .wwStrip { flex: 1 1 0; min-width: 0; display: flex; gap: 6px; margin-left: 12px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.wwStrip .pill { flex: none; margin: 0; height: 44px; padding: 0 14px; display: inline-flex; align-items: center; gap: 7px; font-size: 0.7em; }
+.wwStrip .pill.on { color: var(--ink); background: var(--accent); }
+.wwTile > .top:has(> .wwStrip) > b { flex: 0 0 auto; }
+.wwTile > .top:has(> .wwStrip) > .sub { flex: 0 1 auto; max-width: 16em; margin-left: 0; }
+.wwTile > .top:has(> .wwStrip) > .wwViewBtn { width: 44px; padding: 0; justify-content: center; margin-left: 6px; }
+/* Markets: the past 90 days as a faint line behind each price. */
+.wwQuote { position: relative; overflow: hidden; color: inherit; }
+.wwQuote > :not(.wwSpark) { position: relative; }
+.wwSpark { position: absolute; right: 0; bottom: 0; width: 56%; height: 70%; opacity: 0.55; pointer-events: none; }
+:is(.wwSpark, .wwPastLine) .line { fill: none; stroke: var(--wwq, var(--muted)); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+:is(.wwSpark, .wwPastLine) .area { fill: var(--wwq, var(--muted)); opacity: 0.18; }
+:is(.wwQuote, .wwPast).up { --wwq: #30a46c; } :is(.wwQuote, .wwPast).down { --wwq: #e5484d; }
+.wwSetup { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.wwSetup[hidden] { display: none; }
+.wwSetup .pill { margin: 0; min-height: 44px; }
+.wwPast { display: flex; flex-direction: column; gap: 10px; padding: 6px 4px 12px; min-width: min(640px, 80vw); }
+.wwPastNow { display: flex; align-items: baseline; gap: 14px; }
+.wwPastNow b { font-size: 1.8em; font-family: var(--numbers); font-variant-numeric: tabular-nums; }
+.wwPast .wwQChange { font-size: 1em; color: var(--wwq, var(--muted)); }
+.wwPastLine { width: 100%; height: 200px; }
+.wwPastDays { display: flex; justify-content: space-between; gap: 12px; font-size: 0.8em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wwPast .sub { white-space: normal; }
+/* A low Markets tile: two short lines a price, and a little less air at three rows, so the ones that show are whole. */
+.wwPlainBody.mid .wwQuotes { gap: 6px; }
+.wwPlainBody.mid .wwQuote { padding-block: 5px; }
+.wwPlainBody.low .wwQuotes { grid-template-columns: repeat(auto-fill, minmax(6.2em, 1fr)); gap: 6px; }
+.wwPlainBody.low .wwQuote { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: 6px; padding: 4px 8px; }
+.wwPlainBody.low .wwQLabel { grid-column: 1 / -1; }
+.wwPlainBody.low .wwQValue { font-size: 0.85em; }
+.wwPlainBody.low .wwSpark { display: none; }
+.wwPlainBody.low .wwQuotes:has(.wwQuote) ~ .wwNote { display: none; }
+/* A small World feed keeps its name whole: no count beside it. */
+.wwPlain.narrow > .top > .sub { display: none; }
+#grid .wwPlain.narrow > .top > b { max-width: none; }
+/* Live news: what is on under each channel that is live now. */
+.wwTile > .top > .wwCheck { margin: 0 0 0 auto; height: 44px; padding: 0 14px; display: inline-flex; align-items: center; flex: none; font-size: 0.7em; }
+.wwPlain > .top > .wwCheck + .wwRound { margin-left: 6px; }
+.wwPlain > .top > .sub:has(+ .wwCheck) { margin-right: 12px; }
+.wwChannel { position: relative; }
+.wwChannel:has(> .sub:not([hidden])) { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; row-gap: 0; align-content: center; padding-block: 6px; }
+.wwChannel > .sub { grid-column: 2; font-size: 0.8em; }
+.wwChannel > .sub[hidden] { display: none; }
+.wwChannel.live > .icon { color: #e5484d; }
+.wwChannel.off { opacity: 0.72; }

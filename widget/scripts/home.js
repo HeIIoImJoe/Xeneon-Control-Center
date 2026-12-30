@@ -6,12 +6,14 @@ const cameraViews = new Set();
 let camerasRunning = false;
 
 const cameraList = () => (S.data.cameras && S.data.cameras.list) || [];
+const cameraFault = () => (S.data.cameras && !S.data.cameras.list && S.data.cameras.error) || '';
 
 function cameraView(id, onclick) {
   const canvas = h('canvas'), name = h('span.label'), note = h('span.sub', null, 'Connecting...');
   const node = h('button.camera', { onclick }, canvas, name, note);
   const view = { id, canvas, node, note, frame: 0, born: Date.now() };
-  view.rename = () => setText(name, id.startsWith('bambu:') ? bambuCameraName(id) : (cameraList().find((c) => c.id === id) || { name: '' }).name);
+  if (id.startsWith('hass:')) view.every = 1;
+  view.rename = () => setText(name, id.startsWith('bambu:') ? bambuCameraName(id) : id.startsWith('hass:') ? hassName(id.slice(5)) : (cameraList().find((c) => c.id === id) || { name: '' }).name);
   view.rename();
   cameraViews.add(view);
   runCameras();
@@ -24,21 +26,23 @@ async function runCameras() {
   while (cameraViews.size) {
     const started = Date.now();
     for (const v of cameraViews) if (!v.node.isConnected && started - v.born > 3000) cameraViews.delete(v);
-    const visible = [...cameraViews].filter((v) => v.node.checkVisibility({ visibilityProperty: true }));
+    const showing = [...cameraViews].filter((v) => v.node.checkVisibility({ visibilityProperty: true }));
+    // One that has said several times why it has no picture is asked less often (drawFrames).
+    const visible = showing.filter((v) => !(v.restUntil > started));
     if (!visible.length || !S.online || !slotIsReal()) { await new Promise((r) => setTimeout(r, 500)); continue; }
     // Several views may show one camera; ask for what the furthest behind has.
     // ...and at the size it is actually shown (real screen pixels), so no time goes on shrinking big pictures.
     const shownWidth = (v) => Math.round(v.node.getBoundingClientRect().width * (window.devicePixelRatio || 1));
     const want = [...new Set(visible.map((v) => v.id))].map((id) => {
       const views = visible.filter((v) => v.id === id);
-      return { id, frame: Math.min(...views.map((v) => v.frame)), w: Math.max(...views.map(shownWidth)) };
+      return { id, frame: Math.min(...views.map((v) => v.frame)), w: Math.max(...views.map(shownWidth)), ...(views.some((v) => v.sound) ? { sound: true } : {}), ...(views[0].every ? { every: Math.min(...views.map((v) => v.every)) } : {}) };
     });
     try { await drawFrames(want, visible); }
     catch (e) { await new Promise((r) => setTimeout(r, 1500)); }
     // iCUE's browser sometimes shows a half-drawn page (the whole panel flashes) when large parts of it change
     // more than about twice a second. Measured on the Edge: a wall updated together once a second, or one camera
     // twice a second, never flashed; anything faster did.
-    const gap = want.length > 1 ? 1000 : 500;
+    const gap = new Set(showing.map((v) => v.id)).size > 1 ? 1000 : 500;
     await new Promise((r) => setTimeout(r, Math.max(20, gap - (Date.now() - started))));
   }
   camerasRunning = false;
@@ -64,6 +68,10 @@ async function drawFrames(want, views) {
     for (const v of views.filter((x) => x.id === item.id)) {
       if (picture) drawPicture(v, picture, item);
       v.node.classList.toggle('live', live && v.frame > 0);
+      // No picture ten times running: a camera still connecting every 2 seconds, one with a problem every 8 (the companion
+      // lets go of a camera nobody has asked for in 10). The doorbell wakes for a short time only, so it never waits.
+      v.dry = live || v.id === 'doorbell' ? 0 : (v.dry || 0) + 1;
+      v.restUntil = v.dry < 10 ? 0 : Date.now() + (/^(connecting|off)$/.test(item.status) ? 2000 : 8000);
       setText(v.note, live ? '' : item.status === 'removed' ? 'This camera was removed' : item.status === 'connecting' || item.status === 'off' ? 'Connecting...' : item.status);
     }
     if (picture) picture.close();
@@ -143,57 +151,197 @@ function cameraColumns(count, width, height) {
 }
 
 // door says how the doorbell appears: 'live' (already being woken), 'start' (wake it now) or nothing (wake it when tapped).
-function cameraWall(ids, width, height, onclick, door) {
+// every: seconds between the still pictures of Home Assistant's cameras.
+function cameraWall(ids, width, height, onclick, door, every) {
   return h('div.cameras', { style: { gridTemplateColumns: 'repeat(' + cameraColumns(ids.length, width, height) + ', 1fr)' } },
-    ids.map((id) => (id === 'doorbell' && door !== 'live' ? doorbellCell(door === 'start') : cameraView(id, () => onclick(id)))));
+    ids.map((id) => {
+      if (id === 'doorbell' && door !== 'live') return doorbellCell(door === 'start');
+      const node = cameraView(id, () => onclick(id));
+      if (every && id.startsWith('hass:')) [...cameraViews].pop().every = every;
+      return node;
+    }));
+}
+
+// "Last ring 14:05", with the day when it was not today; '' when none has been heard since TileDock started.
+function lastRing() {
+  const at = S.data.doorbell && S.data.doorbell.at;
+  if (!at) return '';
+  const when = new Date(at), today = new Date().toDateString() === when.toDateString();
+  return 'Last ring ' + (today ? '' : when.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + ', ') + when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 // The doorbell's place among the cameras. It runs on a battery, so it is live for a minute at a time.
 function doorbellCell(startNow) {
-  const cell = h('div.doorCell');
-  let timer = 0;
+  const cell = h('div.doorCell'), ring = h('span.doorRing', null, lastRing());
+  let timer = 0, guard = 0;
+  const hush = () => { clearInterval(guard); guard = 0; if (talking) { talking = false; act('doorbell', 'talk', { value: false }); } };
+  const later = (seconds) => { clearTimeout(timer); timer = setTimeout(rest, seconds * 1000); };
+  // Talking from here: longer on screen, and the microphone goes off if this picture leaves the screen.
+  const talk = (on) => {
+    clearInterval(guard);
+    guard = on ? setInterval(() => { if (!cell.isConnected || !cell.checkVisibility({ visibilityProperty: true })) rest(); }, 1000) : 0;
+    later(on ? 180 : 60);
+  };
   const rest = (text) => {
     clearTimeout(timer);
-    cell.replaceChildren(h('button.camera', { onclick: start }, icon('bell'), h('span.sub', null, text || 'Tap for live view'), h('span.label', null, 'Doorbell')));
+    if (guard) hush();
+    cell.replaceChildren(ring, h('button.camera', { onclick: start }, icon('bell'), h('span.sub', null, text || 'Tap for live view'), h('span.label', null, 'Doorbell')));
   };
   const start = async () => {
     const view = cameraView('doorbell', () => menus.doorbell[2]());
     setText(view.querySelector('.label'), 'Doorbell');
-    cell.replaceChildren(view);
-    clearTimeout(timer);
-    timer = setTimeout(rest, 60000);
+    cell.replaceChildren(ring, view, talkButton(talk));
+    later(60);
     if (await act('doorbell', 'open') === undefined) rest('Could not connect. Tap to try again');
   };
   if (startNow) start(); else rest();
   return cell;
 }
 
-// Fills the panel with one camera; tap it to go back to where it was opened from.
+// Fills the panel with one camera; tap it to go back to where it was opened from. Snapshot saves the picture on the PC;
+// Sound plays the camera's own sound through the PC, off until tapped and off again when this closes.
 function openCamera(id) {
   const at = sheetLayer(true);
-  at.node.replaceChildren(cameraWall([id], 1, 1, () => { at.node.replaceChildren(); at.close(); }));
+  const wall = cameraWall([id], 1, 1, () => { quiet(); at.node.replaceChildren(); at.close(); });
+  const view = [...cameraViews].find((v) => wall.contains(v.node));
+  const quiet = () => { if (view && view.sound) { view.sound = false; act('cameras', 'quiet', { id }); } };
+  const snap = h('button.pill.quiet', { onclick: async () => {
+    snap.disabled = true;
+    const r = await act('cameras', 'snapshot', { id });
+    snap.disabled = false;
+    if (r && r.file) toast('Saved to Pictures, TileDock');
+  } }, icon('camera'), h('span', null, 'Snapshot'));
+  const sound = view && !/^(bambu|hass):/.test(id) && h('button.pill.quiet', { onclick: () => {
+    if (view.sound) quiet(); else view.sound = true;
+    sound.classList.toggle('quiet', !view.sound);
+    setIcon(sound.firstChild, view.sound ? 'speaker' : 'speakerOff');
+    setText(sound.lastChild, view.sound ? 'Sound on' : 'Sound off');
+  } }, icon('speakerOff'), h('span', null, 'Sound off'));
+  const past = camKept(id) && h('button.pill.quiet', { onclick: () => stillsSheet('cam', id, 'Earlier: ' + camName(id)) }, icon('clock'), h('span', null, 'Earlier'));
+  at.node.replaceChildren(wall, h('div.camTools', null, ...[past, snap, sound].filter(Boolean)));
 }
 
+const camName = (id) => (id === 'doorbell' ? 'Doorbell' : id.startsWith('bambu:') ? bambuCameraName(id) : id.startsWith('hass:') ? hassName(id.slice(5)) : (cameraList().find((c) => c.id === id) || { name: 'Camera' }).name);
+// A sensor's tile keeps what this camera saw (hass.js, camKeep).
+const camKept = (id) => tilesOfType('hass').some((t) => t.cam === id && t.camKeep);
+
+/* ---------- A pop-up with a live picture: who is there, or how a print came out ---------- */
+
+const camAlertAt = {}; // camera: when its pop-up last showed or closed
+// a: { kind, mark, word, line, sub, color, id, seconds, tap, tapLabel, keep }. keep(): called once, when the picture is live.
+// Closes seconds after the picture first shows (or after 30 seconds without one), unless kept open. False when it did not show,
+// 'held' when pop-ups are on hold and it is on that list instead. through: an alarm, never held, and no other takes its place.
+function cameraAlert(a) {
+  if ((inWidget && typeof slotIsReal === 'function' && !slotIsReal()) || alertMuted(a.kind)) return false;
+  if (!a.through && typeof alertHold === 'function' && alertHold(a.kind, a)) return 'held';
+  const old = $('camAlert');
+  if (old && old.through && !a.through) return false;
+  if (old) old.shut(true);
+  const seconds = a.seconds || 20, started = Date.now();
+  const picture = cameraView(a.id, () => { close(); openCamera(a.id); }), view = [...cameraViews].pop();
+  let live = 0, held = false, gone = false, kept = false;
+  const quiet = () => { if (view.sound) { view.sound = false; act('cameras', 'quiet', { id: a.id }); } };
+  const pill = (glyph, words, run) => { const b = h('button.pill.quiet', { onclick: () => run(b) }, icon(glyph), h('span', null, words)); return b; };
+  const hold = pill('pin', 'Keep open', (b) => { held = !held; b.classList.toggle('quiet', !held); setText(b.lastChild, held ? 'Kept open' : 'Keep open'); live = Date.now(); });
+  const sound = !/^(bambu|hass):/.test(a.id) && a.id !== 'doorbell' && pill('speakerOff', 'Sound', (b) => { if (view.sound) quiet(); else view.sound = true; b.classList.toggle('quiet', !view.sound); setIcon(b.firstChild, view.sound ? 'speaker' : 'speakerOff'); });
+  const snap = pill('camera', 'Save picture', async (b) => { b.disabled = true; const r = await act('cameras', 'snapshot', { id: a.id }); b.disabled = false; if (r && r.file) toast('Saved to Pictures, TileDock'); });
+  const more = a.tap && pill('more', a.tapLabel || 'Open', () => { close(); a.tap(); });
+  const box = h('div.spAlert.small.noSwipe.camAlert', { id: 'camAlert', style: { '--team': a.color || 'var(--accent)' } },
+    h('div.saCard', null, picture, h('div.camAlertSide', null,
+      h('div.saText', null, h('b.saWord', null, a.word), h('span.saLine', null, a.line), a.sub ? h('span.sub', null, a.sub) : null),
+      h('div.camAlertButtons', null, ...[hold, sound, snap, more].filter(Boolean)))));
+  const close = (now) => { if (gone) return; gone = true; clearInterval(timer); quiet(); camAlertAt[a.id] = Date.now(); box.classList.add('out'); if (now) box.remove(); else setTimeout(() => box.remove(), 350); };
+  box.shut = close;
+  if (a.through) { box.through = true; box.style.zIndex = 10; }
+  const timer = setInterval(() => {
+    if (!box.isConnected) return close(true);
+    if (!live && picture.classList.contains('live')) live = Date.now();
+    if (live && !kept && a.keep) { kept = true; a.keep(); }
+    if (!held && !view.sound && !box.saHold && Date.now() - (live || started) > (live ? seconds : 30) * 1000) close();
+  }, 500);
+  camAlertAt[a.id] = started;
+  alertControls(box, close, a.kind, true); // looked at above whether it is held
+  $('stage').append(box);
+  return true;
+}
+// Watches a camera nobody is looking at until it has a picture, 25 seconds at most, then runs then(). For pictures to keep.
+function cameraReady(id, then) {
+  const started = Date.now(), ask = async () => {
+    let live = false;
+    try {
+      const r = await fetch(API + '/frames', { method: 'POST', headers: { 'X-Key': window.CC_KEY || '', 'Content-Type': 'application/json' }, body: JSON.stringify({ want: [{ id, frame: 0, w: 160, every: 1 }] }) }), data = await r.arrayBuffer();
+      live = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, new DataView(data).getInt32(0, true))))[0].status === 'live';
+    } catch (e) { /* tried again below */ }
+    if (live || Date.now() - started > 25000) then(live); else setTimeout(ask, 1500);
+  };
+  ask();
+}
+
+/* ---------- Pictures kept on this PC (companion Stills): 7 days, then they are deleted ---------- */
+
+const keepPicture = (kind, id, name, note, anyway) => api('do', { service: 'cameras', action: 'keep', args: { kind, id, name, note, anyway } }).catch(() => null);
+
+async function stillsSheet(kind, id, title) {
+  const at = sheetLayer(true), grid = h('div.stills'), note = h('p.sub', null, 'Kept on this PC only. Pictures are deleted after 7 days.');
+  const wipe = h('button.pill.quiet.stillWipe', { hidden: true }, icon('trash'), h('span', null, 'Delete all'));
+  at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, title), wipe), note, grid);
+  const list = await act('cameras', 'stills', { kind, id: id || '' });
+  if (!grid.isConnected) return;
+  const all = (list && list.list) || [];
+  if (!list) return setText(note, 'These could not be read just now.');
+  if (!all.length) return setText(note, kind === 'print' ? 'Nothing yet. The next print that ends while the panel is open shows here.' : 'Nothing yet. The next time the sensor goes off, its picture shows here.');
+  wipe.hidden = false;
+  wipe.onclick = hassTwice(wipe, 'Tap again to delete all ' + all.length + '. This cannot be undone.', async () => { if (await act('cameras', 'stillsDelete', { kind, id: id || '' }) !== undefined) { toast('Deleted.'); at.close(); } });
+  const when = (x) => { const d = new Date(x.at), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(x.at).setHours(0, 0, 0, 0)) / 86400000); return (days === 0 ? 'Today' : days === 1 ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
+  // Each picture is asked for as it scrolls into view.
+  const look = new IntersectionObserver((seen) => seen.forEach((s) => {
+    if (!s.isIntersecting) return;
+    look.unobserve(s.target);
+    api('do', { service: 'cameras', action: 'still', args: { key: s.target.dataset.key } }).then(({ result }) => { s.target.querySelector('.stillPic').replaceChildren(h('img', { src: result, alt: '' })); }, () => setText(s.target.querySelector('.stillPic'), 'Gone'));
+  }), { root: grid });
+  grid.replaceChildren(...all.map((x) => {
+    const card = h('button.still', { 'data-key': x.key, onclick: () => stillOpen(x, when(x), card) }, h('span.stillPic', null, x.picture ? '' : 'No picture'), h('b', null, x.name), h('span.sub', null, when(x) + (x.note ? ' · ' + x.note : '')));
+    if (x.picture) look.observe(card);
+    return card;
+  }));
+}
+function stillOpen(x, when, card) {
+  const at = sheetLayer(true), img = card.querySelector('img');
+  const gone = h('button.pill.quiet.stillWipe', null, icon('trash'), h('span', null, 'Delete'));
+  gone.onclick = hassTwice(gone, 'Tap again to delete this.', async () => { if (await act('cameras', 'stillsDelete', { key: x.key }) !== undefined) { card.remove(); at.close(); } });
+  at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, x.name), h('span.sub', null, when + (x.note ? ' · ' + x.note : '')), gone), h('div.stillBig', null, img ? h('img', { src: img.src, alt: '' }) : h('p', null, 'No picture was kept.')));
+}
+
+const hassCameras = () => { hassFetch(); return hassAll.entities.filter((e) => hassDomain(e.id) === 'camera').map((e) => ['hass:' + e.id, e.n]); };
+
 TYPES.cameras = {
-  fields: [['cams', 'Cameras', 'checks', () => [...cameraList().map((c) => [c.id, c.name]), ...(doorbellReady() ? [['doorbell', 'Doorbell']] : [])]]],
+  fields: [['cams', 'Cameras', 'checks', () => [...cameraList().map((c) => [c.id, c.name]), ...(doorbellReady() ? [['doorbell', 'Doorbell']] : [])]],
+    ['hassCams', 'Cameras in Home Assistant (still pictures, no sound)', 'hassMany', () => hassCameras(), () => hassCameras().length > 0],
+    ['hassOnly', 'Only the ones from Home Assistant', 'check', null, (t) => (t.hassCams || []).length > 0 && cameraList().length + (doorbellReady() ? 1 : 0) > 0],
+    ['hassEvery', 'New picture every', 'select', () => [['', '10 seconds'], ['1', 'Second'], ['60', 'Minute (battery cameras)']], (t) => (t.hassCams || []).length > 0]],
   // Each picture needs about 160 by 100 pixels; smaller than that, a button opens the wall over the panel.
   compact: {
     label: 'Cameras', icon: 'video',
-    when: (s, t) => (s.w * s.h * CELL * CELL) / Math.max(1, (t.cams && t.cams.length) || cameraList().length + (doorbellReady() ? 1 : 0)) < 16000,
-    summary: (d, t) => { const n = (t.cams && t.cams.length) || cameraList().length; return n ? n + (n === 1 ? ' camera' : ' cameras') : 'Add cameras in the editor'; }
+    when: (s, t) => (s.w * s.h * CELL * CELL) / Math.max(1, (t.hassCams || []).length + (t.hassOnly ? 0 : (t.cams && t.cams.length) || cameraList().length + (doorbellReady() ? 1 : 0))) < 16000,
+    summary: (d, t) => { const n = (t.hassCams || []).length + (t.hassOnly && (t.hassCams || []).length ? 0 : (t.cams && t.cams.length) || cameraList().length); return !(d || S.data).cameras ? 'Loading' : cameraFault() ? 'Could not be read' : n ? n + (n === 1 ? ' camera' : ' cameras') : 'Add cameras in the editor'; }
   },
   build(t, node, spot) {
     let key = null;
     node.classList.add('camerasTile');
+    node.classList.toggle('lowCams', spot.h < 3); // the doorbell's place keeps its name and last ring only
     return () => {
+      const ring = node.querySelector('.doorRing');
+      if (ring) setText(ring, lastRing());
       const all = [...cameraList().map((c) => c.id), ...(doorbellReady() ? ['doorbell'] : [])];
-      const ids = t.cams && t.cams.length ? all.filter((id) => t.cams.includes(id)) : all;
-      const next = ids.join() + cameraList().map((c) => c.name).join();
+      const ha = t.hassCams || [], ids = [...(t.hassOnly && ha.length ? [] : t.cams && t.cams.length ? all.filter((id) => t.cams.includes(id)) : all), ...ha];
+      const waiting = ids.length ? '' : !S.data.cameras ? 'Loading' : cameraFault() ? 'The cameras could not be read: ' + cameraFault() : '';
+      const next = ids.join() + cameraList().map((c) => c.name).join() + ha.map((id) => hassName(id.slice(5))).join() + waiting;
       if (next === key) return;
       key = next;
-      node.querySelectorAll(':scope > .cameras, :scope > .camEmpty').forEach((n) => n.remove());
+      node.querySelectorAll(':scope > .cameras, :scope > .camEmpty, :scope > .problem').forEach((n) => n.remove());
+      if (waiting) { node.prepend(h('p.problem', null, waiting)); return; }
       // No cameras yet: what the tile is for and a button to add them, like other tiles waiting to be set up.
-      node.prepend(ids.length ? cameraWall(ids, spot.w, spot.h, openCamera)
+      node.prepend(ids.length ? cameraWall(ids, spot.w, spot.h, openCamera, undefined, Number(t.hassEvery) || 10)
         : h('div.camEmpty', null, h('span.connMark', null, icon('video')), h('b', null, 'No cameras yet'),
           h('span.sub', null, 'Add them in the editor on your PC, under Connections.'),
           typeof connSetupButton === 'function' ? connSetupButton('cameras', 'Add cameras', 'add') : null));
@@ -223,6 +371,7 @@ function closeDoorbell() {
   clearTimeout(ringTimer);
   if (talking) act('doorbell', 'talk', { value: false });
   talking = false;
+  document.querySelectorAll('.talk.alert').forEach((b) => { b.classList.remove('alert'); setText(b, 'Talk'); });
   $('door').hidden = true;
   $('door').replaceChildren();
 }
@@ -232,7 +381,8 @@ function closeDoorbellAfter(seconds) {
   ringTimer = setTimeout(closeDoorbell, seconds * 1000);
 }
 
-function talkButton() {
+// after(on): what happens once talking starts or stops; the ring pop-up keeps itself open longer.
+function talkButton(after) {
   const button = h('button.pill.talk', { onclick: async () => {
     const on = !talking;
     button.disabled = true;
@@ -242,7 +392,7 @@ function talkButton() {
     talking = on;
     button.classList.toggle('alert', on);
     button.textContent = on ? 'Stop talking' : 'Talk';
-    closeDoorbellAfter(on ? 180 : 60);
+    if (after) after(on); else closeDoorbellAfter(on ? 180 : 60);
   } }, 'Talk');
   return button;
 }
@@ -281,7 +431,7 @@ function showDoorbell(at, from) {
   const o = S.config.doorbell || {};
   showDoor('Someone is at the door', at, o.seconds || 45);
   if (!inWidget || slotIsReal()) alertSound('door', String(at));
-  if (inWidget && slotIsReal() && from !== 'test' && (o.steps || []).length) act('actions', 'run', { rule: 'doorbell', cooldown: 15, steps: o.steps });
+  if (inWidget && slotIsReal() && from !== 'test' && (o.steps || []).length) runSteps(o.steps, { rule: 'doorbell', cooldown: 15 });
 }
 /* ---------- Setup, in the editor on the PC ---------- */
 

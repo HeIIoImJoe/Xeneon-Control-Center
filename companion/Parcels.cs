@@ -15,7 +15,7 @@ class ParcelService : Service
     {
         public string Key, Source, Carrier, Color, Title, Seller, Stage = "ordered", Headline = "", Detail = "", Eta, Tracking, Link;
         public int Items;
-        public DateTime Updated = DateTime.Now, Seen = DateTime.Now;
+        public DateTime Updated = DateTime.Now, Seen = DateTime.Now; // Seen: when its words were last read
         public List<object> Events = new List<object>();
     }
 
@@ -61,17 +61,23 @@ class ParcelService : Service
         lock (gate)
         {
             var steps = new[] { "ordered", "transit", "collect", "out", "delivered" };
-            var list = parcels.Values.Where(p => !hidden.Contains(p.Key))
+            var followed = new HashSet<string>(Numbers().Select(x => "manual:" + Clean(J.S(x, "number"))));
+            var list = parcels.Values.Where(p => !hidden.Contains(p.Key) && (!p.Key.StartsWith("manual:") || followed.Contains(p.Key)))
                 .OrderBy(p => p.Stage == "delivered" ? 1 : 0).ThenBy(p => p.Stage == "problem" ? 0 : 1).ThenByDescending(p => Array.IndexOf(steps, p.Stage)).ThenByDescending(p => p.Updated)
                 .Select(p => (object)J.O("key", p.Key, "source", p.Source, "carrier", p.Carrier, "color", p.Color, "title", p.Title, "seller", p.Seller, "items", p.Items,
                     "stage", p.Stage, "headline", p.Headline, "detail", p.Detail, "eta", p.Eta, "tracking", p.Tracking, "link", p.Link,
-                    "updated", FoodService.Ms(p.Updated), "events", p.Events.ToArray())).ToArray();
+                    "updated", FoodService.Ms(p.Updated), "seen", FoodService.Ms(p.Seen), "events", p.Events.ToArray())).ToArray();
             return J.O("parcels", list, "sites", new[] { shop, amazon }.Select(s => J.O("id", s.Id, "name", s.Name, "state", s.Enabled ? s.State : "stopped", "note", s.Note)).ToArray(),
                 "numbers", Numbers().Count(), "signingIn", J.Get(FoodService.Web.State(), "signingIn"));
         }
     }
 
-    IEnumerable<object> Numbers() { lock (gate) return manual.Values.SelectMany(x => x).GroupBy(x => Clean(J.S(x, "number"))).Where(g => g.Key != "").Select(g => g.First()).ToList(); }
+    // Only the numbers of tiles that are still on a panel: a deleted tile's parcels are not followed any more.
+    IEnumerable<object> Numbers()
+    {
+        var there = Store.Config == null ? null : new HashSet<string>(TransportService.LayoutItems().Where(t => J.S(t, "type") == "parcels").Select(t => J.S(t, "id")));
+        lock (gate) return manual.Where(t => there == null || there.Contains(t.Key)).SelectMany(t => t.Value).GroupBy(x => Clean(J.S(x, "number"))).Where(g => g.Key != "").Select(g => g.First()).ToList();
+    }
 
     static string Clean(string n) { return Regex.Replace(n ?? "", @"\s+", "").ToUpperInvariant(); }
 
@@ -112,6 +118,8 @@ class ParcelService : Service
                 Save();
                 FoodService.Web.Extras.ForEach(x => x.Next = DateTime.MinValue);
                 return null;
+            case "paste":
+                return Pasted(Copied());
             case "dismiss":
                 lock (gate) hidden.Add(J.S(a, "key"));
                 return null;
@@ -122,11 +130,67 @@ class ParcelService : Service
                 if (link != null && Regex.IsMatch(link, @"^https://")) System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(link) { UseShellExecute = true });
                 return null;
             case "refresh":
+                lock (gate) manualChecked.Clear(); // "everything": numbers read in the last quarter of an hour too
                 FoodService.Web.Extras.ForEach(x => x.Next = DateTime.MinValue);
+                FoodService.Web.Soon();
                 return null;
         }
         return base.Do(action, a);
     }
+
+    // ---------- A number copied on the PC: read only on the tap, and nothing but the number is passed on, kept or logged ----------
+
+    static string Copied()
+    {
+        string text = null;
+        var t = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                var d = System.Windows.Forms.Clipboard.GetDataObject();
+                if (d != null && !NotesService.Private(d)) text = d.GetData(System.Windows.Forms.DataFormats.UnicodeText, true) as string; // a password manager's text is left alone
+            }
+            catch (Exception) { }
+        }) { IsBackground = true };
+        t.SetApartmentState(System.Threading.ApartmentState.STA);
+        t.Start();
+        return t.Join(5000) ? text : null;
+    }
+
+    static object Pasted(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return J.O("error", "There is no text to read. Copy the tracking number on the PC first.");
+        var found = NumbersIn(text);
+        return found.Count == 0 ? J.O("error", "There is no tracking number in what you copied. You can type it instead.") : J.O("found", found.Select(x => J.O("number", x[0], "carrier", x[1])).ToArray());
+    }
+
+    // Tracking numbers in a number, a link or a whole e-mail, each with its carrier. Digits alone could be a phone or a card
+    // number, so those count only by themselves or just after a word like "tracking", and never when they add up as a card.
+    internal static List<string[]> NumbersIn(string text)
+    {
+        if (text.Length > 200000) text = text.Substring(0, 200000);
+        var alone = Regex.IsMatch(text.Trim(), @"^[A-Za-z0-9 ]{8,40}$");
+        var found = new List<string[]>();
+        if (alone) text = Clean(text);
+        foreach (Match m in Regex.Matches(text, @"(?<![A-Za-z0-9])(?:[A-Z]{2}(?:[ ]?\d){9}[ ]?GB|1Z(?:[ ]?[0-9A-Z]){16}|[A-Za-z0-9]{9,30})(?![A-Za-z0-9])"))
+        {
+            var n = Clean(m.Value);
+            if (n.Count(char.IsDigit) < 7 || found.Any(x => x[0] == n)) continue;
+            string carrier = null;
+            foreach (var g in Scrapers.Pairs("parcels.carriers.guess")) if (g.Item2.IsMatch(n)) { carrier = g.Item1; break; }
+            if (carrier == null) continue;
+            if (n.All(char.IsDigit))
+            {
+                var before = text.Substring(Math.Max(0, m.Index - 60), Math.Min(60, m.Index));
+                if (!alone && !Regex.IsMatch(before, @"(?i)track|parcel|consignment|shipment")) continue;
+                if (n.Length == 16 && "3456".IndexOf(n[0]) >= 0 && Card(n)) continue;
+            }
+            found.Add(new[] { n, carrier });
+        }
+        return found.Take(3).ToList();
+    }
+
+    static bool Card(string n) { return n.Reverse().Select((c, i) => { var d = (c - '0') * (i % 2 + 1); return d > 9 ? d - 9 : d; }).Sum() % 10 == 0; }
 
     void Poll(Site s, Action poll)
     {
@@ -152,6 +216,9 @@ class ParcelService : Service
         foreach (var w in Scrapers.Pairs("parcels.stages")) if (w.Item2.IsMatch(s)) return w.Item1;
         return Scrapers.S("parcels.otherwise");
     }
+
+    // Its words were not read again, so Seen stays: "tomorrow" is counted from the day it was read.
+    bool Known(string key) { Parcel had; lock (gate) return parcels.TryGetValue(key, out had) && had.Stage != "ordered"; }
 
     void Put(string key, string source, string stage, string headline, string detail, string title, string seller, string carrier, string color, string eta, string tracking, string link, IEnumerable<object> events, int items = 0)
     {
@@ -336,6 +403,8 @@ class ParcelService : Service
                 var label = J.S(x, "label") != "" ? J.S(x, "label") : carrier + " parcel";
                 if (r == null || !(J.Get(r, "found") is bool) || !(bool)J.Get(r, "found"))
                 {
+                    // A page that could not be read this once says nothing new: what is known stays.
+                    if (Known(key)) continue;
                     Put(key, "manual", "ordered", r != null && J.B(r, "missing") ? "Not found yet" : "No news yet",
                         r != null && J.B(r, "missing") ? carrier + " does not know this number yet: check it, or the carrier" : "Could not read " + carrier + "'s tracking page", label, null, carrier, color, null, number, url, null);
                     continue;

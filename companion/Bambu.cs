@@ -25,8 +25,68 @@ class BambuService : Service
     public BambuService() : base("bambu", 1000)
     {
         Instance = this;
-        new Thread(Listen) { IsBackground = true, Name = "bambu discovery" }.Start();
+        if (Discovery) new Thread(Listen) { IsBackground = true, Name = "bambu discovery" }.Start();
     }
+
+    // Pop-ups work whatever page is up: when a printer whose tile has one switched on starts, stops, finishes or has
+    // trouble, the panel is told once, from the report that came anyway. Nothing is read in between.
+    volatile bool news;
+    public override bool AlwaysOn { get { return news; } }
+    int popsRev = -1;
+    HashSet<string> pops = new HashSet<string>(); // printers with a pop-up on; "" is the first printer
+    Dictionary<string, double> cools = new Dictionary<string, double>(); // printers whose tile tells when the plate has cooled: to what
+    HashSet<string> lows = new HashSet<string>(); // printers whose tile tells of a spool running low
+
+    // Under gate: what the layout's printer tiles ask for, worked out again when it changes.
+    void ReadPops()
+    {
+        if (popsRev == Store.Revision) return;
+        popsRev = Store.Revision;
+        var tiles = TransportService.LayoutItems().Where(t => J.S(t, "type").StartsWith("bambu")).ToArray();
+        cools = new Dictionary<string, double>();
+        foreach (var t in tiles.Where(t => J.B(t, "popCool")))
+        {
+            double at; if (!double.TryParse(J.S(t, "coolAt"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out at) || at < 15 || at > 60) at = 30;
+            double had; cools[J.S(t, "serial")] = cools.TryGetValue(J.S(t, "serial"), out had) ? Math.Max(had, at) : at;
+        }
+        lows = new HashSet<string>(tiles.Where(t => J.B(t, "popLow")).Select(t => J.S(t, "serial")));
+        pops = new HashSet<string>(tiles.Where(t => J.B(t, "popDone") || J.B(t, "popFailed") || J.B(t, "popAttention")).Select(t => J.S(t, "serial")).Concat(cools.Keys).Concat(lows));
+        // A rule for when a print starts or ends (happens.js), for one printer or any.
+        foreach (var r in J.A(Store.Config, "rules").Where(r => J.B(r, "on") && J.S(r, "event").StartsWith("bambu:")))
+            if (J.S(r, "only") != "") pops.Add(J.S(r, "only")); else foreach (var s in Saved) pops.Add(J.S(s, "serial"));
+    }
+    bool First(string serial) { return Saved.Count > 0 && J.S(Saved[0], "serial") == serial; }
+
+    // Off in the tests: listening for printers uses the real network, and makes Windows Firewall ask about a new program.
+    internal static bool Discovery = true;
+
+    // What a printer watches for on top of its state: how cool its plate should get (0: nobody asks), and spools running low.
+    internal void Watches(string serial, out double cool, out bool low)
+    {
+        lock (gate)
+        {
+            ReadPops();
+            double a, b = 0;
+            if (!cools.TryGetValue(serial, out a)) a = 0;
+            if (First(serial)) cools.TryGetValue("", out b);
+            cool = Math.Max(a, b);
+            low = lows.Contains(serial) || (lows.Contains("") && First(serial));
+        }
+    }
+
+    internal void Changed(string serial)
+    {
+        lock (gate)
+        {
+            ReadPops();
+            if (!pops.Contains(serial) && !(pops.Contains("") && First(serial))) return;
+        }
+        news = true;
+        Refresh();
+    }
+
+    // Printers announce themselves anyway; asking is for the Connections page and for a printer that has gone quiet.
+    bool Searching() { lock (gate) return Shown || printers.Values.Any(p => p.Status != "online"); }
 
     List<object> Saved
     {
@@ -56,7 +116,7 @@ class BambuService : Service
                     var askedAt = DateTime.MinValue;
                     while (true)
                     {
-                        if ((DateTime.UtcNow - askedAt).TotalSeconds > 60 && Server.Active)
+                        if ((DateTime.UtcNow - askedAt).TotalSeconds > 60 && Server.Active && Searching())
                         {
                             askedAt = DateTime.UtcNow;
                             try { u.Send(ask, ask.Length, new IPEndPoint(IPAddress.Parse("239.255.255.250"), 1990)); } catch (SocketException) { }
@@ -93,13 +153,24 @@ class BambuService : Service
             found[serial] = J.O("serial", serial, "ip", ip, "model", BambuPrinter.ModelName(model), "name", name ?? "", "mode", mode ?? "", "seen", DateTime.UtcNow);
             // A printer that moved to another address is followed there.
             var mine = Saved.FirstOrDefault(s => J.S(s, "serial") == serial);
-            if (mine != null && J.S(mine, "ip") != ip)
-            {
-                ((Dictionary<string, object>)mine)["ip"] = ip;
-                Save();
-                BambuPrinter p;
-                if (printers.TryGetValue(serial, out p)) p.Move(ip);
-            }
+            // Anything on the network can send this, so the address is only saved once the printer there has proved itself (Proved).
+            BambuPrinter p;
+            if (mine != null && J.S(mine, "ip") != ip && printers.TryGetValue(serial, out p)) p.Move(ip);
+        }
+    }
+
+    // The printer at this address showed its own certificate and took the access code: remember both.
+    internal void Proved(BambuPrinter printer, string ip, string cert)
+    {
+        lock (gate)
+        {
+            BambuPrinter now;
+            if (!printers.TryGetValue(printer.Serial, out now) || now != printer) return; // removed, or added again, meanwhile
+            var mine = Saved.FirstOrDefault(s => J.S(s, "serial") == printer.Serial) as Dictionary<string, object>;
+            if (mine == null || (J.S(mine, "ip") == ip && J.S(mine, "cert") == cert)) return;
+            mine["ip"] = ip;
+            mine["cert"] = cert;
+            Save();
         }
     }
 
@@ -110,13 +181,14 @@ class BambuService : Service
         {
             var serial = J.S(s, "serial");
             if (printers.ContainsKey(serial)) continue;
-            var p = printers[serial] = new BambuPrinter(serial, J.S(s, "ip"), J.S(s, "code"));
+            var p = printers[serial] = new BambuPrinter(serial, J.S(s, "ip"), J.S(s, "code"), J.S(s, "cert"));
             new Thread(p.Run) { IsBackground = true, Name = "bambu " + serial }.Start();
         }
     }
 
     protected override object Read()
     {
+        news = false; // before reading, so news that comes meanwhile is read again
         lock (gate)
         {
             Ensure();
@@ -173,13 +245,13 @@ class BambuService : Service
                 if (serial == "") throw new ArgumentException("Type the printer's serial number. It is on the printer's screen under Settings, Device.");
                 if (ip == "") throw new ArgumentException("Type the printer's IP address. It is on the printer's screen under Settings, Network.");
                 if (code == "") throw new ArgumentException("Type the access code from the printer's screen.");
-                BambuPrinter.Check(ip, serial, code); // says what is wrong before anything is saved
+                var cert = BambuPrinter.Check(ip, serial, code); // says what is wrong before anything is saved
                 lock (gate)
                 {
                     Saved.RemoveAll(s => J.S(s, "serial") == serial);
                     var name = J.S(a, "name").Trim();
                     if (name == "") name = seen != null && (string)seen["name"] != "" ? (string)seen["name"] : "Printer " + (Saved.Count + 1);
-                    Saved.Add(J.O("serial", serial, "ip", ip, "code", code, "name", name, "model", seen != null ? seen["model"] : ""));
+                    Saved.Add(J.O("serial", serial, "ip", ip, "code", code, "cert", cert, "name", name, "model", seen != null ? seen["model"] : ""));
                     Save();
                     BambuPrinter old;
                     if (printers.TryGetValue(serial, out old)) { old.Stop(); printers.Remove(serial); }
@@ -243,19 +315,21 @@ class BambuService : Service
 class BambuPrinter
 {
     public readonly string Serial;
-    volatile string ip;
+    volatile string ip, home; // home: where it last proved to be this printer
     readonly string code;
+    string cert; // its own certificate's fingerprint; "" until the first connection
     readonly object gate = new object(), writing = new object();
     Dictionary<string, object> state = new Dictionary<string, object>(); // the printer's "print" report, kept whole
     readonly Dictionary<string, object> replies = new Dictionary<string, object>();
     volatile string status = "connecting", problem = "";
     volatile bool stopped;
+    string told; // the state, stage and error the service last heard of
     TcpClient tcp;
     Stream stream;
     int sequence;
     DateTime activeAt = DateTime.UtcNow, dataAt;
 
-    public BambuPrinter(string serial, string ip, string code) { Serial = serial; this.ip = ip; this.code = code; }
+    public BambuPrinter(string serial, string ip, string code, string cert) { Serial = serial; this.ip = home = ip; this.code = code; this.cert = cert; }
 
     // Model codes the printers announce.
     public static string ModelName(string code)
@@ -277,7 +351,8 @@ class BambuPrinter
         }
     }
 
-    public void Move(string to) { ip = to; Drop(); }
+    // An announcement gave another address. A working connection is kept; otherwise that address is tried next.
+    public void Move(string to) { if (status != "online") ip = to; }
     public void Stop() { stopped = true; Drop(); }
 
     void Drop()
@@ -297,6 +372,11 @@ class BambuPrinter
             if ((DateTime.UtcNow - activeAt).TotalSeconds > 90) { status = "sleeping"; Thread.Sleep(1000); continue; }
             int wait = 10000;
             try { Session(); }
+            catch (BambuStranger e)
+            {
+                if (problem != e.Message) Log.Write("bambu " + ip + ": another device answered, so the access code was not sent");
+                status = "refused"; problem = e.Message; ip = home;
+            }
             catch (BambuRefused e) { status = "refused"; problem = e.Message; wait = 60000; }
             catch (Exception e)
             {
@@ -306,20 +386,30 @@ class BambuPrinter
                 var text = e is SocketException || e is IOException || e is TimeoutException || e is AuthenticationException ? "Cannot reach the printer at " + ip + ". Check it is on and on the same network." : e.Message;
                 if (text != problem) Log.Write("bambu " + ip + ": " + e.Message);
                 problem = text;
+                ip = home; // an announced address that did not answer is not kept
             }
             finally { stream = null; tcp = null; }
             for (int i = 0; i < wait / 250 && !stopped && status != "connecting"; i++) Thread.Sleep(250);
         }
     }
 
-    static Stream Open(string ip, string serial, out TcpClient tcp)
+    // known: the fingerprint this printer had before, or "" the first time. Checked before anything is sent.
+    static Stream Open(string ip, string serial, string known, out TcpClient tcp, out string seen)
     {
         tcp = new TcpClient { NoDelay = true };
         var connecting = tcp.ConnectAsync(ip, 8883);
         if (!connecting.Wait(5000)) { tcp.Close(); throw new TimeoutException("No answer from " + ip); }
+        tcp.ReceiveTimeout = tcp.SendTimeout = 8000; // or something that takes the call and says nothing holds this up for good
         // Printers use their own certificate, signed by Bambu Lab rather than a public authority.
         var ssl = new SslStream(tcp.GetStream(), false, delegate { return true; });
         ssl.AuthenticateAsClient(serial, null, SslProtocols.Tls12, false);
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+            seen = BitConverter.ToString(sha.ComputeHash(ssl.RemoteCertificate.GetRawCertData())).Replace("-", "");
+        if (known != "" && seen != known)
+        {
+            ssl.Close(); tcp.Close();
+            throw new BambuStranger("Another device answered at " + ip + ", so the access code was not sent. If you reset or replaced the printer, remove it in Connections and add it again.");
+        }
         return ssl;
     }
 
@@ -335,12 +425,15 @@ class BambuPrinter
     }
 
     // Used before saving a printer, so a wrong code or address is reported straight away.
-    public static void Check(string ip, string serial, string code)
+    // Returns its certificate's fingerprint, to know it by from then on.
+    public static string Check(string ip, string serial, string code)
     {
         TcpClient t = null;
         try
         {
-            using (var s = Open(ip, serial, out t)) { s.ReadTimeout = 6000; Login(s, code); }
+            string seen;
+            using (var s = Open(ip, serial, "", out t, out seen)) { s.ReadTimeout = 6000; Login(s, code); }
+            return seen;
         }
         catch (BambuRefused e) { throw new InvalidOperationException(e.Message); }
         catch (Exception) { throw new InvalidOperationException("Could not reach a printer at " + ip + ". Check the address and that the printer is on."); }
@@ -351,13 +444,16 @@ class BambuPrinter
     {
         status = "connecting";
         TcpClient t;
-        var s = Open(ip, Serial, out t);
+        string at = ip, seen;
+        var s = Open(at, Serial, cert, out t, out seen);
         tcp = t;
         using (t)
         using (s)
         {
             s.ReadTimeout = 8000;
             Login(s, code);
+            cert = seen; home = at;
+            BambuService.Instance.Proved(this, at, seen);
             s.ReadTimeout = 90000; // pings below keep data coming well inside this
             stream = s;
             Write(0x82, Mqtt.Join(new byte[] { 0, 1 }, Mqtt.Str("device/" + Serial + "/report"), new byte[] { 0 }));
@@ -383,9 +479,9 @@ class BambuPrinter
                     int type;
                     var body = Mqtt.Read(s, out type);
                     if (type >> 4 != 3) continue;
-                    int at = 2 + (body[0] << 8 | body[1]);
-                    if (((type >> 1) & 3) > 0) at += 2;
-                    Handle(Encoding.UTF8.GetString(body, at, body.Length - at));
+                    int from = 2 + (body[0] << 8 | body[1]);
+                    if (((type >> 1) & 3) > 0) from += 2;
+                    Handle(Encoding.UTF8.GetString(body, from, body.Length - from));
                 }
             }
         }
@@ -416,13 +512,29 @@ class BambuPrinter
             var command = J.S(body, "command");
             if (group.Key == "print" && command == "push_status")
             {
-                lock (gate) { Merge(state, body); dataAt = DateTime.UtcNow; }
+                string now;
+                double cool; bool low;
+                BambuService.Instance.Watches(Serial, out cool, out low);
+                lock (gate) { Merge(state, body); dataAt = DateTime.UtcNow; now = J.S(state, "gcode_state") + "|" + J.S(state, "stg_cur") + "|" + J.S(state, "print_error") + (cool > 0 && Over() ? Bed() > cool ? "|hot" : "|cool" : "") + (low ? "|" + LowSpools() : ""); }
+                if (now != told) { told = now; BambuService.Instance.Changed(Serial); }
                 continue;
             }
             var id = J.S(body, "sequence_id");
             if (id == "") continue;
             lock (replies) { replies[id] = body; Monitor.PulseAll(replies); }
         }
+    }
+
+    // A spool the printer recognises by its tag. For any other, "0% left" only means that it does not know.
+    static bool Tagged(object tray) { var tag = J.S(tray, "tag_uid"); return tag == "" || tag.Trim('0') != ""; }
+    // Under gate. The print is over, one way or the other.
+    bool Over() { var s = J.S(state, "gcode_state"); return s == "FINISH" || s == "FAILED"; }
+    double Bed() { return state.ContainsKey("bed_temper") ? J.N(state, "bed_temper") : (long)J.N(state, "device.bed.info.temp") & 0xFFFF; }
+    // Slots with 10% or less left, of the spools the printer can judge.
+    string LowSpools()
+    {
+        return string.Join(",", J.A(state, "ams.ams").SelectMany(u => J.A(u, "tray").Where(t => J.S(t, "tray_type") != "" && J.Get(t, "remain") != null && Tagged(t) && J.N(t, "remain") >= 0 && J.N(t, "remain") <= 10)
+            .Select(t => J.S(u, "id") + "." + J.S(t, "id"))));
     }
 
     // Reports often carry only what changed: fold them into what is known. Lists of things with ids merge by id.
@@ -527,7 +639,7 @@ class BambuPrinter
             var p = state;
             if (!p.ContainsKey("gcode_state")) return d;
             d["state"] = J.S(p, "gcode_state").ToLowerInvariant();
-            d["stale"] = (DateTime.UtcNow - dataAt).TotalSeconds > 120 && status != "online";
+            if (status != "online") d["heard"] = Math.Round((dataAt - new DateTime(1970, 1, 1)).TotalMilliseconds); // what follows is from then
             d["percent"] = J.N(p, "mc_percent");
             d["remaining"] = J.N(p, "mc_remaining_time"); // minutes
             d["layer"] = J.N(p, "layer_num");
@@ -572,7 +684,7 @@ class BambuPrinter
                     var slot = (int)J.N(tray, "id");
                     var type = J.S(tray, "tray_type");
                     spools.Add(J.O("unit", u + 1, "slot", slot + 1, "type", type, "name", J.S(tray, "tray_sub_brands"), "color", Color(J.S(tray, "tray_color")),
-                        "remain", J.Get(tray, "remain") == null ? -1 : J.N(tray, "remain"), "active", now == (u * 4 + slot).ToString(), "empty", type == ""));
+                        "remain", J.Get(tray, "remain") == null ? -1 : J.N(tray, "remain"), "active", now == (u * 4 + slot).ToString(), "empty", type == "", "tagged", Tagged(tray)));
                 }
             }
             var spool = J.Get(p, "vt_tray") as Dictionary<string, object>;
@@ -589,6 +701,7 @@ class BambuPrinter
 }
 
 class BambuRefused : Exception { public BambuRefused(string m) : base(m) { } }
+class BambuStranger : Exception { public BambuStranger(string m) : base(m) { } } // not the printer that was added
 
 // ---------- Just enough MQTT 3.1.1 for one subscription ----------
 

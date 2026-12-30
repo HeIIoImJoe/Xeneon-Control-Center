@@ -182,6 +182,17 @@ partial class PuffcoService
         return string.IsNullOrEmpty(color) ? null : Steady(proxy, color);
     }
 
+    // The temporary profile's light. None chosen: the light of the device profile in use, not the one that ran last.
+    void RunLight(Lorax l, byte[] light)
+    {
+        if (light != null) { RequireCbor(l); l.WriteLong(LightPath("temp"), light); return; }
+        var sel = l.I8("/p/app/hcs");
+        lock (libGate) lights.TryGetValue(sel is int && (int)sel >= 0 && (int)sel <= 3 ? sel.ToString() : "0", out light);
+        if (light == null || light.Length == 0) return;
+        // Only a light: if the device will not take it, the heat still starts.
+        try { RequireCbor(l); l.WriteLong(LightPath("temp"), light); } catch (InvalidOperationException e) { Log.Write("puffco: light on the temporary profile: " + e.Message); } catch (Lorax.LoraxError e) { Log.Write("puffco: light on the temporary profile: error " + e.Code); }
+    }
+
     static bool Made(Preset p) { return !string.IsNullOrEmpty(p.Mode); }
 
     static string NewId() { return Guid.NewGuid().ToString("N").Substring(0, 10); }
@@ -434,6 +445,7 @@ partial class PuffcoService
                     l.Write("/p/app/thc/temp", l.Encode(temp, 10));
                     l.Write("/p/app/thc/time", l.Encode(time, 200));
                     RunVapor(l, VaporArg(args));
+                    RunLight(l, null);
                     l.Write("/p/app/hcs", new byte[] { 0xFF }); // -1: the temporary one
                     l.Write("/p/app/mc", new byte[] { 7 });
                 });
@@ -454,8 +466,7 @@ partial class PuffcoService
                     l.Write("/p/app/thc/temp", l.Encode(c.Temp, 10));
                     l.Write("/p/app/thc/time", l.Encode(c.Time, 200));
                     RunVapor(l, c.Vapor);
-                    var light = LightFor(l.Proxy, c.Color, c.Light);
-                    if (light != null) { RequireCbor(l); l.WriteLong(LightPath("temp"), light); }
+                    RunLight(l, LightFor(l.Proxy, c.Color, c.Light));
                     l.Write("/p/app/hcs", new byte[] { 0xFF }); // -1: the temporary one
                     l.Write("/p/app/mc", new byte[] { 7 });
                 });

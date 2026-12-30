@@ -66,10 +66,16 @@ static class Log
             try
             {
                 var file = Path.Combine(Store.Dir, "companion.log");
-                if (File.Exists(file) && new FileInfo(file).Length > 500000) File.Delete(file);
+                if (File.Exists(file) && new FileInfo(file).Length > 500000)
+                {
+                    // One older log is kept, so what led up to a problem is not lost.
+                    File.Delete(file + ".old");
+                    File.Move(file, file + ".old");
+                }
                 File.AppendAllText(file, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + text + Environment.NewLine);
             }
             catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 }
@@ -107,6 +113,14 @@ static class Store
             {
                 File.Copy(configFile, configFile + ".broken", true);
                 Log.Write("config.json unreadable, kept as config.json.broken: " + e.Message);
+                // The layout as it was one save earlier, rather than an empty panel.
+                try
+                {
+                    config = J.Parse(File.ReadAllText(configFile + ".bak"));
+                    if (J.Get(config, "panels") == null) config = null;
+                    else { File.Copy(configFile + ".bak", configFile, true); Log.Write("The layout was put back from config.json.bak"); }
+                }
+                catch (Exception x) { config = null; Log.Write("config.json.bak could not be used either: " + x.Message); }
             }
         }
 
@@ -119,7 +133,12 @@ static class Store
                 var plain = ProtectedData.Unprotect(File.ReadAllBytes(secretFile), null, DataProtectionScope.CurrentUser);
                 secrets = (Dictionary<string, object>)J.Parse(Encoding.UTF8.GetString(plain));
             }
-            catch (Exception e) { Log.Write("Saved sign-ins unreadable: " + e.Message); }
+            catch (Exception e)
+            {
+                // Kept, so the next sign-in saved does not write over the only copy.
+                try { File.Copy(secretFile, secretFile + ".broken", true); } catch (Exception) { }
+                Log.Write("Saved sign-ins unreadable, kept as signins.bin.broken: " + e.Message);
+            }
         }
     }
 
@@ -169,11 +188,13 @@ static class Store
 
     static DateTime lastAuto = DateTime.MinValue;
 
-    public static void SaveConfig(object value)
+    // seen: the version the change was made to. False when the layout has moved on since, and nothing is saved.
+    public static bool SaveConfig(object value, int? seen = null)
     {
         lock (gate)
         {
-            if (config != null && J.Text(value) == J.Text(config)) return; // nothing changed
+            if (seen != null && seen != Revision) return false;
+            if (config != null && J.Text(value) == J.Text(config)) return true; // nothing changed
             // A copy of the layout as it was, at most once a day, so a bad change can always be undone.
             if (config != null && DateTime.Now - lastAuto > TimeSpan.FromHours(24))
             {
@@ -189,6 +210,7 @@ static class Store
             else File.Move(file + ".new", file);
         }
         OverlayThemes.Apply(value); // a theme pack's colours on the keyboard overlay (Themes.cs)
+        return true;
     }
 
     public static string Secret(string key) { lock (gate) return J.S(secrets, key); }
@@ -200,8 +222,16 @@ static class Store
         {
             secrets[key] = value;
             var data = ProtectedData.Protect(Encoding.UTF8.GetBytes(J.Text(secrets)), null, DataProtectionScope.CurrentUser);
-            File.WriteAllBytes(Path.Combine(Dir, "signins.bin"), data);
+            WriteWhole(Path.Combine(Dir, "signins.bin"), data);
         }
+    }
+
+    // Written beside the file, onto the disk, then swapped in: a crash or power cut leaves the old file or the new one, never half.
+    internal static void WriteWhole(string file, byte[] data)
+    {
+        using (var f = new FileStream(file + ".new", FileMode.Create, FileAccess.Write, FileShare.None)) { f.Write(data, 0, data.Length); f.Flush(true); }
+        if (File.Exists(file)) File.Replace(file + ".new", file, null);
+        else File.Move(file + ".new", file);
     }
 }
 
@@ -273,6 +303,9 @@ static class Changes
 
     public static void Bump() { lock (gate) { version++; Monitor.PulseAll(gate); } }
 
+    // The same, for a service whose reading changed: a reply can then say which ones are new since the last ask.
+    public static void Bump(Service read) { lock (gate) { version++; read.TextVersion = version; Monitor.PulseAll(gate); } }
+
     // Returns once something has changed since "after", or when the time is up.
     public static long Wait(long after, int milliseconds)
     {
@@ -296,6 +329,9 @@ abstract class Service
     readonly AutoResetEvent wake = new AutoResetEvent(false);
     volatile object snapshot;
     volatile string lastText;
+    long textVersion;
+    // The version (Changes) at which this service's reading last changed.
+    public long TextVersion { get { return Interlocked.Read(ref textVersion); } set { Interlocked.Exchange(ref textVersion, value); } }
 
     protected Service(string name, int interval) { Name = name; this.interval = interval; }
 
@@ -306,6 +342,9 @@ abstract class Service
     protected abstract object Read();
     public virtual object Do(string action, object args) { throw new ArgumentException("Unknown action: " + action); }
     public void Refresh() { wake.Set(); }
+    // Actions that only ask something and change nothing, so the service is not read again after them. (A mixer's level
+    // meters ask eight times a second: reading every app's sound after each cost far more than the asking.)
+    public virtual bool OnlyAsks(string action) { return false; }
 
     // Services keep reading only while a screen shows something that uses them, unless they must listen all the time
     // (a doorbell ring, a call, a reminder shows whatever page is up).
@@ -316,7 +355,9 @@ abstract class Service
     // A screen (or the keyboard) shows something that uses this service, AlwaysOn aside: for services that read less
     // while only listening for pop-ups (transport, traffic).
     public bool Shown { get { return clock.ElapsedMilliseconds - Interlocked.Read(ref wantedAt) < 10000; } }
-    public void Want()
+    public virtual void Want() { WantRead(); }
+    // What a screen's own list asks for (Server.cs): the same, unless a service has a part to ask for by itself (SystemService).
+    public void WantRead()
     {
         bool was = Wanted;
         Interlocked.Exchange(ref wantedAt, clock.ElapsedMilliseconds);
@@ -334,6 +375,14 @@ abstract class Service
         new Thread(Loop) { IsBackground = true, Name = Name }.Start();
     }
 
+    // Some services hand over lists that a tap can change while they are being written out: then it is written again.
+    internal static string TextOf(object value)
+    {
+        for (int tries = 1; ; tries++)
+            try { return J.Text(value); }
+            catch (Exception) { if (tries == 5) throw; Thread.Sleep(5 * tries); }
+    }
+
     void Loop()
     {
         string lastError = null;
@@ -342,15 +391,16 @@ abstract class Service
             if (Server.Active && (Wanted || snapshot == null))
             {
                 Reads++;
-                try { snapshot = Read(); lastError = null; }
+                string text;
+                try { var next = Read(); text = TextOf(next); snapshot = next; lastError = null; }
                 catch (Exception e)
                 {
                     snapshot = J.O("error", e.Message);
+                    text = J.Text(snapshot);
                     if (e.Message != lastError) Log.Write(Name + ": " + e);
                     lastError = e.Message;
                 }
-                var text = J.Text(snapshot);
-                if (text != lastText) { lastText = text; Changes.Bump(); }
+                if (text != lastText) { lastText = text; Changes.Bump(this); }
                 CpuMs = ThreadCpuMs();
             }
             wake.WaitOne(Server.Active && Wanted ? interval : 1000);
@@ -409,8 +459,8 @@ static class Program
             Go2Rtc.Stop(); // one left over from an earlier run
             ClipService.KillLeftovers();
             SpeedService.KillBrowsers();
-            foreach (var s in new Service[] { new AudioService(), new MediaService(), new SonarService(), new SystemService(),
-                new NetworkService(), new DisplayService(), new MsiMonitorService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService(), new CenterpieceService(), new SoundService(), new HardwareService(), new UpdateService(), new PluginService(), new PackService(), new ItService(), new ForegroundService(), new AppsService(), new ScrapersService(), new ControllersService(), new WhatsAppService(), new PuffcoService(), new CalendarService(), new ObsService(), new ObsMetersService(), new HassService(), new StreamsService(), new WallpaperService(), new PhotoService(), new TransportService(), new TrafficService(), new QuakeService(), new IssService(), new WorldWatchService(), new DiagnosticsService(), new PopOutService() })
+            foreach (var s in new Service[] { new AudioService(), new MicService(), new MediaService(), new SonarService(), new SystemService(),
+                new NetworkService(), new DisplayService(), new MsiMonitorService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService(), new LoadoutService(), new CenterpieceService(), new SoundService(), new HardwareService(), new UpdateService(), new PluginService(), new PackService(), new ItService(), new ForegroundService(), new AppsService(), new ScrapersService(), new ControllersService(), new WhatsAppService(), new PuffcoService(), new CalendarService(), new ObsService(), new ObsMetersService(), new HassService(), new StreamsService(), new WallpaperService(), new PhotoService(), new TransportService(), new TrafficService(), new QuakeService(), new IssService(), new WorldWatchService(), new DiagnosticsService(), new PopOutService() })
             {
                 Services[s.Name] = s;
                 s.Start();

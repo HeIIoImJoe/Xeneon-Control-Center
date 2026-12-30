@@ -42,7 +42,10 @@ class Camera
 
     public readonly string Id, Address;
     public DateTime WantedAt = DateTime.MinValue;
-    public bool Sound;
+    public bool Sound; // the doorbell's: always on
+    public DateTime LoudAt = DateTime.MinValue; // when an enlarged camera last asked for its sound (it is asked for with each picture)
+    bool wasLoud;
+    bool Loud { get { return (DateTime.UtcNow - LoudAt).TotalSeconds < 6; } }
     public double Ratio = 16.0 / 9; // true shape; VLC pads the picture it hands over
     readonly object gate = new object(); // held while a picture is being written or read
     readonly SetupProc setup; readonly CleanupProc cleanup; readonly LockProc take; readonly UnlockProc give; readonly DisplayProc show; // kept so they are not collected
@@ -110,6 +113,8 @@ class Camera
         bool stuck = player != IntPtr.Zero && (now - startedAt).TotalSeconds > 15 && (now - frameAt).TotalSeconds > 12;
         // The doorbell can miss the first try while waking up, so ask again soon. Other cameras get longer, to avoid lock-outs.
         if (Sound && player != IntPtr.Zero && (now - startedAt).TotalSeconds > 3 && libvlc_media_player_get_state(player) >= 6) stuck = true;
+        bool loud = Loud;
+        if (!Sound && player != IntPtr.Zero && loud != wasLoud) stuck = true; // sound turned on or off: open the stream again with or without it
         if (player != IntPtr.Zero && (!wanted || stuck))
         {
             libvlc_media_player_stop(player);
@@ -121,7 +126,8 @@ class Camera
         if (!wanted || player != IntPtr.Zero) return;
         Load();
         var media = libvlc_media_new_location(vlc, Encoding.UTF8.GetBytes(Address + "\0"));
-        if (!Sound) libvlc_media_add_option(media, Encoding.ASCII.GetBytes(":no-audio\0"));
+        wasLoud = loud;
+        if (!Sound && !loud) libvlc_media_add_option(media, Encoding.ASCII.GetBytes(":no-audio\0"));
         player = libvlc_media_player_new_from_media(media);
         libvlc_media_release(media);
         libvlc_video_set_callbacks(player, take, give, show, IntPtr.Zero);
@@ -165,6 +171,20 @@ class Camera
         }
     }
 
+    // The picture showing now at full size, or null when there is none.
+    public byte[] Still(int most = 0)
+    {
+        byte[] data; int w, h;
+        lock (gate)
+        {
+            if (pixels == IntPtr.Zero || frame == 0 || Status != "live") return null;
+            w = width; h = height;
+            data = new byte[w * h * 4];
+            Marshal.Copy(pixels, data, 0, data.Length);
+        }
+        return Encode(data, w, h, most > 0 ? Math.Min(w, most) : w);
+    }
+
     // Windows Imaging Component, through WPF: it shrinks and encodes several cameras at once, where GDI+ did one at a time.
     static byte[] Encode(byte[] data, int w, int h, int target)
     {
@@ -185,6 +205,99 @@ class Camera
     }
 }
 
+// ---------- Pictures kept on this PC only: what a sensor's camera saw and finished prints, each deleted after 7 days ----------
+// data\stills holds the pictures and an index. They are never part of the layout, packs, logs or the panel's state: a sheet
+// asks for each one when it is opened.
+
+static class Stills
+{
+    static readonly string dir = Path.Combine(Store.Dir, "stills"), indexFile = Path.Combine(dir, "index.json");
+    const int Days = 7, Most = 400, MostPrints = 30;
+    static readonly object gate = new object();
+    static double Now { get { return Math.Round((DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds); } }
+
+    // { key, kind: 'cam' or 'print', id: the camera, name, note, at, picture }
+    static List<object> Read() { return KeptList.Read(indexFile).ToList(); } // throws when it cannot be read, so nothing is deleted for it
+    static void Write(List<object> list)
+    {
+        Directory.CreateDirectory(dir);
+        KeptList.Write(indexFile, list.ToArray());
+    }
+    static string FileOf(string key) { return Path.Combine(dir, key + ".jpg"); }
+
+    public static object Keep(string kind, string id, string name, string note, byte[] picture)
+    {
+        if (kind != "cam" && kind != "print") throw new ArgumentException("Unknown kind of picture.");
+        lock (gate)
+        {
+            var list = Read();
+            var key = DateTime.UtcNow.ToString("yyyyMMddHHmmss") + Guid.NewGuid().ToString("N").Substring(0, 6);
+            Directory.CreateDirectory(dir);
+            if (picture != null) File.WriteAllBytes(FileOf(key), picture);
+            list.Add(J.O("key", key, "kind", kind, "id", id, "name", name, "note", note, "at", Now, "picture", picture != null));
+            Write(list);
+            TidyNow();
+            return J.O("key", key);
+        }
+    }
+
+    public static void Tidy() { lock (gate) if (Directory.Exists(dir)) TidyNow(); }
+    // Pictures go after 7 days (a print keeps its line), the oldest first past the most kept. A file the index does
+    // not know (it was damaged once) goes when it is 7 days old too.
+    static void TidyNow()
+    {
+        var list = Read();
+        var old = Now - Days * 86400000.0;
+        var before = J.Text(list.ToArray());
+        var had = Pictures(list);
+        list = list.Where(x => J.S(x, "kind") == "print" || J.N(x, "at") > old).OrderBy(x => J.N(x, "at")).ToList();
+        foreach (var x in list) if (J.N(x, "at") <= old && J.B(x, "picture")) ((Dictionary<string, object>)x)["picture"] = false;
+        foreach (var rule in new[] { new KeyValuePair<string, int>("cam", Most), new KeyValuePair<string, int>("print", MostPrints) })
+        {
+            var mine = list.Where(x => J.S(x, "kind") == rule.Key).ToList();
+            foreach (var x in mine.Take(mine.Count - rule.Value)) list.Remove(x);
+        }
+        if (J.Text(list.ToArray()) != before) Write(list);
+        var known = Pictures(list);
+        foreach (var f in Directory.GetFiles(dir, "*.jpg"))
+        {
+            var key = Path.GetFileNameWithoutExtension(f);
+            if (!known.Contains(key) && (had.Contains(key) || File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddDays(-Days))) File.Delete(f);
+        }
+    }
+    static HashSet<string> Pictures(List<object> list) { return new HashSet<string>(list.Where(x => J.B(x, "picture")).Select(x => J.S(x, "key"))); }
+
+    static bool Mine(object x, string kind, string id) { return J.S(x, "kind") == kind && (id == "" || J.S(x, "id") == id); }
+
+    public static object List(string kind, string id)
+    {
+        lock (gate) { if (Directory.Exists(dir)) TidyNow(); return J.O("list", Read().Where(x => Mine(x, kind, id)).Reverse().ToArray()); }
+    }
+
+    public static object Picture(string key)
+    {
+        lock (gate)
+        {
+            var file = Read().Any(x => J.S(x, "key") == key && J.B(x, "picture")) ? FileOf(key) : "";
+            if (file == "" || !File.Exists(file)) throw new ArgumentException("That picture is not kept any more.");
+            return "data:image/jpeg;base64," + Convert.ToBase64String(File.ReadAllBytes(file));
+        }
+    }
+
+    // One picture (key), or all of a kind, or all of one camera's.
+    public static void Delete(string kind, string id, string key)
+    {
+        lock (gate)
+        {
+            if (!Directory.Exists(dir)) return;
+            var gone = Read().Where(x => key != "" ? J.S(x, "key") == key : Mine(x, kind, id)).ToList();
+            Write(Read().Where(x => !gone.Any(g => J.S(g, "key") == J.S(x, "key"))).ToList());
+            foreach (var x in gone) File.Delete(FileOf(J.S(x, "key")));
+            TidyNow();
+        }
+    }
+}
+
 class CameraService : Service
 {
     readonly object gate = new object();
@@ -192,7 +305,11 @@ class CameraService : Service
     readonly Dictionary<string, Camera> cameras = new Dictionary<string, Camera>();
     string problem = "";
 
-    public CameraService() : base("cameras", 2000) { }
+    readonly Timer tidy;
+    public CameraService() : base("cameras", 2000)
+    {
+        tidy = new Timer(_ => { try { Stills.Tidy(); } catch (Exception e) { Log.Write("kept pictures: " + e.Message); } }, null, 60000, 3600000);
+    }
 
     List<object> Saved
     {
@@ -233,8 +350,47 @@ class CameraService : Service
             }).ToArray());
     }
 
+    // Saves the picture a camera shows now to Pictures\TileDock, only when somebody taps Snapshot.
+    object SavePicture(string id)
+    {
+        Camera c;
+        string name;
+        lock (gate)
+        {
+            cameras.TryGetValue(id, out c);
+            name = id == "doorbell" ? "Doorbell" : id.StartsWith("hass:") ? HassService.Instance.NameOf(id.Substring(5)) : id.StartsWith("bambu:") ? "Printer" : Saved.Where(s => J.S(s, "id") == id).Select(s => J.S(s, "name")).FirstOrDefault() ?? "Camera";
+        }
+        var picture = id.StartsWith("hass:") ? HassService.Instance.LastPicture(id.Substring(5)) : c == null ? null : c.Still();
+        if (picture == null) throw new InvalidOperationException("There is no live picture to save yet.");
+        name = new string(name.Where(ch => !Path.GetInvalidFileNameChars().Contains(ch)).ToArray()).Trim(' ', '.');
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "TileDock");
+        Directory.CreateDirectory(folder);
+        var file = (name == "" ? "Camera" : name) + " " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss") + ".jpg";
+        File.WriteAllBytes(Path.Combine(folder, file), picture);
+        return J.O("file", file);
+    }
+
     public override object Do(string action, object a)
     {
+        if (action == "snapshot") return SavePicture(J.S(a, "id"));
+        // Pictures the person asked to keep (a tile's own switch): what a sensor's camera saw, and finished prints.
+        if (action == "keep")
+        {
+            Camera c;
+            lock (gate) cameras.TryGetValue(J.S(a, "id"), out c);
+            var picture = J.S(a, "id").StartsWith("hass:") ? HassService.Instance.LastPicture(J.S(a, "id").Substring(5)) : c == null ? null : c.Still(960);
+            if (picture == null && !J.B(a, "anyway")) throw new InvalidOperationException("There is no live picture to keep yet.");
+            return Stills.Keep(J.S(a, "kind"), J.S(a, "id"), J.S(a, "name"), J.S(a, "note"), picture);
+        }
+        if (action == "stills") return Stills.List(J.S(a, "kind"), J.S(a, "id"));
+        if (action == "still") return Stills.Picture(J.S(a, "key"));
+        if (action == "stillsDelete") { Stills.Delete(J.S(a, "kind"), J.S(a, "id"), J.S(a, "key")); return null; }
+        if (action == "quiet")
+        {
+            Camera loud;
+            lock (gate) if (cameras.TryGetValue(J.S(a, "id"), out loud)) loud.LoudAt = DateTime.MinValue;
+            return null;
+        }
         lock (gate)
         {
             var id = J.S(a, "id");
@@ -287,7 +443,8 @@ class CameraService : Service
             if (door && Go2Rtc.Problem != "") { entryOut = J.O("id", id, "size", 0, "status", Go2Rtc.Problem, "frame", 0); return; }
             if (door && !Go2Rtc.Ready) { entryOut = J.O("id", id, "size", 0, "status", "connecting", "frame", 0); return; }
             object entry;
-            if (id.StartsWith("bambu:"))
+            if (id.StartsWith("hass:")) { entry = J.O("url", ""); }
+            else if (id.StartsWith("bambu:"))
             {
                 // A printer's camera belongs to the printer, not to this list.
                 string why;
@@ -297,7 +454,8 @@ class CameraService : Service
             }
             else entry = door ? J.O("url", Go2Rtc.Address) : Saved.FirstOrDefault(s => J.S(s, "id") == id);
             if (entry == null) { entryOut = J.O("id", id, "size", 0, "status", "removed", "frame", 0); return; }
-            if (!cameras.TryGetValue(id, out c))
+            if (id.StartsWith("hass:")) c = null;
+            else if (!cameras.TryGetValue(id, out c))
             {
                 var url = J.S(entry, "url");
                 // VLC cannot open secure (rtsps) streams such as a Bambu Lab printer's, so go2rtc relays those on this PC.
@@ -306,6 +464,14 @@ class CameraService : Service
                 new Thread(() => Tend(made)) { IsBackground = true, Name = "camera" }.Start();
             }
         }
+        if (c == null) // one of Home Assistant's: still pictures, asked for by its own service
+        {
+            string why; long shot;
+            pictureOut = HassService.Instance.Picture(id.Substring(5), (long)J.N(want, "frame"), (int)J.N(want, "w"), Math.Max(1, Math.Min(3600, (int)J.N(want, "every"))), out shot, out why);
+            entryOut = J.O("id", id, "frame", shot, "size", pictureOut == null ? 0 : pictureOut.Length, "status", why);
+            return;
+        }
+        if (J.B(want, "sound") && !door) c.LoudAt = DateTime.UtcNow;
         long number;
         var picture = c.Picture((long)J.N(want, "frame"), (int)J.N(want, "w"), out number);
         pictureOut = picture;

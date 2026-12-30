@@ -15,6 +15,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.Win32;
+using Windows.Networking.Connectivity;
 
 // ---------- Troubleshooting tools for the IT tools tile ----------
 // Each runs once, when tapped, and answers with rows the panel lists. Nothing is kept or logged: host names,
@@ -62,6 +63,7 @@ static class ItNet
             {
                 case "net.connect": return Connection();
                 case "net.pc": return Pc();
+                case "net.wifi": return Wifi();
                 case "net.trace": return Host(host) ? Trace(host) : Error("Type a host name or an IP address.");
                 case "net.ports": return Host(host) ? Ports(host) : Error("Type a host name or an IP address.");
                 case "net.web": return Web(J.S(a, "host").Trim());
@@ -69,6 +71,10 @@ static class ItNet
                 case "net.mail": return Host(host) && host.Contains(".") ? Mail(host) : Error("Type a domain, like example.com.");
                 case "net.tenant": return Host(host) && host.Contains(".") ? Tenant(host) : Error("Type a domain, like example.com.");
                 case "net.find": return Find();
+                case "net.wakeSave": return Host(host) ? ItMore.Remember(host, J.S(a, "name").Trim()) : Error("Type a host name or an IP address.");
+                case "net.wake": return ItMore.Wake(host);
+                case "net.awake": return ItMore.Awake(host);
+                case "net.wakeForget": return ItMore.Forget(host);
                 case "net.smtp": return Smtp(a);
                 case "net.open": return Open(J.S(a, "tool"), host);
             }
@@ -165,6 +171,44 @@ static class ItNet
         catch (WebException) { r.Bad("Web access", "Could not fetch a test page"); }
         foreach (var target in new[] { "login.microsoftonline.com", "outlook.office365.com" })
             if (Tcp(target, 443, 4000)) r.Ok(target, "Port 443 reachable"); else r.Bad(target, "Port 443 blocked or not reachable");
+        return r.Done();
+    }
+
+    // How strong the Wi-Fi is, once, when tapped. Windows only tells the details while its Location setting is on;
+    // without it there are still the signal bars.
+    static object Wifi()
+    {
+        string text = "";
+        try
+        {
+            using (var p = Process.Start(new ProcessStartInfo("netsh", "wlan show interfaces") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 }))
+            {
+                text = p.StandardOutput.ReadToEnd();
+                p.WaitForExit();
+            }
+        }
+        catch (System.ComponentModel.Win32Exception) { }
+        var r = WifiRows(text);
+        if (r != null) return r;
+        var bars = NetworkInformation.GetConnectionProfiles().Where(p => p.IsWlanConnectionProfile && p.GetNetworkConnectivityLevel() != NetworkConnectivityLevel.None).Select(p => p.GetSignalBars()).FirstOrDefault(b => b != null);
+        var report = new Report();
+        if (bars == null) { report.Info("Wi-Fi", "This PC is not connected by Wi-Fi."); return report.Done(); }
+        report.Add(bars.Value >= 3 ? "ok" : "warn", "Wi-Fi signal", bars.Value + " of 5 bars");
+        return report.Done("Turn on Location in Windows' privacy settings to see the exact strength.");
+    }
+
+    // netsh's words follow Windows' language, but the first percentage is always the signal. Null when there is none.
+    internal static object WifiRows(string text)
+    {
+        var signal = Regex.Match(text ?? "", @":\s*(\d{1,3})\s*%");
+        if (!signal.Success) return null;
+        var r = new Report();
+        var strength = int.Parse(signal.Groups[1].Value);
+        r.Add(strength >= 60 ? "ok" : strength >= 35 ? "warn" : "bad", "Wi-Fi signal", strength + "% · " + (strength >= 80 ? "very good" : strength >= 60 ? "good" : strength >= 35 ? "weak" : "very weak"));
+        Func<string, string> line = name => { var m = Regex.Match(text, @"(?m)^\s*" + name + @"\s*:\s*(.+?)\s*$"); return m.Success ? m.Groups[1].Value : ""; };
+        if (line("SSID") != "") r.Info("Network", line("SSID"));
+        if (line("Band") != "" || line("Channel") != "") r.Info("Band", string.Join(" · ", new[] { line("Band"), line("Channel") == "" ? "" : "channel " + line("Channel"), line("Radio type") }.Where(x => x != "")));
+        if (line(@"Receive rate \(Mbps\)") != "") r.Info("Link speed", line(@"Receive rate \(Mbps\)") + " Mbps down, " + line(@"Transmit rate \(Mbps\)") + " Mbps up");
         return r.Done();
     }
 
@@ -401,6 +445,14 @@ static class ItNet
     [DllImport("iphlpapi.dll")]
     static extern int SendARP(int destination, int source, byte[] mac, ref int length);
 
+    // The hardware address of a device on this network that is on, or "".
+    internal static string Hardware(IPAddress ip)
+    {
+        var mac = new byte[6];
+        var length = 6;
+        return SendARP(BitConverter.ToInt32(ip.GetAddressBytes(), 0), 0, mac, ref length) == 0 && length == 6 ? BitConverter.ToString(mac, 0, 6).Replace('-', ':') : "";
+    }
+
     static object Find()
     {
         var mine = Adapters().Where(n => n.GetIPProperties().GatewayAddresses.Any(g => !g.Address.Equals(IPAddress.Any))).Select(V4).FirstOrDefault(x => x != null);
@@ -435,9 +487,7 @@ static class ItNet
                 try { name = Dns.EndGetHostEntry(names[i]).HostName; }
                 catch (SocketException) { }
             }
-            var mac = new byte[6];
-            var length = 6;
-            var hardware = SendARP(BitConverter.ToInt32(found[i].GetAddressBytes(), 0), 0, mac, ref length) == 0 && length == 6 ? BitConverter.ToString(mac, 0, 6).Replace('-', ':') : "";
+            var hardware = Hardware(found[i]);
             var self = found[i].Equals(mine.Address);
             r.Info(found[i].ToString(), string.Join(" · ", new[] { name == found[i].ToString() ? "" : name, hardware, self ? "this PC" : "" }.Where(x => x != "")));
         }

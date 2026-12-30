@@ -14,8 +14,9 @@ using System.Text.RegularExpressions;
 // Buses outside London: the Bus Open Data Service's live positions and timetables (TransportBus.cs).
 // Driving time is its own service, "traffic" (TransportTraffic.cs).
 //
-// It reads only while a screen shows a transport tile or bar part (Service.Shown), except what pop-ups need: line
-// status while a status tile has pop-ups on, and a watched train's board from 90 minutes before it leaves.
+// It reads only the stops and boards a screen shows (it names them: "look", below), and what pop-ups need whatever page is
+// up: line status while a status tile has pop-ups on, a watched train's board from 90 minutes before it leaves, and a stop
+// with a "time to leave" pop-up around that time.
 
 partial class TransportService : Service
 {
@@ -27,18 +28,22 @@ partial class TransportService : Service
     // ---------- What the layout asks for ----------
     internal class Holders
     {
-        public bool Status, StatusAlerts;                                    // line status shown / pop-ups on
+        public bool Status, StatusAlerts;                                    // line status may be shown / pop-ups on
         public HashSet<string> Stops = new HashSet<string>();                // TfL stop ids with an arrivals board
         public Dictionary<string, RailAsk> Boards = new Dictionary<string, RailAsk>(); // "CRS|TO" -> board
         public Dictionary<string, BusAsk> Buses = new Dictionary<string, BusAsk>();   // ATCO code -> stop
+        public Dictionary<string, List<LeaveAsk>> StopLeaves = new Dictionary<string, List<LeaveAsk>>(); // TfL stop id -> "time to leave" pop-ups
     }
-    internal class RailAsk { public string Crs, To; public List<TimeSpan> Watch = new List<TimeSpan>(); }
-    internal class BusAsk { public string Atco, Region; }
+    internal class RailAsk { public string Crs, To, From = ""; public List<TimeSpan> Watch = new List<TimeSpan>(); } // From: "HH:mm", later trains
+    // Second: the other stop of a tile.
+    internal class BusAsk { public string Atco, Region; public bool Second; public List<LeaveAsk> Leaves = new List<LeaveAsk>(); }
+    // A "time to leave" pop-up: the time to be at the stop, the walk there in minutes, and the days ("", "wd" or "we").
+    internal class LeaveAsk { public TimeSpan At; public int Walk; public string Days; }
     Holders holders = new Holders();
     int holdersRev = -1;
 
     // Walks every panel's tiles (folders too) and top bar parts.
-    static IEnumerable<object> LayoutItems()
+    internal static IEnumerable<object> LayoutItems()
     {
         var panels = J.Get(Store.Config, "panels") as IDictionary<string, object>;
         if (panels == null) yield break;
@@ -53,6 +58,57 @@ partial class TransportService : Service
             var t = stack.Pop();
             yield return t;
             foreach (var kid in J.A(t, "tiles")) stack.Push(kid);
+        }
+    }
+
+    // A tile's "time to leave" pop-ups, off unless turned on ("leave").
+    internal static List<LeaveAsk> Leaves(object t)
+    {
+        if (!J.B(t, "leave")) return new List<LeaveAsk>();
+        int walk = Math.Max(0, Math.Min(60, (int)J.N(t, "walk")));
+        return WatchTimes(J.S(t, "leaveTimes")).Select(at => new LeaveAsk { At = at, Walk = walk, Days = J.S(t, "leaveDays") }).ToList();
+    }
+    // Reads from 20 minutes before the time to set off until 30 minutes after the time to be there, on its days.
+    internal static bool LeaveOpen(IEnumerable<LeaveAsk> list, DateTime now)
+    {
+        foreach (var l in list)
+            for (int d = -1; d <= 1; d++)
+            {
+                var at = now.Date.AddDays(d) + l.At;
+                bool weekend = at.DayOfWeek == DayOfWeek.Saturday || at.DayOfWeek == DayOfWeek.Sunday;
+                if ((l.Days == "wd" && weekend) || (l.Days == "we" && !weekend)) continue;
+                if (now >= at.AddMinutes(-l.Walk - 20) && now <= at.AddMinutes(30)) return true;
+            }
+        return false;
+    }
+
+    // What a screen shows now: the panel says so once a minute while it does, and it lasts 2.5 minutes. "lines",
+    // "stop:<id>", "bus:<atco>" or "rail:<crs>|<to>[|HH:mm]" -> until. The keyboard's next train looks at "rail:*", every board.
+    readonly Dictionary<string, DateTime> looks = new Dictionary<string, DateTime>();
+    internal static bool LookOk(string key) { return Regex.IsMatch(key ?? "", @"^(lines|stop:[0-9A-Z]{4,16}|bus:[0-9A-Z]{6,14}|rail:[A-Z]{3}\|([A-Z]{3})?(\|([01]\d|2[0-3]):[0-5]\d)?)$"); }
+    // follow: someone follows a departure there, so it is read whatever page shows, until the panel stops asking.
+    readonly Dictionary<string, DateTime> follows = new Dictionary<string, DateTime>();
+    bool Following(string key) { lock (gate) { DateTime until; return follows.TryGetValue(key, out until) && until > DateTime.UtcNow; } }
+    bool Following() { lock (gate) return follows.Values.Any(u => u > DateTime.UtcNow); }
+    internal void Look(string key, bool follow = false)
+    {
+        bool isNew;
+        lock (gate)
+        {
+            foreach (var gone in follows.Where(p => p.Value < DateTime.UtcNow).Select(p => p.Key).ToList()) follows.Remove(gone);
+            if (follow && (follows.ContainsKey(key) || follows.Count < 12)) follows[key] = DateTime.UtcNow.AddSeconds(150);
+            isNew = !looks.ContainsKey(key) || looks[key] < DateTime.UtcNow;
+            if (isNew && looks.Count >= 60) looks.Remove(looks.OrderBy(p => p.Value).First().Key);
+            looks[key] = DateTime.UtcNow.AddSeconds(150);
+        }
+        if (isNew) Refresh();
+    }
+    List<string> Looked(string kind)
+    {
+        lock (gate)
+        {
+            foreach (var k in looks.Where(p => p.Value < DateTime.UtcNow).Select(p => p.Key).ToList()) looks.Remove(k);
+            return looks.Keys.Where(k => k.StartsWith(kind + ":")).Select(k => k.Substring(kind.Length + 1)).ToList();
         }
     }
 
@@ -76,6 +132,13 @@ partial class TransportService : Service
                 {
                     var id = CleanStop(J.S(t, "stop"));
                     if (id != "" && h.Stops.Count < 12) h.Stops.Add(id);
+                    if (J.B(t, "lineState")) h.Status = true; // read only while the tile shows and asks ("lines")
+                    var leaves = Leaves(t);
+                    if (leaves.Count > 0 && h.Stops.Contains(id))
+                    {
+                        if (!h.StopLeaves.ContainsKey(id)) h.StopLeaves[id] = new List<LeaveAsk>();
+                        h.StopLeaves[id].AddRange(leaves);
+                    }
                     break;
                 }
                 case "railBoard":
@@ -92,14 +155,25 @@ partial class TransportService : Service
                         if (h.Boards.Count >= 8) break;
                         h.Boards[key] = ask = new RailAsk { Crs = crs, To = to };
                     }
-                    if (kind == "railBoard" && !J.B(t, "noPopups")) ask.Watch.AddRange(WatchTimes(J.S(t, "myTrains")));
+                    if (kind == "railBoard" && (!J.B(t, "noPopups") || J.B(t, "leave") || J.B(t, "platAlert"))) ask.Watch.AddRange(WatchTimes(J.S(t, "myTrains")));
                     break;
                 }
                 case "busStop":
                 {
-                    var atco = J.S(t, "atco").Trim().ToUpperInvariant();
-                    if (!Regex.IsMatch(atco, "^[0-9A-Z]{6,14}$") || h.Buses.Count >= 8) break;
-                    h.Buses[atco] = new BusAsk { Atco = atco, Region = BusRegion(J.S(t, "region"), atco) };
+                    foreach (var key in new[] { "atco", "atco2" })
+                    {
+                        var atco = J.S(t, key).Trim().ToUpperInvariant();
+                        if (!Regex.IsMatch(atco, "^[0-9A-Z]{6,14}$")) continue;
+                        BusAsk ask;
+                        if (!h.Buses.TryGetValue(atco, out ask))
+                        {
+                            if (h.Buses.Count >= 8) continue;
+                            h.Buses[atco] = ask = new BusAsk { Atco = atco, Second = true };
+                        }
+                        if (key == "atco2" && !ask.Second) continue; // another tile's own stop
+                        ask.Region = BusRegion(J.S(t, "region"), atco);
+                        if (key == "atco") { ask.Second = false; ask.Leaves.AddRange(Leaves(t)); }
+                    }
                     break;
                 }
             }
@@ -123,19 +197,21 @@ partial class TransportService : Service
         get
         {
             var h = Sync();
-            if (h.StatusAlerts) return true;
-            var now = DateTime.Now.TimeOfDay;
+            if (h.StatusAlerts || Following()) return true;
+            var clock = DateTime.Now;
+            if (h.StopLeaves.Values.Any(l => LeaveOpen(l, clock)) || h.Buses.Values.Any(b => LeaveOpen(b.Leaves, clock))) return true;
+            var now = clock.TimeOfDay;
             return h.Boards.Values.Any(b => b.Watch.Any(w => Near(w, now)));
         }
     }
 
     // From 90 minutes before a watched time to 30 minutes after it (across midnight too).
-    internal static bool Near(TimeSpan watch, TimeSpan now)
+    internal static bool Near(TimeSpan watch, TimeSpan now, int ahead = 90)
     {
         var diff = (watch - now).TotalMinutes;
         if (diff < -720) diff += 1440;
         if (diff > 720) diff -= 1440;
-        return diff <= 90 && diff >= -30;
+        return diff <= ahead && diff >= -30;
     }
 
     static long Ms(DateTime utc) { return (long)(utc - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds; }
@@ -147,18 +223,37 @@ partial class TransportService : Service
         var h = Sync();
         bool shown = Shown;
         var now = DateTime.UtcNow;
-        if (h.Status && (shown || h.StatusAlerts) && (now - statusAt).TotalSeconds >= (shown ? 60 : 120) && (now - statusTried).TotalSeconds >= 30) ReadStatus();
-        if (shown) foreach (var id in h.Stops) ReadArrivals(id);
-        foreach (var b in h.Boards.Values)
-            if (shown || b.Watch.Any(w => Near(w, DateTime.Now.TimeOfDay))) ReadBoard(b);
-        if (shown) foreach (var b in h.Buses.Values) ReadBus(b);
+        bool lineLook;
+        lock (gate) { DateTime until; lineLook = shown && looks.TryGetValue("lines", out until) && until > now; }
+        if (h.Status && (lineLook || h.StatusAlerts) && (now - statusAt).TotalSeconds >= (lineLook ? 60 : 120) && (now - statusTried).TotalSeconds >= 30) ReadStatus();
+        var clock = DateTime.Now;
+        // Every stop and board of the layout keeps its last reading; only those on a screen, or a pop-up's, are read again.
+        var stopsNow = new HashSet<string>(h.Stops); var boardsNow = new Dictionary<string, RailAsk>(h.Boards);
+        var stopLooks = Looked("stop"); var railLooks = Looked("rail"); var busLooks = Looked("bus");
+        bool everyBoard = railLooks.Remove("*");
+        stopsNow.UnionWith(stopLooks);
+        foreach (var key in railLooks)
+            if (!boardsNow.ContainsKey(key)) { var p = key.Split('|'); boardsNow[key] = new RailAsk { Crs = p[0], To = p[1], From = p.Length > 2 ? p[2] : "" }; }
+        foreach (var id in stopsNow)
+        {
+            bool look = (shown && stopLooks.Contains(id)) || Following("stop:" + id);
+            if (look || (h.StopLeaves.ContainsKey(id) && LeaveOpen(h.StopLeaves[id], clock))) ReadArrivals(id, look);
+        }
+        foreach (var b in boardsNow)
+        {
+            bool look = (shown && (railLooks.Contains(b.Key) || (everyBoard && h.Boards.ContainsKey(b.Key)))) || Following("rail:" + b.Key);
+            // While any transport tile shows, a watched train on another page is followed from when it first joins its board (2 hours).
+            if (look || b.Value.Watch.Any(w => Near(w, clock.TimeOfDay, shown ? 120 : 90))) ReadBoard(b.Value, look);
+        }
+        foreach (var b in h.Buses.Values)
+            if ((shown && busLooks.Contains(b.Atco)) || Following("bus:" + b.Atco) || LeaveOpen(b.Leaves, clock)) ReadBus(b);
         if (h.Buses.Count > 0) TimetableWanted(h.Buses.Values.Select(b => b.Region).Distinct());
 
         lock (gate)
         {
             // Old boards no tile asks for any more are dropped.
-            foreach (var gone in stops.Keys.Where(k => !h.Stops.Contains(k)).ToList()) stops.Remove(gone);
-            foreach (var gone in boards.Keys.Where(k => !h.Boards.ContainsKey(k)).ToList()) boards.Remove(gone);
+            foreach (var gone in stops.Keys.Where(k => !stopsNow.Contains(k)).ToList()) stops.Remove(gone);
+            foreach (var gone in boards.Keys.Where(k => !boardsNow.ContainsKey(k)).ToList()) boards.Remove(gone);
             foreach (var gone in buses.Keys.Where(k => !h.Buses.ContainsKey(k)).ToList()) buses.Remove(gone);
             return J.O(
                 "tfl", J.O("lines", lines, "at", statusAt == DateTime.MinValue ? 0 : Ms(statusAt), "problem", statusProblem, "key", Store.Secret("tflKey") != ""),
@@ -268,7 +363,104 @@ partial class TransportService : Service
     static readonly Regex StationWords = new Regex(@"\s+(Underground|Rail|DLR|Elizabeth line|Overground)?\s*Station$|\s+\(.*?\)$", RegexOptions.IgnoreCase);
     internal static string ShortStation(string s) { return StationWords.Replace(s ?? "", "").Trim(); }
 
-    void ReadArrivals(string id)
+    // What TfL says is wrong at these stops in a stretch of time (closures, lifts, platforms): { text, from, to }, each
+    // text once. The stops of one hub are asked for together.
+    internal static object[] ParseStopNews(object data, DateTime from, DateTime to)
+    {
+        var list = new List<object>(); var had = new HashSet<string>();
+        foreach (var x in TransportWeb.Arr(data))
+        {
+            var text = Regex.Replace(J.S(x, "description"), @"\s+", " ").Trim();
+            DateTime a = Utc(J.S(x, "fromDate")), b = Utc(J.S(x, "toDate"));
+            if (text == "" || (a != DateTime.MinValue && a > to) || (b != DateTime.MinValue && b < from) || !had.Add(text)) continue;
+            list.Add(J.O("text", text.Length > 700 ? text.Substring(0, 700) + "..." : text, "place", ShortStation(J.S(x, "commonName")), "from", a == DateTime.MinValue ? 0 : Ms(a), "to", b == DateTime.MinValue ? 0 : Ms(b)));
+        }
+        return list.Take(6).ToArray();
+    }
+    static DateTime Utc(string s)
+    {
+        DateTime d;
+        return DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out d) ? d : DateTime.MinValue;
+    }
+
+    readonly Dictionary<string, object[]> stopNews = new Dictionary<string, object[]>();
+    readonly Dictionary<string, DateTime> stopNewsAt = new Dictionary<string, DateTime>();
+    // Read again every 20 minutes at most, only while the board is on a screen.
+    object[] StopNews(string id, bool shown)
+    {
+        object[] had; DateTime at;
+        lock (gate) { stopNews.TryGetValue(id, out had); if (!shown || (stopNewsAt.TryGetValue(id, out at) && (DateTime.UtcNow - at).TotalMinutes < 20)) return had ?? new object[0]; stopNewsAt[id] = DateTime.UtcNow; }
+        try
+        {
+            var got = ParseStopNews(J.Parse(Tfl("/StopPoint/" + string.Join(",", Parts(id)) + "/Disruption")), DateTime.UtcNow, DateTime.UtcNow);
+            lock (gate) stopNews[id] = got;
+            return got;
+        }
+        catch (Exception) { return had ?? new object[0]; } // the departures matter more: no notice, no problem shown
+    }
+
+    // Works on the lines over the next days, by date range, for the "Planned works" list. Kept half an hour.
+    const string TflLineIds = "bakerloo,central,circle,district,hammersmith-city,jubilee,metropolitan,northern,piccadilly,victoria,waterloo-city,elizabeth,dlr,liberty,lioness,mildmay,suffragette,weaver,windrush";
+    object[] planned; DateTime plannedAt = DateTime.MinValue;
+    internal static object[] ParsePlanned(object data)
+    {
+        var list = new List<object>();
+        foreach (var l in TransportWeb.Arr(data))
+        {
+            var had = new HashSet<string>();
+            foreach (var s in J.A(l, "lineStatuses"))
+            {
+                int sev = (int)J.N(s, "statusSeverity");
+                var reason = Regex.Replace(J.S(s, "reason"), @"\s+", " ").Trim();
+                if (SevRank(sev) >= 4 || !had.Add(sev + reason)) continue;
+                var periods = J.A(s, "validityPeriods").Select(p => new[] { Utc(J.S(p, "fromDate")), Utc(J.S(p, "toDate")) }).Where(p => p[0] != DateTime.MinValue && p[1] != DateTime.MinValue)
+                    .Select(p => (object)new object[] { Ms(p[0]), Ms(p[1]) }).ToArray();
+                list.Add(J.O("id", J.S(l, "id"), "name", J.S(l, "name"), "mode", J.S(l, "modeName"), "sev", sev, "status", J.S(s, "statusSeverityDescription"), "reason", reason, "periods", periods));
+            }
+        }
+        return list.ToArray();
+    }
+    object Planned(object[] ids)
+    {
+        object[] works;
+        lock (gate) works = (DateTime.UtcNow - plannedAt).TotalMinutes < 30 ? planned : null;
+        if (works == null)
+        {
+            try
+            {
+                Func<int, string> day = n => DateTime.Now.AddDays(n).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                works = ParsePlanned(J.Parse(Tfl("/Line/" + TflLineIds + "/Status/" + day(0) + "/to/" + day(8))));
+            }
+            catch (Exception e) { throw new TransportProblem(TflProblem(e)); }
+            lock (gate) { planned = works; plannedAt = DateTime.UtcNow; }
+        }
+        // Closures and lifts at the stops on this panel's tiles, now and over the same days.
+        var stopsOut = new object[0]; bool stopsRead = true;
+        var parts = new List<string>();
+        try
+        {
+            foreach (var id in ids.OfType<string>().Select(CleanStop).Where(x => x != "").Distinct().Take(12)) parts.AddRange(Parts(id));
+            if (parts.Count > 0) stopsOut = ParseStopNews(J.Parse(Tfl("/StopPoint/" + string.Join(",", parts.Distinct().Take(20)) + "/Disruption")), DateTime.UtcNow, DateTime.UtcNow.AddDays(8));
+        }
+        catch (Exception) { stopsRead = false; }
+        return J.O("works", works, "stops", stopsOut, "asked", parts.Count, "stopsRead", stopsRead);
+    }
+
+    // The coming stops of one train or bus, soonest first. TfL's vehicle numbers repeat between lines, so the line counts too.
+    internal static object[] ParseVehicle(object data, string line)
+    {
+        return TransportWeb.Arr(data).Where(x => J.S(x, "lineId") == line).Select(x => new { x, at = Utc(J.S(x, "expectedArrival")) }).Where(x => x.at != DateTime.MinValue)
+            .OrderBy(x => x.at).GroupBy(x => J.S(x.x, "naptanId")).Select(g => g.First()).Take(30)
+            .Select(x => (object)J.O("id", J.S(x.x, "naptanId"), "name", ShortStation(J.S(x.x, "stationName")), "platform", J.S(x.x, "platformName"), "at", Ms(x.at))).ToArray();
+    }
+    static object[] Vehicle(string id, string line)
+    {
+        if (!Regex.IsMatch(id, @"^[0-9A-Za-z_\-]{1,24}$")) return new object[0];
+        try { return ParseVehicle(J.Parse(Tfl("/Vehicle/" + id + "/Arrivals")), line); }
+        catch (Exception) { return new object[0]; } // not every train has one: the list is simply left out
+    }
+
+    void ReadArrivals(string id, bool shown)
     {
         lock (gate) { DateTime t; if (stopTried.TryGetValue(id, out t) && (DateTime.UtcNow - t).TotalSeconds < 30) return; stopTried[id] = DateTime.UtcNow; }
         try
@@ -290,7 +482,8 @@ partial class TransportService : Service
             // TfL sometimes lists the same train twice (once per platform view): one row each, soonest first.
             var rows = list.GroupBy(r => J.S(r, "lineId") + "|" + J.S(r, "vehicle") + "|" + J.S(r, "dest") + "|" + (J.S(r, "vehicle") == "" ? J.S(r, "at") : ""))
                 .Select(g => g.OrderBy(r => J.N(r, "at")).First()).OrderBy(r => J.N(r, "at")).Take(40).Cast<object>().ToArray();
-            lock (gate) stops[id] = J.O("name", name, "at", Ms(DateTime.UtcNow), "problem", "", "arrivals", rows);
+            var news = StopNews(id, shown);
+            lock (gate) stops[id] = J.O("name", name, "at", Ms(DateTime.UtcNow), "problem", "", "arrivals", rows, "news", news);
         }
         catch (Exception e)
         {
@@ -326,6 +519,16 @@ partial class TransportService : Service
             case "tflSearch": return TflSearch(J.S(a, "q"), J.S(a, "kind"));
             case "railSearch": return RailSearch(J.S(a, "q"));
             case "busSearch": return BusSearch(J.S(a, "q"), J.S(a, "area"));
+            case "look":
+            {
+                var key = J.S(a, "key");
+                if (!LookOk(key)) throw new ArgumentException("That is not a stop or station.");
+                Look(key, J.B(a, "follow"));
+                return null;
+            }
+            case "planned": return Planned(J.A(a, "stops"));
+            case "vehicle": return Vehicle(J.S(a, "id"), J.S(a, "line"));
+            case "busTrip": return BusTrip(J.S(a, "atco"), J.S(a, "trip"), (int)J.N(a, "day"));
             case "key":
             {
                 var which = J.S(a, "which");

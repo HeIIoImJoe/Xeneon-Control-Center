@@ -37,8 +37,9 @@ class ItService : Service
 
     // ---------- What the tiles ask for ----------
     class StatusSource { public string Id, Name, Kind, Url, Link, Regions, Products; }
-    class Monitor_ { public string Key, Name, Kind, Target, Keyword, Expect, Type; public int Every; public bool Quiet; }
-    class ThreatTile { public string[] Sources, Vendors, Keywords; public bool Alerts; public double MinScore = 8.5; public string HighAlerts = ""; }
+    class Monitor_ { public string Key, Past, Name, Kind, Target, Keyword, Expect, Type; public int Every; public bool Quiet, Certs; public bool Dated { get { return Kind == "domain" || Kind == "support"; } } }
+    class ThreatTile { public string[] Sources, Vendors, Keywords; public bool Alerts, Patch; public double MinScore = 8.5; public string HighAlerts = "";
+        public List<Threat> KevFrom, KevRows; } // CISA's list as last matched, and this tile's rows of it
 
     Dictionary<string, List<string>> statusTiles = new Dictionary<string, List<string>>();
     Dictionary<string, StatusSource> sources = new Dictionary<string, StatusSource>();
@@ -176,11 +177,11 @@ class ItService : Service
                         var m = Parse(line);
                         if (m == null) { bad.Add("Line " + n + " was not understood"); continue; }
                         Monitor_ had;
-                        if (newMonitors.TryGetValue(m.Key, out had)) had.Quiet &= J.B(t, "quiet");
+                        if (newMonitors.TryGetValue(m.Key, out had)) { had.Quiet &= J.B(t, "quiet"); had.Certs |= J.B(t, "certs") && !J.B(t, "quiet"); }
                         else
                         {
                             if (newMonitors.Count >= MaxMonitors) { bad.Add("Only " + MaxMonitors + " monitors are checked"); break; }
-                            m.Quiet = J.B(t, "quiet");
+                            m.Quiet = J.B(t, "quiet"); m.Certs = J.B(t, "certs") && !m.Quiet;
                             newMonitors[m.Key] = m;
                         }
                         keys.Add(m.Key);
@@ -206,6 +207,7 @@ class ItService : Service
                     double least;
                     if (double.TryParse(J.S(t, "minScore"), NumberStyles.Float, CultureInfo.InvariantCulture, out least)) tile.MinScore = Math.Max(4, Math.Min(10, least));
                     tile.HighAlerts = J.S(t, "highAlerts");
+                    tile.Patch = J.B(t, "patch");
                     break;
                 }
                 case "ittools": tools = true; break;
@@ -234,7 +236,7 @@ class ItService : Service
         if (comma > 0)
         {
             var left = line.Substring(0, comma).Trim();
-            if (!left.Contains("://") && !Regex.IsMatch(left, @"^(ping|tcp|http|https|dns|tls|snmp)\s", RegexOptions.IgnoreCase)) { name = left; line = line.Substring(comma + 1).Trim(); }
+            if (!left.Contains("://") && !Regex.IsMatch(left, @"^(ping|tcp|http|https|dns|tls|snmp|domain|support)\s", RegexOptions.IgnoreCase)) { name = left; line = line.Substring(comma + 1).Trim(); }
         }
         var keyword = "";
         var k = Regex.Match(line, @"(^|\s)keyword=(.+)$", RegexOptions.IgnoreCase);
@@ -258,7 +260,7 @@ class ItService : Service
         if (parts.Count == 0) return null;
         var kind = parts[0].ToLowerInvariant();
         if (kind.StartsWith("http://") || kind.StartsWith("https://")) kind = "http";
-        else if (kind == "ping" || kind == "tcp" || kind == "http" || kind == "https" || kind == "dns" || kind == "tls" || kind == "snmp") { parts.RemoveAt(0); if (kind == "https") kind = "http"; }
+        else if (kind == "ping" || kind == "tcp" || kind == "http" || kind == "https" || kind == "dns" || kind == "tls" || kind == "snmp" || kind == "domain" || kind == "support") { parts.RemoveAt(0); if (kind == "https") kind = "http"; }
         else return null;
         if (parts.Count == 0) return null;
         var target = parts[0];
@@ -278,6 +280,8 @@ class ItService : Service
             m.Target = (host.Contains(":") ? "[" + host + "]" : host) + ":" + port;
         }
         else if (!ValidHost(target)) return null;
+        if (kind == "domain" && !Regex.IsMatch(target, @"^[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)+$")) return null;
+        if (kind == "support") { if (parts.Count < 2 || !ValidHost(parts[1])) return null; m.Type = parts[1]; }
         if (kind == "snmp") { m.Type = profile; m.Expect = oid; }
         if (kind == "dns")
         {
@@ -285,9 +289,11 @@ class ItService : Service
             if (!Dns_.Types.ContainsKey(m.Type)) return null;
             m.Expect = string.Join(" ", parts.Skip(2));
         }
-        m.Every = Math.Max(10, Math.Min(86400, every > 0 ? every : kind == "tls" ? 3600 : 60));
-        var shown = kind == "http" ? new Uri(m.Target).Host : m.Target;
+        // A date is looked up once a day, whatever the line says.
+        m.Every = m.Dated ? 86400 : Math.Max(10, Math.Min(86400, every > 0 ? every : kind == "tls" ? 3600 : 60));
+        var shown = kind == "http" ? new Uri(m.Target).Host : kind == "support" ? m.Target + " " + m.Type : m.Target;
         m.Name = name.Length > 0 ? (name.Length > 60 ? name.Substring(0, 60) : name) : shown;
+        m.Past = Hash(string.Join("|", new[] { m.Kind, m.Target, m.Type, m.Expect, m.Keyword })); // its history: kept when it is renamed or checked at another pace
         m.Key = Hash(string.Join("|", new[] { m.Kind, m.Target, m.Type, m.Expect, m.Keyword, m.Every.ToString(), m.Name }));
         return m;
     }
@@ -337,6 +343,9 @@ class ItService : Service
         }) { IsBackground = true, Name = "it check" }.Start();
     }
 
+    // For what no pop-up needs: asked for while a screen shows an IT tile, and once at the start so the first look has it.
+    bool Look(string key) { if (Shown) return true; lock (jobs) return !jobs.ContainsKey(key); }
+
     void Again(string key) { lock (jobs) { Job j; if (jobs.TryGetValue(key, out j)) j.Next = DateTime.MinValue; } }
 
     // ---------- The snapshot ----------
@@ -350,17 +359,20 @@ class ItService : Service
         var use = new HashSet<string>(threats.SelectMany(t => t.Sources));
         if (use.Contains("kev") || use.Contains("high")) Due("kev", FetchKev); // high scores show which are exploited
         if (use.Contains("high")) Due("high", FetchHigh);
-        if (use.Contains("sonicwall")) Due("sonicwall", FetchSonicWall);
+        if (use.Contains("sonicwall") && Look("sonicwall")) Due("sonicwall", FetchSonicWall);
         var token = Store.Secret("radarToken");
-        if (use.Contains("radar") && token.Length > 0) Due("radar", FetchRadar);
+        if (use.Contains("radar") && token.Length > 0 && Look("radar")) Due("radar", FetchRadar);
         // NVD allows five requests in half a minute without a key: one keyword at a time.
         foreach (var word in threats.Where(t => t.Sources.Contains("nvd")).SelectMany(t => t.Keywords).Distinct(StringComparer.OrdinalIgnoreCase))
-        { var one = word; Due("nvd:" + word.ToLowerInvariant(), () => FetchNvd(one)); }
-        if (tools) Due("ip", FetchIp);
-        if (figures) Due("metrics", FetchMetrics);
+        { var one = word; if (Look("nvd:" + word.ToLowerInvariant())) Due("nvd:" + word.ToLowerInvariant(), () => FetchNvd(one)); }
+        if (threats.Any(t => t.Patch) && Shown) Due("msrc", FetchPatches);
+        if (threats.Count > 0 && Shown) Due("epss", FetchEpss);
+        if (tools && Look("ip")) Due("ip", FetchIp);
+        if (figures && Look("metrics")) Due("metrics", FetchMetrics);
 
         lock (gate)
         {
+            PausesOver(DateTime.UtcNow);
             var status = sources.Keys.ToDictionary(id => id, id => (object)(statuses.ContainsKey(id) ? statuses[id].View : J.O("id", id, "name", sources[id].Name, "level", "wait", "text", "Checking...", "items", new object[0], "link", sources[id].Link)));
             var mon = new Dictionary<string, object>();
             foreach (var m in monitors.Values)
@@ -370,17 +382,18 @@ class ItService : Service
                 mon[m.Key] = J.O("name", m.Name, "kind", m.Kind, "target", m.Target, "every", m.Every,
                     "state", h == null ? "wait" : h.State, "ms", h == null ? -1 : h.Ms, "detail", h == null ? "Checking..." : h.Detail,
                     "since", h == null ? null : (object)h.Since, "at", h == null ? null : (object)h.At,
-                    "history", h == null ? new int[0] : h.Recent.ToArray(), "rows", h == null ? null : h.Rows);
+                    "history", h == null ? new int[0] : h.Recent.ToArray(), "rows", h == null ? null : h.Rows, "quiet", m.Quiet, "paused", ItHistory.Paused("m:" + m.Past), "uptime", ItHistory.Uptime(m.Past, DateTime.UtcNow));
             }
             return J.O("status", status, "statusTiles", statusTiles, "monitors", mon, "monitorTiles", monitorTiles, "problems", monitorProblems,
-                "events", events.ToArray(), "snmpProfiles", SnmpProfiles().Keys.ToArray(), "threats", threatTiles.ToDictionary(kv => kv.Key, kv => Threats(kv.Value)),
+                "past", sources.Keys.ToDictionary(id => id, id => (object)ItHistory.Incidents(id)), "events", events.ToArray(), "snmpProfiles", SnmpProfiles().Keys.ToArray(), "threats", threatTiles.ToDictionary(kv => kv.Key, kv => Threats(kv.Value)),
                 "radarConnected", token.Length > 0, "tools", tools ? ToolsView() : null,
-                "metrics", figures ? MetricsView() : null);
+                "metrics", figures ? MetricsView() : null, "loud", loudStatus.ToArray(), "wakes", mons.Count > 0 || tools ? ItMore.Devices() : null,
+                "paused", sources.Keys.Where(id => ItHistory.Paused("s:" + id) != null).ToDictionary(id => id, id => ItHistory.Paused("s:" + id)));
         }
     }
 
     // ---------- Fetching ----------
-    static string Get(string url, string bearer = null)
+    internal static string Get(string url, string bearer = null)
     {
         var r = (HttpWebRequest)WebRequest.Create(url);
         r.Timeout = r.ReadWriteTimeout = 15000;
@@ -530,6 +543,7 @@ class ItService : Service
             return 90;
         }
         lock (gate) Notice(s.Id, s.Name, level, text);
+        ItHistory.Service(s.Id, level == "minor" || level == "major", Short(text, 80), DateTime.UtcNow);
         lock (gate) statuses[s.Id] = new Status_ { Good = DateTime.UtcNow, View = J.O("id", s.Id, "name", s.Name, "level", level, "text", Short(text, 80), "items", items.ToArray(), "link", s.Link) };
         return 150;
     }
@@ -708,9 +722,24 @@ class ItService : Service
     {
         if (!sources.ContainsKey(id) || !loudStatus.Contains(id)) return;
         bool bad = level == "minor" || level == "major", was;
-        if (statusBad.TryGetValue(id, out was) && was != bad)
+        var pause = ItHistory.Paused("s:" + id);
+        if (pause == 0 && !bad) ItHistory.Pause("s:" + id, null, DateTime.UtcNow); // paused until it is back, and it is
+        if (statusBad.TryGetValue(id, out was) && was != bad && (pause == null || (pause == 0 && !bad)))
             Alert("status", id, bad, !bad ? "RECOVERED" : level == "major" ? "OUTAGE" : "INCIDENT", name, Short(text, 80), null);
         statusBad[id] = bad;
+    }
+
+    // A pause that has run out: pop-ups go on again, and one says so if it is still not right. Called inside gate.
+    void PausesOver(DateTime now)
+    {
+        foreach (var id in ItHistory.PausesOver(now))
+        {
+            var m = monitors.Values.FirstOrDefault(x => "m:" + x.Past == id && !x.Quiet && history.ContainsKey(x.Key) && history[x.Key].State == "down");
+            if (m != null) Alert("monitor", m.Key, true, "STILL DOWN", m.Name, history[m.Key].Detail, null);
+            bool bad;
+            var s = id.Substring(2);
+            if (id.StartsWith("s:") && sources.ContainsKey(s) && statusBad.TryGetValue(s, out bad) && bad) Alert("status", s, true, "STILL IN TROUBLE", sources[s].Name, "The pause has ended", null);
+        }
     }
 
     // Entries CISA has added since this run first read the list. Each is remembered, so it pops up once; what was
@@ -751,16 +780,23 @@ class ItService : Service
             wanted.Take(10).Select(x => Row(x, "high", kevIds.Contains(x.Id))).ToArray());
     }
 
+    // A certificate running out, for tiles that chose this pop-up. Called inside gate.
+    void CertSoon(Monitor_ m, int days, string detail)
+    {
+        if (m.Certs && ItHistory.CertDue(m.Past, days, DateTime.UtcNow)) Alert("monitor", m.Key, true, "EXPIRES SOON", m.Name, detail, null);
+    }
+
     static bool Matches(Threat x, string[] vendors)
     {
         return vendors.Length == 0 || vendors.Any(v => Regex.IsMatch(x.Vendor, @"(?i)(^|\W)" + Regex.Escape(v) + @"($|\W)"));
     }
 
-    class Result { public bool Up, Warn; public int Ms; public string Detail; public object[] Rows; }
+    class Result { public bool Up, Warn; public int Ms, Days = -1; public string Detail; public object[] Rows; }
 
     static Result Fail(string why) { return new Result { Up = false, Ms = -1, Detail = why }; }
 
-    int Check(Monitor_ m)
+    // One try at a monitor. Nothing is remembered or said.
+    static Result Try(Monitor_ m)
     {
         Result r;
         try
@@ -781,7 +817,44 @@ class ItService : Service
             var socket = e as SocketException;
             r = Fail(socket != null ? SocketWords(socket.SocketErrorCode) : e is TimeoutException ? "No answer in time" : "Check failed");
         }
+        return r;
+    }
+
+    // A date that runs out (a domain, a product's support). Nobody answering is not an outage: what was known stays up.
+    int Dated(Monitor_ m)
+    {
+        var d = m.Kind == "domain" ? ItMore.Domain(m.Target) : ItMore.Support(m.Target, m.Type);
+        lock (gate)
+        {
+            if (!monitors.ContainsKey(m.Key)) return m.Every;
+            History h;
+            if (!history.TryGetValue(m.Key, out h)) history[m.Key] = h = new History();
+            var now = UnixMs(DateTime.UtcNow);
+            if (!d.Read) { if (h.State == "wait") { h.At = now; h.Detail = d.Detail + ", trying again in an hour"; } return 3600; }
+            h.At = now;
+            h.Detail = d.Detail;
+            var state = d.Warn ? "warn" : "up";
+            if (state != h.State) { h.State = state; h.Since = now; }
+            if (d.Days >= 0 && ItHistory.Paused("m:" + m.Past) == null) CertSoon(monitors[m.Key], d.Days, d.Detail);
+        }
+        return m.Every;
+    }
+
+    object Diagnose(Monitor_ m)
+    {
+        string host = m.Target;
+        int port = 0;
+        if (m.Kind == "http") { var u = new Uri(m.Target); host = u.DnsSafeHost; port = u.Port; }
+        else if (m.Kind == "tcp" || m.Kind == "tls") HostPort(m.Target, 0, out host, out port);
+        return ItMore.Diagnose(host, port, () => { var r = Try(m); return new KeyValuePair<bool, string>(r.Up, r.Detail); });
+    }
+
+    int Check(Monitor_ m)
+    {
+        if (m.Dated) return Dated(m);
+        var r = Try(m);
         int fails = 0;
+        ItHistory.Check(m.Past, r.Up, DateTime.UtcNow);
         lock (gate)
         {
             if (!monitors.ContainsKey(m.Key)) return m.Every;
@@ -797,17 +870,20 @@ class ItService : Service
             h.Ms = r.Up ? r.Ms : -1;
             // A single lost reply is not an outage: down only after two in a row.
             var state = r.Up ? (r.Warn ? "warn" : "up") : h.Fails >= 2 ? "down" : h.State == "wait" ? "wait" : h.State;
+            var pause = ItHistory.Paused("m:" + m.Past);
+            if (pause == 0 && r.Up) ItHistory.Pause("m:" + m.Past, null, DateTime.UtcNow); // paused until it is back, and it is
             h.Detail = r.Up || state == "down" ? r.Detail : r.Detail + ", checking again";
             if (state != h.State)
             {
                 bool down = state == "down", back = h.State == "down";
-                if ((down || back) && !monitors[m.Key].Quiet)
+                if ((down || back) && !monitors[m.Key].Quiet && (pause == null || (pause == 0 && back)))
                 {
                     Alert("monitor", m.Key, down, down ? "DOWN" : "BACK UP", m.Name, down ? r.Detail : "after " + Span(now - h.Since), null);
                 }
                 h.State = state;
                 h.Since = now;
             }
+            if (r.Up && r.Days >= 0 && pause == null) CertSoon(monitors[m.Key], r.Days, r.Detail);
         }
         // Look again soon after a first failure, so a real outage is confirmed quickly.
         return fails == 1 ? Math.Min(10, m.Every) : m.Every;
@@ -1000,7 +1076,7 @@ class ItService : Service
             if (expires <= DateTime.Now) return Fail("Certificate expired " + expires.ToString("d MMM yyyy", CultureInfo.InvariantCulture));
             if ((errors & SslPolicyErrors.RemoteCertificateNameMismatch) != 0) return Fail("Certificate is for another name");
             if (errors != SslPolicyErrors.None) return Fail("Certificate is not trusted");
-            return new Result { Up = true, Warn = days < 14, Ms = ms, Detail = "Expires in " + days + " day" + (days == 1 ? "" : "s") + " (" + expires.ToString("d MMM yyyy", CultureInfo.InvariantCulture) + ")" };
+            return new Result { Up = true, Warn = days < 14, Ms = ms, Days = days, Detail = "Expires in " + days + " day" + (days == 1 ? "" : "s") + " (" + expires.ToString("d MMM yyyy", CultureInfo.InvariantCulture) + ")" };
         }
     }
 
@@ -1033,6 +1109,37 @@ class ItService : Service
             return 6 * 3600;
         }
         catch (Exception) { Problem("kev", "Could not reach CISA"); return 600; }
+    }
+
+    // Microsoft's flaws already being used when their fix came out, since the last Patch Tuesday. Its own update guide, asked
+    // for just these; its monthly file is tens of megabytes.
+    List<Threat> patches;
+    DateTime patchDay;
+
+    int FetchPatches()
+    {
+        try
+        {
+            var day = ItMore.PatchDay(DateTime.UtcNow);
+            var list = PatchesFrom(Get("https://api.msrc.microsoft.com/sug/v2.0/en-US/vulnerability?%24filter=" + Uri.EscapeDataString("releaseDate ge " + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "T00:00:00Z and exploited eq 'Yes'") + "&%24top=50"));
+            lock (gate) { patches = list; patchDay = day; }
+            Problem("patch", null);
+            return 6 * 3600;
+        }
+        catch (Exception) { Problem("patch", "Could not reach Microsoft's update guide"); return 1800; }
+    }
+
+    static List<Threat> PatchesFrom(string text)
+    {
+        var j = J.Parse(text);
+        if (!(J.Get(j, "value") is object[])) throw new InvalidDataException("not the update guide");
+        return J.A(j, "value").Where(v => J.S(v, "exploited") == "Yes" && J.S(v, "cveNumber").StartsWith("CVE-")).GroupBy(v => J.S(v, "cveNumber")).Select(g => g.First()).Select(v =>
+        {
+            double score;
+            double.TryParse(J.S(v, "baseScore"), NumberStyles.Float, CultureInfo.InvariantCulture, out score);
+            return new Threat { Id = J.S(v, "cveNumber"), Title = Short(J.S(v, "cveTitle"), 150), Vendor = "Microsoft", Score = score, Date = When(J.S(v, "releaseDate")),
+                Sub = string.Join(" · ", new[] { J.S(v, "severity"), J.S(v, "impact") }.Where(x => x != "")), Link = "https://msrc.microsoft.com/update-guide/vulnerability/" + Uri.EscapeDataString(J.S(v, "cveNumber")) };
+        }).OrderByDescending(x => x.Score).ToList();
     }
 
     DateTime nvdNext = DateTime.MinValue;
@@ -1257,9 +1364,51 @@ class ItService : Service
         catch (Exception) { Problem("radar", "Could not read Cloudflare's answer"); return 900; }
     }
 
-    static object Row(Threat t, string source, bool exploited = false)
+    // How likely each listed flaw is to be used in the next 30 days: EPSS scores from FIRST, free and without a key. Only
+    // for the flaws the tiles list, up to 100 in one question, twice a day (or when a new one appears).
+    readonly Dictionary<string, double> epss = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, DateTime> epssAsked = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+    int FetchEpss()
     {
-        return J.O("id", t.Id, "title", t.Title, "sub", t.Sub, "link", t.Link, "date", Day(t.Date), "fresh", (DateTime.UtcNow - t.Date).TotalDays < 7, "source", source,
+        string[] ask;
+        lock (gate)
+        {
+            var listed = threatTiles.Values.Select(Threats).SelectMany(o => new[] { "kev", "high", "nvd" }.SelectMany(k => J.A(o, k))).Select(x => J.S(x, "id"))
+                .Where(id => Regex.IsMatch(id, @"^CVE-\d{4}-\d{4,7}$")).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (var gone in epssAsked.Keys.Except(listed, StringComparer.OrdinalIgnoreCase).ToList()) { epssAsked.Remove(gone); epss.Remove(gone); }
+            DateTime at;
+            ask = listed.Where(id => !epssAsked.TryGetValue(id, out at) || (DateTime.UtcNow - at).TotalHours > 12).Take(100).ToArray();
+        }
+        if (ask.Length == 0) return 60; // nothing is sent: only a look at the lists
+        try
+        {
+            var found = EpssOf(Get("https://api.first.org/data/v1/epss?cve=" + string.Join(",", ask)));
+            lock (gate)
+            {
+                foreach (var id in ask) epssAsked[id] = DateTime.UtcNow;
+                foreach (var kv in found) epss[kv.Key] = kv.Value;
+            }
+            return 30;
+        }
+        catch (Exception) { return 900; } // the rows simply do not show it
+    }
+
+    internal static Dictionary<string, double> EpssOf(string text)
+    {
+        var found = new Dictionary<string, double>();
+        foreach (var x in J.A(J.Parse(text), "data"))
+        {
+            double d;
+            if (J.S(x, "cve") != "" && double.TryParse(J.S(x, "epss"), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d >= 0 && d <= 1) found[J.S(x, "cve")] = d;
+        }
+        return found;
+    }
+
+    object Row(Threat t, string source, bool exploited = false)
+    {
+        double chance;
+        return J.O("chance", epss.TryGetValue(t.Id, out chance) ? (object)Math.Round(chance * 100, 1) : null, "id", t.Id, "title", t.Title, "sub", t.Sub, "link", t.Link, "date", Day(t.Date), "fresh", (DateTime.UtcNow - t.Date).TotalDays < 7, "source", source,
             "score", t.Score > 0 ? (object)Math.Round(t.Score, 1) : null, "exploited", exploited);
     }
 
@@ -1268,7 +1417,11 @@ class ItService : Service
     {
         var o = new Dictionary<string, object>();
         if (t.Sources.Contains("kev") && kev != null)
-            o["kev"] = kev.Where(x => Matches(x, t.Vendors)).Take(25).Select(x => Row(x, "kev")).ToArray();
+        {
+            // Matching the vendors against some 1,500 entries each second cost more than the rest of the service together.
+            if (t.KevFrom != kev) { t.KevRows = kev.Where(x => Matches(x, t.Vendors)).Take(25).ToList(); t.KevFrom = kev; }
+            o["kev"] = t.KevRows.Select(x => Row(x, "kev")).ToArray();
+        }
         if (t.Sources.Contains("nvd"))
         {
             var found = t.Keywords.Where(nvd.ContainsKey).SelectMany(w => nvd[w]).GroupBy(x => x.Id).Select(g => g.First()).OrderByDescending(x => x.Date).Take(25).Select(x => Row(x, "nvd")).ToArray();
@@ -1285,7 +1438,8 @@ class ItService : Service
         if (t.Sources.Contains("high")) o["minScore"] = t.MinScore;
         if (t.Sources.Contains("sonicwall") && sonicwall != null) o["sonicwall"] = sonicwall.Take(20).Select(x => Row(x, "sonicwall")).ToArray();
         if (t.Sources.Contains("radar") && radar != null) o["radar"] = radar;
-        o["problems"] = feedProblems.Where(kv => t.Sources.Contains(kv.Key)).Select(kv => (object)kv.Value).ToArray();
+        if (t.Patch && patches != null) o["patch"] = J.O("day", UnixMs(patchDay), "items", patches.Select(x => Row(x, "patch", kevIds.Contains(x.Id))).ToArray());
+        o["problems"] = feedProblems.Where(kv => t.Sources.Contains(kv.Key) || (kv.Key == "patch" && t.Patch)).Select(kv => (object)kv.Value).ToArray();
         o["keywords"] = t.Keywords.Length;
         return o;
     }
@@ -1381,7 +1535,7 @@ class ItService : Service
 
     object ToolsView()
     {
-        if (local == null || (DateTime.UtcNow - localRead).TotalSeconds > 20)
+        if (local == null || (Shown && (DateTime.UtcNow - localRead).TotalSeconds > 20))
         {
             localRead = DateTime.UtcNow;
             local = new object[0];
@@ -1435,10 +1589,36 @@ class ItService : Service
                 if (m != null && m.Kind == "http") Process.Start(m.Target);
                 return null;
             }
+            case "diagnose":
+            {
+                Monitor_ m;
+                lock (gate) monitors.TryGetValue(J.S(a, "key"), out m);
+                return m == null || m.Dated ? J.O("error", "That monitor is not there any more.") : Diagnose(m);
+            }
+            case "pause": // minutes: 0 until it is back, -1 for pop-ups on again
+            {
+                var key = J.S(a, "key");
+                string id = null;
+                lock (gate)
+                {
+                    Monitor_ m;
+                    if (monitors.TryGetValue(key, out m)) id = "m:" + m.Past; else if (sources.ContainsKey(key)) id = "s:" + key;
+                }
+                var minutes = (int)J.N(a, "minutes");
+                if (id != null) ItHistory.Pause(id, minutes < 0 ? null : minutes == 0 ? (long?)0 : UnixMs(DateTime.UtcNow.AddMinutes(Math.Min(1440, minutes))), DateTime.UtcNow);
+                Refresh();
+                return null;
+            }
             case "check":
             {
                 var key = J.S(a, "key");
+                List<string> some;
                 if (key.Length > 0) Again("m:" + key);
+                else if (J.S(a, "tile").Length > 0) // every monitor on one tile
+                {
+                    lock (gate) some = monitorTiles.TryGetValue(J.S(a, "tile"), out some) ? some.ToList() : new List<string>();
+                    foreach (var one in some) Again("m:" + one);
+                }
                 else lock (jobs) foreach (var kv in jobs) if (!kv.Key.StartsWith("nvd:")) kv.Value.Next = DateTime.MinValue;
                 return null;
             }
@@ -1473,6 +1653,217 @@ class ItService : Service
         var b = ip.GetAddressBytes();
         if (b.Length == 4) return b[3] + "." + b[2] + "." + b[1] + "." + b[0] + ".in-addr.arpa";
         return string.Join("", b.Reverse().Select(x => (x & 15).ToString("x") + "." + (x >> 4).ToString("x") + ".")) + "ip6.arpa";
+    }
+}
+
+// ---------- What monitors and services did before, kept in data\it-history.json ----------
+// Monitors: checks answered out of checks made, by hour (a day of them) and by day (30). Services: their last ten
+// incidents. Monitors are named by their hash only, so no host or address is written down.
+static class ItHistory
+{
+    class Count { public int Ok, All; }
+    class Marks { public SortedDictionary<long, Count> Hours = new SortedDictionary<long, Count>(), Days = new SortedDictionary<long, Count>(); public int Told; } // Told: the certificate pop-up last shown (14 or 3 days), 0 for none
+    class Incident { public long From, To, Seen; public bool AtLeast; public string Text; }
+    static readonly object gate = new object();
+    static readonly string file = Path.Combine(Store.Dir, "it-history.json");
+    static Dictionary<string, Marks> monitors;
+    static Dictionary<string, List<Incident>> services;
+    static readonly Dictionary<string, long> pauses = new Dictionary<string, long>(); // "m:" or "s:" and its id -> until when, 0 until it is back
+    static readonly HashSet<string> answered = new HashSet<string>(); // services heard from since the start
+    static DateTime saved = DateTime.UtcNow;
+    static bool unread; // the file is there but could not be read: tried again at the next use
+
+    static long Ms(DateTime d) { return (long)(d - new DateTime(1970, 1, 1)).TotalMilliseconds; }
+
+    static void Load()
+    {
+        if (monitors != null && !unread) return;
+        object j;
+        try { j = KeptFile.Read(file); unread = false; }
+        catch (Exception e)
+        {
+            if (!unread) Log.Write("it: the history could not be read: " + e.GetType().Name);
+            unread = true;
+            if (monitors != null) return;
+            j = null;
+        }
+        monitors = new Dictionary<string, Marks>();
+        services = new Dictionary<string, List<Incident>>();
+        pauses.Clear();
+        try
+        {
+            foreach (var m in (J.Get(j, "monitors") as IDictionary<string, object>) ?? new Dictionary<string, object>())
+                monitors[m.Key] = new Marks { Hours = Counts(J.A(m.Value, "h")), Days = Counts(J.A(m.Value, "d")), Told = (int)J.N(m.Value, "t") };
+            foreach (var p in (J.Get(j, "pauses") as IDictionary<string, object>) ?? new Dictionary<string, object>()) pauses[p.Key] = Convert.ToInt64(p.Value);
+            foreach (var s in (J.Get(j, "services") as IDictionary<string, object>) ?? new Dictionary<string, object>())
+                services[s.Key] = ((s.Value as object[]) ?? new object[0]).Select(x => new Incident { From = (long)J.N(x, "from"), To = (long)J.N(x, "to"), Seen = (long)J.N(x, "seen"), AtLeast = J.B(x, "atLeast"), Text = J.S(x, "text") }).ToList();
+        }
+        catch (Exception e) { Log.Write("it: the history could not be read: " + e.GetType().Name); }
+    }
+
+    static SortedDictionary<long, Count> Counts(object[] list)
+    {
+        var all = new SortedDictionary<long, Count>();
+        foreach (var x in list) all[(long)J.N(x, "0")] = new Count { Ok = (int)J.N(x, "1"), All = (int)J.N(x, "2") };
+        return all;
+    }
+
+    static void Add(SortedDictionary<long, Count> all, long slot, int keep, bool ok)
+    {
+        Count c;
+        if (!all.TryGetValue(slot, out c)) all[slot] = c = new Count();
+        c.All++;
+        if (ok) c.Ok++;
+        foreach (var old in all.Keys.Where(k => k <= slot - keep).ToList()) all.Remove(old);
+    }
+
+    public static void Check(string key, bool ok, DateTime now)
+    {
+        lock (gate)
+        {
+            Load();
+            Marks m;
+            if (!monitors.TryGetValue(key, out m)) monitors[key] = m = new Marks();
+            Add(m.Hours, Ms(now) / 3600000, 24, ok);
+            Add(m.Days, Ms(now) / 86400000, 30, ok);
+            Save(now, false);
+        }
+    }
+
+    // Pop-ups held back while somebody is working on it. Kept over a restart; never for ever.
+    public static long? Paused(string id) { lock (gate) { Load(); long until; return pauses.TryGetValue(id, out until) ? until : (long?)null; } }
+
+    public static void Pause(string id, long? until, DateTime now)
+    {
+        lock (gate) { Load(); if (until == null) pauses.Remove(id); else pauses[id] = until.Value; Save(now, true); }
+    }
+
+    public static List<string> PausesOver(DateTime now)
+    {
+        lock (gate)
+        {
+            Load();
+            if (pauses.Count == 0) return none;
+            var over = pauses.Where(p => p.Value > 0 && p.Value <= Ms(now)).Select(p => p.Key).ToList();
+            foreach (var id in over) pauses.Remove(id);
+            if (over.Count > 0) Save(now, true);
+            return over;
+        }
+    }
+    static readonly List<string> none = new List<string>();
+
+    // Whether to speak up about a certificate: once under 14 days and once at 3, kept so a restart does not repeat it. A
+    // renewed certificate starts afresh.
+    public static bool CertDue(string key, int days, DateTime now)
+    {
+        lock (gate)
+        {
+            Load();
+            Marks m;
+            if (!monitors.TryGetValue(key, out m)) monitors[key] = m = new Marks();
+            int stage = days <= 3 ? 3 : days < 14 ? 14 : 0;
+            if (stage == 0) { m.Told = 0; return false; }
+            if (m.Told != 0 && m.Told <= stage) return false;
+            m.Told = stage;
+            Save(now, true);
+            return true;
+        }
+    }
+
+    // A service having trouble, or not. How long is only exact when both ends were seen here.
+    public static void Service(string id, bool bad, string text, DateTime now)
+    {
+        lock (gate)
+        {
+            Load();
+            List<Incident> list;
+            if (!services.TryGetValue(id, out list)) services[id] = list = new List<Incident>();
+            var open = list.FirstOrDefault(x => x.To == 0);
+            var at = Ms(now);
+            bool changed = false;
+            // Not looked at for half an hour (the app was closed, or the tile off the panel): it may have ended in between.
+            bool gap = open != null && at - open.Seen > 30 * 60000;
+            if (bad && open == null) { list.Insert(0, new Incident { From = at, Seen = at, AtLeast = !answered.Contains(id), Text = text }); changed = true; }
+            else if (bad) { if (gap) open.AtLeast = true; open.Seen = at; open.Text = text; }
+            else if (open != null) { open.To = gap ? open.Seen : at; if (gap) open.AtLeast = true; changed = true; }
+            answered.Add(id);
+            while (list.Count > 10) list.RemoveAt(10);
+            Save(now, changed);
+        }
+    }
+
+    // Percentages with how many checks they stand on, so a short history is never shown as a full month.
+    public static object Uptime(string key, DateTime now)
+    {
+        lock (gate)
+        {
+            Load();
+            Marks m;
+            if (!monitors.TryGetValue(key, out m)) return null;
+            var hours = m.Hours.Where(x => x.Key > Ms(now) / 3600000 - 24).ToList();
+            var days = m.Days.Where(x => x.Key > Ms(now) / 86400000 - 30).ToList();
+            int all = hours.Sum(x => x.Value.All), long_ = days.Sum(x => x.Value.All);
+            if (long_ == 0) return null;
+            return J.O("day", all == 0 ? null : (object)Percent(hours.Sum(x => x.Value.Ok), all), "dayChecks", all, "hours", all == 0 ? 0 : Ms(now) / 3600000 - hours[0].Key + 1,
+                "month", Percent(days.Sum(x => x.Value.Ok), long_), "monthChecks", long_, "days", Ms(now) / 86400000 - days[0].Key + 1);
+        }
+    }
+
+    // Rounded down, so 100 means every check was answered.
+    static double Percent(int ok, int all) { return Math.Floor(ok * 1000.0 / all) / 10; }
+
+    public static object[] Incidents(string id)
+    {
+        lock (gate)
+        {
+            Load();
+            List<Incident> list;
+            return !services.TryGetValue(id, out list) ? new object[0] : list.Select(x => (object)J.O("from", x.From, "to", x.To == 0 ? null : (object)x.To, "atLeast", x.AtLeast, "text", x.Text)).ToArray();
+        }
+    }
+
+    // Every ten minutes at most, or at once when an incident starts or ends.
+    static void Save(DateTime now, bool atOnce)
+    {
+        if (!atOnce && (now - saved).TotalMinutes < 10) return;
+        saved = now;
+        if (unread) return; // what is on disk could not be read: never written over
+        // Monitors not checked for 30 days are gone from the tiles. Domains and support dates have no checks, only what was told.
+        foreach (var gone in monitors.Where(m => m.Value.Told == 0 && (m.Value.Days.Count == 0 || m.Value.Days.Keys.Last() < Ms(now) / 86400000 - 30)).Select(m => m.Key).ToList()) monitors.Remove(gone);
+        Func<SortedDictionary<long, Count>, object[]> list = all => all.Select(x => (object)new object[] { x.Key, x.Value.Ok, x.Value.All }).ToArray();
+        var text = J.Text(J.O("pauses", pauses.ToDictionary(p => p.Key, p => (object)p.Value), "monitors", monitors.ToDictionary(m => m.Key, m => (object)J.O("h", list(m.Value.Hours), "d", list(m.Value.Days), "t", m.Value.Told)),
+            "services", services.ToDictionary(s => s.Key, s => (object)s.Value.Select(x => (object)J.O("from", x.From, "to", x.To, "seen", x.Seen, "atLeast", x.AtLeast, "text", x.Text)).ToArray())));
+        try
+        {
+            File.WriteAllText(file + ".new", text);
+            if (File.Exists(file)) File.Replace(file + ".new", file, null); else File.Move(file + ".new", file);
+        }
+        catch (Exception e) { Log.Write("it: the history could not be saved: " + e.GetType().Name); }
+    }
+
+    internal static void Reread(DateTime now) { lock (gate) { Load(); Save(now, true); monitors = null; answered.Clear(); } } // for the tests: as after a restart
+}
+
+// ---------- A file of the person's own, read so that a bad moment never costs them it ----------
+// Null when there is none. Throws when it is there but cannot be read just now (in use, no rights): the caller must not
+// save until it could. A file with nonsense in it (needs: a list it must hold) is kept beside it as .broken; the copy from
+// the save before (.bak) is used then, or a new one may be started.
+static class KeptFile
+{
+    internal static object Read(string file, string needs = null)
+    {
+        if (!File.Exists(file)) return null;
+        var data = Parse(File.ReadAllText(file), needs);
+        if (data != null) return data;
+        File.Copy(file, file + ".broken", true);
+        if (File.Exists(file + ".bak")) data = Parse(File.ReadAllText(file + ".bak"), needs);
+        Log.Write(Path.GetFileName(file) + " could not be understood, kept as " + Path.GetFileName(file) + ".broken" + (data == null ? "" : "; the copy before it is used"));
+        return data;
+    }
+    static object Parse(string text, string needs)
+    {
+        try { var d = J.Parse(text) as Dictionary<string, object>; return d == null || needs != null && J.Get(d, needs) == null ? null : d; }
+        catch (Exception) { return null; }
     }
 }
 

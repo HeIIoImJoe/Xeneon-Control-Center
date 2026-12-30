@@ -77,6 +77,7 @@ const ST_FILTERS = {
   first: { label: 'First-timers', test: (m) => m.kind === 'msg' && !!m.first },
   links: { label: 'Links', test: (m) => m.kind === 'msg' && /https?:\/\/|www\.|\b[\w-]+\.(?:com|tv|gg|net|org|io|ly|me|co|xyz|app|link)\b/i.test(m.text || '') },
   mentions: { label: 'Mentions', test: (m) => m.kind === 'msg' && !!m.hit },
+  questions: { label: 'Questions', test: (m) => m.kind === 'msg' && /[?？]/.test((m.text || '').replace(/https?:\/\/\S+/g, '')) },
   flagged: { label: 'Flagged', test: (m) => m.kind === 'msg' && !!m.flag }
 };
 
@@ -153,7 +154,7 @@ function stConfirmButton(label, again, cls, run) {
 
 const ST_TIMEOUTS = [[60, '60 s'], [600, '10 min'], [3600, '1 h'], [86400, '24 h']];
 
-function stModCard(msg, layered) {
+function stModCard(msg, layered, keep) {
   const { p, ch, key } = msg;
   const { close, body } = stSheet(msg.user + ' in ' + ch, !!layered);
   const pic = h('img.stCardPic', { alt: '' });
@@ -163,6 +164,9 @@ function stModCard(msg, layered) {
     h('div.stCardWho', null, h('b', null, msg.user, ' ', h('span.stSite', { 'data-site': p }, ST_SITES[p])), facts)));
   body.append(h('div.stSaid', null, h('span.stTime', null, new Date(msg.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), ' ',
     ...stParts(msg.parts || [msg.text]), msg.first ? h('span.stFirst', null, 'First message') : null, msg.flag ? h('span.stFlagTag', null, 'Blocked term: ' + msg.flag) : null));
+
+  if (keep && msg.kind === 'msg') body.append(h('div.stCardRow', null, stIsKept(msg) ? h('button.pill.quiet.stKeep', { onclick: () => { stAnswered(msg); close(); } }, icon('check'), h('span', null, 'Answered'))
+    : h('button.pill.stKeep', { onclick: () => { stKept.push(msg); stEmit({ type: 'kept' }); close(); } }, icon('pin'), h('span', null, 'Keep to answer'))));
 
   // Moderation, for a channel the person moderates, each action only when the sign-in allows it.
   if (stCanMod(p, ch)) {
@@ -280,7 +284,7 @@ function stDrawModBar(ctx) {
   const parts = [];
   if (ctx.modView) {
     parts.push(h('div.stFilters.hStrip', null, h('button.chip' + (!ctx.filter ? '.on' : ''), { onclick: () => ctx.setFilter('') }, 'All'),
-      ...Object.entries(ST_FILTERS).map(([k, f]) => h('button.chip' + (ctx.filter === k ? '.on' : ''), { onclick: () => ctx.setFilter(ctx.filter === k ? '' : k) }, f.label))));
+      ...Object.entries(ST_FILTERS).filter(([k]) => k !== 'questions').map(([k, f]) => h('button.chip' + (ctx.filter === k ? '.on' : ''), { onclick: () => ctx.setFilter(ctx.filter === k ? '' : k) }, f.label))));
   }
   if (mods.length) {
     const sites = [...new Set(mods.map((c) => c.p))];
@@ -290,6 +294,52 @@ function stDrawModBar(ctx) {
   ctx.bar.replaceChildren(...parts);
   ctx.held.hidden = !held.length;
   ctx.held.replaceChildren(...held.slice(0, 3).map(stHeldCard), ...(held.length > 3 ? [h('button.pill.quiet', { onclick: () => stTools('twitch', held[0].ch, ctx.layered()) }, held.length - 3 + ' more held')] : []));
+}
+
+/* ---------- In a wide chat tile's header: chat modes, Clip and Marker, for one Twitch channel ---------- */
+
+const ST_MODES = [['slow_mode', 'Slow', 'Slow mode', { slow_mode_wait_time: 30 }], ['follower_mode', 'Followers', 'Followers-only chat', { follower_mode_duration: 0 }], ['emote_mode', 'Emotes', 'Emote-only chat', {}]];
+const stModesNow = new Map(); // channel -> { at, cur }: asked for when the tile appears and every 2 minutes while it shows
+function stHeadTools(ch) {
+  const node = h('div.stHeadTools');
+  let key = '', asking = false;
+  const read = async () => {
+    asking = true;
+    const had = stModesNow.get(ch) || {};
+    stModesNow.set(ch, { at: Date.now(), cur: had.cur });
+    try { stModesNow.set(ch, { at: Date.now(), cur: (await api('do', { service: 'streams', action: 'chatSettings', args: { channel: ch } })).result || had.cur }); } catch (e) { /* the switches wait for the next answer */ }
+    asking = false;
+    update();
+  };
+  const flip = async (field, words, extra) => {
+    const cur = (stModesNow.get(ch) || {}).cur, on = !cur[field];
+    if (!await stModAct('twitch', ch, 'settings', { settings: { [field]: on, ...(on ? extra : {}) } })) return;
+    cur[field] = on;
+    toast(words + (on ? ' is on' + (field === 'slow_mode' ? ', 30 seconds' : '') + '.' : ' is off.'));
+    update();
+  };
+  // A clip is public on Twitch, so it takes a second tap.
+  const clip = stConfirmButton('Clip', 'Tap to clip', '.quiet', async () => {
+    const r = await act('streams', 'clip', { channel: ch });
+    if (!r) return;
+    toast('Clip made on Twitch.');
+    if (r.url) openSheet('Clip made', async () => [{ heading: 'It is on Twitch', note: 'Twitch publishes it as it is unless you trim it' }, { title: 'Trim it in your browser', icon: 'open', tap: () => act('streams', 'open', { url: r.url }) }]);
+  });
+  const marker = h('button.pill.quiet', { onclick: async () => { if (await act('streams', 'marker', {}) !== undefined) toast('Marker added to your stream.'); } }, 'Marker');
+  return {
+    node,
+    update(live) {
+      if (live === undefined) live = this.live; else this.live = live;
+      const s = stData(), may = stMayDo('twitch', ch, 'settings'), now = stModesNow.get(ch);
+      if (may && !asking && !document.hidden && (!now || Date.now() - now.at > 120000)) read();
+      const cur = may && now && now.cur;
+      const canClip = live && stHas('twitch', 'clips:edit'), canMark = live && stHas('twitch', 'channel:manage:broadcast') && ch === String((s.twitch || {}).login || '').toLowerCase();
+      const next = JSON.stringify([cur && ST_MODES.map(([f]) => !!cur[f]), canClip, canMark]);
+      if (next === key) return;
+      key = next;
+      node.replaceChildren(...(cur ? ST_MODES.map(([f, word, words, extra]) => h('button.chip' + (cur[f] ? '.on' : ''), { 'aria-label': words, 'aria-pressed': String(!!cur[f]), onclick: () => flip(f, words, extra) }, word)) : []), ...(canClip ? [clip] : []), ...(canMark ? [marker] : []));
+    }
+  };
 }
 
 /* ---------- A channel's tools ---------- */
@@ -311,7 +361,11 @@ function stTools(p, ch, layered) {
       (async () => {
         let cur;
         try { cur = (await api('do', { service: 'streams', action: 'chatSettings', args: { channel: ch } })).result || {}; } catch (e) { return box.replaceChildren(h('span.sub', null, e.message)); }
-        const set = async (patch, input, back) => { if (!await stModAct(p, ch, 'settings', { settings: patch })) back(); };
+        const set = async (patch, input, back) => {
+          if (!await stModAct(p, ch, 'settings', { settings: patch })) return back();
+          Object.assign(cur, patch); // the header's chips follow at once (stHeadTools)
+          stModesNow.set(ch, { at: Date.now(), cur: { ...cur } });
+        };
         const toggle = (field, label, extra) => {
           const input = h('input', { type: 'checkbox', checked: !!cur[field] });
           input.onchange = () => set({ [field]: input.checked, ...(extra && input.checked ? { [extra.field]: Number(extra.select.value) } : {}) }, input, () => { input.checked = !input.checked; });
@@ -334,9 +388,15 @@ function stTools(p, ch, layered) {
       section('Shoutout', 'Shows their channel to your chat (the stream must be live)', h('div.stCardRow', null, to,
         h('button.pill', { onclick: async () => { const n = stName(to.value); if (!n) return toast('Type a channel name.'); if (await stModAct(p, ch, 'shoutout', { to: n })) toast('Shoutout sent for ' + n + '.'); } }, 'Shout out')));
     }
+    if (ch === stMe() && stHas('twitch', 'channel:manage:broadcast')) section('Your stream', 'What everyone sees on Twitch', h('div.stCardRow', null, h('button.pill.stTitleBtn', { onclick: () => stTitleSheet() }, icon('edit'), h('span', null, 'Title and category'))));
+    if (ch === stMe() && stSwitched('polls')) section('Poll', 'For Twitch affiliates and partners', h('div.stCardRow', null, h('button.pill.stPollBtn', { onclick: () => stPollSheet() }, icon('list'), h('span', null, 'Open polls'))));
     if (may('raid') && ch === String(s.twitch.login || '').toLowerCase()) {
+      // Pinned and followed people who are live now, most viewers first: a tap, then a second tap.
+      const near = [...(s.live || []), ...(s.follows || [])].filter((e, i, all) => e.p === 'twitch' && e.name !== ch && all.findIndex((x) => x.p === e.p && x.name === e.name) === i).sort((a, b) => b.viewers - a.viewers);
+      const raid = async (n) => { if (await stModAct(p, ch, 'raid', { to: n })) toast('Raid to ' + n + ' is starting: Twitch counts down before it goes.'); };
       const to = h('input', { type: 'text', placeholder: 'Channel to raid', 'aria-label': 'Channel to raid', autocomplete: 'off' });
-      section('Raid', 'From your own channel', h('div.stCardRow', null, to,
+      section('Raid', 'From your own channel', near.length ? h('div.stCardRow.stRaids', null, ...near.slice(0, 6).map((e) => stConfirmButton([e.display || e.name, e.game, stViewers(e.viewers)].filter(Boolean).join(' · '), 'Tap again to raid ' + (e.display || e.name), '.quiet', () => raid(e.name))),
+        near.length > 6 ? h('span.sub', null, '+' + (near.length - 6) + ' more live: type the name') : null) : '', h('div.stCardRow', null, to,
         stConfirmButton('Start raid', 'Tap again to raid', '', async () => { const n = stName(to.value); if (!n) return toast('Type a channel name.'); if (await stModAct(p, ch, 'raid', { to: n })) toast('Raid to ' + n + ' is starting: Twitch counts down.'); }),
         h('button.pill.quiet', { onclick: async () => { if (await stModAct(p, ch, 'cancelRaid', {})) toast('Raid cancelled.'); } }, 'Cancel raid')));
     }
@@ -391,4 +451,211 @@ async function stModLog(ch) {
     h('span', null, (words[x.what] || x.what) + ' ' + (x.user || x.to || '') + (x.what === 'timeout' && x.seconds ? ' for ' + stDuration(x.seconds) : '') + (x.reason ? ' (' + x.reason + ')' : '')),
     h('span.sub', null, ST_SITES[x.p] + ' · ' + x.ch + ' · as ' + (x.as || '?') + (x.auto ? ' · auto rule' : '') + (x.error ? ' · failed: ' + x.error : ''))))
     : [h('p.sub', null, 'Nothing yet.')]));
+}
+
+/* ---------- Questions to answer, ready messages and the next ad: a line of chips over (and under) a chat ---------- */
+
+// Messages kept from their card, until answered or half a day old. In memory only: chat is never written to disk.
+let stKept = [];
+const stIsKept = (msg) => stKept.some((m) => m.key === msg.key && m.id === msg.id);
+function stAnswered(msg) {
+  stKept = stKept.filter((m) => !(m.key === msg.key && m.id === msg.id));
+  stEmit({ type: 'kept' });
+  stUndoBar('Answered: ' + msg.user, () => { stKept.push(msg); stKept.sort((a, b) => a.at - b.at); stEmit({ type: 'kept' }); });
+}
+
+function stKeptSheet(keys, layered) {
+  const { close, body } = stSheet('To answer', !!layered);
+  const draw = () => {
+    const mine = stKept.filter((m) => keys.includes(m.key));
+    if (!mine.length) return close();
+    body.replaceChildren(...mine.map((m) => h('div.stHeld', null, h('div.stHeldText', null, h('b', null, m.user), ': ', m.text, h('span.sub', null, ' · ' + (keys.length > 1 ? m.ch + ' · ' : '') + stAgo(m.at))),
+      h('button.pill.ok', { onclick: () => { stAnswered(m); draw(); } }, icon('check'), h('span', null, 'Answered')))));
+  };
+  draw();
+}
+
+// ctx: { strip, t, shown, filter, setFilter, layered }
+function stDrawStrip(ctx) {
+  const { strip, t } = ctx;
+  if (stKept.length) stKept = stKept.filter((m) => Date.now() - m.at < 12 * 3600000);
+  const kept = t.keep ? stKept.filter((m) => ctx.shown.includes(m.key)) : [], ads = !!t.ads && stShowsMe(t);
+  const ad = ads ? stAdWords() : '', allow = ads && !stHas('twitch', 'channel:read:ads'), snooze = ad && stAds.at > Date.now() && stAds.snoozes > 0 && stHas('twitch', 'channel:manage:ads');
+  strip.hidden = !(t.keep && ctx.shown.length) && !ad && !allow;
+  const sig = JSON.stringify([!!t.keep, kept.map((m) => m.id), ctx.filter, ad && 1, !!snooze, allow, strip.hidden]);
+  if (strip.dataset.sig !== sig) {
+    strip.dataset.sig = sig;
+    strip.replaceChildren(...[
+      ad ? h('span.chip.stAd', null, ad) : null,
+      snooze ? h('button.chip.stSnooze', { onclick: async (e) => { e.target.disabled = true; const r = await act('streams', 'adSnooze', {}); if (r) { stAdTook(r); toast('The next ad is put off by 5 minutes.'); } stEmit({ type: 'kept' }); } }, 'Snooze 5 min') : null,
+      allow ? h('button.chip', { onclick: () => stAllowSheet('ads', ctx.layered()) }, 'Set up ads') : null,
+      t.keep ? h('button.chip' + (ctx.filter === 'questions' ? '.on' : ''), { 'aria-pressed': String(ctx.filter === 'questions'), 'aria-label': 'Only messages with a question mark', onclick: () => ctx.setFilter(ctx.filter === 'questions' ? '' : 'questions') }, 'Questions') : null,
+      kept.length ? h('button.chip.stToAnswer', { onclick: () => stKeptSheet(ctx.shown, ctx.layered()) }, h('b', null, kept[0].user + ': '), h('span.stOne', null, kept[0].text), kept.length > 1 ? h('span', null, '+' + (kept.length - 1) + ' more') : null) : null
+    ].filter(Boolean));
+  } else if (ad) setText(strip.querySelector('.stAd'), ad);
+}
+
+// The person's own lines, each sent by a second tap and never by itself. to: null where they cannot send.
+const stReadyLines = (t) => String(t.lines || '').split('|').map((x) => x.trim().slice(0, 500)).filter(Boolean).slice(0, 8);
+function stDrawReady(box, t, to) {
+  const lines = to ? stReadyLines(t) : [], sig = lines.length ? to.p + ':' + to.name + '|' + lines.join('|') : '';
+  if ((box.dataset.sig || '') === sig) return;
+  box.dataset.sig = sig;
+  box.hidden = !lines.length;
+  box.replaceChildren(...lines.map((text) => stConfirmButton(text, 'Tap again to send to ' + to.name, '.quiet.stReady', async () => { if (await act('streams', 'send', { p: to.p, channel: to.name, text })) toast('Sent to ' + to.name + '.'); })));
+}
+
+/* ---------- New followers of the person's own channel (the companion hears them from Twitch: StreamsMod.cs) ---------- */
+
+// Five lines a minute at most; the rest are counted into one, so a crowd of bots does not push the chat away.
+const stFollowed = { seen: new Set(), from: Date.now(), times: [], more: 0 };
+function stFollowLine(id, words) {
+  const ch = stMe();
+  stArrive({ type: 'line', p: 'twitch', ch, key: 'twitch:' + ch, id: 'follow-' + id, at: Date.now(), kind: 'follow', login: '', user: '', uid: '', color: '', badges: [], system: words, viewers: 0, parts: [], text: '' });
+}
+setInterval(() => {
+  try {
+    if (!S.config || !S.data) return;
+    const f = stFollowed, now = Date.now(), list = (stData().twitch || {}).followers || [];
+    f.times = f.times.filter((x) => now - x < 60000);
+    for (const x of list) {
+      if (f.seen.has(x.id)) continue;
+      f.seen.add(x.id);
+      if (x.at < f.from || x.ch !== stMe()) continue;
+      if (f.times.length >= 5) { f.more++; continue; }
+      f.times.push(now);
+      stFollowLine(x.id, x.user + ' followed');
+    }
+    if (f.more && !f.times.length) { stFollowLine(now, f.more + (f.more === 1 ? ' more person followed' : ' more people followed')); f.more = 0; }
+    if (f.seen.size > 500) f.seen = new Set(list.map((x) => x.id));
+  } catch (e) { console.error(e); }
+}, 3000);
+
+/* ---------- Polls and ads: one more permission each, asked for only from here ---------- */
+
+const ST_MORE = { polls: { scope: 'channel:manage:polls', what: 'Polls', words: 'start, watch and end polls on your channel' }, ads: { scope: 'channel:read:ads', what: 'Ads', words: 'see when your next ad runs, and put it off' } };
+// The sign-in that adds one permission. Everything the present sign-in can do keeps working, whatever is chosen here.
+function stAllowBox(kind, done) {
+  const m = ST_MORE[kind], code = h('p.sub'), box = h('div.stAllow', null, h('b', null, m.what + ' need one more permission from Twitch'), h('span.sub', null, 'It lets this app ' + m.words + '. Twitch offers it only to affiliates and partners. Your present sign-in keeps working if you leave it.'),
+    h('div.stCardRow', null, h('button.pill', { onclick: async () => { if (await act('streams', 'twitchSignIn', { tools: true, more: [kind] }) !== undefined) toast('Twitch opened in your browser. Enter the code shown here.'); } }, icon('open'), h('span', null, 'Allow on Twitch'))), code);
+  const timer = setInterval(() => {
+    if (!box.isConnected || $('sheet').hidden) return clearInterval(timer);
+    if (stHas('twitch', m.scope)) { clearInterval(timer); return done(); }
+    const tw = stData().twitch || {};
+    setText(code, tw.code ? 'Your code: ' + tw.code : tw.codeProblem || '');
+  }, 1000);
+  return box;
+}
+function stAllowSheet(kind, layered) {
+  const { close, body } = stSheet(ST_MORE[kind].what, !!layered);
+  body.append(stAllowBox(kind, () => { close(); toast(ST_MORE[kind].what + ' are ready.'); }));
+}
+
+// The next ad: asked for every 5 minutes while something shows it (Twitch answers "none" when the channel is not live).
+const stAds = { at: 0, secs: 0, snoozes: 0, asked: 0 };
+const stAdTook = (r) => Object.assign(stAds, { at: r.at || 0, secs: r.secs || 0, snoozes: r.snoozes || 0, asked: Date.now() });
+function stAdWords() {
+  if (!stHas('twitch', 'channel:read:ads')) return '';
+  const now = Date.now(), over = stAds.at && now > stAds.at + stAds.secs * 1000;
+  if (!document.hidden && now - stAds.asked > (over ? 60000 : 300000)) {
+    stAds.asked = now;
+    api('do', { service: 'streams', action: 'ads', args: {} }).then((r) => { if (r && r.result) stAdTook(r.result); }).catch((e) => { stAds.at = 0; console.warn('ads:', e && e.message); });
+  }
+  if (!stAds.at || over) return '';
+  const left = Math.ceil((stAds.at - now) / 1000);
+  return left <= 0 ? 'Ad now' : left >= 3600 ? 'Ad in ' + Math.floor(left / 3600) + ' h ' + Math.floor(left / 60) % 60 + ' min' : 'Ad in ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+}
+
+function stPollSheet(layered) {
+  const { close, body } = stSheet('Poll', !!layered);
+  if (!stHas('twitch', 'channel:manage:polls')) return body.append(stAllowBox('polls', () => { close(); stPollSheet(layered); }));
+  let timer = 0;
+  const show = (poll) => {
+    const all = poll.choices.reduce((n, c) => n + c.votes, 0), most = Math.max(...poll.choices.map((c) => c.votes)), left = Math.max(0, Math.ceil((poll.until - Date.now()) / 1000));
+    const box = h('div.stPoll', null, h('b', null, poll.title), h('span.sub', null, all + (all === 1 ? ' vote' : ' votes') + (poll.on ? left ? ' · ' + stDuration(left) + ' left' : ' · ending' : ' · ended')),
+      ...poll.choices.map((c) => { const pc = all ? Math.round(c.votes / all * 100) : 0; return h('div.stBarRow' + (all && c.votes === most ? '.lead' : ''), null, h('i', { style: { width: pc + '%' } }), h('span', null, c.title), h('b', null, pc + '%')); }),
+      h('div.stCardRow', null, poll.on ? stConfirmButton('End poll', 'Tap again to end it for everyone', '.quiet', async () => { const r = await act('streams', 'pollEnd', { id: poll.id }); if (r) { clearInterval(timer); timer = 0; show(r); } })
+        : h('button.pill', { onclick: form }, 'New poll')));
+    body.replaceChildren(box);
+    if (poll.on && !timer) timer = setInterval(async () => { // only while the poll runs and this shows
+      if (!body.isConnected || $('sheet').hidden) { clearInterval(timer); timer = 0; return; }
+      if (document.hidden) return;
+      try { const r = (await api('do', { service: 'streams', action: 'pollNow' })).result; if (r && r.id === poll.id && timer) { if (!r.on) { clearInterval(timer); timer = 0; } if (!body.querySelector('.armed')) show(r); } } catch (e) { /* the next one answers */ }
+    }, 5000);
+  };
+  function form() {
+    const title = h('input', { type: 'text', maxLength: 60, placeholder: 'Your question', 'aria-label': 'Question', autocomplete: 'off' });
+    const answers = [0, 1, 2, 3, 4].map((i) => h('input', { type: 'text', maxLength: 25, placeholder: 'Answer ' + (i + 1) + (i > 1 ? ' (optional)' : ''), 'aria-label': 'Answer ' + (i + 1), autocomplete: 'off' }));
+    const secs = h('select', { 'aria-label': 'How long' }, ...[[60, '1 minute'], [120, '2 minutes'], [300, '5 minutes'], [600, '10 minutes']].map(([n, l]) => h('option', { value: n, selected: n === 120 }, l)));
+    const fill = (x) => { title.value = x.title; answers.forEach((a, i) => { a.value = x.choices[i] || ''; }); secs.value = String(x.seconds || 120); };
+    const start = stConfirmButton('Start poll', 'Tap again to start it', '.stPollGo', async () => {
+      const x = { title: title.value.trim(), choices: answers.map((a) => a.value.trim()).filter(Boolean), seconds: Number(secs.value) };
+      if (!x.title || x.choices.length < 2) return toast('A poll needs a question and at least 2 answers.');
+      const r = await act('streams', 'poll', x);
+      if (!r) return;
+      stCfg().polls = [x, ...(stCfg().polls || []).filter((y) => y.title !== x.title)].slice(0, 6);
+      save();
+      show(r);
+    });
+    const had = stCfg().polls || [];
+    body.replaceChildren(...[had.length ? h('div.rowHead', null, h('b', null, 'Used before'), h('span.sub', null, 'A tap fills it in')) : null,
+      had.length ? h('div.stCardRow', null, ...had.map((x) => h('button.pill.quiet', { onclick: () => fill(x) }, x.title))) : null,
+      h('div.stForm', null, title, ...answers, h('div.stCardRow', null, secs, start))].filter(Boolean));
+  }
+  form();
+  // One already running (started here or elsewhere) shows instead.
+  api('do', { service: 'streams', action: 'pollNow' }).then((r) => { if (r && r.result && r.result.on && body.isConnected) show(r.result); }).catch((e) => { if (body.isConnected) body.prepend(h('p.sub.stPollNo', null, e.message)); });
+}
+
+/* ---------- The person's own title and category ---------- */
+
+// For OBS's "Ready to go live?" card: null until Twitch has answered, and for anyone not signed in to Twitch.
+const stMine = { at: 0, cur: null, no: '' };
+async function stMyRead() {
+  stMine.at = Date.now();
+  try { stMine.cur = (await api('do', { service: 'streams', action: 'myStream' })).result || null; stMine.no = ''; } catch (e) { stMine.cur = null; stMine.no = /sign in/i.test(e.message) ? '' : e.message; }
+}
+function stMyInfo() {
+  if (Date.now() - stMine.at > 60000) stMyRead();
+  const edit = () => stTitleSheet(true);
+  return stMine.cur ? { ...stMine.cur, edit } : stMine.no ? { title: 'Your Twitch title could not be read', game: 'Going live still works', edit } : null;
+}
+
+async function stTitleSheet(layered) {
+  const { body } = stSheet('Title and category', layered !== undefined ? layered : true);
+  body.append(h('p.sub', null, 'Asking Twitch...'));
+  await stMyRead();
+  if (!body.isConnected) return;
+  if (!stMine.cur) return body.replaceChildren(h('p', null, stMine.no || 'Sign in to Twitch with chat tools ticked, under Connections, to change these here.'));
+  let game = { id: stMine.cur.gameId, name: stMine.cur.game };
+  const title = h('input', { type: 'text', maxLength: 140, value: stMine.cur.title || '', placeholder: 'Title', 'aria-label': 'Title', autocomplete: 'off' });
+  const find = h('input', { type: 'text', placeholder: 'Find a game or category', 'aria-label': 'Find a category', autocomplete: 'off' }), found = h('div.stCardRow'), now = h('span.stGame'), pairs = h('div.stPairs');
+  const pick = (g) => { game = g; setText(now, g.name || 'No category'); found.replaceChildren(); find.value = ''; };
+  const look = async (text) => {
+    if (!text.trim()) return toast('Type a game or category.');
+    const list = await act('streams', 'findCategory', { text });
+    if (list) found.replaceChildren(...(list.length ? list.map((g) => h('button.pill.quiet', { onclick: () => pick(g) }, g.name)) : [h('span.sub', null, 'Twitch has no category like that.')]));
+  };
+  find.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); look(find.value); } };
+  const front = h('span');
+  const drawPairs = () => {
+    const had = stCfg().titles || [];
+    pairs.replaceChildren(...(had.length ? [h('div.rowHead', null, h('b', null, 'Saved'), h('span.sub', null, 'A tap fills it in'))] : []), ...had.map((x) => h('div.stPair', null,
+      h('button.stPairGo', { onclick: () => { title.value = x.title; pick({ id: x.gameId, name: x.game }); } }, h('b', null, x.title), h('span.sub', null, x.game || 'No category')),
+      h('button.round', { 'aria-label': 'Forget ' + x.title, onclick: () => { stCfg().titles = had.filter((y) => y !== x); save(); drawPairs(); } }, icon('trash')))));
+  };
+  const put = () => ({ title: title.value.trim(), game: game.name || '', gameId: game.id || '' });
+  body.replaceChildren(h('div.stForm', null, title, h('div.stCardRow', null, h('span.sub', null, 'Category'), now), h('div.stCardRow', null, find, h('button.pill.quiet', { onclick: () => look(find.value) }, h('span', null, 'Find')), front), found,
+    h('div.stCardRow', null, stConfirmButton('Change it on Twitch', 'Tap again: everyone sees it', '.stTitleGo', async () => {
+      const x = put();
+      if (!x.title) return toast('Type a title first.');
+      if (await act('streams', 'setStream', { title: x.title, gameId: x.gameId })) { Object.assign(stMine, { cur: x, at: Date.now() }); toast('Your title and category are changed.'); }
+    }), h('button.pill.quiet', { onclick: () => { const x = put(); if (!x.title) return toast('Type a title first.'); stCfg().titles = [x, ...(stCfg().titles || []).filter((y) => y.title !== x.title || y.gameId !== x.gameId)].slice(0, 8); save(); drawPairs(); } }, 'Save this pair'))), pairs);
+  pick(game);
+  drawPairs();
+  // The game in front, if there is one: its name goes to Twitch as a search only when tapped.
+  try {
+    const f = (await api('state?want=foreground')).foreground || {};
+    if (f.game && f.name) front.replaceChildren(h('button.pill.quiet.stFront', { onclick: () => look(f.name) }, 'Playing ' + f.name));
+  } catch (e) { /* only a shortcut */ }
 }

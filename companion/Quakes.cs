@@ -28,11 +28,7 @@ class QuakeService : Service
     public override bool AlwaysOn { get { return AlertTile(); } }
     static bool AlertTile()
     {
-        bool found = false;
-        Action<object> walk = null;
-        walk = t => { if (found || t == null) return; if (J.S(t, "type") == "liveQuakes" && J.B(t, "alert")) found = true; foreach (var c in J.A(t, "tiles")) walk(c); };
-        foreach (var p in J.A(Store.Config, "panels")) foreach (var t in J.A(p, "tiles")) walk(t);
-        return found;
+        return TransportService.LayoutItems().Any(t => J.S(t, "type") == "liveQuakes" && J.B(t, "alert"));
     }
 
     object[] day = null, week = null;

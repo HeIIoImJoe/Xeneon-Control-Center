@@ -52,6 +52,7 @@ class FoodWeb
     public readonly List<Extra> Extras = new List<Extra>();
     readonly Dictionary<string, Devtools> tabs = new Dictionary<string, Devtools>();
     DateTime foodNext = DateTime.MinValue;
+    readonly HashSet<string> forget = new HashSet<string>(); // sites signed out of whose sign-in is still to be cleared
 
     public void Start()
     {
@@ -59,13 +60,15 @@ class FoodWeb
         {
             var saved = J.Parse(File.ReadAllText(settingsFile));
             foreach (var s in Sites) if (J.Get(saved, s.Id) is bool) s.Enabled = (bool)J.Get(saved, s.Id);
+            foreach (var id in J.A(saved, "forget")) forget.Add(Convert.ToString(id));
         }
         catch (Exception) { }
+        Extras.Add(new Extra { Name = "food sign out", Wanted = () => { lock (gate) return forget.Count > 0; }, Run = ForgetSignIns });
         AppDomain.CurrentDomain.ProcessExit += (s, e) => KillProfileBrowsers();
         new Thread(Loop) { IsBackground = true, Name = "food websites" }.Start();
     }
 
-    void Save() { try { File.WriteAllText(settingsFile, J.Text(J.O("uber", uber.Enabled, "deliveroo", roo.Enabled))); } catch (Exception) { } }
+    void Save() { try { File.WriteAllText(settingsFile, J.Text(J.O("uber", uber.Enabled, "deliveroo", roo.Enabled, "forget", forget.Cast<object>().ToArray()))); } catch (Exception) { } }
 
     public object State()
     {
@@ -84,6 +87,7 @@ class FoodWeb
         {
             if (signing != null && !signing.HasExited) return;
             s.Enabled = true;
+            forget.Remove(s.Id);
             Save();
         }
         SignInAt(Scrapers.S(s.Id + ".signIn"));
@@ -111,6 +115,9 @@ class FoodWeb
         foodNext = DateTime.MinValue;
         wake.Set();
     }
+
+    // Looks now at what is due, without asking the food sites early.
+    public void Soon() { wake.Set(); }
 
     // Opens a normal Edge window on the companion's profile at a sign-in page; checking resumes once it is closed.
     public void SignInAt(string url)
@@ -144,21 +151,29 @@ class FoodWeb
     {
         var s = Sites.FirstOrDefault(x => x.Id == site);
         if (s == null) return;
-        lock (gate) { s.Enabled = false; s.State = "off"; foreach (var k in orders.Keys.Where(k => k.StartsWith(s.Id + ":")).ToList()) orders.Remove(k); }
+        lock (gate) { forget.Add(s.Id); s.Enabled = false; s.State = "off"; foreach (var k in orders.Keys.Where(k => k.StartsWith(s.Id + ":")).ToList()) orders.Remove(k); }
         Save();
-        try
-        {
-            var tab = s == uber ? uberTab : rooTab;
-            if (tab != null)
-            {
-                var all = J.Get(tab.Call("Network.getAllCookies"), "cookies") as object[];
-                foreach (var c in all ?? new object[0])
-                    if (J.S(c, "domain").Contains(s == uber ? "uber" : "deliveroo"))
-                        tab.Call("Network.deleteCookies", J.O("name", J.S(c, "name"), "domain", J.S(c, "domain"), "path", J.S(c, "path")));
-            }
-        }
-        catch (Exception e) { Log.Write("food " + s.Id + " sign out: " + e.Message); }
+        wake.Set();
         Changed();
+    }
+
+    // Clears the sign-ins of sites signed out of. Run by the hidden browser's own thread, which opens it for this if need be;
+    // the list is saved, so closing the app first only puts it off.
+    int ForgetSignIns()
+    {
+        var tab = TabFor("signout", "about:blank");
+        foreach (var s in Sites)
+        {
+            lock (gate) if (!forget.Contains(s.Id)) continue;
+            foreach (var c in J.Get(tab.Call("Network.getAllCookies"), "cookies") as object[] ?? new object[0])
+                if (J.S(c, "domain").Contains(s.Id))
+                    tab.Call("Network.deleteCookies", J.O("name", J.S(c, "name"), "domain", J.S(c, "domain"), "path", J.S(c, "path")));
+            lock (gate) forget.Remove(s.Id);
+            Save();
+            Log.Write("food " + s.Id + ": signed out");
+        }
+        DropTab("signout");
+        return 60;
     }
 
     // ---------- The hidden browser ----------
@@ -559,14 +574,15 @@ class FoodWeb
         {
             Order o;
             if (!orders.TryGetValue(key, out o)) orders[key] = o = new Order { Key = key, App = app };
-            var changed = o.Stage != stage || o.Title != title || o.Problem != problem || o.Updates.Count == 0;
             // Steps only go forward, so a vague line later on does not send it back.
             var steps = new List<string> { "placed", "preparing", "onway", "arriving", "delivered" };
             if (steps.IndexOf(stage) < steps.IndexOf(o.Stage) && o.Updates.Count > 0) stage = o.Stage;
+            var changed = o.Stage != stage || o.Title != title || o.Problem != problem || o.Updates.Count == 0;
             o.Stage = stage; o.Title = title; o.Text = text; o.Problem = problem; o.Url = url; o.Gone = DateTime.MinValue;
             if (!string.IsNullOrEmpty(place)) o.Place = place;
             if (!string.IsNullOrEmpty(courier)) o.Courier = courier;
             if (eta != null) o.Eta = eta;
+            if (o.Place != null) FoodUsual.Saw(app, o.Place, PageOf("web:" + key));
             if (changed)
             {
                 o.Updated = DateTime.Now;
@@ -598,12 +614,29 @@ class FoodWeb
                 orders.Remove(k);
     }
 
+    // The order's own page: only an https address on the site it was read from, never one the panel names.
+    public string PageOf(string key)
+    {
+        lock (gate)
+        {
+            Order o;
+            return key != null && key.StartsWith("web:") && orders.TryGetValue(key.Substring(4), out o) ? SafePage(o.Url, o.App == "Deliveroo" ? Scrapers.S("deliveroo.site") : Scrapers.S("uber.order").Replace("{id}", "x")) : null;
+        }
+    }
+
+    internal static string SafePage(string url, string site)
+    {
+        Uri u, home;
+        return Uri.TryCreate(url, UriKind.Absolute, out u) && Uri.TryCreate(site, UriKind.Absolute, out home)
+            && u.Scheme == "https" && u.IsDefaultPort && u.UserInfo == "" && u.Host == home.Host ? u.AbsoluteUri : null;
+    }
+
     public object[] Orders()
     {
         var steps = new[] { "placed", "preparing", "onway", "arriving", "delivered" };
         lock (gate)
             return orders.Values.Select(o => (object)J.O("key", "web:" + o.Key, "app", o.App, "stage", o.Stage, "step", Array.IndexOf(steps, o.Stage),
                 "problem", o.Problem, "title", o.Title, "text", o.Text, "place", o.Place, "courier", o.Courier, "eta", o.Eta,
-                "started", FoodService.Ms(o.Started), "updated", FoodService.Ms(o.Updated), "updates", o.Updates.ToArray(), "source", "web")).ToArray();
+                "started", FoodService.Ms(o.Started), "updated", FoodService.Ms(o.Updated), "updates", o.Updates.ToArray(), "source", "web", "page", PageOf("web:" + o.Key) != null)).ToArray();
     }
 }

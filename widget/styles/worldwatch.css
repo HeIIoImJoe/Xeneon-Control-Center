@@ -14,7 +14,7 @@
 .wwBody { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 15em; gap: 14px; }
 .wwTile.narrow .wwBody { grid-template-columns: minmax(0, 1fr) 11em; gap: 10px; }
 .wwTile.noSide .wwBody { grid-template-columns: minmax(0, 1fr); }
-.wwTile.noSide .wwSide, .wwTile.narrow > .top > .sub, .wwTile.narrow .wwLegend, .wwTile.narrow .wwViewBtn > span:not(.icon) { display: none; }
+.wwTile.noSide .wwSide, .wwTile.narrow:not(.wwTrouble) > .top > .sub, .wwTile.narrow .wwLegend, .wwTile.narrow .wwViewBtn > span:not(.icon) { display: none; }
 .wwTile.narrow .wwViewBtn { width: 44px; padding: 0; justify-content: center; }
 .wwMapCol { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
 .wwMapBox { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden;
@@ -30,7 +30,7 @@
 .wwMark.lv0 { opacity: 0.75; }
 .wwMark.ring .core { fill: var(--c); stroke: none; }
 .wwMark.ring .aura { fill: none; stroke: var(--c); stroke-width: 0.45; }
-.wwMark.pulse .aura { transform-box: fill-box; transform-origin: center; animation: ww-pulse 3s ease-out infinite; }
+.wwMark.pulse .aura { transform-box: fill-box; transform-origin: center; animation: ww-pulse 3s ease-out 3; }
 .wwMark.ring.lv0 .aura { animation: none; opacity: 0.6; }
 @keyframes ww-pulse { 0% { transform: scale(0.5); opacity: 1; } 100% { transform: scale(2.1); opacity: 0; } }
 .wwCluster .wwClusterDisc { fill: color-mix(in srgb, var(--c) 72%, #0b0f16); stroke: color-mix(in srgb, var(--c) 40%, #fff); stroke-width: 0.3; }
@@ -205,3 +205,38 @@
 :is(.issTile, .quTile, .wwTile) > .top > .sub { flex: 0 1 auto; min-width: 0; margin-left: auto; padding-left: 8px; }
 /* Narrow tiles hide the status, so the buttons are pushed to the right by the location button itself. */
 :is(.issTile, .quTile).narrow > .top > .wmHomeBtn { margin-left: auto; }
+
+/* One item at a time instead of sliding (tickerStep): the whole strip is its button. The quakes tile's too. */
+/* 44 px to tap, in the room the sliding strip takes. */
+.wwTicker.step { margin: -6px 0; } .quTicker.step { margin: -8px 0; }
+.wwTicker.step, .quTicker.step { height: 44px; mask-image: none; -webkit-mask-image: none; }
+.wwTicker.step > .wwTrack, .quTicker.step > .quTrack { position: static; animation: none; display: block; height: 44px; }
+.wwTicker.step > .wwTrack > *, .quTicker.step > .quTrack > * { display: none; }
+.wwTicker.step > .wwTrack > .on, .quTicker.step > .quTrack > .on { display: flex; align-items: center; gap: 8px; width: 100%; height: 44px; padding: 0 4px; text-align: left; }
+.wwTicker.step .on > span:first-of-type, .quTicker.step .on > span:first-of-type { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wwTicker.step .on > .sub, .quTicker.step .on > .sub { flex: none; }
+
+/* World feed: new since you last touched the screen, and the read later button. */
+.wwItem.isNew > span:first-of-type { font-weight: 700; }
+.wwFeed .wwItem.isNew > .wwDot { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wwLaterBtn { flex: none; display: inline-flex; align-items: center; gap: 6px; min-width: 44px; height: 44px; margin: -10px 0; padding: 0 12px; }
+.wwLaterBtn[hidden] { display: none; }
+
+/* A price's page: pop-ups at a price. */
+.wwAlertSet { display: grid; gap: 10px; }
+.wwAlertPills { display: flex; flex-wrap: wrap; gap: 8px; }
+.wwAlertPills .pill, .wwAlertHas .pill { min-height: 44px; margin: 0; }
+.wwAlertHas { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+/* Convert money: the keys on the left, every other currency on the right. */
+.wwMoney { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.wwMoneyTop { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.wwMoneySum { font-family: var(--numbers); font-size: 1.5em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wwMoneyTop select { min-height: 44px; }
+.wwKeys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.wwKey { min-height: 56px; border-radius: 12px; font-size: 1.2em; background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
+.wwKey:active { background: var(--accent); color: var(--ink); }
+.wwMoneyList { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.wwMoneyRow { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-height: 48px; padding: 8px 14px; border-radius: 12px; background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
+.wwMoneyRow > span { color: var(--muted); }
+.wwMoneyRow > b { font-family: var(--numbers); font-weight: 700; }

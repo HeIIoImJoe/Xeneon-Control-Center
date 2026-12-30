@@ -36,10 +36,16 @@ class DiscordService : Service
     // Notifications as they arrive, newest last; each has a number so the panel shows it once.
     readonly List<object> notes = new List<object>();
     long noteCount;
-    // The conversation open on the panel, and how many new messages each pinned conversation has.
-    string chatId = "";
-    object chatInfo;
-    readonly List<Dictionary<string, object>> chat = new List<Dictionary<string, object>>();
+    // The conversations open on the panel, the last opened first (one for each tile that shows one, four at most), those on
+    // screen now, and how many new messages each pinned conversation has.
+    class Talk { public string Id; public object Info; public List<Dictionary<string, object>> Messages; }
+    readonly List<Talk> open = new List<Talk>();
+    // Which chats are on screen, by who shows them (the panel, each pop-out, the editor), and until when that holds: each says
+    // it again every minute while it does, so one that went away is not taken for someone reading.
+    readonly Dictionary<string, Tuple<DateTime, string[]>> looking = new Dictionary<string, Tuple<DateTime, string[]>>();
+    int lookLapse = 90000, openLapse = 10000; // openLapse: a chat just opened, until its screen says so itself
+    void Looks(string who, IEnumerable<object> channels, int ms) { looking[who] = Tuple.Create(DateTime.UtcNow.AddMilliseconds(ms), channels.Select(x => Convert.ToString(x)).ToArray()); }
+    bool Looked(string channel) { return looking.Values.Any(l => l.Item1 > DateTime.UtcNow && l.Item2.Contains(channel)); }
     readonly Dictionary<string, int> unread = new Dictionary<string, int>();
     HashSet<string> pinned = new HashSet<string>();
     readonly HashSet<string> subscribed = new HashSet<string>();
@@ -55,6 +61,29 @@ class DiscordService : Service
     object[] calls = new object[0];
     volatile bool callDirty = true;
     DateTime callCheckedAt;
+    // Voice channels someone asked to be told about (five at most), who was last seen in each (null: not looked yet, so
+    // whoever is there already is not news), when each last told, and the joins to show. Nothing is looked up without one.
+    const int MostWatched = 5;
+    readonly Dictionary<string, HashSet<string>> watchVoice = new Dictionary<string, HashSet<string>>();
+    readonly Dictionary<string, DateTime> joinTold = new Dictionary<string, DateTime>();
+    readonly List<object> joins = new List<object>();
+    volatile bool joinDirty;
+    DateTime joinCheckedAt;
+    // Words to look for in the pinned chats, the messages that had one, and when each chat last told.
+    string[] words = new string[0];
+    readonly Dictionary<string, DateTime> wordTold = new Dictionary<string, DateTime>();
+    readonly List<object> hits = new List<object>();
+    // Who joined and left the call you are in, while a tile keeps that list. In memory only.
+    bool keepLog;
+    string logOf = "";
+    double logSince; // when you joined, or 0 when you were already in it
+    Dictionary<string, string> logHere = new Dictionary<string, string>();
+    readonly List<object> log = new List<object>();
+    // Your voice settings and channel, as last read. Discord says when either changes, so they are read again then, after any
+    // action here, and now and then in case a change was missed. Someone starting or stopping talking needs no new read.
+    object voiceNow, selectedNow;
+    volatile bool voiceStale = true;
+    readonly Stopwatch voiceAge = Stopwatch.StartNew();
 
     public DiscordService() : base("discord", 1000)
     {
@@ -121,7 +150,7 @@ class DiscordService : Service
 
     void Close(NamedPipeClientStream p)
     {
-        if (pipe == p) { pipe = null; signedIn = false; watched = ""; speaking.Clear(); lock (live) subscribed.Clear(); }
+        if (pipe == p) { pipe = null; signedIn = false; watched = ""; speaking.Clear(); lock (live) { subscribed.Clear(); foreach (var k in watchVoice.Keys.ToArray()) watchVoice[k] = null; } joinDirty = true; logOf = ""; }
         p.Dispose();
         foreach (var w in waiting.Values) { w.Error = "Discord closed the connection."; w.Done.Set(); }
     }
@@ -162,8 +191,8 @@ class DiscordService : Service
         {
             case "SPEAKING_START": speaking[J.S(data, "user_id")] = true; break;
             case "SPEAKING_STOP": bool x; speaking.TryRemove(J.S(data, "user_id"), out x); break;
-            case "VIDEO_STATE_UPDATE": video = J.B(data, "active"); break;
-            case "SCREENSHARE_STATE_UPDATE": share = J.B(data, "active"); shareName = ShareName(data); break;
+            case "VIDEO_STATE_UPDATE": voiceStale = true; video = J.B(data, "active"); break;
+            case "SCREENSHARE_STATE_UPDATE": voiceStale = true; share = J.B(data, "active"); shareName = ShareName(data); break;
             case "NOTIFICATION_CREATE":
                 lock (live)
                 {
@@ -188,14 +217,17 @@ class DiscordService : Service
                 var message = J.Get(data, "message");
                 lock (live)
                 {
-                    if (e == "MESSAGE_CREATE" && pinned.Contains(channel) && channel != chatId && J.S(message, "author.id") != me)
+                    if (e == "MESSAGE_CREATE" && pinned.Contains(channel) && !Looked(channel) && J.S(message, "author.id") != me)
                     {
                         int n;
                         unread.TryGetValue(channel, out n);
                         unread[channel] = n + 1;
+                        Look(channel, message);
                     }
-                    if (channel == chatId)
+                    var talk = open.FirstOrDefault(t => t.Id == channel);
+                    if (talk != null)
                     {
+                        var chat = talk.Messages;
                         var id = J.S(message, "id");
                         var at = chat.FindIndex(c => (string)c["id"] == id);
                         if (e == "MESSAGE_DELETE") { if (at >= 0) chat.RemoveAt(at); }
@@ -207,10 +239,11 @@ class DiscordService : Service
             // Someone joining or leaving voice: maybe a call starting or ending in a DM, so look again.
             case "VOICE_STATE_CREATE":
             case "VOICE_STATE_DELETE":
-                callDirty = true;
+                callDirty = true; voiceStale = true; joinDirty = true;
                 break;
             // Anything else in voice (joins, leaves, mutes, volume, which channel you are in) needs a fresh read.
             default:
+                voiceStale = true;
                 if (e != "" && !(e == "VOICE_SETTINGS_UPDATE" || e == "VOICE_CHANNEL_SELECT" || e == "VOICE_CONNECTION_STATUS" || e.StartsWith("VOICE_STATE_")))
                     Log.Write("discord: unexpected " + e);
                 break;
@@ -301,6 +334,7 @@ class DiscordService : Service
     // Events that are not tied to one channel. Each is optional: Discord refuses those you have not allowed.
     void Follow()
     {
+        voiceStale = true;
         var list = new List<string> { "VOICE_SETTINGS_UPDATE", "VOICE_CHANNEL_SELECT", "VOICE_CONNECTION_STATUS" };
         if (Has("rpc.notifications.read")) list.Add("NOTIFICATION_CREATE");
         if (Has("rpc.video.read")) list.Add("VIDEO_STATE_UPDATE");
@@ -310,18 +344,21 @@ class DiscordService : Service
         Watch();
     }
 
-    // Keeps message events on for the open conversation and the pinned ones, and off for the rest.
+    // Keeps message events on for the open conversations and the pinned ones, and off for the rest.
     void Watch()
     {
-        if (!Has("messages.read")) return;
         HashSet<string> want;
-        lock (live)
+        string[] voices;
+        lock (live) voices = watchVoice.Keys.ToArray();
+        if (!Has("messages.read")) { if (voices.Length == 0 && !subscribed.Any()) return; want = new HashSet<string>(); }
+        else lock (live)
         {
             want = new HashSet<string>(pinned.Select(c => "MESSAGE_CREATE|" + c));
-            if (chatId != "") foreach (var e in new[] { "MESSAGE_CREATE", "MESSAGE_UPDATE", "MESSAGE_DELETE" }) want.Add(e + "|" + chatId);
+            foreach (var t in open) foreach (var e in new[] { "MESSAGE_CREATE", "MESSAGE_UPDATE", "MESSAGE_DELETE" }) want.Add(e + "|" + t.Id);
         }
         // Joins and leaves in recent DMs, to notice a call ringing.
-        foreach (var d in RecentDms(10)) foreach (var e in new[] { "VOICE_STATE_CREATE", "VOICE_STATE_DELETE" }) want.Add(e + "|" + J.S(d, "id"));
+        if (Has("messages.read")) foreach (var d in RecentDms(10)) foreach (var e in new[] { "VOICE_STATE_CREATE", "VOICE_STATE_DELETE" }) want.Add(e + "|" + J.S(d, "id"));
+        foreach (var v in voices) foreach (var e in new[] { "VOICE_STATE_CREATE", "VOICE_STATE_DELETE" }) want.Add(e + "|" + v);
         string[] drop, add;
         // The voice channel you are in has its own subscriptions (see Read), which are left alone here.
         lock (live) { drop = subscribed.Except(want).Where(k => k.Split('|')[1] != watched).ToArray(); add = want.Except(subscribed).ToArray(); }
@@ -375,7 +412,7 @@ class DiscordService : Service
         }
     }
 
-    // A few unknown people at a time, then the open chat's messages learn their names.
+    // A few unknown people at a time, then the open chats' messages learn their names.
     void FindPeople()
     {
         // Three at most, each given a moment and no more, so a slow Discord never holds up voice and calls.
@@ -392,7 +429,7 @@ class DiscordService : Service
         }
         // A changed message is replaced, never edited in place: an earlier snapshot of it may still be being sent.
         lock (live)
-            for (int i = 0; i < chat.Count; i++)
+            foreach (var chat in open.Select(t => t.Messages)) for (int i = 0; i < chat.Count; i++)
             {
                 var old = chat[i]["names"] as Dictionary<string, object>;
                 if (old == null) continue;
@@ -690,8 +727,14 @@ class DiscordService : Service
 
     object Connected()
     {
-        var voice = Ask("GET_VOICE_SETTINGS", J.O());
-        var c = Ask("GET_SELECTED_VOICE_CHANNEL", J.O());
+        if (voiceStale || voiceAge.ElapsedMilliseconds > (Shown ? 900 : 5000))
+        {
+            voiceStale = false; // first: a change that arrives while asking is asked about again
+            try { voiceNow = Ask("GET_VOICE_SETTINGS", J.O()); selectedNow = Ask("GET_SELECTED_VOICE_CHANNEL", J.O()); }
+            catch (Exception) { voiceStale = true; throw; }
+            voiceAge.Restart();
+        }
+        object voice = voiceNow, c = selectedNow;
         var id = J.S(c, "id");
         if (id != watched)
         {
@@ -718,14 +761,16 @@ class DiscordService : Service
         FindDms();
         FindPeople();
         FindCalls(id);
+        FindJoins(id);
         var users = J.A(c, "voice_states").Select(Person).ToArray();
+        KeepLog(id, users);
         // Your own camera and screen share, from your voice state where Discord gives it.
         var mine = J.A(c, "voice_states").FirstOrDefault(v => J.S(v, "user.id") == me);
         if (mine != null && J.Get(mine, "voice_state.self_video") != null) video = J.B(mine, "voice_state.self_video");
         if (mine != null && J.Get(mine, "voice_state.self_stream") != null) share = J.B(mine, "voice_state.self_stream");
 
-        object chatNow;
-        lock (live) chatNow = chatId == "" ? null : J.O("id", chatId, "name", J.S(chatInfo, "name"), "guild", J.S(chatInfo, "guild_id"), "messages", chat.ToArray());
+        object[] chats;
+        lock (live) chats = open.Select(t => (object)J.O("id", t.Id, "name", J.S(t.Info, "name"), "guild", J.S(t.Info, "guild_id"), "messages", t.Messages.ToArray())).ToArray();
         Func<string, object> device = (side) => J.O("volume", Math.Round(J.N(voice, side + ".volume")), "device", J.S(voice, side + ".device_id"),
             "devices", J.A(voice, side + ".available_devices").Select(d => J.O("id", J.S(d, "id"), "name", J.S(d, "name"))).ToArray());
         return J.O("status", "connected", "me", me, "mute", J.B(voice, "mute"), "deaf", J.B(voice, "deaf"), "ptt", J.S(voice, "mode.type") == "PUSH_TO_TALK",
@@ -733,8 +778,40 @@ class DiscordService : Service
             "video", video, "share", share, "sharing", share ? shareName : "", "premium", premium > 0,
             "can", J.O("notes", Has("rpc.notifications.read"), "chat", Has("messages.read"), "video", Has("rpc.video.write"), "share", Has("rpc.screenshare.write")),
             "channel", id == "" ? null : J.O("id", id, "name", J.S(c, "name"), "guild", J.S(c, "guild_id")), "users", users,
-            "notes", Locked(() => notes.ToArray()), "chat", chatNow, "unread", Locked(() => new Dictionary<string, object>(unread.ToDictionary(k => k.Key, k => (object)k.Value))));
+            "joins", Locked(() => joins.ToArray()), "hits", Locked(() => hits.ToArray()), "log", keepLog && id != "" ? J.O("since", logSince, "list", log.ToArray()) : null,
+            "game", id == "" || share ? null : Game(),
+            // How Discord cleans up your microphone; left out where this Discord does not say.
+            "voice", J.O("noise", J.Get(voice, "noise_suppression"), "echo", J.Get(voice, "echo_cancellation"), "gain", J.Get(voice, "automatic_gain_control")),
+            "notes", Locked(() => notes.ToArray()), "chat", chats.FirstOrDefault(), "chats", chats.Skip(1).ToArray(), "unread", Locked(() => new Dictionary<string, object>(unread.ToDictionary(k => k.Key, k => (object)k.Value))));
     }
+
+    // The full-screen game last in front, for the "Share <game>" button, while its window is still open. Only the window in
+    // front is looked at (its title and process number): the game itself is never opened or read.
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int max);
+    IntPtr gameWindow; int gamePid; string gameName = "";
+    object Game()
+    {
+        if (GameGuard.InFront())
+        {
+            var program = GameGuard.GameInFront(); // looked at again now, as the answer above may be a second old
+            var w = GetForegroundWindow();
+            int pid;
+            if (program != null && w != gameWindow && GetWindowThreadProcessId(w, out pid) != 0)
+            {
+                var title = new StringBuilder(200);
+                GetWindowText(w, title, title.Capacity);
+                gameWindow = w; gamePid = pid; gameName = title.ToString().Trim() == "" ? program : title.ToString().Trim();
+            }
+        }
+        if (gameWindow == IntPtr.Zero || !IsWindow(gameWindow)) { gameWindow = IntPtr.Zero; return null; }
+        return J.O("pid", gamePid, "name", gameName);
+    }
+
+    // Folders the game shops install into: windows from there are listed as games when choosing what to share.
+    static readonly string[] gameFolders = { "\\steamapps\\common\\", "\\XboxGames\\", "\\Epic Games\\", "\\Riot Games\\", "\\EA Games\\", "\\GOG Galaxy\\Games\\", "\\Ubisoft Game Launcher\\games\\" };
 
     T Locked<T>(Func<T> f) { lock (live) return f(); }
 
@@ -784,6 +861,82 @@ class DiscordService : Service
         calls = found.ToArray();
     }
 
+    // Someone joining an empty voice channel you asked about. Told at most once in half an hour for each channel, and never
+    // while you are in it. The channel is looked up, as the event does not surely say which one it was.
+    void FindJoins(string current)
+    {
+        if (!joinDirty) return;
+        string[] ids;
+        lock (live) ids = watchVoice.Keys.ToArray();
+        if (ids.Length == 0) { joinDirty = false; return; }
+        if (DateTime.Now - joinCheckedAt < TimeSpan.FromSeconds(2)) return; // a burst of events: once is enough
+        joinDirty = false;
+        joinCheckedAt = DateTime.Now;
+        foreach (var id in ids)
+        {
+            try
+            {
+                var info = Ask("GET_CHANNEL", J.O("channel_id", id));
+                var here = J.A(info, "voice_states").Where(v => J.S(v, "user.id") != me).Select(Person).ToArray();
+                lock (live)
+                {
+                    HashSet<string> had;
+                    if (!watchVoice.TryGetValue(id, out had)) continue;
+                    watchVoice[id] = new HashSet<string>(here.Select(x => J.S(x, "id")));
+                    if (had == null || had.Count > 0 || here.Length == 0 || id == current) continue;
+                    DateTime told;
+                    if (joinTold.TryGetValue(id, out told) && DateTime.Now - told < TimeSpan.FromMinutes(30)) continue;
+                    joinTold[id] = DateTime.Now;
+                    joins.Add(J.O("at", Now(), "channel", id, "name", J.S(info, "name"), "people", here));
+                    if (joins.Count > 5) joins.RemoveAt(0);
+                }
+            }
+            catch (Exception e) { Log.Write("discord: could not check a voice channel: " + e.Message); }
+        }
+    }
+
+    // A new message in a pinned chat nobody is looking at: does it have one of the words? Whole words only, one pop-up a
+    // minute for each chat. (Called from the reader thread, holding "live".)
+    void Look(string channel, object message)
+    {
+        if (words.Length == 0) return;
+        var text = J.S(message, "content");
+        var word = Said(words, text);
+        DateTime told;
+        if (word == null || wordTold.TryGetValue(channel, out told) && DateTime.Now - told < TimeSpan.FromMinutes(1)) return;
+        wordTold[channel] = DateTime.Now;
+        hits.Add(J.O("at", Now(), "channel", channel, "word", word, "author", Author(message), "icon", Avatar(J.S(message, "author.id"), J.S(message, "author.avatar")), "text", Clip(text.Replace('\n', ' '), 200)));
+        if (hits.Count > 5) hits.RemoveAt(0);
+    }
+
+    // The first of the words the text has as a whole word (or phrase), or null.
+    internal static string Said(string[] words, string text)
+    {
+        return words.FirstOrDefault(w => System.Text.RegularExpressions.Regex.IsMatch(text, @"(?<!\w)" + System.Text.RegularExpressions.Regex.Escape(w) + @"(?!\w)", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+    }
+
+    void KeepLog(string channel, object[] users)
+    {
+        if (!keepLog) { logOf = ""; return; }
+        if (channel == "") { logOf = "none"; return; }
+        var here = new Dictionary<string, string>();
+        foreach (var u in users) if (J.S(u, "id") != me) here[J.S(u, "id")] = J.S(u, "name");
+        if (channel != logOf)
+        {
+            // Only a join seen here has a known start: at first look you may have been in the call for an hour.
+            logSince = logOf == "" ? 0 : Now();
+            logOf = channel;
+            log.Clear();
+        }
+        else
+        {
+            foreach (var p in here.Where(p => !logHere.ContainsKey(p.Key))) log.Add(J.O("at", Now(), "name", p.Value, "joined", true));
+            foreach (var p in logHere.Where(p => !here.ContainsKey(p.Key))) log.Add(J.O("at", Now(), "name", p.Value, "joined", false));
+            while (log.Count > 40) log.RemoveAt(0);
+        }
+        logHere = here;
+    }
+
     // A server's channels, voice then text, each in Discord's order. Discord does not share categories here.
     object[] Channels(string guild)
     {
@@ -822,16 +975,26 @@ class DiscordService : Service
         }
         lock (live)
         {
-            chatId = channel;
-            chatInfo = info;
-            chat.Clear();
-            chat.AddRange(messages);
+            open.RemoveAll(t => t.Id == channel);
+            if (channel == "") open.Clear(); else open.Insert(0, new Talk { Id = channel, Info = info, Messages = messages });
+            // The oldest one nobody is looking at goes first.
+            while (open.Count > 4) open.Remove(open.Skip(1).LastOrDefault(t => !Looked(t.Id)) ?? open[4]);
+            Looks("opened", new object[] { channel }, openLapse);
             unread.Remove(channel);
         }
         Watch();
     }
 
+    // Questions that change nothing here, so nothing is read again after them.
+    public override bool OnlyAsks(string action) { return new[] { "servers", "channels", "peek", "windows", "sounds", "browse" }.Contains(action); }
+
     public override object Do(string action, object a)
+    {
+        try { return Act(action, a); }
+        finally { if (!OnlyAsks(action)) voiceStale = true; }
+    }
+
+    object Act(string action, object a)
     {
         if (action == "connect")
         {
@@ -880,6 +1043,10 @@ class DiscordService : Service
             case "outputVolume": Ask("SET_VOICE_SETTINGS", J.O("output", J.O("volume", Math.Max(0, Math.Min(200, J.N(a, "value")))))); return null;
             case "inputDevice": Ask("SET_VOICE_SETTINGS", J.O("input", J.O("device_id", J.S(a, "id")))); return null;
             case "outputDevice": Ask("SET_VOICE_SETTINGS", J.O("output", J.O("device_id", J.S(a, "id")))); return null;
+            // Noise suppression, echo cancellation and automatic gain.
+            case "noise": Ask("SET_VOICE_SETTINGS", J.O("noise_suppression", J.B(a, "value"))); return null;
+            case "echo": Ask("SET_VOICE_SETTINGS", J.O("echo_cancellation", J.B(a, "value"))); return null;
+            case "gain": Ask("SET_VOICE_SETTINGS", J.O("automatic_gain_control", J.B(a, "value"))); return null;
             case "forgetDm":
                 lock (live) { dms.Remove(J.S(a, "channel")); notDm.Remove(J.S(a, "channel")); }
                 SaveDms(); Watch(); return null;
@@ -915,8 +1082,9 @@ class DiscordService : Service
                     .Select(p =>
                     {
                         string app = p.ProcessName;
-                        try { var info = p.MainModule.FileVersionInfo; if (!string.IsNullOrWhiteSpace(info.FileDescription)) app = info.FileDescription; } catch (Exception) { }
-                        return J.O("pid", p.Id, "app", app, "title", p.MainWindowTitle);
+                        bool game = p.Id == gamePid;
+                        try { var info = p.MainModule.FileVersionInfo; if (gameFolders.Any(f => info.FileName.IndexOf(f, StringComparison.OrdinalIgnoreCase) >= 0)) game = true; if (!string.IsNullOrWhiteSpace(info.FileDescription)) app = info.FileDescription; } catch (Exception) { }
+                        return J.O("pid", p.Id, "app", app, "title", p.MainWindowTitle, "game", game);
                     }).OrderBy(w => (string)w["app"]).ToArray<object>();
             case "userVolume": Ask("SET_USER_VOICE_SETTINGS", J.O("user_id", J.S(a, "user"), "volume", (int)Math.Max(0, Math.Min(200, J.N(a, "value"))))); return null;
             case "userMute": Ask("SET_USER_VOICE_SETTINGS", J.O("user_id", J.S(a, "user"), "mute", J.B(a, "value"))); return null;
@@ -936,9 +1104,33 @@ class DiscordService : Service
                 lock (live)
                 {
                     pinned = new HashSet<string>(J.A(a, "channels").Select(x => Convert.ToString(x)));
-                    foreach (var k in unread.Keys.Where(k => !pinned.Contains(k)).ToArray()) unread.Remove(k);
+                    // The chats on screen: those are read as they come in, and any other but the last one opened is let go.
+                    if (J.Get(a, "looking") is object[])
+                    {
+                        looking.Remove("opened");
+                        Looks("panel", J.A(a, "looking"), lookLapse);
+                        var last = open.FirstOrDefault();
+                        open.RemoveAll(t => t != last && !Looked(t.Id));
+                    }
+                    // What a switch on a tile asks for besides; a screen that names none of them wants none.
+                    var watch = J.A(a, "voice").Select(x => Convert.ToString(x)).Distinct().Take(MostWatched).ToArray();
+                    foreach (var k in watchVoice.Keys.Except(watch).ToArray()) watchVoice.Remove(k);
+                    foreach (var k in watch.Where(k => !watchVoice.ContainsKey(k))) { watchVoice[k] = null; joinDirty = true; }
+                    words = J.A(a, "words").Select(x => Convert.ToString(x).Trim()).Where(x => x.Length > 1).Take(10).ToArray();
+                    keepLog = J.B(a, "log");
+                    foreach (var k in unread.Keys.Where(k => !pinned.Contains(k) || Looked(k)).ToArray()) unread.Remove(k);
                 }
                 Watch(); return null;
+            // The same from a pop-out or the editor, which say nothing about pins.
+            case "looking":
+                lock (live)
+                {
+                    looking.Remove("opened");
+                    Looks(J.S(a, "screen"), J.A(a, "looking"), lookLapse);
+                    foreach (var k in looking.Where(l => l.Value.Item1 < DateTime.UtcNow).Select(l => l.Key).ToArray()) looking.Remove(k);
+                    foreach (var k in unread.Keys.Where(Looked).ToArray()) unread.Remove(k);
+                }
+                return null;
             case "seen": lock (live) unread.Remove(J.S(a, "channel")); return null;
             // Shows a conversation in the Discord app itself.
             case "open":

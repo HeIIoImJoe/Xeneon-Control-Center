@@ -83,6 +83,18 @@ function itCustomerSheet(name, domain) {
 
 const itLinksPicked = {}; // tile id -> group showing
 
+// How often each link was opened from this screen, kept in this browser only: name and address -> count.
+const IT_USED = 'cc-it-links';
+const itUsed = () => { try { return JSON.parse(localStorage.getItem(IT_USED)) || {}; } catch (e) { return {}; } };
+function itUse(key) {
+  const used = itUsed();
+  used[key] = (used[key] || 0) + 1;
+  const keep = Object.entries(used).sort((a, b) => b[1] - a[1]).slice(0, 100);
+  if (!keep.some(([k]) => k === key)) keep.push([key, used[key]]);
+  try { localStorage.setItem(IT_USED, JSON.stringify(Object.fromEntries(keep))); } catch (e) { /* no storage: it just does not learn */ }
+}
+const IT_USED_FROM = 4; // different links opened before "Used most" shows
+
 TYPES.itlinks = {
   fields: [['label', 'Title', 'text'],
     ['customers', 'Customers, one per line: "Contoso, contoso.com" (kept in this layout only, never in shared packs)', 'textarea'],
@@ -95,17 +107,24 @@ TYPES.itlinks = {
       ...(own.length ? [['own', 'Mine', own]] : []),
       ...IT_LINK_GROUPS
     ];
+    // The links opened most, once there are a few to go by. Last, so a tile opens on the group it always did. Customers
+    // are never counted: their names stay in the layout.
+    const used = itUsed(), most = groups.filter((g) => g[0] !== 'customers').flatMap(([id, , rows]) => rows.map(([name, value]) => [name, value, id])).filter(([name, value]) => used[name + '\t' + value])
+      .sort((a, b) => used[b[0] + '\t' + b[1]] - used[a[0] + '\t' + a[1]]).slice(0, 12);
+    if (most.length >= IT_USED_FROM) groups.push(['used', 'Used most', most]);
     let group = groups.some((g) => g[0] === itLinksPicked[t.id]) ? itLinksPicked[t.id] : groups[0][0];
     // A two-row tile has no room for tabs and links both, and a More tab beside a "+N more" button said the same
     // thing twice: it shows the links of every group (the picked one first) and one "+N more" for the rest.
     const small = spot.h <= 2;
     const body = h('div.itBody.itLinks');
-    const link = (id, name, value, from) => h('button.itLink', { 'data-group': from || '', onclick: () => (id === 'customers' ? itCustomerSheet(name, value) : itOpen(value)) },
+    const link = (id, name, value, from) => h('button.itLink', { 'data-group': from || '', onclick: () => { if (id === 'customers') return itCustomerSheet(name, value); itUse(name + '\t' + value); return itOpen(value); } },
       h('b', null, name), id === 'customers' ? h('span.sub', null, value) : null);
     const draw = () => {
       const shown = small ? [...groups.filter((g) => g[0] === group), ...groups.filter((g) => g[0] !== group)] : groups.filter((g) => g[0] === group);
-      body.replaceChildren(...shown.flatMap(([id, title, rows]) => rows.map(([name, value]) => link(id, name, value, small ? title : ''))));
+      const once = new Set();
+      body.replaceChildren(...shown.flatMap(([id, title, rows]) => rows.filter(([name, value]) => !once.has(name + '\t' + value) && once.add(name + '\t' + value)).map(([name, value, from]) => link(from || id, name, value, small ? title : ''))));
       body.scrollTop = 0;
+      body.classList.toggle('few', !small && group === 'used');
       // Whole rows of links only (it.js): the rest go into a "+N more" button.
       itFitGrid(body, small ? 'Admin links' : groups.find((g) => g[0] === group)[1], (n) => n.querySelector('b').textContent);
     };
@@ -223,7 +242,7 @@ function itGuidePop(start) {
 
 // [action, button, needs a host or domain]
 const IT_TOOLS = [
-  ['net.connect', 'My connection', false], ['net.pc', 'PC health', false], ['net.find', 'Find devices', false],
+  ['net.connect', 'My connection', false], ['net.pc', 'PC health', false], ['net.wifi', 'Wi-Fi signal', false], ['net.find', 'Find devices', false],
   ['net.trace', 'Trace route', true], ['net.ports', 'Ports', true], ['net.web', 'Web check', true], ['net.cert', 'Certificate', true], ['net.mail', 'Mail records', true]
 ];
 const IT_WINDOWS = [['events', 'Event Viewer'], ['services', 'Services'], ['devices', 'Device Manager'], ['network', 'Network adapters'], ['tasks', 'Task Manager'],
@@ -244,9 +263,11 @@ function itToolsPop(host, run) {
     if (mine !== asked) return; // another tool was tapped meanwhile
     if (!r || r.error) return out.replaceChildren(h('span.itNote', null, (r && r.error) || 'It did not work.'));
     const text = r.rows.map((x) => x.name + '\t' + x.detail).join('\n');
+    const wakeable = (x) => action === 'net.find' && !/this PC/.test(x.detail) && !itWakes().some((w) => w.ip === x.name);
     out.replaceChildren(h('b', null, name + (needs ? ': ' + value : '')), ...(r.note ? [h('span.sub', null, r.note)] : []),
-      ...r.rows.map((x) => h('button.itRow', { onclick: () => itCopy(x.detail || x.name) }, itDot({ ok: 'ok', warn: 'warn', bad: 'down' }[x.level] || 'wait'),
-        h('div', null, h('b', null, x.name), h('span.sub.itWrap', null, x.detail)))),
+      ...r.rows.map((x) => h('div.itWakeRow', null, h('button.itRow', { onclick: () => itCopy(x.detail || x.name) }, itDot({ ok: 'ok', warn: 'warn', bad: 'down' }[x.level] || 'wait'),
+        h('div', null, h('b', null, x.name), h('span.sub.itWrap', null, x.detail))),
+        wakeable(x) ? h('button.itTab', { onclick: async (e) => { const b = e.currentTarget; if (await itWakeSave(x.name, x.detail.split(' · ').find((y) => y && !/^([0-9A-F]{2}:){5}/i.test(y)) || x.name)) b.remove(); } }, 'Save to wake') : null)),
       h('button.pill.quiet', { onclick: () => itCopy(text) }, 'Copy all'));
   };
   const buttons = (needs) => IT_TOOLS.filter((x) => x[2] === needs).map(([action, name]) => h('button.itTab' + (needs ? '.itNeedsHost' : ''), { onclick: () => go(action, name, needs) }, name));
@@ -254,7 +275,7 @@ function itToolsPop(host, run) {
   const ready = () => pop.body.querySelectorAll('.itNeedsHost').forEach((b) => b.classList.toggle('waiting', !box.value.trim()));
   box.addEventListener('input', ready);
   pop.body.append(
-    h('div.itForm', null, buttons(false), h('button.itTab', { onclick: () => itSmtpPop() }, 'SMTP test')),
+    h('div.itForm', null, buttons(false), h('button.itTab', { onclick: () => itSmtpPop() }, 'SMTP test'), h('button.itTab', { onclick: () => itWakePop() }, 'Wake a device')),
     h('div.itForm', null, box),
     h('div.itForm', null, buttons(true), h('button.itTab.itNeedsHost', { onclick: () => act('it', 'net.open', { tool: 'rdp', host: box.value.trim() }).then((r) => { if (r && r.error) toast(r.error); }) }, 'Remote Desktop')),
     out,

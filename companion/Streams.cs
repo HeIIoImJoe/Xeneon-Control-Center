@@ -31,7 +31,13 @@ partial class StreamsService : Service
     // Each tool in the panel shows only when the sign-in holds its scope.
     const string TwitchToolScopes = "user:write:chat moderator:manage:banned_users moderator:manage:chat_messages moderator:manage:chat_settings"
         + " moderator:manage:automod moderator:read:followers moderator:manage:shoutouts moderator:manage:warnings moderator:manage:unban_requests"
-        + " user:read:moderated_channels channel:manage:raids moderation:read";
+        + " user:read:moderated_channels channel:manage:raids moderation:read clips:edit channel:manage:broadcast " + TwitchFollowScope;
+    // Who you follow, for the Who's live tile's "everyone I follow" choice: asked for with or without chat tools.
+    const string TwitchFollowScope = "user:read:follows";
+    // Polls and ads work only for affiliates and partners: asked for only when the person switches that on, never with the rest.
+    static readonly Dictionary<string, string> TwitchMore = new Dictionary<string, string> { { "polls", "channel:manage:polls" }, { "ads", "channel:read:ads channel:manage:ads" } };
+    // Tests point this at a stand-in server on this PC.
+    static string HelixUrl = "https://api.twitch.tv/helix/";
     const string KickToolScopes = "user:read chat:write moderation:ban moderation:chat_message:manage";
     public const string KickRedirect = "http://localhost:47820/auth/kick";
     static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -208,7 +214,7 @@ partial class StreamsService : Service
         var t = TwitchToken();
         try
         {
-            return Call(method, "https://api.twitch.tv/helix/" + path, body == null ? null : J.Text(body), "application/json",
+            return Call(method, HelixUrl + path, body == null ? null : J.Text(body), "application/json",
                 "Client-Id", J.S(t, "client"), "Authorization", "Bearer " + access);
         }
         catch (HttpFail e)
@@ -218,12 +224,20 @@ partial class StreamsService : Service
         }
     }
 
-    object StartTwitch(bool tools)
+    // The permissions to ask for: the usual ones, what was just switched on, and any extra this sign-in already has.
+    string TwitchAsk(bool tools, IEnumerable<string> more)
+    {
+        if (!tools) return TwitchFollowScope;
+        var want = more.Where(TwitchMore.ContainsKey).Select(x => TwitchMore[x]).Concat(TwitchMore.Values.Where(v => v.Split(' ').All(TwitchHas)));
+        return string.Join(" ", new[] { TwitchToolScopes }.Concat(want.Distinct()));
+    }
+
+    object StartTwitch(bool tools, IEnumerable<string> more)
     {
         var id = TwitchId;
         if (id == "") throw new ArgumentException("Add your Twitch app's Client ID first.");
-        object res;
-        try { res = J.Parse(Call("POST", "https://id.twitch.tv/oauth2/device", Form("client_id", id, "scopes", tools ? TwitchToolScopes : ""), "application/x-www-form-urlencoded")); }
+        object res; var scopes = TwitchAsk(tools, more);
+        try { res = J.Parse(Call("POST", "https://id.twitch.tv/oauth2/device", Form("client_id", id, "scopes", scopes), "application/x-www-form-urlencoded")); }
         catch (HttpFail e) { throw new ArgumentException("Twitch refused: " + Said(e) + ". Check that the app's Client Type is Public."); }
         lock (gate)
         {
@@ -235,12 +249,12 @@ partial class StreamsService : Service
         if (verifyUri.StartsWith("https://www.twitch.tv/") || verifyUri.StartsWith("https://id.twitch.tv/")) Process.Start(new ProcessStartInfo(verifyUri) { UseShellExecute = true });
         var code = deviceCode;
         var wait = Math.Max(5, (int)J.N(res, "interval"));
-        new Thread(() => WaitTwitch(id, code, wait, tools)) { IsBackground = true, Name = "streams-signin" }.Start();
+        new Thread(() => WaitTwitch(id, code, wait, tools, scopes)) { IsBackground = true, Name = "streams-signin" }.Start();
         Log.Write("streams: Twitch sign-in started" + (tools ? " with chat tools" : ""));
         return null;
     }
 
-    void WaitTwitch(string client, string code, int wait, bool tools)
+    void WaitTwitch(string client, string code, int wait, bool tools, string scopes)
     {
         while (true)
         {
@@ -248,7 +262,7 @@ partial class StreamsService : Service
             lock (gate) if (deviceCode != code || DateTime.UtcNow > deviceUntil) { if (deviceCode == code) { deviceCode = null; deviceProblem = "The code ran out. Press Sign in again."; Changes.Bump(); } return; }
             try
             {
-                var res = J.Parse(Call("POST", "https://id.twitch.tv/oauth2/token", Form("client_id", client, "scopes", tools ? TwitchToolScopes : "", "device_code", code,
+                var res = J.Parse(Call("POST", "https://id.twitch.tv/oauth2/token", Form("client_id", client, "scopes", scopes, "device_code", code,
                     "grant_type", "urn:ietf:params:oauth:grant-type:device_code"), "application/x-www-form-urlencoded"));
                 var token = J.O("client", client, "access", J.S(res, "access_token"), "refresh", J.S(res, "refresh_token"),
                     "until", Ms(DateTime.UtcNow) + (long)J.N(res, "expires_in") * 1000, "tools", tools, "scopes", J.A(res, "scope"));
@@ -435,7 +449,9 @@ partial class StreamsService : Service
 
     // ---------- Live checks ----------
 
-    object[] lastOff = new object[0], lastVideos = new object[0];
+    object[] lastOff = new object[0], lastVideos = new object[0], lastFollows = new object[0];
+    // When an offline Twitch channel streams next, from its own schedule: login -> [start in ms (0: none), title, asked at].
+    readonly Dictionary<string, object[]> nextStreams = new Dictionary<string, object[]>();
     string lastTp = "", lastKp = "", lastYp = "", lastPinsKey = "";
     volatile bool forceCheck;
 
@@ -444,7 +460,7 @@ partial class StreamsService : Service
         var pinsKey = J.Text(J.A(Store.Config, "streams.pinned"));
         // Server.cs refreshes the service after every action (watch, badges, a user card...): the live checks themselves
         // run only on the 90 s timer, a changed pin list, or "check".
-        if (forceCheck || pinsKey != lastPinsKey || Ms(DateTime.UtcNow) - checkedAt >= 60000) { forceCheck = false; CheckLive(); lastPinsKey = pinsKey; }
+        if (forceCheck || pinsKey != lastPinsKey || Ms(DateTime.UtcNow) - checkedAt >= 85000) { forceCheck = false; CheckLive(); lastPinsKey = pinsKey; }
         var t = TwitchToken(); var k = KickToken();
         Dictionary<string, object> snap;
         lock (gate)
@@ -458,7 +474,7 @@ partial class StreamsService : Service
                     "problem", lastKp != "" ? lastKp : kickProblem, "redirect", KickRedirect),
                 "youtube", J.O("key", Store.Secret("youtubeKey") != "", "problem", lastYp),
                 "web", J.O("open", StreamsWeb.IsOpen, "used", StreamsWeb.Used, "edge", StreamsWeb.HasEdge),
-                "live", lastLive, "off", lastOff, "videos", lastVideos, "at", checkedAt);
+                "live", lastLive, "off", lastOff, "follows", lastFollows, "videos", lastVideos, "at", checkedAt);
         }
         ModSnapshot((Dictionary<string, object>)snap["twitch"], (Dictionary<string, object>)snap["kick"]);
         return snap;
@@ -512,8 +528,15 @@ partial class StreamsService : Service
                 off.RemoveAll(x => J.S(x, "p") == p && J.S(x, "name") == name);
             }
         }
+        // One more call, only while a Who's live tile asks for everyone you follow. A failed one keeps the last answer.
+        var follows = lastFollows;
+        if (!J.Text(Store.Config ?? "").Contains("\"follows\":true") || !TwitchHas("user:read:follows")) follows = new object[0];
+        else if (Shown)
+            try { follows = Followed(pins); }
+            catch (Exception e) { if (tp == "") tp = e is ArgumentException ? e.Message : "Twitch could not be reached (" + e.Message + ")."; }
         lock (gate)
         {
+            lastFollows = follows;
             lastLive = live.ToArray(); lastOff = off.ToArray(); lastVideos = videos.ToArray();
             lastTp = tp; lastKp = kp; lastYp = yp;
             checkedAt = Ms(DateTime.UtcNow);
@@ -536,18 +559,78 @@ partial class StreamsService : Service
                     if (J.A(ch, "content_classification_labels").Length > 0) gated.Add(J.S(ch, "broadcaster_id"));
             }
             catch (Exception e) { Log.Write("twitch: content labels: " + e.Message); }
+        int asked = 0;
         foreach (var p in pins)
         {
             var s = streams.FirstOrDefault(x => J.S(x, "user_login").ToLowerInvariant() == p.Name);
             var who = Person("twitch", p.Name);
-            if (s == null) { off.Add(J.O("p", "twitch", "name", p.Name, "display", who[0], "avatar", who[1])); continue; }
-            DateTime started;
-            var since = DateTime.TryParse(J.S(s, "started_at"), null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out started) ? Ms(started) : 0;
-            live.Add(J.O("p", "twitch", "name", p.Name, "display", J.S(s, "user_name") != "" ? J.S(s, "user_name") : who[0], "avatar", who[1],
-                "title", J.S(s, "title"), "game", J.S(s, "game_name"), "viewers", (long)J.N(s, "viewer_count"), "since", since,
-                "thumb", J.S(s, "thumbnail_url").Replace("{width}", "440").Replace("{height}", "248"), "mature", J.B(s, "is_mature") || gated.Contains(J.S(s, "user_id"))));
+            if (s == null)
+            {
+                if (Shown && asked < 5 && NextStreamDue(p.Name)) { asked++; AskNextStream(p.Name, who[2] as string); }
+                object[] next;
+                lock (gate) nextStreams.TryGetValue(p.Name, out next);
+                var on = next != null && (long)next[0] > Ms(DateTime.UtcNow);
+                off.Add(J.O("p", "twitch", "name", p.Name, "display", who[0], "avatar", who[1], "next", on ? next[0] : 0L, "nextTitle", on ? next[1] : ""));
+                continue;
+            }
+            live.Add(TwitchLive(s, p.Name, who, gated.Contains(J.S(s, "user_id"))));
             lock (gate) twitchIds[p.Name] = J.S(s, "user_id");
         }
+    }
+
+    static object TwitchLive(object s, string name, object[] who, bool gated)
+    {
+        DateTime started;
+        var since = DateTime.TryParse(J.S(s, "started_at"), null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out started) ? Ms(started) : 0;
+        return J.O("p", "twitch", "name", name, "display", J.S(s, "user_name") != "" ? J.S(s, "user_name") : who[0], "avatar", who[1],
+            "title", J.S(s, "title"), "game", J.S(s, "game_name"), "viewers", (long)J.N(s, "viewer_count"), "since", since,
+            "thumb", J.S(s, "thumbnail_url").Replace("{width}", "440").Replace("{height}", "248"), "mature", J.B(s, "is_mature") || gated);
+    }
+
+    // Everyone you follow on Twitch who is live and not already pinned, most viewers first.
+    object[] Followed(List<Pin> pins)
+    {
+        var streams = J.A(J.Parse(Helix("GET", "streams/followed?first=50&user_id=" + MyTwitchId())), "data")
+            .Where(s => !pins.Any(p => p.P == "twitch" && p.Name == J.S(s, "user_login").ToLowerInvariant())).ToList();
+        People("twitch", streams.Select(s => J.S(s, "user_login").ToLowerInvariant()).ToList());
+        return streams.Select(s => { var login = J.S(s, "user_login").ToLowerInvariant(); return TwitchLive(s, login, Person("twitch", login), false); }).ToArray();
+    }
+
+    // Schedules change rarely: each is asked for at most every 6 hours, and at most 5 a check.
+    bool NextStreamDue(string login)
+    {
+        object[] had;
+        lock (gate) return !nextStreams.TryGetValue(login, out had) || DateTime.UtcNow - (DateTime)had[2] > TimeSpan.FromHours(6) || (long)had[0] > 0 && (long)had[0] < Ms(DateTime.UtcNow);
+    }
+
+    void AskNextStream(string login, string id)
+    {
+        long at = 0; var title = "";
+        try
+        {
+            if (!string.IsNullOrEmpty(id))
+            {
+                var d = J.Get(J.Parse(Helix("GET", "schedule?first=5&broadcaster_id=" + Uri.EscapeDataString(id))), "data");
+                var next = NextSegment(d, DateTime.UtcNow);
+                if (next != null) { at = (long)next[0]; title = (string)next[1]; }
+            }
+        }
+        catch (Exception) { } // most channels keep no schedule: Twitch answers 404
+        lock (gate) nextStreams[login] = new object[] { at, title, DateTime.UtcNow };
+    }
+
+    // The first stream still to come in a channel's schedule: not cancelled, and not during a break. [start in ms, title] or null.
+    static object[] NextSegment(object data, DateTime now)
+    {
+        Func<string, DateTime?> time = (x) => { DateTime t; return DateTime.TryParse(x, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out t) ? t : (DateTime?)null; };
+        DateTime? away = time(J.S(data, "vacation.start_time")), back = time(J.S(data, "vacation.end_time"));
+        foreach (var s in J.A(data, "segments"))
+        {
+            var start = time(J.S(s, "start_time"));
+            if (start == null || start <= now || J.S(s, "canceled_until") != "" || away != null && back != null && start >= away && start <= back) continue;
+            return new object[] { Ms(start.Value), J.S(s, "title") };
+        }
+        return null;
     }
 
     // Display names and pictures, kept for 6 hours.
@@ -785,7 +868,7 @@ partial class StreamsService : Service
         Uri u;
         if (!Uri.TryCreate(J.S(a, "url"), UriKind.Absolute, out u) || u.Scheme != "https" || u.UserInfo != "" || !u.IsDefaultPort) throw new ArgumentException("Only Twitch, Kick and YouTube links open from here.");
         var host = u.IdnHost.ToLowerInvariant();
-        if (!(host == "twitch.tv" || host == "www.twitch.tv" || host == "kick.com" || host == "www.kick.com" || host == "youtube.com" || host == "www.youtube.com"))
+        if (!(host == "twitch.tv" || host == "www.twitch.tv" || host == "clips.twitch.tv" || host == "kick.com" || host == "www.kick.com" || host == "youtube.com" || host == "www.youtube.com"))
             throw new ArgumentException("Only Twitch, Kick and YouTube links open from here.");
         return u.AbsoluteUri;
     }
@@ -817,7 +900,7 @@ partial class StreamsService : Service
                 Store.SetSecret("twitchClientId", id);
                 return null;
             }
-            case "twitchSignIn": return StartTwitch(J.B(a, "tools"));
+            case "twitchSignIn": return StartTwitch(J.B(a, "tools"), J.A(a, "more").Select(x => x as string).Where(x => x != null));
             case "twitchCancel": lock (gate) deviceCode = null; return null;
             case "twitchSignOut": SignOutTwitch(); return null;
             case "kickApp":
