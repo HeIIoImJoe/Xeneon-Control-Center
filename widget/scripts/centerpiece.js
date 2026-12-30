@@ -42,6 +42,35 @@ const cpBusyText = (c) => {
   if (to) return 'Switching to ' + (to.name || 'slot ' + to.slot) + '...';
   return c.doing + (c.size ? ' ' + Math.round((c.sent / c.size) * 100) + '%' : '...');
 };
+// The brightness of the keyboard's own screen: read when a slider for it first shows and then every ten minutes, changed only by a slider,
+// a custom button or a game set-up. The same answer says how much power its USB socket gives.
+let cpBrightAt = 0;
+function cpBrightRead(c) {
+  if (c.doing || Date.now() - cpBrightAt < 10 * 60 * 1000) return;
+  cpBrightAt = Date.now();
+  api('do', { service: 'centerpiece', action: 'brightness', args: {} }).catch(() => { cpBrightAt -= 9 * 60 * 1000; }); // no answer: again in a minute
+}
+const cpBrightSource = {
+  label: 'Keyboard screen', icon: 'brightness', slow: 400,
+  get: (d) => { const c = cpNow(d); if (!c || !c.plugged) return null; cpBrightRead(c); return c.bright == null ? null : { value: c.bright }; },
+  set: (value) => act('centerpiece', 'brightness', { value })
+};
+const cpPower = (c) => (c.usb == null || c.usb > 2 ? '' : c.usb === 2 ? 'This USB socket holds the brightness down. A stronger one gives the full range.' : 'This USB socket gives too little power for the keyboard\'s screen. Try another one.');
+// A new name for a keyboard or mouse profile. go(name) answers undefined when it did not work.
+function cpNameAsk(now, max, go) {
+  const pop = popup('Name this profile');
+  const typed = h('input', { type: 'text', value: now, maxLength: max, 'aria-label': 'Profile name', autocomplete: 'off', spellcheck: false, onkeydown: (e) => { if (e.key === 'Enter') ok.click(); } });
+  const ok = h('button.pill', { onclick: async () => {
+    const name = typed.value.trim();
+    if (!name) return toast('Give the profile a name.');
+    ok.disabled = true;
+    const r = await go(name);
+    ok.disabled = false;
+    if (r !== undefined && pop.node.isConnected) pop.close();
+  } }, 'Save');
+  pop.body.append(h('div.cpPath', null, typed, ok));
+  typed.focus();
+}
 let cpAsked = false; // the keyboard is read once when a tile first shows (and once more if the companion restarts and forgets it); after that only on Refresh or a change
 
 // A skin's face: its picture when there is one, else its kind.
@@ -63,6 +92,17 @@ function cpSkins() {
     typeof kfFromStudio === 'function' ? h('button.pill.quiet', { onclick: kfFromStudio }, 'Interactive (beta)') : null, // keyfx.js
     h('button.pill', { onclick: () => { act('centerpiece', 'add'); toast('Choose skins in the window on your PC.'); } }, 'Add from PC')), body);
   let backgrounds = null, shown = '';
+  const glow = fader({ ...cpBrightSource, across: true });
+  glow.node.classList.add('cpGlow');
+  // Down when the PC is not used, back up with the first key press or mouse move. The companion does it, so it works with this page closed.
+  const dimRow = (c) => {
+    if (!c.plugged || !c.dim) return '';
+    const { minutes, to } = c.dim;
+    const chip = (label, on, args) => h('button.chip' + (on ? '.on' : ''), { 'aria-pressed': String(on), onclick: () => { if (!on) act('centerpiece', 'dimIdle', args); } }, label);
+    return h('div.cpChips.cpDim', null, h('span.sub', null, 'Dim when the PC is not used'),
+      CP_SLEEP.map(([m, l]) => chip(m ? l : 'Off', minutes === m, { minutes: m, to })),
+      minutes ? [h('span.sub', null, 'down to'), ...[5, 10, 20, 30].map((v) => chip(v + '%', to === v, { minutes, to: v }))] : null);
+  };
   backgroundList().then((b) => { backgrounds = b; draw(true); }).catch(() => { backgrounds = []; });
   // Skin folders on the PC (sub-folders included): listed once when the sheet opens, again after a change
   let fold = null, folderCount = -1;
@@ -124,7 +164,8 @@ function cpSkins() {
     const lib = JSON.stringify(cpNow() && cpNow().library);
     if (lib !== includedFor) { includedFor = lib; loadIncluded(); }
     const c = cpNow();
-    const key = JSON.stringify([included, cpIncludedFilter, c && c.slots, c && c.active, c && c.switching, c && c.library, c && c.native && (c.native.designs || []).join(), c && c.doing, c && c.error, c && c.note, backgrounds && backgrounds.length, fold && (fold.items || []).length, fold && (fold.folders || []).join(), [...opened].join()]);
+    const key = JSON.stringify([included, cpIncludedFilter, c && c.slots, c && c.active, c && c.switching, c && c.library, c && c.native && (c.native.designs || []).join(), c && c.doing, c && c.error, c && c.note, c && c.usb, c && c.dim, backgrounds && backgrounds.length, fold && (fold.items || []).length, fold && (fold.folders || []).join(), [...opened].join()]);
+    glow.update(S.data);
     if (c && c.folders !== folderCount) { if (folderCount !== -1) loadFolders(); folderCount = c.folders; }
     if (!force && key === shown) return;
     shown = key;
@@ -133,6 +174,7 @@ function cpSkins() {
     const slots = c.slots || [];
     body.replaceChildren(
       cpStatus(c),
+      glow.node, cpPower(c) ? h('p.sub.cpPower', null, icon('warning'), cpPower(c)) : '', dimRow(c),
       h('div.rowHead', null, h('b', null, 'On the keyboard'), h('span.sub', null, 'Tap one to show it. The keyboard holds five.')),
       h('div.cpGrid', null, slots.length ? slots.map((s) => (typeof wpCpSlot === 'function' ? wpCpSlot(cpSlotCard(c, s), s, c) : cpSlotCard(c, s))) : [h('p.cpNote', null, c.doing ? 'Reading the keyboard...' : 'Tap Refresh to see what the keyboard holds.')]),
       h('div.rowHead', null, h('b', null, 'Your skins'), h('span.sub', null, 'Kept on this PC. Tap one to put it on the keyboard.')),
@@ -367,6 +409,9 @@ function cpInstall(item) {
 
 /* ---------- Key actuation ---------- */
 
+// Starting points for the chosen keys; nothing is sent until Apply.
+const CP_PRESETS = [['Typing', { actuation: 2, rapid: false, sensitivity: null }], ['Gaming', { actuation: 1, rapid: true, sensitivity: 0.4 }], ['Fastest', { actuation: 0.2, rapid: true, sensitivity: 0.2 }]];
+
 // The keyboard's keys, left to right and top to bottom: [x, y, width] in hundredths of a key, and their names.
 const CP_KEYS = [[0, 0, 100], [100, 0, 100], [200, 0, 100], [300, 0, 100], [400, 0, 100], [500, 0, 100], [600, 0, 100], [700, 0, 100], [800, 0, 100], [900, 0, 100], [1000, 0, 100], [1100, 0, 100], [1200, 0, 100], [1300, 0, 200], [1600, 0, 100], [1700, 0, 100],
   [0, 100, 150], [150, 100, 100], [250, 100, 100], [350, 100, 100], [450, 100, 100], [550, 100, 100], [650, 100, 100], [750, 100, 100], [850, 100, 100], [950, 100, 100], [1050, 100, 100], [1150, 100, 100], [1250, 100, 100], [1350, 100, 150], [1600, 100, 100], [1700, 100, 100],
@@ -400,6 +445,67 @@ function cpKeys() {
 
   const board = h('div.cpKeyBoard');
   const boardWrap = h('div.cpKeyWrap', null, board);
+  // Live depth: each key fills up on the board as it goes down, several at once. The companion keeps none of it, and stops
+  // reading two seconds after this page stops asking.
+  let live = false;
+  const shown = new Map(); // key: when it goes back to normal, 0 while it is down
+  const valueOf = (i) => { const k = tuning.keys[i]; return k.a.toFixed(1) + (k.rt ? ' RT' : '') + (tuning.socd && tuning.socd.on && tuning.socd.keys.includes(i) ? ' SOCD' : ''); };
+  const liveClear = (i) => { const n = keyNodes[i]; n.classList.remove('down', 'hit', 'past'); n.style.removeProperty('--press'); setText(n.lastChild, valueOf(i)); shown.delete(i); };
+  const liveShow = (keys) => {
+    for (const [i, depth, deepest, up] of keys) {
+      // Let go: how deep it went stays for a moment, as a tap is over quickly
+      const n = keyNodes[i], at = up ? deepest : depth;
+      n.classList.add('down');
+      n.classList.toggle('past', !!up);
+      n.classList.toggle('hit', at >= tuning.keys[i].a);
+      n.style.setProperty('--press', clamp((at - 0.2) / 3.7, 0.03, 1)); // the same scale as --depth, so it meets the line when it counts
+      setText(n.lastChild, at.toFixed(1) + ' mm');
+      shown.set(i, up ? Date.now() + 1200 : 0);
+    }
+    for (const [i, until] of shown) if (until && Date.now() > until) liveClear(i);
+  };
+  // SOCD, as on XPANEL: on or off, and its two keys, taken from the keys chosen on the board.
+  const socdSheet = () => {
+    const pop = popup('SOCD');
+    const fill = (busy) => {
+      const x = tuning.socd, two = [...picked], names = (l) => l.map((i) => CP_NAMES[i]).join(' and ');
+      const send = async (args) => {
+        fill(true);
+        const t = await act('centerpiece', 'setSocd', args);
+        if (t) { tuning = t; if (body.isConnected) draw(); }
+        if (pop.node.isConnected) fill();
+      };
+      pop.body.replaceChildren(
+        h('div.cpMsg.bad.cpSocdWarn', null, icon('warning'), h('span', null, 'Some games, such as CS2, do not allow SOCD. Using it there can get you penalised or banned. Turn it off before you play them.')),
+        !x ? h('p.sub', null, 'This keyboard\'s firmware has no SOCD. Finalmouse\'s XPANEL site can update it.') : h('div.cpSocd' + (busy ? '.busy' : ''), null,
+          h('p.sub', null, 'When both keys are held, the keyboard picks one instead of sending both.'),
+          h('div.cpSeg', null, [['On', true], ['Off', false]].map(([label, v]) => h('button' + (x.on === v ? '.on' : ''), { onclick: () => { if (x.on !== v) send({ on: v }); } }, label))),
+          h('b', null, 'Keys: ' + (x.keys.length ? names(x.keys) : 'none')),
+          h('div.cpChips', null,
+            h('button.chip', { disabled: two.length !== 2, onclick: () => send({ keys: two }) }, two.length === 2 ? 'Use ' + names(two) : 'Choose two keys on the board first'),
+            x.keys.length ? h('button.chip', { onclick: () => send({ keys: [] }) }, 'Clear the keys') : null)));
+    };
+    fill();
+  };
+  const open = () => body.isConnected && !$('sheet').hidden; // closing the whole sheet only hides it
+  const liveSet = async (on) => {
+    if (on === live) return;
+    live = on;
+    draw();
+    while (live && open()) {
+      // A box over the page (a name being typed, SOCD): not asked, or typing in it would choose keys
+      if (getComputedStyle(board).visibility === 'hidden') { await new Promise((ok) => setTimeout(ok, 200)); continue; }
+      const r = await api('do', { service: 'centerpiece', action: 'watchKeys', args: {} }).then((x) => x.result, () => null);
+      if (!live || !open()) break;
+      if (!r) { toast('The keyboard stopped answering.'); live = false; draw(); break; }
+      const fresh = r.pressed.filter((i) => !picked.has(i));
+      if (fresh.length) { fresh.forEach((i) => picked.add(i)); draw(); }
+      liveShow(r.keys);
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+    live = false;
+    [...shown.keys()].forEach(liveClear);
+  };
   const keyNodes = CP_KEYS.map(([x, y, w], i) => {
     const n = h('button.cpKey', { style: { left: x / 18 + '%', top: y / 5 + '%', width: 'calc(' + w / 18 + '% - 6px)', height: 'calc(20% - 6px)' },
       onclick: () => { if (picked.has(i)) picked.delete(i); else picked.add(i); draw(); } },
@@ -416,7 +522,7 @@ function cpKeys() {
       n.classList.toggle('on', picked.has(i));
       n.classList.toggle('rt', k.rt);
       n.style.setProperty('--depth', (k.a - 0.2) / 3.7);
-      setText(n.lastChild, k.a.toFixed(1) + (k.rt ? ' RT' : ''));
+      if (!shown.has(i)) setText(n.lastChild, valueOf(i));
     });
     const sel = [...picked].map((i) => tuning.keys[i]);
     const same = (f) => (sel.length && sel.every((k) => k[f] === sel[0][f]) ? sel[0][f] : null);
@@ -432,6 +538,14 @@ function cpKeys() {
         want[field] !== null ? h('button.pill.quiet', { onclick: () => { want[field] = null; draw(); } }, 'Leave') : null);
     };
     let armed = false;
+    // The settings from before the last change, kept on this PC. Used again, it goes forward again.
+    const undo = tuning.undo && h('button.pill.quiet', { onclick: async () => {
+      if (!undo.armed) { undo.armed = true; undo.textContent = 'Tap again: ' + tuning.undo.keys + (tuning.undo.keys === 1 ? ' key goes back' : ' keys go back'); return; }
+      undo.disabled = true; undo.textContent = 'Putting back...';
+      const t = await act('centerpiece', 'undoKeys');
+      if (!body.isConnected) return;
+      if (t) { tuning = t; toast('The earlier key settings are back.'); draw(); } else await load();
+    } }, icon('back'), 'Put back ' + new Date(tuning.undo.at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
     const apply = h('button.pill.cpApply', { disabled: !changes, onclick: async () => {
       if (!armed) { armed = true; apply.textContent = 'Tap again to save to the keyboard'; return; }
       apply.disabled = true; apply.textContent = 'Saving...';
@@ -454,25 +568,34 @@ function cpKeys() {
         if (!body.isConnected) return;
         if (t) { tuning = t; picked.clear(); want.actuation = want.rapid = want.sensitivity = null; toast('Keyboard on profile ' + p.n + (p.name ? ' (' + p.name + ')' : '') + '.'); }
         draw();
-      } }, p.n + (p.name ? ' · ' + p.name : '')))) : null;
+      } }, p.n + (p.name ? ' · ' + p.name : ''))),
+      press('edit', 'Rename this profile', () => cpNameAsk(tuning.name || '', 20, async (name) => {
+        const t = await act('centerpiece', 'renameKeys', { profile: tuning.profile, name });
+        if (t && body.isConnected) { tuning = t; draw(); }
+        return t || undefined;
+      }))) : null;
 
     body.replaceChildren(
       h('div.cpKeysTop', null,
         h('div.cpChips', null, CP_GROUPS.map(([name, keys]) => h('button.chip', { onclick: () => { picked.clear(); keys().forEach((i) => picked.add(i)); draw(); } }, name)),
+          h('button.chip' + (live ? '.on' : ''), { 'aria-pressed': String(live), onclick: () => liveSet(!live) }, live ? 'Stop live depth' : 'Live depth'),
+          h('button.chip' + (tuning.socd && tuning.socd.on ? '.on' : ''), { onclick: socdSheet }, tuning.socd && tuning.socd.on ? 'SOCD on' : 'SOCD'),
           h('span.sub', null, sel.length ? sel.length + ' chosen' : 'Nothing chosen')),
         profiles),
       boardWrap,
       h('div.cpControls', null,
+        h('div.cpChips.cpPresets', null, CP_PRESETS.map(([name, x]) => h('button.chip' + (Object.keys(x).every((f) => want[f] === x[f]) ? '.on' : ''), { disabled: !sel.length, onclick: () => { Object.assign(want, x); draw(); } }, name))),
         h('div.cpControl', null, h('b', null, 'Actuation'), h('span.sub', null, 'How far down a key goes before it counts'), step('actuation', 0.2, 3.9, nowA)),
         h('div.cpControl', null, h('b', null, 'Rapid trigger'), h('span.sub', null, 'Lets go as soon as the key starts rising'),
           // Only for keys that all have it the same way: a mix of on and off keys is locked, so one tap never evens them out by surprise.
-          sel.length && nowRt === null ? h('span.sub.cpLocked', null, 'Locked: the chosen keys are a mix of on and off. Choose keys that are all the same to change it')
+          sel.length && nowRt === null && want.rapid === null ? h('span.sub.cpLocked', null, 'Locked: the chosen keys are a mix of on and off. Choose keys that are all the same to change it')
             : h('div.cpSeg', null, [['On', true], ['Off', false]].map(([label, v]) => {
               const shown = want.rapid !== null ? want.rapid : nowRt;
               return h('button' + (sel.length && shown === v ? '.on' : ''), { disabled: !sel.length, onclick: () => { want.rapid = v === nowRt ? null : v; draw(); } }, label);
             }))),
         h('div.cpControl', null, h('b', null, 'Sensitivity'), h('span.sub', null, 'Rapid trigger travel'), step('sensitivity', 0.2, 1.0, nowS)),
-        apply));
+        undo || '', apply));
+    board.classList.toggle('live', live);
   };
   load();
 }
@@ -497,14 +620,18 @@ const CP_LED_HINTS = { 1: 'A battery bar in the dongle’s own colors.', 2: 'The
 const CP_LED_LEVELS = ['1–20%', '21–40%', '41–60%', '61–80%', '81–100%'];
 const CP_LED_COLORS = [0xffffff, 0xff2a2a, 0xff8a00, 0xffe000, 0x2ed12e, 0x00d0ff, 0x0050ff, 0x8a2be2, 0xff3fbf];
 
+// The lift-off distances a mouse offers; 0.7 to 0.9 mm on a Starlight X came with firmware 1.1.
+const cpLods = (m) => (m.family === 'ULX' ? [0.7, 1, 2] : [...(/^(0|1\.0)\./.test(m.firmware || '0.') ? [] : [0.7, 0.8, 0.9]), 1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 2]);
+const cpLod = (m) => (m.lod == null ? null : Math.round(m.lod * 10) / 10);
+
 // Each setting changes when tapped, then shows what the mouse kept. Styled after Finalmouse's XPANEL.
-function cpMouse() {
+function cpMouse(start) {
   const at = sheetLayer(true);
   at.node.classList.add('fmSheet');
   const body = h('div.fmBody', null, h('p.fmNote', null, 'Reading the mouse...'));
   const title = h('b', null, 'Mouse');
   const mice = (cpNow() && cpNow().mice) || [];
-  let which = mice[0] || '', m = null, tab = 'dpi', level = 4, busy = false, custom = false, dpi = 800;
+  let which = mice[0] || '', m = null, tab = typeof start === 'string' ? start : 'dpi', level = 4, busy = false, custom = false, dpi = 800;
   const head = h('div.sheetTop.fmTop');
   const drawHead = () => head.replaceChildren(press('back', 'Back', at.close), title,
     ...(mice.length > 1 ? mice.map((x) => h('button.fmBox.small' + (x === which ? '.on' : ''), { onclick: () => { if (x !== which) { which = x; load(); } } }, x === 'slx' ? 'Starlight X' : 'ULX')) : []),
@@ -539,7 +666,7 @@ function cpMouse() {
   };
   const box = (label, on, tap, cls) => h('button.fmBox' + (cls || '') + (on ? '.on' : ''), { onclick: tap }, label);
   const seg = (list, now, tap, disabled) => h('div.fmSeg', null, list.map(([v, label]) => h('button' + (now === v ? '.on' : ''), { disabled: !!disabled, onclick: () => { if (now !== v) tap(v); } }, label)));
-  const battery = () => (m.battery == null ? h('div') : h('div.fmBattery', null, h('span', null, m.battery + '%'), h('div.fmCell', null, h('i', { style: { height: m.battery + '%' } }))));
+  const battery = () => (m.battery == null ? h('div') : h('div.fmBattery', null, h('span', null, (m.charging ? '⚡ ' : '') + m.battery + '%'), h('div.fmCell', null, h('i', { style: { height: m.battery + '%' } }))));
   const hex = (c) => '#' + c.toString(16).padStart(6, '0');
   // The nine usual colours and any other
   const colors = (now, choose) => h('div.fmSwatches', null, CP_LED_COLORS.map((c) => h('button' + (now === c ? '.on' : ''), { style: { background: hex(c) }, 'aria-label': 'Color ' + hex(c), onclick: () => { if (now !== c) choose(c); } })),
@@ -593,7 +720,7 @@ function cpMouse() {
   };
 
   const draw = () => {
-    title.textContent = m.family + (m.firmware ? ' · ' + m.firmware : '');
+    title.textContent = [m.family, m.firmware, m.asleep ? 'asleep' : m.signal && m.signal.toLowerCase() + ' signal'].filter(Boolean).join(' · ');
     const tabs = h('div.fmTabs', null, CP_TABS.filter(([, , ok]) => !ok || ok(m)).map(([k, label]) => box(label, tab === k, () => { tab = k; custom = false; draw(); }, '.tab')));
     let content;
     if (tab === 'clicks') content = h('div.fmStage.clicks', null, clickPanel('l', m.clicks.l), h('div.fmMouseBox', { innerHTML: CP_MOUSE_SVG }), clickPanel('r', m.clicks.r));
@@ -603,8 +730,7 @@ function cpMouse() {
         h('div.fmMini', null, h('button.fmStep', { onclick: () => { dpi = clamp(dpi - 50, 100, 12800); draw(); } }, '−'), h('span', null, dpi), h('button.fmStep', { onclick: () => { dpi = clamp(dpi + 50, 100, 12800); draw(); } }, '+')),
         box('APPLY', false, () => set('dpi', dpi), '.apply')) : null), battery());
     else if (tab === 'lod') {
-      const opts = m.family === 'ULX' ? [0.7, 1, 2] : [1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 2];
-      const now = m.lod == null ? null : Math.round(m.lod * 10) / 10;
+      const opts = cpLods(m), now = cpLod(m);
       content = stage(h('div.fmList' + (opts.length > 4 ? '.grid' : ''), null, opts.map((v) => box((v % 1 ? v.toFixed(1) : v) + 'mm', now === v, () => { if (now !== v) set('lod', v); }))), battery());
     } else if (tab === 'polling') content = stage(h('div.fmList', null, [500, 1000, 2000, 4000, 8000].map((v) => box(v + ' Hz', m.polling === v, () => { if (m.polling !== v) set('polling', v); }))), battery());
     else if (tab === 'motion') content = stage(h('div.fmList', null, [[1, 'ON'], [0, 'OFF']].map(([v, l]) => box(l, m.motionSync === v, () => { if (m.motionSync !== v) set('motionSync', v); }))), battery());
@@ -620,8 +746,19 @@ function cpMouse() {
         now === 'levels' ? colors(lv.colors[level], (c) => set('levels', lv.colors.map((x, i) => (i === level ? c : x)))) : now === 2 ? colors(m.led.color, (c) => set('ledColor', c)) : null,
         now === 'levels' && lv.pending ? h('p.fmHint.fmWait', null, 'The mouse is asleep. Its light changes soon after you next move it.') : null)));
     }
-    else content = stage(h('div.fmList.wide', null, m.profiles.map((p) => box(p.name, p.active, () => { if (!p.active) set('profile', p.index); }, '.profile')),
-      h('p.fmHint', null, 'All mouse settings are stored in the active profile. Add or rename profiles in XPANEL.')), battery());
+    else content = stage(h('div.fmList.wide', null, m.profiles.map((p) => h('div.fmProfileRow', null, box(p.name, p.active, () => { if (!p.active) set('profile', p.index); }, '.profile'),
+      h('button.fmStep', { 'aria-label': 'Rename ' + p.name, onclick: () => cpNameAsk(p.name, 31, async (name) => {
+        const r = await act('centerpiece', 'renameMouse', { which, profile: p.index, name });
+        if (r && body.isConnected) { m = r; draw(); }
+        return r || undefined;
+      }) }, icon('edit')),
+      p.active ? null : h('button.fmStep', { 'aria-label': 'Remove ' + p.name, onclick: (e) => {
+        const b = e.currentTarget;
+        if (!b.classList.contains('armed')) { b.classList.add('armed'); setTimeout(() => b.classList.remove('armed'), 3000); toast('Tap again to remove "' + p.name + '". Its settings come back if you add it again.'); return; }
+        set('profileRemove', p.index);
+      } }, icon('trash')))),
+      m.spare == null ? null : box('ADD A PROFILE', false, () => set('profileAdd', m.spare)),
+      h('p.fmHint', null, 'All mouse settings are stored in the active profile.')), battery());
     body.replaceChildren(tabs, content);
   };
   load();
@@ -994,10 +1131,12 @@ const cpSizeClasses = (node, spot) => {
 };
 
 TYPES.centerpiece = {
-  fields: [['label', 'Title', 'text'], ['style', 'Show as', 'select', () => [['', 'Keyboard and mouse'], ['keyboard', 'Just the keyboard'], ['strip', 'Just the row of skins']]]],
+  fields: [['label', 'Title', 'text'], ['style', 'Show as', 'select', () => [['', 'Keyboard and mouse'], ['keyboard', 'Just the keyboard'], ['strip', 'Just the row of skins']]],
+    ['popLowBattery', 'Pop-up when the mouse battery is low', 'check', null, (t) => !t.style], ['popCharged', 'Pop-up when the mouse is charged', 'check', null, (t) => !t.style]],
   build(t, node, spot) {
     const style = t.style || '';
     const title = h('b'), status = h('span.sub');
+    const worded = (b, word) => { b.dataset.word = word; return b; }; // shown beside the icon on big tiles
     const hero = h('div.cpHero'), heroName = h('span.cpHeroName'), msg = h('div.cpTileMsg');
     const strip = h('div.cpStrip');
     const mouseText = h('span'), mouseRow = h('button.cpMouseRow', { onclick: cpMouse }, icon('mouse'), mouseText);
@@ -1014,18 +1153,26 @@ TYPES.centerpiece = {
     const legendsBtn = cpLegendsButton(() => { if (typeof cpLegendsNow === 'boolean') cpLegendsSet(!cpLegendsNow); });
     legendsBtn.hidden = true;
     legendsBtn.classList.add('cpLegendsBtn');
+    worded(legendsBtn, 'Legends');
     // Under 6 wide only the first buttons fit beside the name (they ran past the edge at 4x3): the rest (marked cpMore)
     // stay on the wider sizes. The legends button keeps showing down to 5 wide, as it shows whether legends are on;
     // under 5 wide it goes too. Mouse settings (or key actuation without the mouse) and Skins always show.
     const more = (b) => { b.classList.add('cpMore'); return b; };
-    const keysBtn = press('gauge', 'Key actuation', cpKeys);
+    const keysBtn = worded(press('gauge', 'Key actuation', cpKeys), 'Keys');
     const wide = node.classList.contains('cpWide') && style !== 'strip';
     // On the picture of the skin: the overlay's own switch, and the keyboard's profiles. The profiles are read from the keyboard
     // only when asked for, by the tap on Profiles.
     const overlayKey = h('button.chip.cpQuick', { onclick: (e) => { e.stopPropagation(); const o = (cpNow() || {}).overlay; act('centerpiece', 'overlaySet', { on: !(o && o.on) }); } }, 'Overlay');
     const profileKeys = h('div.cpChips.cpQuickProfiles');
     const quickRow = style !== 'strip' && spot.w >= 6 && spot.h >= 4 ? h('div.cpQuickRow.noSwipe', { onclick: (e) => e.stopPropagation() }, overlayKey, profileKeys) : null;
-    if (quickRow) hero.append(quickRow);
+    // With the room for it, a row of controls: the keyboard's screen, overlay and profiles, and beside them the mouse with all it can change here.
+    const roomyTile = style !== 'strip' && !wide && spot.w >= 8 && spot.h >= 6;
+    const glow = roomyTile && fader({ ...cpBrightSource, across: true }), power = h('p.sub.cpPower');
+    const mouseBox = roomyTile && style === '' && spot.w >= 14 ? h('div.cpDeckMouse') : null;
+    const drawMouse = mouseBox && TYPES.fmmouse.build({ type: 'fmmouse' }, mouseBox, { w: Math.floor(spot.w / 2), h: 3 });
+    const deck = roomyTile ? h('div.cpDeck', null, h('div.cpDeckKeys', null, glow.node, quickRow, power), mouseBox) : null;
+    node.classList.toggle('cpWords', roomyTile && spot.w >= 16);
+    if (quickRow && !deck) hero.append(quickRow);
     let quickKey = '';
     const drawQuick = (c) => {
       const k = c && c.plugged ? JSON.stringify([c.overlay && !!c.overlay.on, c.tuning && [c.tuning.profile, c.tuning.profiles]]) : '';
@@ -1045,10 +1192,10 @@ TYPES.centerpiece = {
     };
     node.append(...[
       h('div.top', null, ...[icon('keyboard'), title, status,
-        style === '' ? press('mouse', 'Mouse settings', cpMouse) : null, style === '' ? more(keysBtn) : keysBtn, more(press('screen', 'Keyboard overlay', cpOverlay)), legendsBtn, press('layers', 'Skins', cpSkins),
-        typeof wpSetFrom === 'function' ? more(press('picture', 'Wallpaper Engine', () => wpSetFrom({ to: 'cp' }))) : null].filter(Boolean)),
+        style === '' ? worded(press('mouse', 'Mouse settings', cpMouse), 'Mouse') : null, style === '' ? more(keysBtn) : keysBtn, more(worded(press('screen', 'Keyboard overlay', cpOverlay), 'Overlay')), legendsBtn, worded(press('layers', 'Skins', cpSkins), 'Skins'),
+        typeof wpSetFrom === 'function' ? more(worded(press('picture', 'Wallpaper Engine', () => wpSetFrom({ to: 'cp' })), 'Wallpapers')) : null].filter(Boolean)),
       wide ? h('div.cpWideBody', null, hero, strip) : null,
-      style === 'strip' || wide ? null : hero, wide ? null : strip, style === '' ? mouseRow : null, msg].filter(Boolean));
+      style === 'strip' || wide ? null : hero, wide ? null : strip, deck, style === '' && !mouseBox ? mouseRow : null, msg].filter(Boolean));
     let shown = '', moving = '', drawing = '', stopDrawing = null, videoHeld = false;
     return (d) => {
       const c = cpNow(d);
@@ -1060,6 +1207,14 @@ TYPES.centerpiece = {
       mouseRow.hidden = !c || !c.mouse;
       setText(mouseText, c && c.mouseNow ? cpMouseLine(c.mouseNow) : 'Mouse: tap to see its settings');
       if (quickRow) drawQuick(c);
+      if (deck) {
+        deck.hidden = !c || !c.plugged && !c.mouse;
+        deck.firstChild.hidden = !c || !c.plugged;
+        glow.update(d);
+        setText(power, c && c.plugged ? cpPower(c) : '');
+        // A mouse tile on the same page already shows it
+        if (mouseBox) { mouseBox.hidden = !c || !c.mouse || !!(node.parentNode && node.parentNode.querySelector(':scope > .fmTileMouse')); if (!mouseBox.hidden) drawMouse(d); }
+      }
       node.classList.toggle('missing', !c || !c.plugged);
       if (c && c.slots) cpAsked = false; // it knows the keyboard: if that is ever forgotten (a companion restart), read it once more
       else if (c && c.plugged && !c.doing && !cpAsked) { cpAsked = true; act('centerpiece', 'refresh'); }
@@ -1134,12 +1289,23 @@ const fmWhich = (m) => (/ulx/i.test((m && m.family) || '') ? 'ulx' : 'slx');
 SOUND_KINDS.push(['fmmouse', 'Mouse battery low', 'Centerpiece and Finalmouse']);
 SOUND_DEFAULTS.fmmouse = SOUND_SUGGEST.fmmouse = 'lowbatt';
 ALERT_NAMES.fmmouse = 'Mouse';
-const fmLow = new Set();
+// "Charged" comes once each time it is put on its cable.
+SOUND_KINDS.push(['fmcharged', 'Mouse charged', 'Centerpiece and Finalmouse']);
+SOUND_DEFAULTS.fmcharged = SOUND_SUGGEST.fmcharged = 'chime';
+const fmLow = new Set(), fmFull = new Set();
 function checkFmMouse() {
-  const tiles = tilesOfType('fmmouse'), m = tiles.length && (cpNow() || {}).mouseNow;
+  const tiles = [...tilesOfType('fmmouse'), ...tilesOfType('centerpiece').filter((t) => !t.style)];
+  if (tiles.some((t) => t.popLowBattery || t.popCharged)) fmRead(cpNow());
+  const m = tiles.length && (cpNow() || {}).mouseNow;
   if (!m || m.battery == null) return;
+  if (!m.charging) fmFull.delete(m.family);
+  else if (m.battery >= 100 && !fmFull.has(m.family) && tiles.some((t) => t.popCharged)) {
+    fmFull.add(m.family);
+    devAlert({ kind: 'fmmouse', mark: '🖱️', word: 'CHARGED', line: m.family, sub: 'You can unplug it', color: '#2fa36b', tap: () => cpMouse() });
+    alertSound('fmcharged', m.family + ':' + Date.now(), '', m.family + ' is charged');
+  }
   if (m.battery > 30) fmLow.delete(m.family);
-  else if (m.battery <= 20 && !fmLow.has(m.family)) {
+  else if (m.battery <= 20 && !m.charging && !fmLow.has(m.family)) {
     if (!tiles.some((t) => t.popLowBattery)) return; // switched on later, it still tells
     fmLow.add(m.family);
     devAlert({ kind: 'fmmouse', mark: '🖱️', word: 'LOW BATTERY', line: m.family, sub: m.battery + '% left', color: '#e0a100', tap: () => cpMouse() });
@@ -1149,7 +1315,7 @@ function checkFmMouse() {
 setInterval(() => { try { if (S.config && S.online) checkFmMouse(); } catch (e) { console.error(e); } }, 5000);
 
 TYPES.fmmouse = {
-  fields: [['label', 'Title', 'text'], ['style', 'Show as', 'select', () => [['', 'A card'], ['line', 'One line'], ['button', 'A button']]], ['popLowBattery', 'Pop-up when the battery is low', 'check']],
+  fields: [['label', 'Title', 'text'], ['style', 'Show as', 'select', () => [['', 'A card'], ['line', 'One line'], ['button', 'A button']]], ['popLowBattery', 'Pop-up when the battery is low', 'check'], ['popCharged', 'Pop-up when it is charged', 'check']],
   build(t, node, spot) {
     const style = t.style || '';
     node.classList.add('fmTileMouse', 'fmStyle-' + (style || 'card'));
@@ -1161,19 +1327,19 @@ TYPES.fmmouse = {
     // A line tile two or more rows high lets its settings run onto a second line instead of cutting them short.
     node.classList.toggle('fmTwoLines', style === 'line' && spot.h >= 2);
     // The stat cards: as many columns as fit the space beside the battery (and the mouse picture, on taller tiles),
-    // then balanced so no card sits alone on a row (BHOP was left on its own at 6x3). On a tile under 3 high only
-    // one row fits, so it keeps the first cards and the rest are in the mouse settings.
+    // then balanced so no card sits alone on a row (BHOP was left on its own at 6x3). Only the rows that fit are
+    // shown, first cards first; the rest are in the mouse settings.
     const statRoom = spot.w * CELL - 40 - (spot.w < 4 ? 0 : 40) - (spot.h < 4 || spot.w < 6 ? 0 : (spot.h * CELL - 80) * 0.625 + 14);
     const statCols = Math.max(1, Math.floor((statRoom + 8) / 108));
     const fitStats = (cards) => {
-      const shown = spot.h < 3 ? cards.slice(0, statCols) : cards;
+      const shown = cards.slice(0, statCols * (spot.h < 3 ? 1 : Math.floor((spot.h * CELL - 88) / 70)));
       const cols = Math.ceil(shown.length / Math.ceil(shown.length / statCols || 1)) || 1;
       stats.style.gridTemplateColumns = 'repeat(' + cols + ', minmax(0, 1fr))';
       return shown;
     };
     node.setAttribute('role', 'button');
     node.addEventListener('click', (e) => { if (!e.target.closest('button, .fmPick')) cpMouse(); });
-    // Changing DPI, polling or profile here: a tap on that figure swaps the figures for its choices, a second picks one.
+    // Changing a setting here: a tap on that figure swaps the figures for its choices, a second picks one.
     let picking = '', saving = false, draw = () => {};
     const open = (what) => { picking = picking === what ? '' : what; draw(); };
     const choose = async (what, value, same) => {
@@ -1187,11 +1353,18 @@ TYPES.fmmouse = {
       picking = '';
       draw();
     };
+    // Each: its name, and its choices as [value, words, on now].
+    const PICKS = {
+      dpi: ['DPI', (m) => [...new Set([400, 800, 1600, 3200, 6400, m.dpi])].filter(Boolean).sort((a, b) => a - b).map((v) => [v, String(v), m.dpi === v])],
+      lod: ['Lift-off', (m) => cpLods(m).map((v) => [v, v + ' mm', cpLod(m) === v])],
+      polling: ['Polling', (m) => [500, 1000, 2000, 4000, 8000].map((v) => [v, v + ' Hz', m.polling === v])],
+      motionSync: ['Motion sync', (m) => [[1, 'On', m.motionSync === 1], [0, 'Off', m.motionSync === 0]]],
+      bhop: ['Bhop', (m) => CP_BHOP.map((l, v) => [v, l, m.bhop === v])],
+      profile: ['Profile', (m) => (m.profiles || []).map((p) => [p.index, p.name || 'Profile ' + (p.index + 1), p.active])]
+    };
     const choices = (m) => {
-      const now = (m.profiles || []).find((p) => p.active);
-      const list = picking === 'dpi' ? [...new Set([400, 800, 1600, 3200, 6400, m.dpi])].filter(Boolean).sort((a, b) => a - b).map((v) => [v, String(v), m.dpi === v])
-        : picking === 'polling' ? [500, 1000, 2000, 4000, 8000].map((v) => [v, v + ' Hz', m.polling === v]) : (m.profiles || []).map((p) => [p.index, p.name || 'Profile ' + (p.index + 1), p === now]);
-      return [h('div.fmPick', null, h('div.fmPickTop', null, h('span', null, picking === 'dpi' ? 'DPI' : picking === 'polling' ? 'Polling' : 'Profile')), ...list.map(([v, label, on]) => h('button.chip' + (on ? '.on' : ''), { onclick: () => choose(picking, v, on) }, label)),
+      const [name, options] = PICKS[picking], list = options(m);
+      return [h('div.fmPick', null, h('div.fmPickTop', null, h('span', null, name)), ...list.map(([v, label, on]) => h('button.chip' + (on ? '.on' : ''), { onclick: () => choose(picking, v, on) }, label)),
         h('button.chip', { 'aria-label': 'Back', onclick: () => open('') }, icon('close')))];
     };
     if (style === 'button') node.append(icon('mouse'), title, sub);
@@ -1222,24 +1395,26 @@ TYPES.fmmouse = {
       }
       const active = (m.profiles || []).find((p) => p.active);
       sub.classList.toggle('fmProfiles', !old && !style && (m.profiles || []).length > 1); // tap it to change profile
-      setText(sub, old || (style === 'button' ? (m.battery != null ? m.battery + '%' : 'Settings') : active ? active.name : m.firmware || ''));
+      setText(sub, old || (style === 'button' ? (m.battery != null ? (m.charging ? '⚡ ' : '') + m.battery + '%' : m.asleep ? 'Asleep' : 'Settings') : active ? active.name : m.firmware || ''));
       // The name is already the title beside it (it showed twice), so the line starts with the settings; a title of
       // the tile's own keeps the mouse's name in the line.
       setText(line, [t.label ? m.family : '', cpMouseLine(Object.assign({}, m, { family: '' })), active ? active.name : '', old].filter(Boolean).join(' · '));
       const b = m.battery != null ? m.battery : 0;
       cell.style.height = b + '%';
-      cell.classList.toggle('low', b <= 20);
-      level.textContent = m.battery != null ? m.battery + '%' : '';
+      cell.classList.toggle('low', b <= 20 && !m.charging);
+      level.textContent = m.battery != null ? (m.charging ? '⚡' : '') + m.battery + '%' : m.asleep ? 'Asleep' : '';
       // A figure with choices is a button that opens them in place; the rest open the mouse settings, as the whole tile does.
-      const stat = (label, value, what) => (value == null || value === '' ? null : h((what ? 'button' : 'div') + '.fmTileStat', what ? { onclick: () => open(what), 'aria-label': 'Change ' + label } : null, h('span', null, label), h('b', null, String(value))));
+      const stat = (label, value, what) => (value == null || value === '' ? null : h((what ? 'button' : 'div') + '.fmTileStat', what ? { onclick: () => (what === 'clicks' ? cpMouse('clicks') : open(what)), 'aria-label': 'Change ' + label } : null, h('span', null, label), h('b', null, String(value))));
       if (picking && !style) { stats.style.gridTemplateColumns = 'minmax(0, 1fr)'; stats.replaceChildren(...choices(m)); return; }
       const click = m.clicks && (m.clicks.l || m.clicks.r);
       stats.replaceChildren(...fitStats([
         stat('DPI', m.dpi, 'dpi'),
-        stat('LOD', m.lod != null ? m.lod + ' mm' : null),
+        stat('LOD', m.lod != null ? m.lod + ' mm' : null, 'lod'),
         m.polling ? stat('Polling', m.polling + ' Hz', 'polling') : null,
-        click ? stat('Clicks', click.mode === 'mechanical' ? 'Mechanical' : click.mode === 'ultraclick' ? 'Ultraclick' : (click.depth != null ? click.depth.toFixed(2) + ' mm' : 'Analog')) : null,
-        stat('Bhop', CP_BHOP[m.bhop] || null)
+        click ? stat('Clicks', click.mode === 'mechanical' ? 'Mechanical' : click.mode === 'ultraclick' ? 'Ultraclick' : (click.depth != null ? click.depth.toFixed(2) + ' mm' : 'Analog'), 'clicks') : null,
+        stat('Bhop', CP_BHOP[m.bhop] || null, 'bhop'),
+        m.motionSync != null ? stat('Motion', m.motionSync ? 'On' : 'Off', 'motionSync') : null,
+        stat('Signal', m.asleep ? 'Asleep' : m.signal)
       ].filter(Boolean)));
     };
     return update;
@@ -1283,7 +1458,7 @@ barPart('cpLegends', { label: 'Keyboard legends: on or off', group: 'Centerpiece
 
 /* ---------- A set-up for a game: keyboard skin, key profile, mouse and lights, offered when that program comes to the front ---------- */
 
-// Kept in S.config.setups: { id, app, name, skin: { id, name }, keys, mouse, dpi, polling, look }, each part only when it was picked.
+// Kept in S.config.setups: { id, app, name, skin: { id, name }, keys, bright, mouse, dpi, polling, look }, each part only when it was picked.
 // Nothing changes until the card is tapped, and then only what differs. The same settings as the buttons on these pages use.
 ALERT_NAMES.setup = 'Game set-ups';
 const setups = () => (S.config && S.config.setups) || [];
@@ -1303,6 +1478,7 @@ function setupDiff(s) {
     const t = c.tuning || await act('centerpiece', 'readKeys');
     return t && t.profile === s.keys ? true : t ? act('centerpiece', 'keysProfile', { value: s.keys }) : undefined;
   } });
+  if (s.bright != null && c.plugged && c.bright !== s.bright) out.push({ word: 'keyboard at ' + s.bright + '%', run: () => act('centerpiece', 'brightness', { value: s.bright }) });
   if (s.look && setupLook(s.look)) out.push({ word: 'lights: ' + setupLook(s.look).name, run: () => playLook(setupLook(s.look)) });
   if (s.skin && c.plugged && c.slots) {
     const slot = c.slots.find((x) => x.id === s.skin.id && !x.empty);
@@ -1356,7 +1532,7 @@ function checkSetups() {
 }
 setInterval(() => { if (S.config) safely(checkSetups); }, 2000);
 
-const setupWords = (s) => [s.skin && s.skin.name, s.keys && 'keys: ' + setupKeys(cpNow() || {}, s.keys), s.dpi && s.dpi + ' DPI', s.polling && s.polling + ' Hz', s.look && setupLook(s.look) && 'lights: ' + setupLook(s.look).name].filter(Boolean).join(', ');
+const setupWords = (s) => [s.skin && s.skin.name, s.keys && 'keys: ' + setupKeys(cpNow() || {}, s.keys), s.bright != null && 'keyboard at ' + s.bright + '%', s.dpi && s.dpi + ' DPI', s.polling && s.polling + ' Hz', s.look && setupLook(s.look) && 'lights: ' + setupLook(s.look).name].filter(Boolean).join(', ');
 function setupsSheet() {
   setupState.open = Date.now();
   return openSheet('Game set-ups', () => [
@@ -1374,11 +1550,11 @@ async function setupSave() {
   body.append(h('p.sub', null, 'Reading the keyboard and the mouse...'));
   for (let i = 0; i < 12 && !(S.data.centerpiece && S.data.foreground); i++) await new Promise((ok) => setTimeout(ok, 250));
   const c = cpNow() || {}, which = (c.mice || [])[0], quiet = (action, args) => api('do', { service: 'centerpiece', action, args }).then((r) => r.result, () => null);
-  const m = which ? await quiet('readMouse', { which }) || c.mouseNow : null, t = c.plugged ? await quiet('readKeys', {}) || c.tuning : null;
+  const m = which ? await quiet('readMouse', { which }) || c.mouseNow : null, t = c.plugged ? await quiet('readKeys', {}) || c.tuning : null, glow = c.plugged ? await quiet('brightness', {}) : null;
   if (!body.isConnected) return;
   checkSetups(); // the program in front now is among those to pick from
   const skin = (c.slots || []).find((x) => x.slot === c.active && !x.empty), looks = typeof lightLooks === 'function' ? lightLooks() : [];
-  const parts = [skin && ['Skin: ' + skin.name, { skin: { id: skin.id, name: skin.name } }], t && t.profile && ['Keys: ' + setupKeys({ tuning: t }, t.profile), { keys: t.profile }],
+  const parts = [skin && ['Skin: ' + skin.name, { skin: { id: skin.id, name: skin.name } }], t && t.profile && ['Keys: ' + setupKeys({ tuning: t }, t.profile), { keys: t.profile }], glow && glow.bright != null && ['Keyboard at ' + glow.bright + '%', { bright: glow.bright }],
     m && m.dpi && [m.dpi + ' DPI', { mouse: which, dpi: m.dpi }], m && m.polling && [m.polling + ' Hz', { mouse: which, polling: m.polling }]].filter(Boolean);
   const on = new Set(parts);
   let app = null, look = '';
@@ -1397,16 +1573,22 @@ async function setupSave() {
     h('b', null, 'What to keep'), parts.length ? h('div.chips', null, parts.map((x) => chip(x[0], () => on.has(x), () => (on.has(x) ? on.delete(x) : on.add(x))))) : h('p.sub', null, 'The keyboard and the mouse did not answer. Wake them and open this again.'),
     ...(looks.length ? [h('b', null, 'Lights, as you saved them'), h('div.chips', null, looks.map((l) => chip(l.name, () => look === l.id, () => { look = look === l.id ? '' : l.id; })))] : []));
 }
+CONTROLS_EXTRA.push(['Keyboard screen brightness to...', 'centerpiece.brightness', { value: 50 }, 'level'],
+  ...[1, 2, 3, 4, 5].map((slot) => ['Show the keyboard skin in slot ' + slot, 'centerpiece.select', { slot }]),
+  ...[1, 2, 3].map((value) => ['Keyboard key profile ' + value, 'centerpiece.keysProfile', { value }]),
+  ...[400, 800, 1600, 3200].map((value) => ['Mouse at ' + value + ' DPI', 'centerpiece.setMouse', { what: 'dpi', value }]));
 menus.setups = ['Game set-ups', 'keyboard', setupsSheet];
 
 // Its Add section, 'Centerpiece and Finalmouse', is listed in tiles.js (CATALOG_GROUPS).
 CATALOG.push(
   ['Centerpiece and Finalmouse', 'Keyboard legends', 'keyboard', { type: 'toggle', what: 'cpLegends', w: 2, h: 2 }],
-  ['Centerpiece and Finalmouse', 'Finalmouse keyboard and mouse', 'keyboard', { type: 'centerpiece', w: 8, h: 5 }],
-  ['Centerpiece and Finalmouse', 'Finalmouse (wide)', 'keyboard', { type: 'centerpiece', w: 14, h: 4 }],
+  ['Centerpiece and Finalmouse', 'Finalmouse keyboard and mouse', 'keyboard', { type: 'centerpiece', w: 8, h: 5, popLowBattery: true, popCharged: true }],
+  ['Centerpiece and Finalmouse', 'Finalmouse (wide)', 'keyboard', { type: 'centerpiece', w: 14, h: 4, popLowBattery: true, popCharged: true }],
+  ['Centerpiece and Finalmouse', 'Finalmouse (everything)', 'keyboard', { type: 'centerpiece', w: 16, h: 7, popLowBattery: true, popCharged: true }],
+  ['Centerpiece and Finalmouse', 'Keyboard screen brightness', 'brightness', { type: 'fader', source: 'kbright', w: 2, h: 4 }],
   ['Centerpiece and Finalmouse', 'Centerpiece keyboard', 'keyboard', { type: 'centerpiece', style: 'keyboard', w: 6, h: 4 }],
   ['Centerpiece and Finalmouse', 'Centerpiece skin row', 'layers', { type: 'centerpiece', style: 'strip', w: 10, h: 2 }],
   ['Centerpiece and Finalmouse', 'Game set-ups', 'keyboard', { type: 'menu', what: 'setups', w: 2, h: 2 }],
-  ['Centerpiece and Finalmouse', 'Finalmouse mouse', 'mouse', { type: 'fmmouse', w: 6, h: 3, popLowBattery: true }],
-  ['Centerpiece and Finalmouse', 'Finalmouse mouse (line)', 'mouse', { type: 'fmmouse', style: 'line', w: 8, h: 1, popLowBattery: true }],
-  ['Centerpiece and Finalmouse', 'Finalmouse mouse button', 'mouse', { type: 'fmmouse', style: 'button', w: 2, h: 2, popLowBattery: true }]);
+  ['Centerpiece and Finalmouse', 'Finalmouse mouse', 'mouse', { type: 'fmmouse', w: 6, h: 3, popLowBattery: true, popCharged: true }],
+  ['Centerpiece and Finalmouse', 'Finalmouse mouse (line)', 'mouse', { type: 'fmmouse', style: 'line', w: 8, h: 1, popLowBattery: true, popCharged: true }],
+  ['Centerpiece and Finalmouse', 'Finalmouse mouse button', 'mouse', { type: 'fmmouse', style: 'button', w: 2, h: 2, popLowBattery: true, popCharged: true }]);

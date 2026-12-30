@@ -44,9 +44,9 @@ partial class CenterpieceService : Service
     Tables tuning;                 // the key settings, as last read
     volatile bool picking;
 
-    class Tables { public string Serial; public int Profile; public string Name; public int[][] T; public string[] Profiles; }
+    class Tables { public string Serial; public int Profile; public string Name; public int[][] T; public string[] Profiles; public KeysCopy Before; }
 
-    public CenterpieceService() : base("centerpiece", 3000) { Instance = this; OverlayInit(); LedInit(); }
+    public CenterpieceService() : base("centerpiece", 3000) { Instance = this; OverlayInit(); LedInit(); DimInit(); }
 
     protected override object Read()
     {
@@ -64,7 +64,7 @@ partial class CenterpieceService : Service
         StudioStillsWanted(known, studio); // a Studio skin new to the keyboard gets its full-size picture made, in the background
         lock (gate)
             return J.O("plugged", plugged, "keys", has(KeysId), "doing", doing, "switching", switchingTo, "sent", sent, "size", size, "error", error, "note", note,
-                "active", active, "slots", slots, "readAt", slots == null ? 0 : (readAt - new DateTime(1970, 1, 1)).TotalMilliseconds,
+                "active", active, "bright", bright < 0 ? null : (object)bright, "usb", usb < 0 ? null : (object)usb, "dim", J.O("minutes", dimMin, "to", dimTo), "slots", slots, "readAt", slots == null ? 0 : (readAt - new DateTime(1970, 1, 1)).TotalMilliseconds,
                 "library", Library(), "folders", SkinFolders().Length, "otherApp", OtherApp(), "tuning", tuning == null ? null : TuningView(tuning),
                 "mouse", slx.Concat(ulx).Concat(ulxCable).Any(has), "mice", new[] { slx.Any(has) ? "slx" : null, ulx.Concat(ulxCable).Any(has) ? "ulx" : null }.Where(x => x != null).ToArray(), "mouseNow", mouseNow, "mouseAt", mouseSeen == null ? 0 : Math.Round((mouseAt - new DateTime(1970, 1, 1)).TotalMilliseconds), "overlay", OverlayView(), "studio", studio, "native", NativeView());
     }
@@ -179,9 +179,15 @@ partial class CenterpieceService : Service
             case "fromBackground": return FromBackground(J.S(args, "slot"));
             case "rename": Rename(J.S(args, "id"), J.S(args, "name")); return null;
             case "forget": Forget(J.S(args, "id")); return null;
-            case "readKeys": RunKeys(link => { var t = ReadTables(link); t.Profiles = ReadProfiles(link); lock (gate) tuning = t; }); return TuningView(tuning);
+            case "readKeys": RunKeys(link => { var t = ReadTables(link); t.Profiles = ReadProfiles(link); var pair = ReadSocd(link); lock (gate) { tuning = t; socd = pair; } }); return TuningView(tuning);
             case "keysProfile": return SwitchProfile((int)J.N(args, "value") - 1);
             case "applyKeys": return ApplyKeys(args);
+            case "undoKeys": return UndoKeys();
+            case "setSocd": return SetSocd(J.Get(args, "on"), J.Get(args, "keys") == null ? null : J.A(args, "keys").Select(k => Convert.ToInt32(k)).ToArray());
+            case "renameKeys": return RenameKeys((int)J.N(args, "profile"), J.S(args, "name"));
+            case "watchKeys": Interlocked.Exchange(ref quietRead, 1); return WatchKeys();
+            case "brightness": return Brightness(J.Get(args, "value"));
+            case "dimIdle": return SetDim((int)J.N(args, "minutes"), (int)J.N(args, "to"));
             case "dismiss": lock (gate) { error = ""; note = ""; } return null;
             case "folders": return FolderList();
             case "scanFolders": Scan(true); return null;
@@ -191,6 +197,7 @@ partial class CenterpieceService : Service
             case "preview": return Preview(J.B(args, "mp4"), J.B(args, "av1"));
             case "readMouse": return MouseRead(J.S(args, "which"));
             case "setMouse": return MouseSet(J.S(args, "which"), J.S(args, "what"), J.N(args, "value"), J.S(args, "side"));
+            case "renameMouse": return RenameMouse(J.S(args, "which"), (int)J.N(args, "profile"), J.S(args, "name"));
             case "mouseLevels": return MouseLevels(J.B(args, "on"), J.A(args, "colors"));
         }
         if (action.StartsWith("community")) return CommunityDo(action, args); // community skins: browse and submit (CenterpieceCommunity.cs)
@@ -1043,7 +1050,7 @@ partial class CenterpieceService : Service
     static byte[] KeyAsk(Link link, byte command, params byte[] payload)
     {
         // The keyboard answers a key setter (10, 13, 14) with its matching read (9, 16, 17), echoing the key and new value
-        byte answer = command == 10 ? (byte)9 : command == 13 ? (byte)16 : command == 14 ? (byte)17 : command;
+        byte answer = command == 10 ? (byte)9 : command == 13 ? (byte)16 : command == 14 ? (byte)17 : command == 31 ? (byte)30 : command == 33 ? (byte)32 : command;
         link.Drain();
         link.Keys(command, payload);
         var r = link.Wait(x => x[2] == 241 && (x[3] == answer || x[3] == command), 1800);
@@ -1069,6 +1076,7 @@ partial class CenterpieceService : Service
             }
         }
         if (KeyAsk(link, 22)[0] != profile) throw new IOException("The keyboard profile changed while it was being read. Try again.");
+        t.Before = KeysBefore(t, dir);
         return t;
     }
 
@@ -1104,14 +1112,15 @@ partial class CenterpieceService : Service
             }
             var t = ReadTables(link);
             t.Profiles = names;
-            lock (gate) tuning = t;
+            var pair = ReadSocd(link);
+            lock (gate) { tuning = t; socd = pair; }
         });
         Changes.Bump();
         lock (gate) return TuningView(tuning);
     }
-    static object TuningView(Tables t)
+    object TuningView(Tables t)
     {
-        return J.O("profile", t.Profile + 1, "name", t.Name, "profiles", t.Profiles == null ? new object[0] : t.Profiles.Select((n, i) => (object)J.O("n", i + 1, "name", n)).ToArray(), "keys", Codes.Select(code => (object)J.O(
+        return J.O("socd", socd == null ? null : J.O("on", socd[0] == 1, "keys", socd.Skip(1).Where(k => k >= 0).ToArray()), "profile", t.Profile + 1, "name", t.Name, "undo", t.Before == null ? null : J.O("at", Math.Round((t.Before.At - new DateTime(1970, 1, 1)).TotalMilliseconds), "keys", t.Before.Edits.Select(e => e[1]).Distinct().Count()), "profiles", t.Profiles == null ? new object[0] : t.Profiles.Select((n, i) => (object)J.O("n", i + 1, "name", n)).ToArray(), "keys", Codes.Select(code => (object)J.O(
             "a", t.T[0][code - 1] / 10.0, "rt", t.T[1][code - 1] == 1, "s", t.T[2][code - 1] / 10.0)).ToArray());
     }
 
@@ -1128,24 +1137,35 @@ partial class CenterpieceService : Service
         if (J.Get(args, "sensitivity") != null) { double s = J.N(args, "sensitivity"); if (s < 0.2 || s > 1.0) throw new ArgumentException("Rapid trigger sensitivity goes from 0.2 to 1.0 mm."); sensitivity = (int)Math.Round(s * 10); }
         if (J.Get(args, "rapid") != null) rapid = J.B(args, "rapid") ? 1 : 0;
         if (actuation == null && sensitivity == null && rapid == null) throw new ArgumentException("Choose a setting to change.");
-        if (OtherApp()) throw new ArgumentException("Close Centerpiece Companion first (right-click its tray icon, Quit companion), so only one app changes the keyboard.");
-        Tables before;
-        lock (gate) before = tuning;
-        if (before == null) throw new ArgumentException("Read the keyboard's settings first.");
-        object result = null;
-        RunKeys(link =>
+        ChangeKeys((link, now) =>
         {
-            var now = ReadTables(link);
-            if (now.Serial != before.Serial || !Same(now, before)) { lock (gate) tuning = now; throw new ArgumentException("The keyboard's settings changed since they were shown (another app, or a profile switch). They have been read again: check them and try once more."); }
-            Directory.CreateDirectory(dir);
-            File.WriteAllText(Path.Combine(dir, "keys-before-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json"), J.Text(J.O("profile", now.Profile, "name", now.Name, "tables", now.T)));
             var edits = new List<int[]>(); // { table, index, value, old }
             var want = new[] { actuation, rapid, sensitivity };
             foreach (var k in keys)
                 for (int table = 0; table < 3; table++)
                     if (want[table] != null && now.T[table][Codes[k] - 1] != want[table].Value)
                         edits.Add(new[] { table, Codes[k] - 1, want[table].Value, now.T[table][Codes[k] - 1] });
+            return edits;
+        });
+        lock (gate) return TuningView(tuning);
+    }
+
+    // Reads the keyboard, asks what should differ, and writes that. Nothing is written if it changed since it was last shown.
+    void ChangeKeys(Func<Link, Tables, List<int[]>> choose)
+    {
+        if (OtherApp()) throw new ArgumentException("Close Centerpiece Companion first (right-click its tray icon, Quit companion), so only one app changes the keyboard.");
+        Tables before;
+        lock (gate) before = tuning;
+        if (before == null) throw new ArgumentException("Read the keyboard's settings first.");
+        RunKeys(link =>
+        {
+            var now = ReadTables(link);
+            now.Profiles = before.Profiles;
+            if (now.Serial != before.Serial || !Same(now, before)) { lock (gate) tuning = now; throw new ArgumentException("The keyboard's settings changed since they were shown (another app, or a profile switch). They have been read again: check them and try once more."); }
+            var edits = choose(link, now);
             if (edits.Count == 0) { lock (gate) tuning = now; return; }
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "keys-before-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json"), J.Text(J.O("profile", now.Profile, "name", now.Name, "tables", now.T)));
             byte[] setters = { 10, 13, 14 };
             var done = new List<int[]>();
             try
@@ -1162,6 +1182,7 @@ partial class CenterpieceService : Service
                 KeyAsk(link, 18); // save them on the keyboard
                 var saved = ReadTables(link);
                 foreach (var e in edits) if (saved.T[e[0]][e[1]] != e[2]) throw new IOException("The keyboard did not save the new settings.");
+                saved.Profiles = before.Profiles;
                 lock (gate) tuning = saved;
                 Log.Write("centerpiece: changed " + edits.Count + " key settings on profile " + (before.Profile + 1));
             }
@@ -1174,6 +1195,7 @@ partial class CenterpieceService : Service
                     foreach (var e in done) KeyAsk(link, setters[e[0]], (byte)e[1], (byte)e[3]);
                     KeyAsk(link, 18);
                     var back = ReadTables(link);
+                    back.Profiles = before.Profiles;
                     restored = Same(back, now);
                     lock (gate) tuning = back;
                 }
@@ -1183,9 +1205,7 @@ partial class CenterpieceService : Service
                 throw new IOException("The change did not go through, so the previous settings were put back.");
             }
         });
-        lock (gate) result = TuningView(tuning);
         Changes.Bump();
-        return result;
     }
 
     // ---------- Finalmouse mice: the same requests Finalmouse's XPANEL site sends ----------
@@ -1225,14 +1245,16 @@ partial class CenterpieceService : Service
         throw new ArgumentException(which == "ulx" && ulxCable.Any(Hid.Present) ? "The ULX is on its cable, which only takes firmware updates. Plug in its wireless dongle to change its settings." : "No Finalmouse mouse or dongle is plugged in.");
     }
 
-    static byte[] MouseAsk(Mouse m, byte command, params byte[] payload)
+    static byte[] MouseAsk(Mouse m, byte command, params byte[] payload) { return MouseAskFor(m, 1500, command, payload); }
+
+    static byte[] MouseAskFor(Mouse m, int ms, byte command, params byte[] payload)
     {
         var b = new byte[4 + payload.Length];
         b[0] = 0; b[1] = (byte)(2 + payload.Length); b[2] = (byte)(0x80 | command); b[3] = (byte)payload.Length;
         Buffer.BlockCopy(payload, 0, b, 4, payload.Length);
         m.Link.Drain();
         m.Link.Raw(b);
-        var r = m.Link.Wait(x => (x[2] & 127) == command, 1500);
+        var r = m.Link.Wait(x => (x[2] & 127) == command, ms);
         if (r == null) return null;
         return r.Skip(4).Take(Math.Min(r[3], r.Length - 4)).ToArray();
     }
@@ -1244,13 +1266,17 @@ partial class CenterpieceService : Service
         var fw = MouseAsk(m, 12);
         int? lod = u8(m.Slx ? (byte)25 : (byte)21);
         var battery = MouseAsk(m, 38);
-        return J.O("family", m.Slx ? "Starlight X" : "ULX", "firmware", fw == null ? "" : Encoding.ASCII.GetString(fw).Split('\0')[0],
+        Func<byte, int?> extra = c => { var p = MouseAskFor(m, 400, c); return p != null && p.Length >= 1 ? (int?)p[0] : null; }; // not every mouse answers these: no long wait
+        int? link = extra(36);
+        int spare = -1;
+        var profiles = m.Slx ? Profiles(m, out spare) : null;
+        return J.O("asleep", link == 0, "charging", extra(37) == 1, "signal", link == 0 ? null : Signal(extra(13)), "spare", spare < 0 ? null : (object)spare, "family", m.Slx ? "Starlight X" : "ULX", "firmware", fw == null ? "" : Encoding.ASCII.GetString(fw).Split('\0')[0],
             "dpi", u16(m.Slx ? (byte)16 : (byte)3),
             "lod", lod == null ? null : (object)(lod <= 3 ? lodCodes[lod.Value] : lod.Value / 10.0),
             "bhop", u8(23), "bhopMs", u8(24) * 100,
             "polling", m.Slx ? null : u16(4), "motionSync", m.Slx ? null : u8(18),
-            "battery", battery != null && battery.Length >= 1 && battery[0] <= 100 ? (object)battery[0] : null,
-            "clicks", m.Slx ? Clicks(m) : null, "profiles", m.Slx ? Profiles(m) : null, "led", m.Slx ? Led(m) : null);
+            "battery", battery != null && battery.Length >= 1 && battery[0] > 0 && battery[0] <= 100 ? (object)battery[0] : null,
+            "clicks", m.Slx ? Clicks(m) : null, "profiles", profiles, "led", m.Slx ? Led(m) : null);
     }
 
     // The dongle's light for the active profile: 61 [profile] -> [profile, mode, brightness, red, green, blue];
@@ -1292,8 +1318,10 @@ partial class CenterpieceService : Service
         return J.O("r", side(0), "l", side(1));
     }
 
-    static object Profiles(Mouse m)
+    // Every profile in use; spare: the first one that is not, -1 when all are.
+    static object[] Profiles(Mouse m, out int spare)
     {
+        spare = -1;
         var p = MouseAsk(m, 57);
         var en = MouseAsk(m, 63);
         if (p == null || p.Length < 2) return null;
@@ -1301,7 +1329,7 @@ partial class CenterpieceService : Service
         var list = new List<object>();
         for (int i = 0; i < Math.Min((int)p[1], 8); i++)
         {
-            if ((mask & 1 << i) == 0) continue;
+            if ((mask & 1 << i) == 0) { if (spare < 0) spare = i; continue; }
             var n = MouseAsk(m, 62, (byte)i);
             var name = n != null && n.Length > 1 ? Encoding.UTF8.GetString(n, 1, n.Length - 1).Split('\0')[0] : "";
             list.Add(J.O("index", i, "name", name == "" ? "Profile " + (i + 1) : name, "active", i == p[0]));
@@ -1378,14 +1406,24 @@ partial class CenterpieceService : Service
                         if (p == null || p.Length < 2 || v < 0 || v >= p[1] || en != null && en.Length >= 3 && (en[2] & 1 << v) == 0) throw new ArgumentException("Choose one of the mouse's profiles.");
                         command = 57; payload = new[] { (byte)v }; break;
                     }
+                // XPANEL's add and remove: the dongle keeps a removed profile's settings and gives them back when it is added again.
+                case "profileAdd": case "profileRemove":
+                    {
+                        if (!m.Slx) throw new ArgumentException("Only the Starlight X has profiles.");
+                        var en = MouseAsk(m, 63);
+                        if (en == null || en.Length < 3) throw new IOException("The dongle did not report its profiles.");
+                        if (v < 0 || v >= Math.Min((int)en[1], 8)) throw new ArgumentException("Choose one of the mouse's profiles.");
+                        if (what == "profileRemove" && v == en[0]) throw new ArgumentException("Switch to another profile first: this one is in use.");
+                        command = 63; payload = new[] { (byte)v, (byte)(what == "profileAdd" ? 1 : 0) }; break;
+                    }
                 case "dpi":
                     if (v < 100 || v > 12800 || v % 50 != 0) throw new ArgumentException("DPI goes from 100 to 12800.");
                     command = 16; payload = new[] { (byte)v, (byte)(v >> 8) }; break;
                 case "lod":
-                    // 1 and 2 mm as XPANEL's buttons send them; between 1.1 and 1.7 mm in tenths (newer firmware).
+                    // 1 and 2 mm as XPANEL's buttons send them; 0.7 to 0.9 and 1.1 to 1.7 mm in tenths (newer firmware).
                     if (Math.Abs(value - 1) < 0.01) payload = new byte[] { 2 };
                     else if (Math.Abs(value - 2) < 0.01) payload = new byte[] { 3 };
-                    else if (m.Slx && value >= 1.05 && value <= 1.75) payload = new[] { (byte)Math.Round(value * 10) };
+                    else if (m.Slx && (value >= 1.05 && value <= 1.75 || value >= 0.65 && value <= 0.95)) payload = new[] { (byte)Math.Round(value * 10) };
                     else if (!m.Slx && Math.Abs(value - 0.7) < 0.01) payload = new byte[] { 1 };
                     else throw new ArgumentException("Choose a lift-off distance the mouse offers.");
                     command = m.Slx ? (byte)25 : (byte)21; break;
@@ -1412,6 +1450,7 @@ partial class CenterpieceService : Service
                 byte readCmd = command == 16 && !m.Slx ? (byte)3 : command == 17 ? (byte)4 : command;
                 var r = MouseAsk(m, readCmd, command == 61 ? new[] { payload[0] } : new byte[0]);
                 if (r == null) return false;
+                if (command == 63) return r.Length >= 3 && (r[2] >> payload[0] & 1) == payload[1];
                 if (command == 57) return r.Length >= 1 && r[0] == payload[0];
                 for (int i = 0; i < payload.Length; i++)
                     if ((command != 53 || payload[i] != 0) && (i >= r.Length || r[i] != payload[i])) return false; // on 53, 0 means leave it

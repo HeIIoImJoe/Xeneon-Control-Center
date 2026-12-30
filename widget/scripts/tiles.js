@@ -39,6 +39,7 @@ function source(src, tile) {
         get: (d) => { const m = monitorsOf(d).find((x) => !id || x.id === id); return m ? { value: m.brightness } : null; },
         set: (value) => act('display', 'brightness', { id, value }), double: () => screenPopup()
       };
+    case 'kbright': return cpBrightSource; // the Centerpiece keyboard's screen (centerpiece.js)
     case 'light': return lightSource(id);
     case 'ytm':
       return {
@@ -93,6 +94,7 @@ function sourceOptions() {
     ['out', 'Speakers'], ['in', 'Microphone'],
     ...Object.entries(SONAR).map(([id, [name]]) => ['sonar:' + id, 'Sonar ' + name]), ['chatmix', 'Sonar balance between game and voices'],
     ['bright', 'Brightness, all screens'], ...monitorsOf(d).map((m) => ['bright:' + m.id, 'Brightness, ' + m.name]),
+    ['kbright', 'Centerpiece keyboard screen'],
     ['light', 'All lights'], ...lightList().map((l) => ['light:' + l.id, 'Light: ' + l.name]),
     ['ytm', 'YouTube Music volume'], ...((d.audio && d.audio.apps) || []).map((a) => ['app:' + a.id, 'App: ' + a.name]),
     ['script', 'Custom script']

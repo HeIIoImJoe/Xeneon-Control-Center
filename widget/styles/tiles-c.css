@@ -239,6 +239,42 @@ button.fmTileStat > span::after { content: " \25BE"; }
 .fmTileMouse.short .fmPickTop { display: none; }
 .fmPick .chip { height: 44px; min-width: 44px; padding: 0 14px; border-radius: 22px; font-weight: 600; font-size: 0.86em; background: var(--line); }
 .fmPick .chip.on { color: var(--ink); background: var(--accent); }
+/* Big keyboard tiles: a row of controls, the keyboard's on the left and the mouse on the right. */
+.cpDeck { flex: none; display: flex; gap: 14px; }
+.cpDeckKeys { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.cpDeckKeys .fader { flex: 1 1 56px; min-height: 56px; }
+.cpDeckMouse { flex: 1.3 1 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.cpDeckMouse .fmTileBody { min-height: 96px; }
+.cpDeck .cpQuickRow { position: static; max-width: none; flex-wrap: wrap; }
+.cpDeck .cpQuickRow .chip:not(.on) { color: inherit; background: var(--line); }
+.cpPower:empty { display: none; }
+.cpPower { margin: 0; white-space: normal; color: #f5a623; }
+.cpPower .icon { margin-right: 8px; }
+.cpGlow { flex: none; height: 56px; }
+#grid > .centerpiece.cpWords .top .round[data-word] { width: auto; height: 48px; padding: 0 16px; gap: 8px; border-radius: 24px; display: inline-flex; align-items: center; }
+.centerpiece.cpWords .top .round[data-word]::after { content: attr(data-word); font-size: 0.72em; font-weight: 600; }
+/* Live key depth */
+/* Each key fills up from below; the line on it is where it counts. */
+.cpKeyBoard .cpKey > span { position: relative; z-index: 1; }
+.cpKeyBoard.live .cpKey::before { content: ''; position: absolute; left: 0; right: 0; bottom: calc(var(--depth, 0) * 100% - 1px); height: 2px; background: var(--text); opacity: 0.55; z-index: 1; pointer-events: none; }
+.cpKeyBoard .cpKey.down::after { content: ''; position: absolute; inset: auto 0 0; height: calc(var(--press, 0) * 100%); background: color-mix(in srgb, var(--accent) 60%, transparent); transition: height 60ms linear; pointer-events: none; }
+.cpKeyBoard .cpKey.down.hit::after { background: var(--accent); }
+.cpKeyBoard .cpKey.down.past::after { opacity: 0.55; }
+.cpKeyBoard .cpKey.down { box-shadow: inset 0 0 0 3px var(--accent); }
+.cpKeyBoard.live .cpKey.down > span { color: var(--text); background: var(--tile); font-weight: 700; padding: 0 6px; border-radius: 6px; }
+.cpKeys .cpControls > .pill .icon { margin-right: 8px; }
+.cpSocd { display: flex; flex-direction: column; gap: 14px; }
+.cpSocd.busy { opacity: 0.5; pointer-events: none; }
+.cpSocd .cpSeg { max-width: 320px; }
+.cpSocd .chip:disabled { opacity: 0.45; }
+.cpDim { align-items: center; margin-top: 10px; }
+.cpPresets .chip { flex: 1; padding: 10px 6px; }
+.cpPresets .chip:disabled { opacity: 0.45; }
+.cpProfiles .round { width: 44px; height: 44px; }
+.fmProfileRow { display: flex; align-items: center; gap: 8px; }
+.fmProfileRow .fmBox { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fmProfileRow .fmStep { flex: none; font-size: 1em; }
+.fmProfileRow .armed { color: #ff5a4f; border-color: #ff5a4f; }
 /* ---------- end of Home and devices ---------- */
 
 /* ---------- Travel tiles (transport.js) ---------- */

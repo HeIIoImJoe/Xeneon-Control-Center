@@ -446,7 +446,7 @@ const CONTROLS = [
     ...['eyeCare', 'darkBoost'].flatMap((what) => MSI_CHOICES[what][1].map(([value, name]) => ['Monitor ' + MSI_CHOICES[what][0].toLowerCase() + ': ' + name.toLowerCase(), 'msi.set', { what, value }]))]),
   ...CONTROLS_EXTRA
 ];
-const CONTROL_GROUPS = { audio: 'Sound', sonar: 'Sonar', discord: 'Discord', ytm: 'Music', media: 'Music', display: 'Screens', msi: 'MSI monitor', power: 'This PC', lights: 'Nanoleaf lights', hass: 'Home Assistant', panel: 'This panel' };
+const CONTROL_GROUPS = { audio: 'Sound', sonar: 'Sonar', discord: 'Discord', ytm: 'Music', media: 'Music', display: 'Screens', msi: 'MSI monitor', power: 'This PC', lights: 'Nanoleaf lights', hass: 'Home Assistant', centerpiece: 'Keyboard and mouse', panel: 'This panel' };
 
 // The controls named after what this PC has: its speakers and microphones, saved mixes, and Sonar's presets. Asked for once,
 // when steps are first opened in the editor.
