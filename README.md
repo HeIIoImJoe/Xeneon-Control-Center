@@ -40,6 +40,12 @@ One layout has one shape. If you use the Edge in iCUE and another screen as well
 
 **PC readings without iCUE.** CPU load, memory, disks and network work everywhere. NVIDIA graphics cards report their temperature, load, fans, power, clock and memory by themselves. For CPU temperature, fans, other graphics cards and FPS, open **Sensors** in the editor (or hold a tile on the panel) and choose **Set up extra sensors**: it downloads LibreHardwareMonitor, PresentMon and the PawnIO driver from their official releases, checks them, and asks Windows once for permission. It runs quietly in the background, using about 1% of one CPU core. Readings you picked from iCUE before are matched to the new ones by themselves.
 
+## New in 2.61
+
+![Deep Time, a living planet for the Centerpiece](docs/screenshots/deep-time.jpg)
+
+- **Deep Time**, a new skin for the Finalmouse Centerpiece: a small living planet under your keys, with weather, forests, towns, ships and night lights. Tap for rain, hold a key and let go for a volcano, slap for a meteor. No two worlds turn out the same. Download it under **Keyboard skins**, **Included with the app**.
+
 ## New in 2.60
 
 ![Key actuation with live key depth](docs/screenshots/key-actuation.jpg)
@@ -96,7 +102,7 @@ One layout has one shape. If you use the Edge in iCUE and another screen as well
 
 ## Keyboard skins and games for the Centerpiece
 
-The app comes with 36 interactive skins and games for the Finalmouse Centerpiece keyboard's screen. They react to the keys you press, and the games are played on the keys themselves. Open **Keyboard skins**, look under **Included with the app**, and install one to a slot in one tap. New ones arrive with app updates.
+The app comes with 37 interactive skins and games for the Finalmouse Centerpiece keyboard's screen. They react to the keys you press, and the games are played on the keys themselves. Open **Keyboard skins**, look under **Included with the app**, and install one to a slot in one tap. New ones arrive with app updates.
 
 ![The keyboard skins sheet with the included skins and games](docs/screenshots/keyboard-skins.jpg)
 
@@ -107,6 +113,7 @@ The app comes with 36 interactive skins and games for the Finalmouse Centerpiece
 | Lumen Siege | Game | A rhythm defence game. Lights drift onto your keys: tap each one as its ring closes, and the closer the timing, the bigger the score and combo. Leave the red bombs alone, slap the keys to fire a flare that clears the board, and hold the line through 20 faster waves and the Warden. |
 | Cipher Six | Game | A 60s spy on-rails shooter across four stages: a Riviera casino, a dam in the rain, a snowbound polar base and a night express train. Bosses have weak points, civilians must be spared, and there are things to shoot, like a sluice valve that floods the lower catwalk. Press the key under a target to shoot, hold Space for cover and reload, and slap the keys for each stage's gadget. Continue codes let you pick up from a later stage. |
 | Timber Tilt | Game | A wooden tilt maze with four mazes. Tilt the maple board with the arrow keys to roll an agate marble to the brass cup, and steer clear of the holes in the dead ends. Tap any other key to knock the board at that spot, hold Space to restart, and slap to jolt the whole board. Your falls and time are kept on the plaque. There's a hidden secret. |
+| Deep Time | Interactive skin | A small living planet under your keys: rivers cut valleys, forests spread, and people build towns and send out ships. Tap for rain, hold a key and let go for a volcano, slap for a meteor, and hold Space and let go to pass about 1,000 years. Hold both Shifts for two seconds to wake the Walking Mountain. No two worlds turn out the same. |
 | Koi Pond | Interactive skin | Photoreal koi, cut from real footage, glide through dark water at three depths. Tap for a ripple that scares off the koi nearby, hold a key to feed them one at a time, let go of Space for a big ring, and slap to make them bolt. |
 | Night In | Interactive skin | A cosy gaming room at night where nearly everything reacts. Switch the light panels, screens, tree and fridge on and off with the keys over them, use Play/Pause as the light switch, pat the dog, and bubble the bong. For adults. |
 | Four Twenty | Interactive skin | A purple dusk framed by glowing leaves, with fireflies and drifting haze. Keys leave wisps of smoke, hold Space and let go to exhale a cloud, Enter blows smoke rings, and typing 4, 2, 0 sets off a firework. For adults. |
