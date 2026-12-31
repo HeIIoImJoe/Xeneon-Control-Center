@@ -165,6 +165,8 @@ function bambuPage(serial) {
     spools.append(pgCard('Filament', unload, spoolList, damp));
     const home = twoTap('.pill.quiet', 'home', 'Send the print head home', () => send('home')), rows = h('div.rows.pgRows'), info = h('p.nlNote');
     side.append(locked, pgCard('Printer', '', rows, home, info));
+    // The Discord status is for whichever printer is printing (Presence.cs), so its two switches are not kept per printer.
+    const onDiscord = () => (S.data.discord || {}).status === 'connected', flip = (what) => { S.config[what] = !S.config[what]; save(); };
     const past = () => tilesOfType('bambu').concat(tilesOfType('bambuCam')).some((t) => t.keepPrints);
     return () => {
       const p = now(), up = bambuUp(p), ready = !!(p && p.state), busy = bambuBusy(p), paused = !!p && p.state === 'pause';
@@ -218,13 +220,15 @@ function bambuPage(serial) {
       unload.disabled = !canChange || !p.spools.some((s) => s.active);
       setText(damp, [p.humidity.length ? 'AMS dampness level ' + p.humidity.join(', ') + ' of 5.' : '', busy && !paused ? 'Filament can be changed once the print is paused or done.' : 'Loading heats the nozzle and moves filament.'].filter(Boolean).join(' '));
       home.disabled = !up || busy;
-      const kk = JSON.stringify([p.checks, p.timelapse, past()]);
+      const kk = JSON.stringify([p.checks, p.timelapse, past(), S.config.discordPrints, S.config.discordPrintNoName, onDiscord()]);
       if (kk !== sideKey) {
         sideKey = kk;
-        const swap = (title, sub, on, run) => ({ title, sub, icon: 'camera', active: on, stay: true, toggles: true, tap: run });
+        const swap = (title, sub, on, run, mark) => ({ title, sub, icon: mark || 'camera', active: on, stay: true, toggles: true, tap: run });
         fillRows(rows, [...(p.checks || []).filter((x) => BAMBU_CHECKS[x.name]).map((x) => swap(...BAMBU_CHECKS[x.name], x.on, () => send('check', { name: x.name, on: !(((now() || {}).checks || []).find((y) => y.name === x.name) || {}).on }))),
           ...(typeof p.timelapse === 'boolean' ? [swap('Record a timelapse', 'From the next print', p.timelapse, () => send('timelapse', { on: !(now() || {}).timelapse }))] : []),
           ...(past() ? [{ title: 'Past prints', sub: 'With a picture of each', icon: 'clock', stay: true, tap: () => stillsSheet('print', 'bambu:' + p.serial, 'Past prints') }] : []),
+          swap('Show prints on Discord', onDiscord() ? 'On your profile while printing, before any song' : 'Connect Discord first, under Connections', !!S.config.discordPrints, () => flip('discordPrints'), 'chat'),
+          ...(S.config.discordPrints ? [swap('Hide the print\'s name', 'Discord then only says 3D printing', !!S.config.discordPrintNoName, () => flip('discordPrintNoName'), 'lock')] : []),
           { title: 'Ask for a full update', sub: 'Normally it arrives by itself', icon: 'restart', stay: true, tap: () => send('refresh') }], () => {});
       }
       setText(info, [p.model, p.chamber && !p.chamberHeat ? 'chamber ' + Math.round(p.chamber.now) + '\u00b0' : '', p.wifi ? 'Wi-Fi ' + p.wifi : '', p.cameraOff ? 'Camera: turn on LAN Only Liveview on the printer (Settings, Network)' : ''].filter(Boolean).join(', '));

@@ -206,6 +206,16 @@ class BambuService : Service
         }
     }
 
+    // The first printer that is printing, for the Discord status (Presence.cs), or null.
+    internal object Printing()
+    {
+        lock (gate)
+        {
+            Ensure();
+            return Saved.Select(s => printers[J.S(s, "serial")]).Where(p => p.Status == "online").Select(p => p.Describe()).FirstOrDefault(d => d.ContainsKey("state") && BambuPrinter.Going((string)d["state"]));
+        }
+    }
+
     // The printer's camera address for the camera relay, or null with the reason it cannot be shown.
     public string CameraFor(string serial, out string why)
     {
@@ -546,6 +556,7 @@ class BambuPrinter
 
     // A spool the printer recognises by its tag. For any other, "0% left" only means that it does not know.
     static bool Tagged(object tray) { var tag = J.S(tray, "tag_uid"); return tag == "" || tag.Trim('0') != ""; }
+    internal static bool Going(string state) { return state == "running" || state == "pause" || state == "prepare" || state == "slicing"; }
     // Under gate. The print is over, one way or the other.
     bool Over() { var s = J.S(state, "gcode_state"); return s == "FINISH" || s == "FAILED"; }
     double Bed() { return state.ContainsKey("bed_temper") ? J.N(state, "bed_temper") : (long)J.N(state, "device.bed.info.temp") & 0xFFFF; }

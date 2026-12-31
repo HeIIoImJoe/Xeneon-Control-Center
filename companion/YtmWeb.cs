@@ -172,33 +172,16 @@ static class YtmWeb
             playing = now; at = DateTime.UtcNow;
             skip = J.B(Kept, "skip") && J.Get(now, "video") != null && J.N(now, "video.likeStatus") == 0 && J.N(now, "player.trackState") == 1;
         }
-        Tell(false);
         if (song || list) Rest(); // kept on disk, so it carries on after the PC restarts too
         if (skip) new Thread(() => { try { Do("next", null); } catch (Exception) { } }) { IsBackground = true }.Start(); // not on the thread that hears the answer
         Changed();
     }
 
-    // The song on the person's own Discord profile, off unless turned on. Told on a change only, never more than once in 4 s
-    // (Discord drops more than 5 in 20 s).
-    static string told = ""; static System.Threading.Timer statusTimer;
-    static void Tell(bool always)
+    // The song for the person's own Discord profile (Presence.cs), off unless turned on; null while nothing plays.
+    public static object Status()
     {
         var p = playing;
-        bool on = J.B(Kept, "status") && Alive && J.N(p, "player.trackState") == 1;
-        var said = on ? J.S(p, "video.id") : "";
-        if (!always && !J.B(Kept, "status") || said == told) return;
-        told = said;
-        if (statusTimer != null) statusTimer.Dispose();
-        statusTimer = new System.Threading.Timer(x =>
-        {
-            var v = J.Get(playing, "video"); double start = (DateTime.UtcNow.AddSeconds(-Position(playing)) - new DateTime(1970, 1, 1)).TotalSeconds;
-            try
-            {
-                DiscordService.Activity(!on || v == null ? null : J.O("type", 2, "details", J.S(v, "title"), "state", J.S(v, "author"),
-                    "timestamps", J.O("start", Math.Floor(start), "end", Math.Floor(start + J.N(v, "durationSeconds")))));
-            }
-            catch (Exception e) { Log.Write("youtube music: discord status: " + e.Message); }
-        }, null, 4000, Timeout.Infinite);
+        return J.B(Kept, "status") && Alive && J.N(p, "player.trackState") == 1 ? Presence.Song(J.Get(p, "video"), Position(p), (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds) : null;
     }
 
     // Lyrics with times from lrclib.net, a free library; off unless turned on, as it sends the song and artist name there.
@@ -278,7 +261,6 @@ static class YtmWeb
             var what = J.S(a, "what");
             if (!new[] { "skip", "timed", "status" }.Contains(what)) throw new ArgumentException("There is no such option.");
             Keep(what, J.B(a, "value"));
-            if (what == "status") Tell(true);
             Changed(); return;
         }
         if (action == "speaker")
