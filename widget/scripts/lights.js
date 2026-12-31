@@ -365,7 +365,7 @@ function lightsPage(pick) {
       if (turn !== asked || !scenes.isConnected) return;
       const last = new Map(lightScenes.filter((s) => s.id === t.id).map((s, i) => [s.name, i])), order = (e) => (last.has(e.name) ? last.get(e.name) : 99);
       const now = t.one ? t.lights[0].effect : '';
-      fillRows(list, [...(found.length ? [{ heading: 'Scenes', note: t.one ? 'Your last ones come first' : 'Lights without a scene of that name stay as they are' }] : []),
+      fillRows(list, [...(found.length ? [{ heading: 'Scenes', note: t.one ? 'Your last ones come first' : 'Lights without the scene take it or its colours from one that has it' }] : []),
         ...found.slice().sort((a, b) => order(a) - order(b)).map((e) => ({ title: e.name, icon: 'star', active: e.active || (!!now && now === e.name), stay: true, choice: 'look', tap: () => playScene(t.id, t.name, e.name) })), ...nlRows(t.id)], () => {});
       const others = t.id ? ((await act('lights', 'sharedScenes', { id: t.id })) || []).filter((s) => !found.some((e) => e.name === s.name)) : [];
       if (turn !== asked || !scenes.isConnected) return;

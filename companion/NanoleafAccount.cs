@@ -58,6 +58,22 @@ static class NanoleafAccount
     public static bool Removed(string serial) { return J.A(Load(), "removed").Contains(serial); }
     public static void Remove(string serial) { if (On && serial != "" && !Removed(serial)) Change("removed", J.A(Load(), "removed").Concat(new object[] { serial }).ToArray()); }
 
+    // Where each Thread light last was, kept for the next start: a hub can go hours without announcing them.
+    public static Dictionary<string, LtpduPlace> Places()
+    {
+        var kept = new Dictionary<string, LtpduPlace>();
+        foreach (var o in J.A(Load(), "places"))
+        {
+            IPAddress at; int port = (int)J.N(o, "port");
+            if (port > 0 && port < 65536 && IPAddress.TryParse(J.S(o, "at"), out at)) kept[J.S(o, "serial")] = new LtpduPlace { Name = "", Port = port, At = { at } };
+        }
+        return kept;
+    }
+    public static void KeepPlaces(Dictionary<string, LtpduPlace> places)
+    {
+        if (On) Change("places", places.Select(p => (object)J.O("serial", p.Key, "port", p.Value.Port, "at", p.Value.At[0].ToString())).ToArray());
+    }
+
     public static void SignOut()
     {
         lock (gate) { state = new Dictionary<string, object>(); Store.SetSecret(Key, ""); }
@@ -402,7 +418,7 @@ partial class LightService
 
     // ---------- Thread lights, straight from this PC ----------
 
-    readonly Dictionary<string, LtpduPlace> places = new Dictionary<string, LtpduPlace>();
+    readonly Dictionary<string, LtpduPlace> places = NanoleafAccount.Places();
     readonly Dictionary<string, LtpduLight> links = new Dictionary<string, LtpduLight>();
     DateTime lookedAt;
     int looking, misses;
@@ -429,6 +445,7 @@ partial class LightService
             lookedAt = DateTime.Now;
             var found = Look();
             int hit = 0;
+            bool any = false;
             foreach (var d in Known().Where(ByThread))
             {
                 var p = Match(d, found);
@@ -437,8 +454,9 @@ partial class LightService
                 var serial = J.S(d, "serial");
                 bool moved;
                 lock (places) { LtpduPlace was; moved = !places.TryGetValue(serial, out was) || was.Port != p.Port || !was.At[0].Equals(p.At[0]); places[serial] = p; }
-                if (moved) { Unlink(serial); lock (appLights) LightOf(serial).NextAt = DateTime.MinValue; }
+                if (moved) { any = true; Unlink(serial); lock (appLights) LightOf(serial).NextAt = DateTime.MinValue; }
             }
+            if (any) lock (places) NanoleafAccount.KeepPlaces(places);
             bool absent = Known().Where(ByThread).Any(d => !Found(J.S(d, "serial")));
             misses = absent ? misses + 1 : 0;
             if (hit != lastHit) { lastHit = hit; Log.Write("nanoleaf thread: " + found.Length + " lights announced by a hub, " + hit + " of them in the account (" + string.Join(", ", found.Select(p => (p.Txt.ContainsKey("md") ? p.Txt["md"] : "?") + " port " + p.Port + ", " + p.At.Count + " addresses, says " + string.Join(" ", p.Txt.Keys))) + ")"); }

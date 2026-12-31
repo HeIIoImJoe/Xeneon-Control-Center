@@ -459,7 +459,7 @@ static class Program
             Go2Rtc.Stop(); // one left over from an earlier run
             ClipService.KillLeftovers();
             SpeedService.KillBrowsers();
-            foreach (var s in new Service[] { new AudioService(), new MicService(), new MediaService(), new SonarService(), new SystemService(),
+            foreach (var s in new Service[] { new AudioService(), new MicService(), new MediaService(), new SonarService(), new PrismService(), new SystemService(),
                 new NetworkService(), new DisplayService(), new MsiMonitorService(), new PowerService(), new DiscordService(), new YtmService(), new ActionService(), new SensorService(), new CameraService(), new CctvService(), new DoorbellService(), new LightService(), new ClipService(), new SpeedService(), new BudsService(), new SpotifyService(), new BambuService(), new MomentsService(), new NvidiaService(), new NotesService(), new GamesService(), new VpnService(), new FoodService(), new ParcelService(), new LoadoutService(), new CenterpieceService(), new SoundService(), new HardwareService(), new UpdateService(), new PluginService(), new PackService(), new ItService(), new ForegroundService(), new AppsService(), new ScrapersService(), new ControllersService(), new WhatsAppService(), new PuffcoService(), new CalendarService(), new ObsService(), new ObsMetersService(), new HassService(), new StreamsService(), new WallpaperService(), new PhotoService(), new TransportService(), new TrafficService(), new QuakeService(), new IssService(), new WorldWatchService(), new DiagnosticsService(), new PopOutService() })
             {
                 Services[s.Name] = s;

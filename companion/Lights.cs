@@ -672,6 +672,8 @@ partial class LightService : Service // its sleep timer and saved looks are in L
             }
     }
 
+    volatile bool mirrorStarting; // Prism joins on this, not after the wait
+
     // Starts, changes or stops Nanoleaf Desktop's screen mirror.
     void Mirror(bool on, string mode)
     {
@@ -682,7 +684,12 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         if (mode == "") mode = J.S(mirror, "mode") == "" ? "4D" : J.S(mirror, "mode");
         if (running && (!on || J.S(mirror, "mode") != mode)) NanoleafApp.Raw("stop_screen_mirror", J.O(), 10000);
         // Starting can take Nanoleaf Desktop ten seconds or more.
-        if (on && !(running && J.S(mirror, "mode") == mode)) NanoleafApp.Raw("start_screen_mirror", J.O("mode", mode), 30000);
+        if (on && !(running && J.S(mirror, "mode") == mode))
+        {
+            mirrorStarting = true;
+            try { NanoleafApp.Raw("start_screen_mirror", J.O("mode", mode), 30000); }
+            finally { mirrorStarting = false; }
+        }
         ReadMirror();
         // The app can report the old state for a moment, so show what was asked for.
         if (J.S(mirror, "problem") == "") mirror = J.O("running", on, "mode", mode);
@@ -1558,7 +1565,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
             try
             {
                 return J.A(AskScene(d, J.O("command", "requestAll")), "animations")
-                    .Where(x => J.S(x, "animName") != "" && !new[] { "static", "custom", "solid", "extControl" }.Contains(J.S(x, "animType")) && J.S(x, "pluginType") != "rhythm")
+                    .Where(x => J.S(x, "animName") != "" && !painted.Contains(J.S(x, "animType")) && J.S(x, "pluginType") != "rhythm")
                     .Select(x => (object)J.O("from", J.S(d, "id"), "light", J.S(d, "name"), "name", J.S(x, "animName"))).ToArray();
             }
             catch (Exception) { return new object[0]; } // that light is off or has none
@@ -1579,7 +1586,74 @@ partial class LightService : Service // its sleep timer and saved looks are in L
             try { State(d, J.O("on", J.O("value", true))); AskScene(d, scene); }
             catch (HttpFail f) { Log.Write("lights: a shared scene was refused, HTTP " + f.Status); refused.Add(J.S(d, "name")); }
         }, () => { });
+        Tint(AppChosen(id), Tints(scene), 0);
         if (refused.Count > 0) throw new InvalidOperationException("Can't play this scene: " + string.Join(", ", refused.OrderBy(n => n)) + ".");
+    }
+
+    // A scene on one light, or on a room or every light: those that have it play their own, the rest take it from one that does.
+    void PlayScene(string id, string name)
+    {
+        bool group = !id.StartsWith("nl:") && !Saved.Any(s => J.S(s, "id") == id);
+        var lack = new System.Collections.Concurrent.ConcurrentBag<object>();
+        object source = null;
+        Each(id, d =>
+        {
+            if (group && !J.A(J.Parse(Web.Send("GET", Base(d), null, "application/json", null, 4000)), "effects.effectsList").Contains(name)) { lack.Add(d); return; }
+            Web.Send("PUT", Base(d) + "effects", J.Text(J.O("select", name)));
+            source = d;
+        }, () => { });
+        bool must = id != "" && source == null;
+        var able = AppChosen(id).Where(d => J.B(d, "scenes") && (!ByThread(d) || StoredScenes(d).Any(s => J.S(s, "name") == name))).ToArray();
+        var without = AppChosen(id).Except(able).ToList();
+        able = SetThread(able, must, (d, link) => link.Scene((int)J.N(StoredScenes(d).First(s => J.S(s, "name") == name), "id")), d => J.O("power", true, "scene", name));
+        var players = Reachable(able);
+        if (players.Length > 0)
+        {
+            var played = NanoleafApp.Call("play_scene", J.O("scenes", players.Select(d => J.O("device", J.S(d, "serial"), "name", name)).ToArray()));
+            if (must) NanoleafApp.Check(played);
+            without.AddRange(players.Where(d => !(played ?? new object[0]).Any(r => J.B(r, "ok") && J.S(r, "device") == J.S(d, "serial"))));
+        }
+        // shortcut: only a Wi-Fi light can say what is in its scene, so one that only Thread lights have is not passed on.
+        if (!group || source == null || lack.IsEmpty && without.Count == 0) return;
+        var scene = AskScene(source, J.O("command", "request", "animName", name)) as Dictionary<string, object>;
+        if (scene == null) return;
+        var tints = Tints(scene);
+        bool moves = !painted.Contains(J.S(scene, "animType")) && J.S(scene, "pluginType") != "rhythm";
+        scene["command"] = "display";
+        var lamps = lack.OrderBy(d => J.S(d, "name")).ToArray();
+        Task.WaitAll(lamps.Select((d, i) => Task.Run(() =>
+        {
+            try
+            {
+                State(d, J.O("on", J.O("value", true)));
+                if (moves) try { AskScene(d, scene); return; } catch (HttpFail) { } // it can't play it: its colours then
+                if (tints.Length > 0) State(d, J.O("hue", J.O("value", tints[i % tints.Length][0]), "sat", J.O("value", tints[i % tints.Length][1])));
+            }
+            catch (Exception e) { Log.Write("lights: a scene's colours did not reach a light: " + e.Message); }
+        })).ToArray());
+        Tint(without.ToArray(), tints, lamps.Length);
+    }
+
+    static readonly string[] painted = { "static", "custom", "solid", "extControl" };
+
+    // The colours in a scene, as hue and saturation; dark ones only when there is nothing else.
+    static int[][] Tints(object scene)
+    {
+        var all = J.A(scene, "palette");
+        var bright = all.Where(c => J.N(c, "brightness") >= 20).ToArray();
+        return (bright.Length > 0 ? bright : all).Select(c => new[] { (int)J.N(c, "hue"), (int)J.N(c, "saturation") }).GroupBy(c => c[0] + "," + c[1]).Select(g => g.First()).ToArray();
+    }
+
+    // Thread and Desktop lights can't be handed a moving scene, so each holds one of its colours, the next light the next one.
+    void Tint(object[] lights, int[][] tints, int from)
+    {
+        if (tints.Length == 0) return;
+        Task.WaitAll(Reachable(lights).Select((d, i) => Task.Run(() =>
+        {
+            var c = tints[(from + i) % tints.Length];
+            try { AppSet("nl:" + J.S(d, "serial"), x => J.O("power", true, "hue", c[0], "saturation", c[1]), false); }
+            catch (Exception e) { Log.Write("lights: a scene's colours did not reach a light: " + e.Message); }
+        })).ToArray());
     }
 
     static void State(object d, object state) { Web.Send("PUT", Base(d) + "state", J.Text(state)); }
@@ -1673,16 +1747,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
             case "sharedScenes": return SharedScenes(id);
             case "sharedScene": PlayShared(id, J.S(a, "from"), J.S(a, "name")); return null;
             case "effect":
-                Each(id, d => Web.Send("PUT", Base(d) + "effects", J.Text(J.O("select", J.S(a, "name")))), () => { });
-                var wantedScene = J.S(a, "name");
-                var able = AppChosen(id).Where(d => J.B(d, "scenes") && (!ByThread(d) || StoredScenes(d).Any(s => J.S(s, "name") == wantedScene))).ToArray();
-                able = SetThread(able, id != "", (d, link) => link.Scene((int)J.N(StoredScenes(d).First(s => J.S(s, "name") == wantedScene), "id")), d => J.O("power", true, "scene", wantedScene));
-                var players = Reachable(able);
-                if (players.Length > 0)
-                {
-                    var played = NanoleafApp.Call("play_scene", J.O("scenes", players.Select(d => J.O("device", J.S(d, "serial"), "name", J.S(a, "name"))).ToArray()));
-                    if (id != "") NanoleafApp.Check(played);
-                }
+                PlayScene(id, J.S(a, "name"));
                 return null;
             case "mirror":
                 if (!WhenOpen("pc", J.B(a, "value"), () => { Mirror(true, J.S(a, "mode")); return null; })) Mirror(J.B(a, "value"), J.S(a, "mode"));

@@ -651,3 +651,76 @@ function moreTick() {
   safely(warnTick); safely(breakTick); safely(rainTick); safely(dailySpeed);
 }
 if (inWidget && !popout) { setInterval(moreTick, 1000); setInterval(() => safely(duckTick), 2000); setTimeout(() => safely(pushBack), 4000); }
+
+/* ---------- Prism lighting (SteelSeries GG), opened from Sonar ---------- */
+const PRISM_KINDS = [['solid', 'One colour'], ['shift', 'Moving colours'], ['breathe', 'Breathing'], ['screen', 'Your screen'], ['off', 'Off']], PRISM_SPEEDS = ['Slow', 'Medium', 'Fast'];
+const prismKind = { SINGLE_COLOR: 'solid', COLOR_SHIFT: 'shift', BREATHE: 'breathe', REFLECT: 'screen', OFF: 'off' };
+const prismBar = (colours) => { const c = colours && colours.length ? colours : ['#000000']; return c.length > 1 ? 'linear-gradient(90deg, ' + c.join(', ') + ')' : c[0]; };
+function prismPage() {
+  const mine = h('button.pill.quiet', { onclick: () => act('prism', 'mine') }, 'Back to my own lighting');
+  return sheetFor('prism', () => sheetPage('Prism lighting', [mine], (box) => {
+    const has = () => { const d = S.data.prism; return d && !d.error && d.looks ? d : null; };
+    const problem = h('span.sub'), gg = appButton('gg'), empty = h('div.lwEmpty', null, h('span.connMark.big', null, icon('light')), h('b', null, 'SteelSeries Prism'), problem, gg);
+    const left = h('div.pgCol'), main = h('div.pgCol.pgWide'), side = h('div.pgCol');
+    let device = '', kind = 'solid', colours = [], speed = 1, key = '';
+    const plain = () => kind === 'off' || kind === 'screen'; // no colours to choose
+    const send = () => { if (plain() || colours.length) act('prism', 'set', { device, kind, colours: plain() ? [] : colours, speed }); };
+    const start = () => { // from what the device shows now
+      const d = has(), x = d && (d.devices.find((v) => v.id === device) || d.devices[0]);
+      kind = (x && !x.preset && prismKind[x.kind]) || 'solid';
+      colours = x && !plain() ? [...new Set(x.colours)].filter((c) => c !== '#000000').slice(0, 6) : [];
+    };
+    const chip = (name, on, tap) => h('button.pill' + (on ? '' : '.quiet'), { 'aria-pressed': String(!!on), onclick: tap }, name);
+    const again = () => { key = ''; update(); };
+    const tap = (hex) => {
+      if (plain()) kind = 'solid';
+      if (kind === 'solid') colours = [hex];
+      else if (!colours.includes(hex)) colours = [...colours, hex].slice(-6);
+      else if (colours.length > 1) colours = colours.filter((c) => c !== hex);
+      send(); again();
+    };
+    const bright = fader({ label: 'Brightness', icon: 'light', across: true, slow: 800, get: () => { const d = has(); return d ? { value: d.level, muted: false } : null; }, set: (value) => act('prism', 'level', { value }), tap: () => {} });
+    const draw = (d) => {
+      const sync = h('button.pgSwitch' + (d.sync ? '.on' : ''), { role: 'switch', 'aria-checked': String(d.sync), 'aria-label': 'Follow Nanoleaf', disabled: !d.lights.length, onclick: () => act('prism', 'sync', { value: !d.sync }) }, h('i'));
+      const join = h('button.pgSwitch' + (d.pc ? '.on' : ''), { role: 'switch', 'aria-checked': String(!!d.pc), 'aria-label': 'Join PC screen sync', onclick: () => act('prism', 'pc', { value: !d.pc }) }, h('i'));
+      const light = d.lights.some((l) => l.id === d.light) ? d.light : (d.lights[0] || {}).id;
+      const looks = h('div.rows.pgRows'), ready = h('div.rows.pgRows');
+      fillRows(looks, d.looks.map((l) => ({ title: l.name, sub: l.name === 'TileDock' ? 'What you set here' : l.name === 'TileDock screen' ? 'Used during PC screen sync' : '', icon: 'star', active: l.active, stay: true, choice: 'look', tap: () => act('prism', 'look', { id: l.id }) })), () => {});
+      const shown = d.devices.filter((x) => !device || x.id === device);
+      fillRows(ready, d.presets.map((p) => ({ title: p.name, color: prismBar(p.colours), active: shown.length > 0 && shown.every((x) => x.preset === p.id), stay: true, choice: 'ready', tap: () => act('prism', 'preset', { device, id: p.id }) })), () => {});
+      left.replaceChildren(
+        pgCard('Follow Nanoleaf', sync, h('p.nlNote', null, !d.lights.length ? 'Connect a Nanoleaf light over Wi-Fi first.' : d.sync && d.note ? d.note + '. Your devices keep their last colours.' : 'Your devices take the colours, brightness and on or off of this light, within a few seconds.'),
+          d.lights.length > 1 ? h('div.nlRow', null, ...d.lights.map((l) => chip(l.name, l.id === light, () => act('prism', 'sync', { value: d.sync, light: l.id })))) : null),
+        pgCard('Join PC screen sync', join, h('p.nlNote', null, d.screen ? 'Showing your screen now. Your lighting comes back when PC screen sync stops.' : 'When Nanoleaf PC screen sync starts, your devices show the screen too. When it stops, your lighting comes back.')),
+        pgCard('Looks saved in GG', '', looks));
+      const pick = colourPicker(() => (plain() ? '' : colours[colours.length - 1] || ''), tap);
+      [...pick.node.querySelectorAll('.nlSwatch')].forEach((b, i) => { const on = !plain() && colours.includes(COLORS[i][1]); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+      main.replaceChildren(
+        pgCard('Devices', '', h('div.nlRow', null, ...[{ id: '', name: 'All' }, ...d.devices].map((x) => chip(x.name, x.id === device, () => { device = x.id; start(); again(); }))),
+          ...shown.map((x) => h('div.prismNow', null, h('span', null, x.name + (x.kind === 'REFLECT' ? ': your screen' : '')), x.kind === 'REFLECT' ? null : h('i', { style: { background: prismBar(x.colours) } })))),
+        pgCard('Lighting', '', h('div.nlRow', null, ...PRISM_KINDS.map(([k, name]) => chip(name, k === kind && !shown.some((x) => x.preset), () => { kind = k; if (k === 'solid') colours = colours.slice(-1); send(); again(); }))), pick.node,
+          h('p.nlNote', null, kind === 'shift' || kind === 'breathe' ? 'Tap up to six colours. Tap one again to take it out.' : kind === 'screen' ? 'Prism matches the colours on your screen. Tap a colour to go back to one.' : 'Tap a colour.'),
+          kind === 'shift' || kind === 'breathe' ? h('div.nlRow', null, ...PRISM_SPEEDS.map((name, i) => chip(name, i === speed, () => { speed = i; send(); again(); }))) : null, bright.node));
+      side.replaceChildren(pgCard('Ready-made', 'From Prism', ready));
+    };
+    let first = true;
+    const update = () => {
+      const d = has();
+      mine.hidden = !d || !d.ours;
+      if (!d || !d.devices.length) {
+        setText(problem, d ? 'No lit SteelSeries devices are connected.' : (S.data.prism && S.data.prism.error) || 'Asking SteelSeries GG...');
+        gg.show(S.data.prism && S.data.prism.error ? S.data : {});
+        if (box.firstChild !== empty) box.replaceChildren(empty);
+        key = '';
+        return;
+      }
+      if (device && !d.devices.some((x) => x.id === device)) device = '';
+      if (first) { first = false; start(); }
+      if (box.firstChild !== left) box.replaceChildren(left, main, side);
+      const k = JSON.stringify([d.looks, d.devices, d.pc, d.screen, d.sync, d.light, d.lights, d.note]);
+      if (k !== key) { key = k; draw(d); }
+      bright.update(S.data);
+    };
+    return update;
+  }));
+}

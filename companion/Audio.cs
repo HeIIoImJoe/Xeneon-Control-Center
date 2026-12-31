@@ -748,6 +748,17 @@ class SpotifyService : MediaService
 
 // ---------- SteelSeries Sonar ----------
 
+// GG keeps a list of its own parts and where each answers on this PC.
+static class SteelSeries
+{
+    internal static object App(string server, string name)
+    {
+        var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"SteelSeries\SteelSeries Engine 3\coreProps.json");
+        if (!File.Exists(file)) throw new InvalidOperationException("SteelSeries GG is not installed.");
+        return J.Get(J.Parse(Web.Send("GET", "https://" + J.S(J.Parse(File.ReadAllText(file)), server) + "/subApps")), "subApps." + name);
+    }
+}
+
 class SonarService : Service
 {
     static readonly string[] channels = { "master", "game", "chatRender", "media", "aux", "chatCapture" };
@@ -760,10 +771,7 @@ class SonarService : Service
     {
         if (address == null)
         {
-            var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"SteelSeries\SteelSeries Engine 3\coreProps.json");
-            if (!File.Exists(file)) throw new InvalidOperationException("SteelSeries GG is not installed.");
-            var gg = J.S(J.Parse(File.ReadAllText(file)), "ggEncryptedAddress");
-            address = J.S(J.Parse(Web.Send("GET", "https://" + gg + "/subApps")), "subApps.sonar.metadata.webServerAddress");
+            address = J.S(SteelSeries.App("ggEncryptedAddress", "sonar"), "metadata.webServerAddress");
             if (address == "") { address = null; throw new InvalidOperationException("Sonar is not running."); }
         }
         try { return Web.Send(method, address + path); }

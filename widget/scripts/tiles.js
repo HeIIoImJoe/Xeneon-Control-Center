@@ -375,6 +375,7 @@ function sonarSheet(channel) {
     const favourites = list.some((p) => p.favorite);
     // Devices first: there are only a few, while the presets can run to hundreds.
     return [
+      { title: 'Prism lighting', sub: 'Colours on your SteelSeries devices, and following Nanoleaf', icon: 'light', stay: true, tap: prismPage },
       { heading: mic ? 'Microphone' : 'Output device', note: mic ? 'Which microphone Sonar listens to' : 'Where the ' + name + ' channel plays' },
       ...(outputs || []).map((o) => ({ title: o.name, icon: mic ? 'mic' : 'headphones', active: o.active, stay: true, choice: true, tap: pick('sonar', 'output', { channel, id: o.id }) })),
       ...(channel === 'master' ? [{ heading: 'Swap button', note: 'Pick two or three: the swap button moves between them' },
@@ -1004,7 +1005,7 @@ const TYPES = {
       const hear = h('div.sonarHear', { hidden: true }, ...[['You hear', false], ['Viewers hear', true]].map(([name, v]) => h('button.tileChip', { onclick: () => { viewers = v; mark(); update(); } }, h('span', null, name))));
       const mark = () => [...hear.children].forEach((b, i) => b.classList.toggle('on', !!i === viewers));
       mark();
-      const stars = h('div.sonarStars'), foot = h('div.mixerTools', null, stars, h('i.toolGap'), canSwapOutput() ? swapButton() : null);
+      const stars = h('div.sonarStars'), foot = h('div.mixerTools', null, stars, h('i.toolGap'), press('light', 'Prism lighting', prismPage), canSwapOutput() ? swapButton() : null);
       const ask = async () => {
         askedAt = Date.now();
         try { presets = (await api('do', { service: 'sonar', action: 'presetsNow', args: {} })).result || []; }
