@@ -185,6 +185,13 @@ Aurora Peaks uses no outside art.
 ## Night In keyboard skin
 Original SVG art drawn for this app. The brand stickers on the fridge are used with permission of their owners: Static Labz, Static Sift, Humboldt Hash, Snobs, Lilacs, Chosen, Heads x Wizard Trees, Melt the Wrld, Six Star Flavor Duos, Terp City, Building Bridges, Mr Gas Labz (lettering only), Tea Time, Bassy Taffy. The Elements name on the TV is used with permission. These names belong to their owners and are not covered by this app's licence.
 
+## Nanoleaf Thread light protocol
+
+How Nanoleaf's Thread lights are spoken to directly (companion/NanoleafLtpdu.cs) was written from the notes and
+recorded messages of zackman0010/ha-nanoleaf-ltpdu (https://github.com/zackman0010/ha-nanoleaf-ltpdu, MIT License,
+Copyright (c) 2026 Zachary Sistrunk) and the research of roysjosh. Its X25519 arithmetic follows TweetNaCl
+(https://tweetnacl.cr.yp.to, public domain).
+
 ## Pear Desktop
 
 The way TileDock's own YouTube Music player adds, moves, removes and jumps to songs in the queue (`companion\ytm-page.js`)

@@ -4422,6 +4422,9 @@ html[data-popout] #grid > .tile { border-radius: 0; box-shadow: none; }
 @container (max-height: 230px) { .popAwayIcon { display: none; } }
 @container (max-height: 150px) { .popAwayWords .sub { display: none; } }
 /* While arranging tiles, the card is moved like any tile: its Put back waits (the tile menu has it). */
+.nlAccount { display: grid; gap: 10px; width: 100%; }
+.nlAccount p { margin: 0; padding: 0; text-align: left; }
+.nlAccount [hidden] { display: none; }
 [data-editing] .popAway .popBack { visibility: hidden; }
 /* Pop out: in a window or pinned on top, and on which screen. */
 .popChoose { display: flex; flex-direction: column; gap: 18px; }

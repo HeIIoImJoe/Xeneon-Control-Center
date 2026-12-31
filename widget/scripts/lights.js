@@ -11,6 +11,7 @@ const WINDOW_ONLY = '⚠ On/off only. Switching flicks Nanoleaf Desktop to the f
 // Lights on old firmware are switched through Nanoleaf Desktop's window, which has to be open on its Rooms page.
 const lightWhy = (l) => !l ? '' : !l.offline ? (l.windowOnly ? WINDOW_ONLY : '') : /minimised/i.test(l.problem || '') ? 'Restore Nanoleaf window'
   : /Rooms page/i.test(l.problem || '') ? 'Open Nanoleaf Rooms page' : /Open Nanoleaf Desktop's window/i.test(l.problem || '') ? 'Open Nanoleaf Desktop'
+  : /^Not found through/.test(l.problem || '') ? 'Not found, check power' : /key/.test(l.problem || '') ? 'Needs setting up again'
   : /firmware/i.test(l.problem || '') ? 'Nanoleaf app only' : /pair it again/i.test(l.problem || '') ? 'Pair it again' : l.problem === 'Connecting' ? 'Connecting...' : 'Not answering';
 function lightColumn(l, f, more) {
   const why = h('span.lightWhy'), power = h('span.lightPower');
@@ -255,7 +256,7 @@ menus.lights = ['Scenes and colours', 'palette', () => !inlineSheet ? lightsPage
     ...(tvOf(S.data) ? [{ title: 'TV mirror', sub: tvOn(S.data) === undefined ? "Can't reach the TV controller" : tvOn(S.data) ? 'Running: tap to stop' : 'The TV and the ' + tvOf(S.data)[0].room + ' lights', icon: 'screen', active: !!tvOn(S.data), stay: true, tap: async () => { await setTvMirror(!tvOn(S.data)); } }] : []),
     { title: 'What each covers', sub: 'Lights left out, and why', icon: 'screen', stay: true, tap: () => screenSyncPopup() },
     ...MIRROR_MODES.map(([mode, sub]) => { const m = mirrorOf(S.data), on = !!(m && m.running && m.mode === mode); return { title: mode, sub: on ? 'Running' : sub, icon: 'screen', active: on, stay: true, tap: async () => { await setMirror(!on, mode); } }; })] : []),
-  ...(lightRooms() ? lightRooms().flatMap((r, i) => [{ heading: r.name, note: i ? '' : 'Rooms as in Nanoleaf Desktop. Tap a light for its scenes and colours' }, ...r.lights.map(lightRow)])
+  ...(lightRooms() ? lightRooms().flatMap((r, i) => [{ heading: r.name, note: i ? '' : 'Rooms as in Nanoleaf. Tap a light for its scenes and colours' }, ...r.lights.map(lightRow)])
     : [{ heading: 'Each light', note: 'Tap one for its scenes and colours' }, ...lightList().map(lightRow)]),
   ...(lightList().length > 1 ? [{ heading: 'All lights', note: 'One colour on every light' },
     ...COLORS.map(([title, hex, kelvin]) => ({ title, color: hex, stay: true, choice: true, tap: () => setLightColor('', hex, kelvin) }))] : []),
@@ -488,6 +489,69 @@ CONTROLS_EXTRA.push(['All lights on', 'lights.power', { value: true }], ['All li
 
 /* ---------- Pairing, on the Connections page ---------- */
 
+// The Nanoleaf account: one sign-in brings the names, rooms and scenes set in Nanoleaf's phone app, and this PC then
+// switches the Thread lights itself. Until someone signs in, none of it runs.
+function lightAccount() {
+  const x = S.data.lights || {}, a = x.account;
+  if (!a) return null; // an older companion
+  const redraw = () => setTimeout(() => { if (drawer) drawer(); }, 1200);
+  const mark = JSON.stringify([a.on, a.opening, a.problem === 'Sign in again']);
+  const box = h('div.nlAccount');
+  // Signed in or out from the other window: draw again, but never while someone is typing here.
+  const watcher = setInterval(() => {
+    if (!box.isConnected) return clearInterval(watcher);
+    const n = (S.data.lights || {}).account || {};
+    if (JSON.stringify([n.on, n.opening, n.problem === 'Sign in again']) !== mark && !document.activeElement.closest('.nlAccount input')) { clearInterval(watcher); if (drawer) drawer(); }
+  }, 1000);
+  if (a.on) {
+    const line = h('p'), warn = h('p.problem'), left = h('p');
+    const show = () => {
+      const n = (S.data.lights || {}).account || a;
+      setText(line, n.lights + (n.lights === 1 ? ' light in ' : ' lights in ') + n.rooms + (n.rooms === 1 ? ' room' : ' rooms') + (n.synced ? ', synced ' + n.synced : '') + '.' +
+        (n.thread ? ' Thread lights answering this PC: ' + n.threadUp + ' of ' + n.thread + '.' : ''));
+      setText(warn, n.problem === 'Sign in again' ? 'Sign in again to keep names, rooms and scenes in step. Your lights still work.' : n.problem ? n.problem + '.' : ''); warn.hidden = !n.problem;
+      const u = n.unpaired || [];
+      setText(left, u.length ? 'Still to pair below: ' + u.join(', ') + '.' : ''); left.hidden = !u.length;
+    };
+    show();
+    const live = setInterval(() => (box.isConnected ? show() : clearInterval(live)), 1000);
+    box.append(...[h('b', null, a.problem === 'Sign in again' ? 'Nanoleaf account: the sign-in ran out' : 'Nanoleaf account: signed in'), line, warn, left,
+      h('div.step', null,
+        h('button', { onclick: async (e) => {
+          const b = e.currentTarget;
+          b.disabled = true; b.textContent = 'Syncing...';
+          await act('lights', 'accountSync');
+          b.disabled = false; b.textContent = 'Sync now';
+        } }, 'Sync now'),
+        h('button', { onclick: async () => { if (await act('lights', 'accountSignOut') !== undefined) { toast('Signed out of Nanoleaf. Lights paired here stay.'); redraw(); } } }, 'Sign out')),
+      a.problem === 'Sign in again' ? lightSignIn(redraw) : null].filter(Boolean));
+    return box;
+  }
+  box.append(...[h('b', null, 'Nanoleaf account'),
+    h('p', null, 'Sign in once and your names, rooms and scenes come from the Nanoleaf phone app, with changes there showing here. Thread lights such as bulbs and strips are switched by this PC directly, so Nanoleaf Desktop can stay closed. Your account is only read, never changed.'),
+    a.problem ? h('p.problem', null, a.problem + '.') : null,
+    a.opening ? h('p', null, 'Finish signing in in the window on this PC.') : lightSignIn(redraw)].filter(Boolean));
+  return box;
+}
+function lightSignIn(redraw) {
+  const email = h('input', { type: 'email', placeholder: 'Nanoleaf email', 'aria-label': 'Nanoleaf email', autocomplete: 'off', spellcheck: false });
+  const password = h('input', { type: 'password', placeholder: 'Nanoleaf password', 'aria-label': 'Nanoleaf password', autocomplete: 'off' });
+  const go = h('button', { onclick: async () => {
+    go.disabled = true; go.textContent = 'Signing in...';
+    const ok = await act('lights', 'accountSignIn', { email: email.value, password: password.value });
+    go.disabled = false; go.textContent = 'Sign in';
+    if (ok === undefined) return;
+    password.value = '';
+    toast('Signed in to Nanoleaf.');
+    redraw();
+  } }, 'Sign in');
+  password.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
+  const by = (name) => h('button', { onclick: async () => { if (await act('lights', 'accountWith', { provider: name.toLowerCase() }) !== undefined) { toast('A Nanoleaf sign-in window is opening on this PC.'); redraw(); } } }, name);
+  return h('div.steps', null, h('div.step', null, email, password, go),
+    h('p', null, 'The password goes straight to Nanoleaf and is not kept. If you use Google, Apple or Facebook, sign in on Nanoleaf\'s own page:'),
+    h('div.step', null, by('Google'), by('Apple'), by('Facebook')));
+}
+
 function lightCard() {
   const lamps = (S.data.lights && S.data.lights.lamps) || [];
   const refresh = () => setTimeout(() => { if (drawer) drawer(); }, 3200);
@@ -511,8 +575,9 @@ function lightCard() {
   show();
   return h('div.card', null, h('b', null, 'Nanoleaf'),
     usb ? h('p', null, 'USB lightstrip: connected, no pairing needed.') : null,
-    h('p', null, x0.appRunning ? 'Through Nanoleaf Desktop (Thread and Bluetooth lights): ' + (app.length ? app.length + ' found. Names and rooms come from the Nanoleaf app.' : 'none besides the ones paired below.')
-      : 'Thread lights such as bulbs and strips appear by themselves while Nanoleaf Desktop is running on this PC.'),
+    lightAccount(),
+    x0.account && x0.account.on && !x0.appRunning ? null : h('p', null, x0.appRunning ? 'Through Nanoleaf Desktop (Thread and Bluetooth lights): ' + (app.length ? app.length + ' found. Names and rooms come from the Nanoleaf app.' : 'none besides the ones paired below.')
+      : 'Without an account, Thread lights such as bulbs and strips appear while Nanoleaf Desktop is running on this PC.'),
     // Lights that need a look fold into one line, so a long list does not stretch the card.
     (() => {
       const bad = app.filter((l) => l.problem);

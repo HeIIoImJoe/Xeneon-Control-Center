@@ -218,7 +218,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
     {
         var serial = J.S(d, "serial");
         if (serial != "")
-            foreach (var x in appDevices)
+            foreach (var x in Known())
                 if (J.S(x, "serial") == serial && J.S(x, "room") != "" && J.S(x, "room") != "Default Room") return J.S(x, "room");
         return J.S(d, "room");
     }
@@ -226,8 +226,10 @@ partial class LightService : Service // its sleep timer and saved looks are in L
     static string Base(object d) { return "http://" + J.S(d, "ip") + ":" + Port + "/api/v1/" + J.S(d, "token") + "/"; }
 
     // One request to the lightstrip: type, two length bytes, then the data, split over 64-byte reports.
+    internal static bool NoUsb; // tests: leaves a real lightstrip alone
     byte[] Strip(byte command, params byte[] data)
     {
+        if (NoUsb) return null;
         lock (usbGate)
         {
             int input, output;
@@ -276,9 +278,24 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         }
     }
 
+    // A missed answer or two is not a light gone: its last reading stays for 15 seconds, long enough for the next few tries.
+    // Forgotten when a light is changed, so an old reading never undoes a tap.
+    readonly Dictionary<string, Tuple<object, DateTime>> held = new Dictionary<string, Tuple<object, DateTime>>();
+    static bool Recent(DateTime at) { return (DateTime.Now - at).TotalSeconds < 15; }
+    object Hold(string id, object got)
+    {
+        lock (held)
+        {
+            if (got != null) { held[id] = Tuple.Create(got, DateTime.Now); return got; }
+            Tuple<object, DateTime> last;
+            return held.TryGetValue(id, out last) && Recent(last.Item2) ? last.Item1 : null;
+        }
+    }
+
     protected override object Read()
     {
-        var lamps = Saved.Select(d => Task.Run(() => ReadLamp(d))).ToArray().Select(t => t.Result).ToArray();
+        var lamps = Saved.Select(d => Task.Run(() => ReadLamp(d))).ToArray().Select(t => t.Result)
+            .Select(l => J.S(l, "problem") == Refused ? l : Hold(J.S(l, "id"), J.B(l, "offline") ? null : l) ?? l).ToArray();
 
         // Remember each light's serial number, so a moved light is never mistaken for another.
         var serials = lamps.Where(l => J.S(l, "serial") != "").ToDictionary(l => J.S(l, "id"), l => J.S(l, "serial"));
@@ -322,12 +339,12 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         list.AddRange(appSingles);
         var on = Strip(0x06);
         var level = on == null ? null : Strip(0x08);
-        usbSeen = level != null;
-        var usb = level == null ? null : J.O("id", Usb, "name", "Lightstrip", "on", on[0] == 1, "brightness", Math.Round(level[0] / 2.55), "effect", "", "effects", 0);
+        var usb = Hold(Usb, level == null ? null : J.O("id", Usb, "name", "Lightstrip", "on", on[0] == 1, "brightness", Math.Round(level[0] / 2.55), "effect", "", "effects", 0));
+        usbSeen = usb != null;
         if (usb != null) list.Add(usb);
         var nanoleaf = ExtrasState();
         return J.O("list", list.ToArray(), "rooms", Rooms(lamps, app, usb), "lamps", allLamps, "app", app.Select(l => J.O("name", J.S(l, "name"), "room", J.S(l, "room"), "problem", J.S(l, "problem"))).ToArray(),
-            "appRunning", appRunning, "mirror", mirror, "pairing", pairing == 1, "waiting", waiting,
+            "account", AccountState(), "appRunning", appRunning, "mirror", mirror, "pairing", pairing == 1, "waiting", waiting,
             "nanoleaf", nanoleaf, "power", PowerState(nanoleaf), "playlists", playlists, "screenSync", ScreenSyncState(),
             "sleep", SleepState(), "looks", LookNames());
     }
@@ -338,7 +355,8 @@ partial class LightService : Service // its sleep timer and saved looks are in L
     object[] Rooms(object[] lamps, object[] app, object usb)
     {
         const string Default = "Default Room";
-        var known = appDevices.Where(d => J.S(d, "serial") != "").GroupBy(d => J.S(d, "serial")).ToDictionary(g => g.Key, g => J.S(g.First(), "room"));
+        var listed = Known();
+        var known = listed.Where(d => J.S(d, "serial") != "").GroupBy(d => J.S(d, "serial")).ToDictionary(g => g.Key, g => J.S(g.First(), "room"));
         Func<string, string> name = r => r == "" ? Default : r;
         var each = new List<Tuple<string, string, object>>();
         foreach (var l in lamps)
@@ -350,11 +368,11 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         foreach (var l in app) each.Add(Tuple.Create(name(J.S(l, "room")), J.S(l, "group").StartsWith("nlroom:") ? "room:" + J.S(l, "room") : null, l));
         // Rooms with the same name in another case are one room, under Nanoleaf Desktop's spelling.
         var spelling = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var d in appDevices) if (!spelling.ContainsKey(name(J.S(d, "room")))) spelling[name(J.S(d, "room"))] = name(J.S(d, "room"));
+        foreach (var d in listed) if (!spelling.ContainsKey(name(J.S(d, "room")))) spelling[name(J.S(d, "room"))] = name(J.S(d, "room"));
         foreach (var e in each) if (!spelling.ContainsKey(e.Item1)) spelling[e.Item1] = e.Item1;
         each = each.Select(e => Tuple.Create(spelling[e.Item1], e.Item2 == null ? null : "room:" + spelling[e.Item1], e.Item3)).ToList();
         if (usb != null) each.Add(Tuple.Create(Default, (string)null, usb));
-        var order = appDevices.Select(d => name(J.S(d, "room"))).Concat(each.Select(e => e.Item1)).Distinct().ToList();
+        var order = listed.Select(d => name(J.S(d, "room"))).Concat(each.Select(e => e.Item1)).Distinct().ToList();
         return order.Where(n => each.Any(e => e.Item1 == n)).Select(n =>
         {
             var members = each.Where(e => e.Item1 == n).ToList();
@@ -381,9 +399,11 @@ partial class LightService : Service // its sleep timer and saved looks are in L
     {
         public Dictionary<string, object> Fixture; // last state that came back
         public string Problem = "";
-        public DateTime NextAt, AskedAt;
+        public DateTime NextAt, AskedAt, GoodAt; // GoodAt: when it last answered
         public bool Busy, Answered;
         public bool Ui;          // switched through Nanoleaf Desktop's window (its control interface refuses this light's firmware)
+        public bool ByThread;    // answered this PC directly, without Nanoleaf Desktop
+        public string Direct;    // how the last direct try went, for the log
         public DateTime UiUntil; // when to ask the control interface again, in case the light was updated
     }
     readonly Dictionary<string, AppLight> appLights = new Dictionary<string, AppLight>();
@@ -399,7 +419,8 @@ partial class LightService : Service // its sleep timer and saved looks are in L
     {
         string[] known;
         lock (direct) known = direct.Concat(Saved.Select(s => J.S(s, "serial")).Where(s => s != "")).ToArray();
-        return appDevices.Where(d => !known.Contains(J.S(d, "serial")) && !(usbSeen && J.S(d, "model").StartsWith("NL82"))).ToArray();
+        // An account light that is neither a Thread light nor in Nanoleaf Desktop is a Wi-Fi one still to be paired.
+        return Known().Where(d => (!NanoleafAccount.On || ByThread(d) || J.B(d, "desk")) && !known.Contains(J.S(d, "serial")) && !(usbSeen && J.S(d, "model").StartsWith("NL82"))).ToArray();
     }
 
     AppLight LightOf(string serial)
@@ -420,7 +441,9 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         {
             try
             {
-                if ((DateTime.Now - appListedAt).TotalSeconds > (appRunning ? 60 : 8))
+                TendAccount();
+                // With the account signed in, Nanoleaf Desktop is only an extra, so it is looked for less often.
+                if ((DateTime.Now - appListedAt).TotalSeconds > (appRunning || NanoleafAccount.On ? 60 : 8))
                 {
                     appListedAt = DateTime.Now;
                     var found = NanoleafApp.Call("list_devices", J.O(), 5000);
@@ -429,19 +452,23 @@ partial class LightService : Service // its sleep timer and saved looks are in L
                     appDevices = found == null ? new object[0] : found.Select(x => (object)J.O("serial", J.S(x, "id"), "name", J.S(x, "name"), "room", J.S(x, "room"), "model", J.S(x, "model"),
                         "scenes", J.A(x, "fixtures").Any(f => J.B(f, "supportsScenes")), "firmware", J.S(x, "firmwareVersion"),
                         "fixtures", J.A(x, "fixtures").Select(f => (object)J.O("id", (int)J.N(f, "id"), "name", J.S(f, "name"))).ToArray())).ToArray();
-                    if (found == null) { lock (appLights) appLights.Clear(); lock (extras) extras.Clear(); mirror = null; }
+                    if (found == null && was) { lock (appLights) foreach (var s in appLights.Keys.ToArray()) if (!appLights[s].ByThread) appLights.Remove(s); }
+                    if (found == null) { lock (extras) extras.Clear(); mirror = null; }
                     if (was != appRunning) { Log.Write(appRunning ? "nanoleaf desktop found, " + appDevices.Length + " lights" : "nanoleaf desktop closed"); Refresh(); }
                 }
                 // Read() publishes all this only while a screen shows lights, so with none showing once a minute is plenty: it
                 // keeps knowing which lights answer (for taps from elsewhere). Coming on screen, everything due is asked at once.
                 bool shown = Wanted;
+                if (!shown) UnlinkAll(); // no sessions with Thread lights are kept while nothing shows them
                 if (appRunning && (DateTime.Now - mirrorAt).TotalSeconds > (shown ? 5 : 60)) ReadMirror();
                 // The TV controller's 4D mode is the TV mirror's switch state.
                 if (appRunning && !tvReading && (DateTime.Now - tvAt).TotalSeconds > (shown ? 10 : 60)) { tvReading = true; tvAt = DateTime.Now; ThreadPool.QueueUserWorkItem(_ => ReadTv()); }
-                if (appRunning)
+                if (appRunning || NanoleafAccount.On && shown)
                     foreach (var d in Mine())
                     {
                         var serial = J.S(d, "serial");
+                        if (ByThread(d) && !shown && !J.B(d, "desk")) continue;
+                        if (ByThread(d) && !Found(serial) && lookedAt == DateTime.MinValue && J.S(d, "key") != "") continue; // looked for first
                         var l = LightOf(serial);
                         lock (appLights) { if (l.Busy || DateTime.Now < l.NextAt || (!shown && (DateTime.Now - l.AskedAt).TotalSeconds < 60)) continue; l.Busy = true; l.AskedAt = DateTime.Now; }
                         ThreadPool.QueueUserWorkItem(_ => AskLight(serial, l));
@@ -473,7 +500,19 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         bool firmware = false;
         string version = "";
         var name = J.S(Mine().FirstOrDefault(d => J.S(d, "serial") == serial), "name");
-        try
+        var light = KnownBy(serial);
+        bool straight = false;
+        if (ByThread(light))
+        {
+            // A Thread light answers this PC directly; Nanoleaf Desktop is only asked when it does not and is open.
+            string direct;
+            try { fixture = ReadThread(light); straight = true; direct = "answers directly"; }
+            catch (Exception e) { problem = ThreadProblem(e); wait = 30; direct = problem + (e is NotThere ? "" : " (" + e.GetType().Name + ")"); }
+            if (l.Direct != direct) { l.Direct = direct; Log.Write("nanoleaf thread: " + name + " (" + J.S(light, "model") + "): " + direct); }
+            if (!straight && !(appRunning && J.B(light, "desk"))) straight = true;
+        }
+        if (!straight) problem = "";
+        if (!straight) try
         {
             if (l.Ui && DateTime.Now < l.UiUntil) firmware = true; // known: read it from the window, not the control interface
             else
@@ -510,7 +549,10 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         {
             if (firmware && !(l.Ui && DateTime.Now < l.UiUntil)) l.UiUntil = DateTime.Now.AddMinutes(30);
             l.Ui = firmware;
+            l.ByThread = straight;
             if (!firmware) l.UiUntil = DateTime.MinValue;
+            if (fixture != null) l.GoodAt = DateTime.Now;
+            else if (l.Problem == "" && l.Fixture != null && Recent(l.GoodAt)) { problem = ""; fixture = l.Fixture; wait = 3; } // see Hold
             changed = !l.Answered || l.Problem != problem || J.Text(l.Fixture) != J.Text(fixture);
             l.Problem = problem;
             if (fixture != null) l.Fixture = fixture;
@@ -535,11 +577,12 @@ partial class LightService : Service // its sleep timer and saved looks are in L
     // Thread and other lights that only Nanoleaf Desktop can reach, as last heard.
     object[] ReadApp()
     {
-        if (watcher == null)
-        {
-            watcher = new Thread(Watch) { IsBackground = true, Name = "nanoleaf-app" };
-            watcher.Start();
-        }
+        lock (appLights)
+            if (watcher == null)
+            {
+                watcher = new Thread(Watch) { IsBackground = true, Name = "nanoleaf-app" };
+                watcher.Start();
+            }
         return Mine().Select(d =>
         {
             var l = LightOf(J.S(d, "serial"));
@@ -586,6 +629,9 @@ partial class LightService : Service // its sleep timer and saved looks are in L
     {
         var chosen = AppChosen(id);
         if (chosen.Length == 0) return;
+        bool one = chosen.Length == 1;
+        chosen = SetThread(chosen, id != "", (d, link) => link.Set(change(d)), d => change(d).Where(k => k.Key == "power" || k.Key == "brightness").ToDictionary(k => k.Key, k => k.Value));
+        if (chosen.Length == 0) return;
         var all = Reachable(chosen, tapped);
         if (all.Length == 0)
         {
@@ -593,7 +639,8 @@ partial class LightService : Service // its sleep timer and saved looks are in L
             var l = LightOf(J.S(chosen[0], "serial"));
             throw new InvalidOperationException(J.S(chosen[0], "name") + ": " + (l.Problem == "" ? "still connecting" : l.Problem.StartsWith("Nanoleaf") ? l.Problem : l.Problem.ToLowerInvariant()) + ".");
         }
-        var single = chosen.Length == 1;        // Lights on old firmware: only their on/off switch in Nanoleaf Desktop's window, set through accessibility (no mouse or keyboard).
+        var single = one;
+        // Lights on old firmware: only their on/off switch in Nanoleaf Desktop's window, set through accessibility (no mouse or keyboard).
         foreach (var d in all.Where(x => tapped && IsUi(x)))
         {
             var c = change(d);
@@ -1540,6 +1587,11 @@ partial class LightService : Service // its sleep timer and saved looks are in L
     // byItself: the panel says nobody tapped (a switch going back after a while). Steps nobody tapped are known by themselves.
     public override object Do(string action, object a)
     {
+        try { return DoIt(action, a); }
+        finally { if (!OnlyAsks(action)) lock (held) held.Clear(); }
+    }
+    object DoIt(string action, object a)
+    {
         if (!ActionService.Untapped && !J.B(a, "byItself")) return Change(action, a, true);
         var id = J.S(a, "id");
         var left = WindowOnly(action, id);
@@ -1561,6 +1613,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
             Refresh();
             return answer;
         }
+        if (action.StartsWith("account")) return AccountDo(action, a);
         switch (action)
         {
             case "power":
@@ -1605,6 +1658,12 @@ partial class LightService : Service // its sleep timer and saved looks are in L
                 {
                     var first = Reachable(AppChosen(id)).FirstOrDefault(d => J.B(d, "scenes"));
                     if (first == null) return new object[0];
+                    if (ByThread(first))
+                    {
+                        string playing;
+                        lock (appLights) playing = J.S(LightOf(J.S(first, "serial")).Fixture, "scene");
+                        return StoredScenes(first).Select(s => J.O("name", J.S(s, "name"), "active", J.S(s, "name") == playing)).ToArray();
+                    }
                     var stored = NanoleafApp.Call("list_scenes", J.O("devices", new object[] { J.O("device", J.S(first, "serial")) }), 15000);
                     NanoleafApp.Check(stored);
                     return J.A(stored[0], "data.effects").Select(e => J.O("name", J.S(e, "name"), "active", false)).ToArray();
@@ -1615,7 +1674,10 @@ partial class LightService : Service // its sleep timer and saved looks are in L
             case "sharedScene": PlayShared(id, J.S(a, "from"), J.S(a, "name")); return null;
             case "effect":
                 Each(id, d => Web.Send("PUT", Base(d) + "effects", J.Text(J.O("select", J.S(a, "name")))), () => { });
-                var players = Reachable(AppChosen(id)).Where(d => J.B(d, "scenes")).ToArray();
+                var wantedScene = J.S(a, "name");
+                var able = AppChosen(id).Where(d => J.B(d, "scenes") && (!ByThread(d) || StoredScenes(d).Any(s => J.S(s, "name") == wantedScene))).ToArray();
+                able = SetThread(able, id != "", (d, link) => link.Scene((int)J.N(StoredScenes(d).First(s => J.S(s, "name") == wantedScene), "id")), d => J.O("power", true, "scene", wantedScene));
+                var players = Reachable(able);
                 if (players.Length > 0)
                 {
                     var played = NanoleafApp.Call("play_scene", J.O("scenes", players.Select(d => J.O("device", J.S(d, "serial"), "name", J.S(a, "name"))).ToArray()));
@@ -1646,7 +1708,9 @@ partial class LightService : Service // its sleep timer and saved looks are in L
                     new Thread(() => { try { PairAll(); } catch (Exception e) { Log.Write("pairing lights: " + e.Message); } finally { waiting = new string[0]; pairing = 0; } }) { IsBackground = true, Name = "pair-lights" }.Start();
                 return null;
             case "stopPairing": pairUntil = DateTime.MinValue; return null;
-            case "remove": Save(Saved.Where(s => J.S(s, "id") != id)); return null;
+            case "remove":
+                foreach (var s in Saved.Where(s => J.S(s, "id") == id)) NanoleafAccount.Remove(J.S(s, "serial"));
+                Save(Saved.Where(s => J.S(s, "id") != id)); return null;
         }
         return base.Do(action, a);
     }

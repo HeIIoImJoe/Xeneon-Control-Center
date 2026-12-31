@@ -134,7 +134,7 @@ const CONNECTIONS = [
     state: () => { const d = S.data.discord || {}; return d.status === 'connected' ? CONN_LIVE : d.status === 'closed' ? (d.problem && /auth|token|expir/i.test(d.problem) ? connProblem(d.problem) : connWarn('App closed')) : CONN_SETUP; },
     card: connDiscordCard },
   { id: 'nanoleaf', section: 'Lights and home', name: 'Nanoleaf', mark: 'light', used: 'Lights buttons and sliders, scenes and colours, and screen sync.',
-    state: () => { const x = S.data.lights || {}; return (x.lamps || []).length || (x.app || []).length || (typeof lightList === 'function' && lightList().some((l) => l.id === 'usb')) ? ((x.app || []).some((l) => l.problem) ? connWarn('Needs a look') : CONN_LIVE) : CONN_SETUP; },
+    state: () => { const x = S.data.lights || {}; if (x.account && x.account.on && x.account.problem === 'Sign in again') return { kind: 'bad', word: 'Sign in again' }; return (x.lamps || []).length || (x.app || []).length || (typeof lightList === 'function' && lightList().some((l) => l.id === 'usb')) ? ((x.app || []).some((l) => l.problem) ? connWarn('Needs a look') : CONN_LIVE) : CONN_SETUP; },
     card: () => (typeof lightCard === 'function' ? lightCard() : null) },
   { id: 'cameras', section: 'Lights and home', name: 'Cameras and doorbell', mark: 'camera', used: 'The camera wall, Cameras button and the doorbell pop-up.',
     state: () => { const b = S.data.doorbell; return b && b.problem ? connProblem(b.problem) : (typeof cameraList === 'function' && cameraList().length) || (typeof doorbellReady === 'function' && doorbellReady()) ? CONN_LIVE : CONN_SETUP; },
