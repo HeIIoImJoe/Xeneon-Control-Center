@@ -227,7 +227,7 @@ function bambuPage(serial) {
         fillRows(rows, [...(p.checks || []).filter((x) => BAMBU_CHECKS[x.name]).map((x) => swap(...BAMBU_CHECKS[x.name], x.on, () => send('check', { name: x.name, on: !(((now() || {}).checks || []).find((y) => y.name === x.name) || {}).on }))),
           ...(typeof p.timelapse === 'boolean' ? [swap('Record a timelapse', 'From the next print', p.timelapse, () => send('timelapse', { on: !(now() || {}).timelapse }))] : []),
           ...(past() ? [{ title: 'Past prints', sub: 'With a picture of each', icon: 'clock', stay: true, tap: () => stillsSheet('print', 'bambu:' + p.serial, 'Past prints') }] : []),
-          swap('Show prints on Discord', onDiscord() ? 'On your profile while printing, before any song' : 'Connect Discord first, under Connections', !!S.config.discordPrints, () => flip('discordPrints'), 'chat'),
+          swap('Show prints on Discord', onDiscord() ? 'On your profile while printing. Takes turns with a song' : 'Connect Discord first, under Connections', !!S.config.discordPrints, () => flip('discordPrints'), 'chat'),
           ...(S.config.discordPrints ? [swap('Hide the print\'s name', 'Discord then only says 3D printing', !!S.config.discordPrintNoName, () => flip('discordPrintNoName'), 'lock')] : []),
           { title: 'Ask for a full update', sub: 'Normally it arrives by itself', icon: 'restart', stay: true, tap: () => send('refresh') }], () => {});
       }

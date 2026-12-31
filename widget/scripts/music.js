@@ -48,7 +48,7 @@ function mzOptions() {
     { title: 'Sleep timer', sub: 'Pause later, or when this song ends', icon: 'moon', stay: true, tap: () => mediaMore({ sleep: true }, 'ytm') },
     on('skip', 'Skip songs you dislike', 'Goes to the next one by itself', 'next'),
     on('timed', 'Lyrics in time with the song', 'Sends the song and artist name to lrclib.net', 'music'),
-    on('status', 'Show the song on Discord', 'Title, artist and cover on your profile, unless a print shows there', 'chat'),
+    on('status', 'Show the song on Discord', 'Title, artist and cover on your profile. Takes turns with a 3D print', 'chat'),
     { title: 'Pop-up when the song changes', sub: 'On this panel', icon: 'bell', active: !!S.config.musicPop, tap: () => { S.config.musicPop = !S.config.musicPop; save(); } }
   ], true);
 }

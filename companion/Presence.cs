@@ -5,11 +5,12 @@ using System.Threading;
 
 // ---------- What you are printing or playing, on your own Discord profile ----------
 // Off until switched on: prints on the printer's page (discordPrints, with discordPrintNoName to leave the print's name
-// out), songs in the YouTube Music player's options. Discord shows one thing from an app, so a print comes before a song.
+// out), songs in the YouTube Music player's options. Discord shows one thing from an app, so a print and a song take turns.
 // It goes through the Discord connection the tiles use (Discord.cs), and Discord takes it off by itself when TileDock closes.
 static class Presence
 {
-    const int Gap = 15; // seconds between two changes
+    const int PrintTurn = 15, SongTurn = 10; // seconds, while there is both a print and a song
+    const int Gap = 15, Swap = 5; // the least seconds between two changes: to the same thing, and from one to the other (Discord drops more than 5 in 20 s)
 
     public static bool PrintsOn { get { return J.B(Store.Config, "discordPrints"); } }
 
@@ -17,7 +18,7 @@ static class Presence
     static System.Threading.Timer timer;
     static string refused = "";
 
-    // Looks every five seconds at what TileDock already knows; with both off that is two switches read.
+    // Looks every second at what TileDock already knows; with both off that is two switches read.
     public static void Start()
     {
         sender = new Sender(Now,
@@ -27,7 +28,7 @@ static class Presence
         {
             try { sender.Tick(); }
             catch (Exception e) { Log.Write("discord status: " + e.Message); }
-        }, null, 5000, 5000);
+        }, null, 5000, 1000);
     }
 
     // Discord was opened, or signed in to again: it knows nothing yet.
@@ -88,7 +89,7 @@ static class Presence
         return s.Substring(0, n) + "\u2026";
     }
 
-    internal static object Pick(object print, object song) { return print ?? song; }
+    internal static object Pick(object print, object song, double now) { return print == null || song != null && now % (PrintTurn + SongTurn) >= PrintTurn ? song : print; }
 
     // The same words, and times that moved by no more than their own unevenness: a print's comes in whole minutes.
     internal static bool Same(object a, object b)
@@ -121,9 +122,9 @@ static class Presence
             try
             {
                 if (again) { again = false; told = null; at = double.MinValue; }
-                var now = Presence.Pick(print(), song());
+                var now = Presence.Pick(print(), song(), clock());
                 // Taking it off never waits: a switch turned off, or a song paused, should not linger.
-                if (Same(told, now) || now != null && clock() - at < Gap) return;
+                if (Same(told, now) || now != null && clock() - at < (told != null && J.N(told, "type") == J.N(now, "type") ? Gap : Swap)) return;
                 if (!send(now)) return;
                 told = now; at = clock();
             }
