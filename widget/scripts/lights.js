@@ -4,7 +4,32 @@ const lightList = () => (S.data.lights && S.data.lights.list) || [];
 // The rooms as Nanoleaf Desktop has them, each light on its own (older companions send none).
 const lightRooms = (d) => ((d || S.data).lights && (d || S.data).lights.rooms) || null;
 // A light by id, whether it is in the list (rooms as one) or only in a room.
-const lightById = (d, id) => { const x = (d || S.data).lights || {}; return (x.list || []).concat(...(x.rooms || []).map((r) => r.lights)).find((l) => l.id === id); };
+// The PC lightstrip has one id over USB and another through Nanoleaf Desktop; either one finds it.
+const lightById = (d, id) => { const x = (d || S.data).lights || {}, all = (x.list || []).concat(x.groups || [], ...(x.rooms || []).map((r) => r.lights)); return all.find((l) => l.id === id) || all.find((l) => l.strip && (id === 'usb' || id === 'nl:' + l.serial)); };
+// Groups of lights made here, each used like a room.
+const lightGroups = (d) => ((d || S.data).lights || {}).groups || [];
+// Makes a group, or changes one (group). near: the room shown now, whose lights come first. done: given the group's id.
+function lightGroupEdit(group, near, done) {
+  const pop = popup(group ? 'Edit ' + group.name : 'New group of lights'), rooms = (lightRooms() || []).slice().sort((a, b) => (b.name === near) - (a.name === near));
+  const picked = new Set(group ? group.lights : []);
+  const input = h('input', { type: 'text', maxLength: 40, value: group ? group.name : '', placeholder: 'Ceiling lights, shelves...', 'aria-label': 'Name of this group', autocomplete: 'off', onkeydown: (e) => { if (e.key === 'Enter') save.click(); } });
+  const save = h('button.pill', { onclick: async () => {
+    if (!input.value.trim()) return toast('Give the group a name first.');
+    if (!picked.size) return toast('Choose at least one light.');
+    save.disabled = true;
+    const r = await act('lights', 'groupSave', { id: group ? group.id : '', name: input.value.trim(), lights: [...picked] });
+    save.disabled = false;
+    if (r) { pop.close(); done(r.id); }
+  } }, 'Save');
+  const chip = (l) => h('button' + (picked.has(l.id) ? '.on' : ''), { 'aria-pressed': String(picked.has(l.id)), onclick: (e) => { const b = e.currentTarget, on = !picked.has(l.id); if (on) picked.add(l.id); else picked.delete(l.id); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } }, l.name);
+  pop.body.classList.add('hassAdd');
+  pop.body.append(h('div.step', null, input, save), h('p.sub', null, 'Tap the lights that belong together. The group gets its own switch, brightness, colours and scenes.'),
+    ...rooms.flatMap((r) => [h('b', null, r.name), h('div.chips', null, r.lights.map(chip))]));
+  if (group) {
+    let sure = false;
+    pop.body.append(h('button.pill.quiet', { onclick: async (e) => { if (!sure) { sure = true; setText(e.currentTarget, 'Tap again to delete the group'); return; } if (await act('lights', 'groupDelete', { id: group.id }) !== undefined) pop.close(); } }, 'Delete this group'));
+  } else input.focus();
+}
 // Why a light can't be used right now, in a few words.
 // Pressing their switch makes Nanoleaf Desktop jump to the front for a moment; focus is handed straight back.
 const WINDOW_ONLY = '⚠ On/off only. Switching flicks Nanoleaf Desktop to the front for a moment';
@@ -314,7 +339,8 @@ function syncCard(which) {
 function lightsPage(pick) {
   const allPower = (value) => act('lights', 'power', { value });
   const on = h('button.pill', { onclick: () => allPower(true) }, 'All on'), off = h('button.pill', { onclick: () => allPower(false) }, 'All off'), openNl = appButton('nanoleaf'), watts = h('span.lightPower');
-  return sheetFor('lights', () => sheetPage('Lights', [on, off, openNl, watts], (box) => {
+  let newGroup; const more = h('button.pill.quiet', { onclick: () => newGroup() }, 'New group'), thread = h('button.pill.quiet', { onclick: (e) => lightThreadCheck(e.currentTarget) }, 'Check for Thread lights');
+  return sheetFor('lights', () => sheetPage('Lights', [on, off, more, thread, openNl, watts], (box) => {
     const rail = h('nav.pgRail', { 'aria-label': 'Rooms and lights' }), main = h('div.pgCol'), scenes = h('div.pgCol.pgWide'), side = h('div.pgCol');
     const empty = h('div.lwEmpty', null, h('span.connMark.big', null, icon('light')), h('b', null, 'No lights yet'), h('span.sub', null, 'Add your Nanoleaf lights once, and every light shows here with its own controls.'),
       typeof connSetupButton === 'function' ? connSetupButton('nanoleaf', 'Add lights', 'add') : null);
@@ -322,18 +348,24 @@ function lightsPage(pick) {
     side.append(...syncs.map((s) => s.node), h('section.pgCard', null, looks), h('section.pgCard', null, timers));
     let railKey = '', mainKey = '', sceneKey = '', sideKey = '', keys = [], parts = [], asked = 0;
     // A target: { id, name, lights }. A room that has no id of its own is switched light by light.
-    const rooms = () => lightRooms() || [], targets = () => [{ id: '', name: 'Every light', lights: rooms().length ? rooms().flatMap((r) => r.lights) : lightList() }, ...rooms().map((r) => ({ id: r.id || 'own:' + r.name, name: r.name, lights: r.lights, room: r }))];
+    const rooms = () => lightRooms() || [], targets = () => [{ id: '', name: 'Every light', lights: rooms().length ? rooms().flatMap((r) => r.lights) : lightList() }, ...rooms().map((r) => ({ id: r.id || 'own:' + r.name, name: r.name, lights: r.lights, room: r })), ...lightGroups().map((g) => ({ id: g.id, name: g.name, lights: g.lights.map((id) => lightById(null, id)).filter(Boolean), group: g }))];
+    const roomOf = (t) => { const r = rooms().find((x) => t.lights.length && t.lights.every((l) => x.lights.includes(l))); return r ? r.id || 'own:' + r.name : ''; };
     const target = () => { const l = lightById(null, pick); return targets().find((t) => t.id === pick) || (l ? { id: pick, name: l.name, lights: [l], one: true } : targets()[0]); };
     const power = (t, value) => (t.room ? roomPower(t.room, value) : act('lights', 'power', { id: t.id, value }));
+    newGroup = () => { const t = target(); lightGroupEdit(null, t.room ? t.name : (rooms().find((r) => r.lights.some((l) => l.id === t.id)) || {}).name, choose); };
     const lit = (t) => t.lights.some((l) => !l.offline && l.on), up = (t) => t.lights.filter((l) => !l.offline);
     const choose = (id) => { pick = id; update(); };
+    // Rooms folded to one line, remembered on this screen.
+    let folded = new Set(); try { folded = new Set(JSON.parse(localStorage.getItem('cc-lights-folded') || '[]')); } catch (e) { /* no storage: all open */ }
+    const fold = (name) => { if (!folded.delete(name)) folded.add(name); try { localStorage.setItem('cc-lights-folded', JSON.stringify([...folded])); } catch (e) { /* no storage: lost at the next start */ } drawRail(); update(); };
     const railRow = (t, sub) => {
       const state = h('span.sub'), sw = h('button.pgSwitch', { role: 'switch', 'aria-label': t.name + ' on or off', onclick: () => { const x = keys.find((k) => k.t.id === t.id).t; power(x, !lit(x)); } }, h('i'));
-      const node = h('div.pgPick' + (sub ? '.sub' : ''), null, h('button', { onclick: () => choose(t.id) }, h('b', null, t.name), state), sw);
+      const node = h('div.pgPick' + (sub ? '.sub' : ''), null, h('button', { onclick: () => choose(t.id) }, h('b', null, t.name), state), t.room && h('button.pgFold' + (folded.has(t.name) ? '.shut' : ''), { 'aria-label': (folded.has(t.name) ? 'Show the lights in ' : 'Hide the lights in ') + t.name, 'aria-expanded': String(!folded.has(t.name)), onclick: () => fold(t.name) }, icon('down')), sw);
       return { t, node, state, sw };
     };
     const drawRail = () => {
-      const all = targets(), list = all.flatMap((t) => [railRow(t), ...(t.id === '' && all.length > 1 ? [] : t.lights.map((l) => railRow({ id: l.id, name: l.name, lights: [l], one: true }, true)))]);
+      const all = targets(), groups = all.filter((t) => t.group); // a group stands under its room, or at the top when it spans rooms
+      const list = all.filter((t) => !t.group).flatMap((t) => t.room && folded.has(t.name) ? [railRow(t)] : [railRow(t), ...groups.filter((g) => roomOf(g) === t.id).map((g) => railRow(g, true)), ...(t.id === '' && all.length > 1 ? [] : t.lights.map((l) => railRow({ id: l.id, name: l.name, lights: [l], one: true }, true)))]);
       keys = list;
       rail.replaceChildren(...list.map((k) => k.node));
     };
@@ -350,7 +382,7 @@ function lightsPage(pick) {
         const many = !t.one && t.lights.length > 1, sliders = (many ? t.lights.filter((l) => !l.windowOnly) : t.lights).map((l) => fader({ ...lightSource(l.id), across: true }));
         const whole = many && plain !== null && (plain === '' || lightById(null, plain)) ? fader({ ...lightSource(plain), label: 'All together', across: true }) : null;
         parts.push(...sliders, ...(whole ? [whole] : []));
-        cards.push(pgCard(t.name, 'Slide for brightness, tap for on or off', dev && layoutDrawing(dev.shape, () => 'var(--accent)'), whole && whole.node, ...sliders.map((s) => s.node)));
+        cards.push(pgCard(t.name, 'Slide for brightness, tap for on or off', dev && layoutDrawing(dev.shape, () => 'var(--accent)'), whole && whole.node, ...sliders.map((s) => s.node), t.group && h('button.pill.quiet', { onclick: () => lightGroupEdit(target().group || t.group, '', choose) }, 'Edit group')));
         const ids = plain === null ? t.lights.filter((l) => !l.windowOnly).map((l) => l.id) : null, colour = (c) => (ids ? ids.forEach((id) => setLightColor(id, c[1], c[2])) : setLightColor(plain, c[1], c[2]));
         cards.push(pgCard('Colour', '', h('div.pgDots', null, ...COLORS.map((c) => h('button', { title: c[0], onclick: () => colour(c) }, h('i', { style: { background: c[1] } }), h('span', null, c[0])))), ...(ids ? [] : colourSliders(plain))));
       }
@@ -379,7 +411,7 @@ function lightsPage(pick) {
     const update = () => {
       const t = target(), all = targets(), none = !all[0].lights.length;
       if (box.firstChild !== (none ? empty : rail)) box.replaceChildren(...(none ? [empty] : [rail, main, scenes, side]));
-      on.hidden = off.hidden = none;
+      on.hidden = off.hidden = none; more.hidden = !rooms().length || all[0].lights.length < 2; thread.hidden = !((S.data.lights || {}).account || {}).thread;
       openNl.show(S.data.lights && S.data.lights.appRunning ? {} : S.data);
       const total = nlWatts(nlAll());
       setText(watts, total ? 'Using ' + wattsText(total) : '');
@@ -487,6 +519,18 @@ CONTROLS_EXTRA.push(['PC mirror on', 'lights.mirror', { value: true }], ['PC mir
   ['TV mirror on', 'lights.screenSync', { which: 'tv', value: true }], ['TV mirror off', 'lights.screenSync', { which: 'tv', value: false }]);
 CONTROLS_EXTRA.push(['All lights on', 'lights.power', { value: true }], ['All lights off', 'lights.power', { value: false }], ['All lights 30%', 'lights.brightness', { value: 30 }], ['All lights 100%', 'lights.brightness', { value: 100 }]);
 
+// Looks for the Thread lights now, and lists which of them answer this PC. b: the button tapped.
+async function lightThreadCheck(b) {
+  const was = b.textContent;
+  b.disabled = true; setText(b, 'Checking...');
+  const r = await act('lights', 'accountThread');
+  b.disabled = false; setText(b, was);
+  if (!r || !b.isConnected) return;
+  const up = r.lights.filter((l) => !l.problem), down = r.lights.filter((l) => l.problem), pop = popup('Thread lights');
+  const list = (title, rows) => rows.length ? [h('div.rowHead', null, h('b', null, title)), ...rows.map((l) => h('div.row', null, h('div', null, h('b', null, l.name), h('span.sub', null, [l.room, l.problem].filter(Boolean).join(': ')))))] : [];
+  pop.body.append(h('p', null, r.lights.length ? up.length + ' of ' + r.lights.length + ' Thread lights answer this PC.' : 'There are no Thread lights in your Nanoleaf account.'), h('div.rows', null, ...list('Not answering', down), ...list('Answering', up)));
+}
+
 /* ---------- Pairing, on the Connections page ---------- */
 
 // The Nanoleaf account: one sign-in brings the names, rooms and scenes set in Nanoleaf's phone app, and this PC then
@@ -523,6 +567,7 @@ function lightAccount() {
           await act('lights', 'accountSync');
           b.disabled = false; b.textContent = 'Sync now';
         } }, 'Sync now'),
+        a.thread ? h('button', { onclick: (e) => lightThreadCheck(e.currentTarget) }, 'Check for Thread lights') : null,
         h('button', { onclick: async () => { if (await act('lights', 'accountSignOut') !== undefined) { toast('Signed out of Nanoleaf. Lights paired here stay.'); redraw(); } } }, 'Sign out')),
       a.problem === 'Sign in again' ? lightSignIn(redraw) : null].filter(Boolean));
     return box;
@@ -555,7 +600,7 @@ function lightSignIn(redraw) {
 function lightCard() {
   const lamps = (S.data.lights && S.data.lights.lamps) || [];
   const refresh = () => setTimeout(() => { if (drawer) drawer(); }, 3200);
-  const usb = lightList().some((l) => l.id === 'usb');
+  const usb = !!lightById(null, 'usb');
   const x0 = S.data.lights || {}, app = x0.app || [];
   const note = h('p'), button = h('button');
   let seen = lamps.length;
@@ -1070,7 +1115,7 @@ function nanoleafStepControls(step, changed) {
       : h('span', null, 'No 4D controller found yet'), select('Mode', FOURD_MODES.map((m) => [m, m === 'off' ? 'Off' : m]), args.mode || '4D', (v) => { args.mode = v; })];
   }
   const rooms = lightRooms() || [];
-  const targets = [['', 'All lights'], ...rooms.filter((r) => r.id).map((r) => [r.id, r.name + ' (room)']), ...[].concat(...rooms.map((r) => r.lights)).map((l) => [l.id, l.name])];
+  const targets = [['', 'All lights'], ...rooms.filter((r) => r.id).map((r) => [r.id, r.name + ' (room)']), ...lightGroups().map((g) => [g.id, g.name + ' (group)']), ...[].concat(...rooms.map((r) => r.lights)).map((l) => [l.id, l.name])];
   if (args.id && !targets.some((t) => t[0] === args.id)) targets.push([args.id, 'A light not found now']);
   const target = select('Lights', targets, args.id || '', (v) => { args.id = v; });
   if (kind === 'scene') return [what, target, h('input', { type: 'text', value: args.name || '', placeholder: 'Scene name, as in the Nanoleaf app', 'aria-label': 'Scene name', onchange: (e) => { args.name = e.target.value.trim(); save(); } })];

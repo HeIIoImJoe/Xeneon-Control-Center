@@ -466,6 +466,33 @@ partial class LightService
     }
     int lastHit = -1;
 
+    // Asked for with a tap: looks on the network now and tries every Thread light, and says which answer.
+    object CheckThread()
+    {
+        if (!NanoleafAccount.On) throw new InvalidOperationException("Sign in to your Nanoleaf account in Connections first.");
+        for (int i = 0; i < 100 && looking == 1; i++) Thread.Sleep(100); // a search already going is let finish
+        LookForThread();
+        misses = 0;
+        var all = Known().Where(ByThread).ToArray();
+        var said = all.Select(d => Task.Run(() =>
+        {
+            var serial = J.S(d, "serial");
+            string problem = "";
+            if (Quiet(d)) Unlink(serial); // an old session is not trusted
+            try { ReadThread(d); } catch (Exception e) { problem = ThreadProblem(e); }
+            lock (appLights)
+            {
+                var l = LightOf(serial);
+                if (problem == "") l.NextAt = DateTime.MinValue;
+                else if (appRunning && l.Answered && !l.ByThread && l.Problem == "") problem = "Not over Thread, but it works through Nanoleaf Desktop";
+            }
+            return (object)J.O("name", J.S(d, "name"), "room", J.S(d, "room"), "problem", problem);
+        })).ToArray().Select(t => t.Result).ToArray();
+        Log.Write("nanoleaf thread: checked, " + said.Count(x => J.S(x, "problem") == "") + " of " + said.Length + " answer");
+        Want();
+        return J.O("lights", said);
+    }
+
     void Unlink(string serial)
     {
         LtpduLight l;
@@ -624,6 +651,7 @@ partial class LightService
             case "accountSignIn": NanoleafAccount.SignIn(J.S(a, "email"), J.S(a, "password")); SignedIn(); return AccountState();
             case "accountWith": NanoleafAccount.SignInWith(J.S(a, "provider"), SignedIn); Refresh(); return null;
             case "accountSync": lookedAt = DateTime.MinValue; misses = 0; Want(); SyncAccount(); return AccountState();
+            case "accountThread": return CheckThread();
             case "accountSignOut":
                 NanoleafAccount.SignOut();
                 lock (gate) if (Saved.Any(s => J.B(s, "account"))) Save(Saved.Where(s => !J.B(s, "account")));

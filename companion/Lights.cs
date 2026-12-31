@@ -227,8 +227,18 @@ partial class LightService : Service // its sleep timer and saved looks are in L
 
     // One request to the lightstrip: type, two length bytes, then the data, split over 64-byte reports.
     internal static bool NoUsb; // tests: leaves a real lightstrip alone
+    internal static Func<byte, byte[], byte[]> UsbStandIn; // tests: answers in place of a lightstrip
+
+    // The PC lightstrip as Nanoleaf knows it, with its name and room. While Nanoleaf Desktop runs it paints this strip itself
+    // and covers anything written over USB, so then it is changed through Nanoleaf Desktop, like its other lights.
+    static bool IsStrip(object d) { return J.S(d, "model").StartsWith("NL82"); }
+    object StripDevice() { return Known().FirstOrDefault(IsStrip); }
+    bool StripByDesk() { return appRunning && appDevices.Any(IsStrip); }
+    bool StripByUsb { get { return usbSeen && !StripByDesk(); } }
+
     byte[] Strip(byte command, params byte[] data)
     {
+        if (UsbStandIn != null) return UsbStandIn(command, data);
         if (NoUsb) return null;
         lock (usbGate)
         {
@@ -294,6 +304,11 @@ partial class LightService : Service // its sleep timer and saved looks are in L
 
     protected override object Read()
     {
+        var deskStrip = StripByDesk(); var known = StripDevice();
+        var on = deskStrip ? null : Strip(0x06);
+        var level = on == null ? null : Strip(0x08);
+        var usb = deskStrip ? null : Hold(Usb, level == null ? null : J.O("id", Usb, "serial", J.S(known, "serial"), "room", J.S(known, "room"), "name", known == null ? "Lightstrip" : J.S(known, "name"), "strip", true, "on", on[0] == 1, "brightness", Math.Round(level[0] / 2.55), "effect", "", "effects", 0));
+        usbSeen = usb != null;
         var lamps = Saved.Select(d => Task.Run(() => ReadLamp(d))).ToArray().Select(t => t.Result)
             .Select(l => J.S(l, "problem") == Refused ? l : Hold(J.S(l, "id"), J.B(l, "offline") ? null : l) ?? l).ToArray();
 
@@ -324,6 +339,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         foreach (var l in lamps) { var r = LampRoom(l); if (r == "" || r == "Default Room") list.Add(l); else roomed.Add(Tuple.Create(r, (object)l, true)); }
         var appSingles = new List<object>();
         foreach (var l in app) { if (J.S(l, "group").StartsWith("nlroom:")) roomed.Add(Tuple.Create(J.S(l, "room"), (object)l, false)); else appSingles.Add(With(l, "id", J.S(l, "group"))); }
+        if (usb != null) { var r = J.S(usb, "room"); if (r == "" || r == "Default Room") appSingles.Add(usb); else roomed.Add(Tuple.Create(r, usb, false)); }
         // Nanoleaf Desktop's spelling of a room's name wins (it is what the Nanoleaf app shows).
         foreach (var g in roomed.GroupBy(x => x.Item1, StringComparer.OrdinalIgnoreCase))
         {
@@ -337,13 +353,9 @@ partial class LightService : Service // its sleep timer and saved looks are in L
                 "offline", up.Length == 0, "count", members.Length, "problem", up.Length == 0 ? J.S(members[0], "problem") : ""));
         }
         list.AddRange(appSingles);
-        var on = Strip(0x06);
-        var level = on == null ? null : Strip(0x08);
-        var usb = Hold(Usb, level == null ? null : J.O("id", Usb, "name", "Lightstrip", "on", on[0] == 1, "brightness", Math.Round(level[0] / 2.55), "effect", "", "effects", 0));
-        usbSeen = usb != null;
-        if (usb != null) list.Add(usb);
         var nanoleaf = ExtrasState();
-        return J.O("list", list.ToArray(), "rooms", Rooms(lamps, app, usb), "lamps", allLamps, "app", app.Select(l => J.O("name", J.S(l, "name"), "room", J.S(l, "room"), "problem", J.S(l, "problem"))).ToArray(),
+        var rooms = Rooms(lamps, app, usb);
+        return J.O("list", list.ToArray(), "rooms", rooms, "groups", GroupStates(rooms.SelectMany(r => J.A(r, "lights")).ToArray()), "lamps", allLamps, "app", app.Select(l => J.O("name", J.S(l, "name"), "room", J.S(l, "room"), "problem", J.S(l, "problem"))).ToArray(),
             "account", AccountState(), "appRunning", appRunning, "mirror", mirror, "pairing", pairing == 1, "waiting", waiting,
             "nanoleaf", nanoleaf, "power", PowerState(nanoleaf), "playlists", playlists, "screenSync", ScreenSyncState(),
             "sleep", SleepState(), "looks", LookNames());
@@ -366,12 +378,12 @@ partial class LightService : Service // its sleep timer and saved looks are in L
             each.Add(Tuple.Create(name(room), room != "" && room != Default ? "room:" + room : null, l));
         }
         foreach (var l in app) each.Add(Tuple.Create(name(J.S(l, "room")), J.S(l, "group").StartsWith("nlroom:") ? "room:" + J.S(l, "room") : null, l));
+        if (usb != null) { var r = name(J.S(usb, "room")); each.Add(Tuple.Create(r, r == Default ? null : "room:" + r, usb)); }
         // Rooms with the same name in another case are one room, under Nanoleaf Desktop's spelling.
         var spelling = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var d in listed) if (!spelling.ContainsKey(name(J.S(d, "room")))) spelling[name(J.S(d, "room"))] = name(J.S(d, "room"));
         foreach (var e in each) if (!spelling.ContainsKey(e.Item1)) spelling[e.Item1] = e.Item1;
         each = each.Select(e => Tuple.Create(spelling[e.Item1], e.Item2 == null ? null : "room:" + spelling[e.Item1], e.Item3)).ToList();
-        if (usb != null) each.Add(Tuple.Create(Default, (string)null, usb));
         var order = listed.Select(d => name(J.S(d, "room"))).Concat(each.Select(e => e.Item1)).Distinct().ToList();
         return order.Where(n => each.Any(e => e.Item1 == n)).Select(n =>
         {
@@ -420,7 +432,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         string[] known;
         lock (direct) known = direct.Concat(Saved.Select(s => J.S(s, "serial")).Where(s => s != "")).ToArray();
         // An account light that is neither a Thread light nor in Nanoleaf Desktop is a Wi-Fi one still to be paired.
-        return Known().Where(d => (!NanoleafAccount.On || ByThread(d) || J.B(d, "desk")) && !known.Contains(J.S(d, "serial")) && !(usbSeen && J.S(d, "model").StartsWith("NL82"))).ToArray();
+        return Known().Where(d => (!NanoleafAccount.On || ByThread(d) || J.B(d, "desk")) && !known.Contains(J.S(d, "serial")) && !(IsStrip(d) && StripByUsb)).ToArray();
     }
 
     AppLight LightOf(string serial)
@@ -586,7 +598,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         return Mine().Select(d =>
         {
             var l = LightOf(J.S(d, "serial"));
-            var basics = new object[] { "id", "nl:" + J.S(d, "serial"), "serial", J.S(d, "serial"), "room", J.S(d, "room"), "group", AppGroup(d), "name", J.S(d, "name") };
+            var basics = new object[] { "id", "nl:" + J.S(d, "serial"), "serial", J.S(d, "serial"), "room", J.S(d, "room"), "group", AppGroup(d), "name", J.S(d, "name"), "strip", IsStrip(d) };
             lock (appLights)
             {
                 if (!l.Answered) return J.O(basics.Concat(new object[] { "offline", true, "problem", "Connecting" }).ToArray());
@@ -600,7 +612,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
     // The app lights an id names: one light, a room, or all of them.
     object[] AppChosen(string id)
     {
-        return Mine().Where(d => id == "" || "nl:" + J.S(d, "serial") == id || AppGroup(d) == id || SameRoom(id, J.S(d, "room"))).ToArray();
+        return Mine().Where(d => id == "" || "nl:" + J.S(d, "serial") == id || AppGroup(d) == id || SameRoom(id, J.S(d, "room")) || Grouped(id, d)).ToArray();
     }
 
     // Lights that answered last time; asking one that does not answer would hold everything up for a minute.
@@ -931,6 +943,9 @@ partial class LightService : Service // its sleep timer and saved looks are in L
     {
         var scene = J.S(f, "scene");
         var mode = J.S(f, "colorMode");
+        // Thread lights leave the mode out. Showing a colour they say 6535 K, the top of the range, so less than that is a white.
+        double kelvin = J.N(f, "colourTemperature"), hue = J.N(f, "hue"), saturation = J.N(f, "saturation");
+        if (mode == "") mode = scene != "" ? "effect" : kelvin > 0 && kelvin < 6500 ? "ct" : kelvin + hue + saturation > 0 ? "hs" : "";
         if (J.B(f, "power"))
         {
             if (mode == "effect" && scene != "" && !scene.StartsWith("*"))
@@ -1139,7 +1154,8 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         var serial = J.S(d, "serial");
         var ids = new List<string> { "nl:" + serial, AppGroup(d) };
         foreach (var s in Saved.Where(s => J.S(s, "serial") == serial)) { ids.Add(J.S(s, "id")); ids.Add(RoomId(s)); }
-        if (usbSeen && J.S(d, "model").StartsWith("NL82")) ids.Add(Usb);
+        if (IsStrip(d)) ids.Add(Usb);
+        ids.AddRange(GroupsNow().Where(g => Grouped(J.S(g, "id"), d)).Select(g => J.S(g, "id")));
         return ids.Distinct().ToList();
     }
 
@@ -1498,14 +1514,14 @@ partial class LightService : Service // its sleep timer and saved looks are in L
     {
         // All at once, so a room changes together.
         var skip = coveredIds;
-        var chosen = Saved.Where(s => J.S(s, "id") == id || (id == "" || RoomId(s) == id || SameRoom(id, LampRoom(s))) && !skip.Contains(J.S(s, "id"))).ToArray();
+        var chosen = Saved.Where(s => J.S(s, "id") == id || (id == "" || RoomId(s) == id || SameRoom(id, LampRoom(s)) || Grouped(id, s)) && !skip.Contains(J.S(s, "id"))).ToArray();
         var failed = chosen.Select(d => Task.Run(() =>
         {
             try { lamp(d); return ""; }
             catch (System.Net.WebException) { return J.S(d, "name"); }
             catch (HttpFail) { return J.S(d, "name"); } // it answered with an error: the other lights still change
         })).ToArray().Select(t => t.Result).Where(n => n != "").ToArray();
-        if (id == "" || id == Usb) usb();
+        if (!StripByDesk() && (id == "" || id == Usb || SameRoom(id, J.S(StripDevice(), "room")) || Grouped(id, J.O("id", Usb)))) usb();
         if (id != "" && chosen.Length > 0 && failed.Length == chosen.Length) throw new InvalidOperationException(string.Join(", ", failed) + " did not answer.");
     }
 
@@ -1552,7 +1568,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         }
     }
 
-    bool Meant(object lamp, string id) { return id == "" || J.S(lamp, "id") == id || RoomId(lamp) == id || SameRoom(id, LampRoom(lamp)); }
+    bool Meant(object lamp, string id) { return id == "" || J.S(lamp, "id") == id || RoomId(lamp) == id || SameRoom(id, LampRoom(lamp)) || Grouped(id, lamp); }
 
     static object AskScene(object lamp, object what) { return J.Parse(Web.Send("PUT", Base(lamp) + "effects", J.Text(J.O("write", what)), "application/json", null, 5000)); }
 
@@ -1672,7 +1688,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         if (left.Length == 0) return Change(action, a, false);
         Log.Write("lights: nobody tapped, so left alone as they need Nanoleaf Desktop's window: " + left.Length);
         // Nothing else is meant: some actions would call that an error, and the other steps should still run.
-        var others = id == "" || AppChosen(id).Length > left.Length || Saved.Any(s => J.S(s, "id") == id || RoomId(s) == id || SameRoom(id, LampRoom(s)));
+        var others = id == "" || AppChosen(id).Length > left.Length || Saved.Any(s => Meant(s, id));
         if (others) Change(action, a, false);
         return J.O("skipped", left.Select(d => (object)J.S(d, "name")).ToArray());
     }
@@ -1680,6 +1696,10 @@ partial class LightService : Service // its sleep timer and saved looks are in L
     object Change(string action, object a, bool tapped)
     {
         var id = J.S(a, "id"); // empty means every light
+        // A button made while the strip was reached the other way still means the same strip.
+        if (id == Usb && StripByDesk()) id = "nl:" + J.S(StripDevice(), "serial");
+        else if (id.StartsWith("nl:") && StripByUsb && id == "nl:" + J.S(StripDevice(), "serial")) id = Usb;
+        if (id.StartsWith("group:") && !GroupsNow().Any(g => J.S(g, "id") == id)) throw new ArgumentException("That group of lights has been deleted.");
         if (lookActions.Contains(action)) { var said = LooksDo(action, a); Refresh(); return said; }
         if (extraActions.Contains(action))
         {
@@ -1727,7 +1747,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
                     : J.O("power", true, "hue", (int)tint.GetHue(), "saturation", most == 0 ? 0 : 100 * (most - least) / most), tapped);
                 return null;
             case "effects":
-                var lamp1 = Saved.FirstOrDefault(s => J.S(s, "id") == id || RoomId(s) == id || SameRoom(id, LampRoom(s)));
+                var lamp1 = id == "" ? null : Saved.FirstOrDefault(s => Meant(s, id));
                 if (lamp1 == null)
                 {
                     var first = Reachable(AppChosen(id)).FirstOrDefault(d => J.B(d, "scenes"));

@@ -4594,6 +4594,9 @@ html[data-popout] .meter::after, html[data-popout] .obsMeter { transition: none;
 .pgPick b { color: var(--text); }
 .pgPick.sub b { font-weight: 500; }
 .pgPick span.sub { margin: 0; font-size: 0.8em; }
+.pgFold { flex: none; display: grid; place-items: center; width: 48px; height: 48px; color: var(--muted); }
+.pgFold .icon { transition: transform 0.2s; }
+.pgFold.shut .icon { transform: rotate(-90deg); }
 .pgSwitch { flex: none; display: grid; place-items: center; width: 60px; height: 48px; }
 .pgSwitch i { position: relative; width: 52px; height: 30px; border-radius: 15px; background: color-mix(in srgb, var(--muted) 45%, transparent); transition: background 0.2s; }
 .pgSwitch i::after { content: ''; position: absolute; left: 3px; top: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform 0.2s; }

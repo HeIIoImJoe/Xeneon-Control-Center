@@ -221,7 +221,7 @@ partial class LightService
         var skip = coveredIds;
         var refs = Saved.Where(s => !skip.Contains(J.S(s, "id"))).Select(s => (object)J.O("id", J.S(s, "id"), "name", J.S(s, "name")))
             .Concat(Reachable(Mine()).Select(d => (object)J.O("id", "nl:" + J.S(d, "serial"), "name", J.S(d, "name"))))
-            .Concat(usbSeen ? new object[] { J.O("id", Usb, "name", "Lightstrip") } : new object[0])
+            .Concat(StripByUsb ? new object[] { J.O("id", Usb, "name", "Lightstrip") } : new object[0])
             .Where(r => ids == null || ids.Contains(J.S(r, "id"))).ToArray();
         return refs.Select(r => Task.Run(() => { try { return LookOf(r); } catch (Exception) { return null; } })).ToArray().Select(t => t.Result).Where(l => l != null).ToArray();
     }
@@ -271,6 +271,7 @@ partial class LightService
     // Its scene or colour, then brightness and on or off. A light that was off is only switched off.
     void Wear(object look)
     {
+        if (J.S(look, "id") == Usb && StripByDesk()) look = With(look, "id", "nl:" + J.S(StripDevice(), "serial"));
         string id = J.S(look, "id"), mode = J.S(look, "mode"), scene = J.S(look, "scene");
         if (!J.B(look, "on") || id == Usb) { SetLight(look, J.B(look, "on"), J.N(look, "brightness")); return; }
         if (id.StartsWith("nl:"))
@@ -283,6 +284,56 @@ partial class LightService
         else if (mode == "ct" && J.N(look, "ct") > 0) State(d, J.O("ct", J.O("value", (int)J.N(look, "ct"))));
         else if (mode == "hs") State(d, J.O("hue", J.O("value", (int)J.N(look, "hue")), "sat", J.O("value", (int)J.N(look, "saturation"))));
         SetLight(look, true, J.N(look, "brightness"));
+    }
+
+    // ----- Groups of lights made here, such as the ceiling lights of one room -----
+    // Used like a room: "group:1a2b3c4d" is an id every light action takes. data\light-groups.json.
+    const int MostGroups = 30;
+    static readonly string groupsFile = Path.Combine(Store.Dir, "light-groups.json");
+    readonly object groupsGate = new object();
+    object[] groupsKept;
+
+    object[] Groups() { lock (groupsGate) return groupsKept ?? (groupsKept = KeptList.Read(groupsFile)); } // throws when it cannot be read, so nothing is saved over it
+    object[] GroupsNow() { try { return Groups(); } catch (Exception) { return new object[0]; } }
+    void SaveGroups(object[] list) { lock (groupsGate) { KeptList.Write(groupsFile, list); groupsKept = list; } }
+
+    // A light can be reached over Wi-Fi or through Nanoleaf (a different id for the same light), so its serial number counts too.
+    bool Grouped(string id, object light)
+    {
+        if (!id.StartsWith("group:")) return false;
+        var group = GroupsNow().FirstOrDefault(g => J.S(g, "id") == id);
+        if (group == null) return false;
+        var ids = J.A(group, "lights");
+        var serial = J.S(light, "serial");
+        var strip = StripDevice(); // over USB it has another id
+        if (strip != null && (J.S(light, "id") == Usb || serial == J.S(strip, "serial")) && (ids.Contains(Usb) || ids.Contains("nl:" + J.S(strip, "serial")))) return true;
+        return ids.Contains(J.S(light, "id")) || serial != "" && (ids.Contains("nl:" + serial) || Saved.Any(s => J.S(s, "serial") == serial && ids.Contains(J.S(s, "id"))));
+    }
+
+    object[] GroupStates(object[] lights)
+    {
+        return GroupsNow().Select(g =>
+        {
+            var id = J.S(g, "id");
+            var mine = lights.Where(l => Grouped(id, l)).ToArray();
+            var state = (Dictionary<string, object>)Room(id, J.S(g, "name"), mine.Length > 0 ? mine : new object[] { J.O("offline", true, "problem", "Its lights are no longer here") });
+            state["lights"] = mine.Select(l => J.S(l, "id")).ToArray();
+            return (object)state;
+        }).ToArray();
+    }
+
+    object GroupSave(string id, string name, string[] lights)
+    {
+        name = name.Trim(); if (name.Length > 40) name = name.Substring(0, 40);
+        if (name == "") throw new ArgumentException("Give the group a name first.");
+        if (lights.Length == 0) throw new ArgumentException("Choose at least one light.");
+        var all = Groups();
+        if (id == "" && all.Length >= MostGroups) throw new InvalidOperationException("There are " + MostGroups + " groups already. Delete one first.");
+        if (id == "") id = "group:" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        else if (!all.Any(g => J.S(g, "id") == id)) throw new ArgumentException("That group of lights has been deleted.");
+        if (all.Any(g => J.S(g, "id") != id && J.S(g, "name").Equals(name, StringComparison.OrdinalIgnoreCase))) throw new ArgumentException("There is already a group called " + name + ".");
+        SaveGroups(all.Where(g => J.S(g, "id") != id).Concat(new object[] { J.O("id", id, "name", name, "lights", lights) }).OrderBy(g => J.S(g, "name"), StringComparer.CurrentCultureIgnoreCase).ToArray());
+        return J.O("id", id);
     }
 
     // ----- Saved looks -----
@@ -393,7 +444,7 @@ partial class LightService
         return Lent.End((serial, named) => named == id || serials.Contains(serial)) ? null : J.O("waiting", true);
     }
 
-    static readonly HashSet<string> lookActions = new HashSet<string> { "sleep", "sleepCancel", "lookSave", "look", "lookDelete", "lend", "lendEnd" };
+    static readonly HashSet<string> lookActions = new HashSet<string> { "sleep", "sleepCancel", "lookSave", "look", "lookDelete", "lend", "lendEnd", "groupSave", "groupDelete" };
     object LooksDo(string action, object a)
     {
         switch (action)
@@ -403,6 +454,8 @@ partial class LightService
             case "lookSave": return LookSave(J.S(a, "name"), J.A(a, "ids").Select(x => x as string ?? "").ToArray());
             case "look": return LookWear(J.S(a, "id"));
             case "lookDelete": SaveLooks(Looks().Where(l => J.S(l, "id") != J.S(a, "id")).ToArray()); return null;
+            case "groupSave": return GroupSave(J.S(a, "id"), J.S(a, "name"), J.A(a, "lights").Select(x => x as string ?? "").Where(x => x != "").Distinct().ToArray());
+            case "groupDelete": SaveGroups(Groups().Where(g => J.S(g, "id") != J.S(a, "id")).ToArray()); return null;
             case "lend": return Lend(J.S(a, "id"), J.S(a, "color"), (int)J.N(a, "seconds"));
             default: return LendEnd(J.S(a, "id"));
         }

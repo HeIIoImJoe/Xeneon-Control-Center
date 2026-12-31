@@ -95,7 +95,7 @@ function sourceOptions() {
     ...Object.entries(SONAR).map(([id, [name]]) => ['sonar:' + id, 'Sonar ' + name]), ['chatmix', 'Sonar balance between game and voices'],
     ['bright', 'Brightness, all screens'], ...monitorsOf(d).map((m) => ['bright:' + m.id, 'Brightness, ' + m.name]),
     ['kbright', 'Centerpiece keyboard screen'],
-    ['light', 'All lights'], ...lightList().map((l) => ['light:' + l.id, 'Light: ' + l.name]),
+    ['light', 'All lights'], ...[...lightList(), ...lightGroups()].map((l) => ['light:' + l.id, 'Light: ' + l.name]),
     ['ytm', 'YouTube Music volume'], ...((d.audio && d.audio.apps) || []).map((a) => ['app:' + a.id, 'App: ' + a.name]),
     ['script', 'Custom script']
   ];
