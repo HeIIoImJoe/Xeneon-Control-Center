@@ -71,8 +71,9 @@ function bambuTime(p) {
 
 const bambuTemp = (t) => (t ? Math.round(t.now) + '\u00b0' + (t.target ? ' / ' + Math.round(t.target) + '\u00b0' : '') : '-');
 
-// Runs a control, then redraws the open menu from the printer's next report.
+// The page of controls; in a menu tile, which has no room for it, a list that the tile redraws by itself.
 function bambuSheet(serial) {
+  if (!inlineSheet) return bambuPage(serial);
   const all = bambuList();
   if (!serial && all.length > 1) {
     return openSheet('Printers', async () => [
@@ -81,19 +82,7 @@ function bambuSheet(serial) {
   }
   const first = bambuFind(serial);
   const title = first ? first.name : 'Bambu Lab printer';
-  const isOpen = () => { const sheet = $('sheet'), top = sheet.querySelector('.sheetTop b'); return !sheet.hidden && top && top.textContent === title; };
-  const run = (action, args) => async () => {
-    const p = bambuFind(serial);
-    const done = await act('bambu', action, { serial: p ? p.serial : '', ...args });
-    if (done === undefined) return;
-    setTimeout(async () => {
-      if (!isOpen()) return;
-      const rows = $('sheet').querySelector('.rows'), scroll = rows ? rows.scrollTop : 0;
-      await bambuSheet(serial || (p && p.serial));
-      const again = $('sheet').querySelector('.rows');
-      if (again) again.scrollTop = scroll;
-    }, 1500);
-  };
+  const run = (action, args) => () => { const p = bambuFind(serial); return act('bambu', action, { serial: p ? p.serial : '', ...args }); };
   return openSheet(title, async () => {
     const p = bambuFind(serial);
     if (!p) return [{ title: 'No printer added yet', sub: 'Tap to add one', icon: 'printer', tap: () => { if (typeof connGo === 'function') connGo('bambu'); } }];
@@ -132,6 +121,118 @@ function bambuSheet(serial) {
   });
 }
 
+/* ---------- The page: the camera and the print, heat and fans, filament, and the printer itself, at once ---------- */
+
+const BAMBU_CHECKS = { first_layer_inspector: ['Check the first layer', 'Stops early when it looks wrong'], spaghetti_detector: ['Watch for spaghetti', 'Spots a print that came loose'], buildplate_marker_detector: ['Check the build plate', 'Looks for the right plate first'] };
+const BAMBU_MOST = { nozzle: 300, bed: 100, chamber: 60 };
+
+function bambuPage(serial) {
+  const now = () => bambuFind(serial), send = (action, args) => { const p = now(); return act('bambu', action, { serial: p ? p.serial : '', ...args }); };
+  const first = now(), all = bambuList(), status = h('span.pgState');
+  const others = all.length > 1 ? all.map((x) => h('button.pill.quiet' + (first && x.serial === first.serial ? '.on' : ''), { onclick: () => { at.close(); bambuPage(x.serial); } }, x.name)) : [];
+  const at = sheetPage(first ? first.name : 'Bambu Lab printer', [status, ...others], (box) => {
+    const empty = h('div.lwEmpty', null, h('span.connMark.big', null, icon('printer')), h('b'), h('span.sub'), typeof connSetupButton === 'function' ? connSetupButton('bambu', 'Add printer', 'add') : null);
+    // The print
+    const view = h('div.pgView'), job = h('b.bambuJob'), percent = h('span.pgBig'), time = h('span.sub'), layer = h('span.sub'), bar = h('div.bambuBar'), c = bambuControls({ serial });
+    const print = h('section.pgCard', null, view, h('div.pgPrint', null, percent, h('div.bambuWhat', null, job, time, layer)), bar, h('div.bambuButtons', null, c.pause, c.stop, c.light), h('div.pgSeg', null, ...c.speeds));
+    // What needs saying first: something wrong, or controls the printer will turn down
+    const wrong = h('div.pgNotes'), clear = h('button.pill.quiet', { onclick: () => send('clearError') }, 'Clear this message');
+    const locked = pgCard('Some controls may be refused', '', h('p.nlNote', null, 'This printer only takes most controls from Bambu\'s own apps. To use them here, turn on LAN only mode and then Developer mode on the printer, under Settings, Network. LAN only mode stops Bambu Handy and printing over the cloud, so it is your choice. Watching works either way.'));
+    const troubles = pgCard('Needs attention', '', wrong, clear);
+    const left = h('div.pgCol', null, troubles, print), heat = h('div.pgCol'), spools = h('div.pgCol'), side = h('div.pgCol');
+    let camFor = null, heatKey = '', fanKey = '', spoolKey = '', sideKey = '', heats = [], fans = [];
+    // Choosing a temperature does nothing by itself: the button under it does, with a second tap.
+    const heater = (name, part, nozzle, read) => {
+      let want = 0, touched = 0, target = 0;
+      const most = BAMBU_MOST[part], temp = h('span.pgBig'), going = h('span.sub'), input = h('input', { type: 'range', min: 0, max: most, step: 5, value: 0, 'aria-label': name + ' temperature', oninput: () => { want = Number(input.value); touched = Date.now(); say(); } });
+      const set = twoTap('.pill', 'bolt', '', () => { send('temp', { part, nozzle, value: want }); touched = 0; }), off = h('button.pill.quiet', { onclick: () => { send('temp', { part, nozzle, value: 0 }); touched = 0; } }, 'Off');
+      const say = () => { set.say(!want ? 'Choose a temperature' : (want === target ? 'Set to ' : 'Heat to ') + want + '\u00b0'); set.disabled = !want || want === target; };
+      const node = h('div.pgHeat', null, h('div.pgHeatTop', null, h('b', null, name), temp, going), input, h('div.nlRow', null, set, off));
+      return { node, update(p) {
+        const t = read(p);
+        if (!t) return;
+        target = Math.round(t.target);
+        setText(temp, Math.round(t.now) + '\u00b0'); setText(going, t.target ? 'heading for ' + Math.round(t.target) + '\u00b0' : 'off');
+        node.classList.toggle('on', t.target > 0);
+        off.disabled = !t.target;
+        if (Date.now() - touched > 20000 && document.activeElement !== input && want !== t.target) { want = t.target; input.value = want; }
+        say();
+      } };
+    };
+    const allOff = h('button.pill.quiet', { onclick: () => send('heatOff') }, 'Turn all heaters off'), heatList = h('div.pgHeats'), fanList = h('div.pgFans');
+    heat.append(pgCard('Heat', allOff, heatList, h('p.nlNote', null, 'A heater you turn on here stays on until you turn it off or a print changes it.')), pgCard('Fans', 'The printer moves these itself during a print', fanList));
+    const spoolList = h('div.pgSpools'), unload = twoTap('.pill.quiet', 'close', 'Unload', () => send('unload')), damp = h('p.nlNote');
+    spools.append(pgCard('Filament', unload, spoolList, damp));
+    const home = twoTap('.pill.quiet', 'home', 'Send the print head home', () => send('home')), rows = h('div.rows.pgRows'), info = h('p.nlNote');
+    side.append(locked, pgCard('Printer', '', rows, home, info));
+    const past = () => tilesOfType('bambu').concat(tilesOfType('bambuCam')).some((t) => t.keepPrints);
+    return () => {
+      const p = now(), up = bambuUp(p), ready = !!(p && p.state), busy = bambuBusy(p), paused = !!p && p.state === 'pause';
+      setText(status, p ? bambuStatus(p) : '');
+      if (!ready) {
+        if (box.firstChild !== empty) { box.replaceChildren(empty); camFor = null; view.replaceChildren(); }
+        setText(empty.children[1], p ? bambuStatus(p) : 'No printer added yet');
+        setText(empty.children[2], p ? p.problem || 'Waiting for the printer' : 'Add your printer once, and its camera and controls show here.');
+        if (empty.children[3]) empty.children[3].hidden = !!p;
+        return;
+      }
+      if (box.firstChild !== left) box.replaceChildren(left, heat, spools, side);
+      box.classList.toggle('pgDead', !up);
+      const cam = up && p.camera ? 'bambu:' + p.serial : null;
+      if (cam !== camFor) { camFor = cam; view.hidden = !cam; view.replaceChildren(...(cam ? [cameraWall([cam], 1, 1, () => openCamera(cam))] : [])); }
+      setText(percent, busy ? Math.round(p.percent) + '%' : bambuStatus(p)); percent.classList.toggle('pgWord', !busy);
+      setText(job, p.job || 'Nothing printing'); setText(time, up ? bambuTime(p) : p.problem || bambuTime(p)); setText(layer, busy && p.layers ? 'Layer ' + p.layer + ' of ' + p.layers : !busy && p.job ? 'Last print' : '');
+      bar.hidden = !busy; bar.style.setProperty('--level', p.percent / 100);
+      c.update(p);
+      const said = [...(p.error ? [bambuWords(p.error) ? bambuWords(p.error) + ' (code ' + p.error + ')' : 'Print error ' + p.error] : []), ...p.alerts.map((a) => 'Printer message ' + a)];
+      troubles.hidden = !said.length; clear.hidden = !p.error;
+      if (wrong.dataset.said !== said.join('|')) { wrong.dataset.said = said.join('|'); wrong.replaceChildren(...said.map((x) => h('p', null, icon('warning'), h('span', null, x)))); }
+      locked.hidden = !p.locked;
+      const hk = p.nozzles.length + ':' + !!p.bed + ':' + !!p.chamberHeat;
+      if (hk !== heatKey) {
+        heatKey = hk;
+        heats = [...p.nozzles.map((t, i) => heater(p.nozzles.length > 1 ? (i ? 'Left nozzle' : 'Right nozzle') : 'Nozzle', 'nozzle', i, (x) => x.nozzles[i])), ...(p.bed ? [heater('Bed', 'bed', 0, (x) => x.bed)] : []), ...(p.chamberHeat && p.chamber ? [heater('Chamber', 'chamber', 0, (x) => x.chamber)] : [])];
+        heatList.replaceChildren(...heats.map((x) => x.node));
+      }
+      heats.forEach((x) => x.update(p));
+      allOff.disabled = !up || (busy && !paused) || ![...p.nozzles, p.bed, p.chamberHeat && p.chamber].some((t) => t && t.target > 0);
+      const list = p.fanList || [], fk = list.map((f) => f.id).join();
+      if (fk !== fanKey) {
+        fanKey = fk;
+        fans = list.map((f) => fader({ label: f.name + ' fan', icon: 'weather', offText: 'Off', across: true, slow: 600, wheel: 10,
+          get: () => { const x = ((now() || {}).fanList || []).find((y) => y.id === f.id); return x ? { value: x.value, muted: !x.value } : null; }, set: (value) => send('fan', { fan: f.id, value }), tap: (was) => send('fan', { fan: f.id, value: was ? 0 : 100 }) }));
+        fanList.replaceChildren(...fans.map((f) => f.node));
+        fanList.parentNode.hidden = !fans.length;
+      }
+      fans.forEach((f) => f.update(S.data));
+      const canChange = up && (!busy || paused), sk = JSON.stringify([p.spools, canChange]);
+      if (sk !== spoolKey) {
+        spoolKey = sk;
+        spoolList.replaceChildren(...(p.spools.length ? p.spools.map((s) => {
+          const load = s.unit && !s.empty && !s.active ? twoTap('.pill.quiet', 'play', 'Load', () => send('load', { unit: s.unit, slot: s.slot })) : null;
+          if (load) load.disabled = !canChange;
+          return h('div.pgSpool' + (s.active ? '.on' : '') + (s.empty ? '.empty' : ''), null, h('i', { style: { background: s.color || 'transparent' } }), h('div', null, h('b', null, s.empty ? 'Empty' : s.name || s.type), h('span.sub', null, bambuPlace(s) + (s.active ? ', in use' : '')),
+            s.remain >= 0 && !s.empty && s.tagged !== false ? h('span.pgLeft', { role: 'img', 'aria-label': 'About ' + s.remain + '% left', style: { '--level': s.remain / 100 } }, h('span', null, s.remain + '%')) : null), load);
+        }) : [h('p.nlNote', null, 'The printer reports no filament.')]));
+      }
+      unload.disabled = !canChange || !p.spools.some((s) => s.active);
+      setText(damp, [p.humidity.length ? 'AMS dampness level ' + p.humidity.join(', ') + ' of 5.' : '', busy && !paused ? 'Filament can be changed once the print is paused or done.' : 'Loading heats the nozzle and moves filament.'].filter(Boolean).join(' '));
+      home.disabled = !up || busy;
+      const kk = JSON.stringify([p.checks, p.timelapse, past()]);
+      if (kk !== sideKey) {
+        sideKey = kk;
+        const swap = (title, sub, on, run) => ({ title, sub, icon: 'camera', active: on, stay: true, toggles: true, tap: run });
+        fillRows(rows, [...(p.checks || []).filter((x) => BAMBU_CHECKS[x.name]).map((x) => swap(...BAMBU_CHECKS[x.name], x.on, () => send('check', { name: x.name, on: !(((now() || {}).checks || []).find((y) => y.name === x.name) || {}).on }))),
+          ...(typeof p.timelapse === 'boolean' ? [swap('Record a timelapse', 'From the next print', p.timelapse, () => send('timelapse', { on: !(now() || {}).timelapse }))] : []),
+          ...(past() ? [{ title: 'Past prints', sub: 'With a picture of each', icon: 'clock', stay: true, tap: () => stillsSheet('print', 'bambu:' + p.serial, 'Past prints') }] : []),
+          { title: 'Ask for a full update', sub: 'Normally it arrives by itself', icon: 'restart', stay: true, tap: () => send('refresh') }], () => {});
+      }
+      setText(info, [p.model, p.chamber && !p.chamberHeat ? 'chamber ' + Math.round(p.chamber.now) + '\u00b0' : '', p.wifi ? 'Wi-Fi ' + p.wifi : '', p.cameraOff ? 'Camera: turn on LAN Only Liveview on the printer (Settings, Network)' : ''].filter(Boolean).join(', '));
+    };
+  });
+  return at;
+}
+
 menus.bambu = ['3D printer', 'printer', () => bambuSheet('')];
 
 TOGGLES.bambuLight = ['Printer light', 'light', 'light', (d) => { const p = bambuFind('', d); return bambuUp(p) && p.hasLight ? p.light : undefined; }, (on) => act('bambu', 'light', { on }), () => menus.bambu[2]()];
@@ -140,14 +241,7 @@ TOGGLES.bambuLight = ['Printer light', 'light', 'light', (d) => { const p = bamb
 function bambuControls(t) {
   const now = () => bambuFind(t.serial), serial = () => { const p = now(); return p ? p.serial : ''; };
   const pause = h('button', { onclick: () => { const p = now(); act('bambu', p && p.state === 'pause' ? 'resume' : 'pause', { serial: serial() }); } }, icon('pause'), h('span', null, 'Pause'));
-  let armed = 0;
-  const calm = () => { setText(stop.lastChild, 'Stop'); stop.classList.remove('armed'); };
-  const stop = h('button', { onclick: () => {
-    if (Date.now() - armed > 3000) { armed = Date.now(); setText(stop.lastChild, 'Tap again'); stop.classList.add('armed'); setTimeout(calm, 3000); return; }
-    armed = 0;
-    calm();
-    act('bambu', 'stop', { serial: serial() });
-  } }, icon('stop'), h('span', null, 'Stop'));
+  const stop = twoTap('', 'stop', 'Stop', () => act('bambu', 'stop', { serial: serial() }));
   const light = h('button', { onclick: () => { const p = now(); act('bambu', 'light', { serial: serial(), on: !(p && p.light) }); } }, icon('light'), h('span', null, 'Light'));
   const speeds = BAMBU_SPEEDS.map(([v, name, note]) => h('button', { title: note, onclick: () => act('bambu', 'speed', { serial: serial(), value: v }) }, name));
   const speed = h('button', { onclick: () => { const p = now(); openSheet('Print speed', async () => BAMBU_SPEEDS.map(([v, name, note]) => ({ title: name, sub: note, icon: 'gauge', active: !!p && p.speed === v, stay: true, choice: 'speed', tap: () => act('bambu', 'speed', { serial: serial(), value: v }) }))); } }, icon('gauge'), h('span', null, 'Speed'));

@@ -49,7 +49,8 @@ function connDiscordCard() {
 }
 
 function connYtmCard() {
-  const y = S.data.ytm || {};
+  const y = S.data.ytm || {}, own = connYtmOwn(y);
+  if (y.own) return own;
   const button = h('button', null, y.status === 'setup' ? 'Connect YouTube Music' : 'Connect again');
   button.onclick = async () => {
     button.disabled = true;
@@ -59,7 +60,20 @@ function connYtmCard() {
   };
   return h('div.card', null,
     h('ol', null, h('li', null, 'In YouTube Music Desktop App, open Settings, then Integrations, and turn on "Enable companion authorization".'), h('li', null, 'Press Connect, then choose Allow in that app.')),
-    h('div.step', null, button));
+    h('div.step', null, button), own);
+}
+
+// YouTube Music in a window of the app's own (companion YtmWeb.cs), without the Desktop App.
+function connYtmOwn(y) {
+  const go = (label, mark, action, said) => { const b = h('button', { onclick: async () => { b.disabled = true; const ok = await act('ytm', action, {}); b.disabled = false; if (ok !== undefined) { toast(said); connRedraw(1500); } } }, icon(mark), label); return b; };
+  return h('div.card', null, h('b', null, 'TileDock\'s own YouTube Music player'),
+    h('p', null, y.own ? 'The YouTube Music tiles use this player. Tap a tile\'s cover for the full screen: browse, search, queue and lyrics.'
+      : 'Play YouTube Music without the Desktop App, using less memory. It only runs while a YouTube Music tile is in use.'),
+    h('div.step', null, go('Sign in', 'person', 'ownSignIn', 'Sign in on your main screen, then close that window.'),
+      y.own ? go('Use the Desktop App instead', 'undo', 'ownOff', 'Back to the YouTube Music Desktop App.') : go('Use this player', 'music', 'ownOn', 'The YouTube Music tiles now use TileDock\'s own player.'),
+      go('Sign out and forget', 'trash', 'ownForget', 'Signed out, and its folder deleted from this PC.')),
+    h('p', null, 'You sign in on Google\'s own page. TileDock never reads your password. The music stops when TileDock closes.'));
+
 }
 
 function connSonarCard() {

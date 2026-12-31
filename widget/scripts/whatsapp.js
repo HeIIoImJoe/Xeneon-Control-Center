@@ -104,7 +104,7 @@ async function waFill(text) {
   const trip = (name) => { const all = (d.traffic || {}).trips || []; return name ? all.find((r) => r.name.toLowerCase() === name) : all.length === 1 ? all[0] : null; };
   for (const name of trips) if (!trip(name)) throw new Error(name ? 'You have no pinned trip called "' + name + '".' : 'Say which trip, like {drive home}.');
   if (trips.length) {
-    await api('do', { service: 'traffic', action: 'look', args: { ids: trips.map((x) => trip(x).id) } });
+    await api('do', { service: 'traffic', action: 'look', args: { ids: trips.map((x) => trip(x).id), follow: true } });
     const fresh = (r) => !!r && !!r.at && r.mins >= 0 && Date.now() - r.at <= 10 * 60000;
     for (let i = 0; i < 4; i++) { // the companion asks the map service in its own time
       if (i) await new Promise((ok) => setTimeout(ok, 1200));

@@ -32,7 +32,7 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
    background video. */
 :root[data-blur] #backdrop { filter: blur(var(--blur, 0px)); transform: scale(var(--blur-scale, 1)); }
 [data-glow] .tile { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), 0 0 22px color-mix(in srgb, var(--accent) 26%, transparent); }
-[data-gradient] .tile { background-image: linear-gradient(155deg, color-mix(in srgb, var(--accent) 16%, transparent), transparent 62%); }
+[data-gradient] .tile { background-image: linear-gradient(155deg, color-mix(in srgb, var(--accent) calc(var(--opacity) * 0.16), transparent), transparent 62%); }
 [data-calm] *, [data-calm] *::before, [data-calm] *::after { animation-duration: 0.001s !important; animation-iteration-count: 1 !important; transition-duration: 0.001s !important; }
 #grid { position: absolute; inset: var(--gap); display: grid; gap: var(--gap); }
 [data-place="widget"][data-editing] #grid { bottom: 78px; }
@@ -44,6 +44,8 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 [data-depth="soft"] .tile { box-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 2px 6px rgb(0 0 0 / 18%); }
 [data-depth="raised"] .tile { box-shadow: inset 0 2px 0 rgb(255 255 255 / 10%), inset 0 -3px 0 rgb(0 0 0 / 16%), 0 6px 14px rgb(0 0 0 / 30%); }
 [data-depth="outline"] .tile { box-shadow: inset 0 0 0 2px var(--line); }
+/* Borderless: no edge, shadow or glow. The second selector outranks a theme pack's own edges, whose sheet loads later. */
+[data-depth="none"] .tile, [data-depth="none"] #topbar .barHolder .barPill, [data-depth="none"] .tpPill, :root[data-style][data-depth="none"][data-depth][data-depth][data-depth] #stage .tile:not(.notched) { box-shadow: none; }
 /* Frosted tiles: let the background image show through, softened. */
 [data-depth="glass"] .tile { background: color-mix(in srgb, var(--tile) calc(var(--opacity) * 0.62), transparent); backdrop-filter: blur(18px) saturate(1.3);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), inset 0 0 0 1px rgb(255 255 255 / 6%), 0 8px 24px rgb(0 0 0 / 22%); }
@@ -118,6 +120,8 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .times { display: flex; justify-content: space-between; color: var(--muted); font: 0.84em var(--numbers); }
 .controls { grid-area: controls; display: flex; align-items: center; justify-content: space-between; }
 .media.empty .seek, .media.empty .controls { visibility: hidden; }
+/* Beside the cover, the six player buttons need 352px and the gap 20px: the cover takes what is left. */
+.media.full .art { height: min(100cqh, 44cqw, 100cqw - 372px); align-self: center; }
 .media.short { grid-template: "art info controls" 1fr / auto 1fr auto; }
 .media.short .seek, .media.short .controls .round:not(.main):not(:nth-last-child(2)) { display: none; }
 .media.short b { font-size: 1.05em; }
@@ -127,12 +131,13 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .media.tall { grid-template: "art" minmax(0, 1fr) "info" auto "seek" auto "controls" auto / minmax(0, 1fr); row-gap: 10px; padding: 18px; }
 .media.tall .art { height: 100%; max-width: 100%; justify-self: center; }
 .media.tall .info { text-align: center; align-items: center; }
+.media.tall .info .pill { align-self: center; }
 .media.tall .controls { justify-content: space-evenly; }
 /* With room for what plays next: beside the song on a wide tile, under it on a big one. */
-.media.side { grid-template: "art info queue" 1fr "art seek queue" auto "art controls queue" auto / auto minmax(0, 1fr) minmax(0, 0.9fr); }
+.media.side { grid-template: "art info queue" 1fr "art seek queue" auto "art controls queue" auto / auto minmax(352px, 1fr) minmax(0, 0.9fr); }
 .media.big { grid-template: "art info" minmax(0, 1fr) "art seek" auto "art controls" auto "queue queue" minmax(0, 1.1fr) / auto minmax(0, 1fr); row-gap: 6px; }
 .media.big .art { height: min(48cqh, 40cqw); }
-.media.side .art { height: min(100cqh, 30cqw); }
+.media.side .art { height: min(100cqh, 30cqw, 100cqw - 602px); }
 .queue { grid-area: queue; min-height: 0; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; scrollbar-width: none; }
 .media.big .queue { margin-top: 10px; padding-top: 10px; border-top: 2px solid var(--line); display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); align-content: start; }
 .media.big .queueHead { grid-column: 1 / -1; }
@@ -492,21 +497,17 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .row { display: flex; align-items: center; gap: 16px; min-width: 0; height: 78px; padding: 0 18px; border-radius: var(--radius); text-align: left; background: var(--tile); }
 .row.active { color: var(--ink); background: var(--accent); --muted: color-mix(in srgb, var(--ink) 75%, transparent); }
 .sheetTop .pill { align-self: center; margin: 0 0 0 10px; padding: 10px 22px; font-size: 0.75em; }
-.mirrorBar { display: flex; align-items: center; gap: 6px; margin-left: auto; font-size: 0.75em; }
-.mirrorBar > span { opacity: 0.7; margin-right: 4px; }
-.mirrorBar .pill { margin: 0; padding: 10px 18px; font-size: 1em; }
-.mirrorBar[hidden] { display: none; }
 .lightWhy { min-height: 1.2em; font-size: 0.72em; text-align: center; opacity: 0.65; }
 .lightWhy:empty { display: none; }
 .lightWhy.warn { opacity: 0.9; color: #ffc46b; line-height: 1.25; padding: 0 2px; }
 #sheet > .columns { min-height: 0; padding-bottom: 14px; }
-/* Lights menu: a box per room, as in Nanoleaf Desktop. Many lights scroll sideways. */
-.columns.lightRooms { gap: 12px; overflow-x: auto; }
-.lightRoom { flex: var(--n) 0 auto; min-width: calc(var(--n) * 96px + 20px); display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; border-radius: calc(var(--radius, 16px) * 0.9); background: color-mix(in srgb, var(--accent) 6%, rgb(255 255 255 / 4%)); }
-.lightRoomTop { display: flex; align-items: center; gap: 8px; min-height: 36px; }
-.lightRoomTop b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9em; }
-.lightRoomTop .pill { margin: 0; padding: 6px 14px; font-size: 0.75em; }
-.lightRoomCols { flex: 1; min-height: 0; display: flex; gap: 8px; }
+
+
+
+
+
+
+
 .swatch { flex: none; width: 44px; height: 44px; border-radius: 50%; box-shadow: inset 0 0 0 2px rgb(0 0 0 / 20%); }
 .row .icon { font-size: 1.5em; width: 44px; text-align: center; }
 .row img { width: 48px; height: 48px; border-radius: 8px; object-fit: cover; }
@@ -774,10 +775,11 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
   .pairText { gap: 8px; }
   .pairKeys { grid-template-columns: repeat(3, 64px); grid-auto-rows: 46px; gap: 6px; }
 }
-#pairBar { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 14px; padding: 12px 18px; border-radius: 14px; color: var(--text); background: var(--tile); box-shadow: 0 10px 30px rgb(0 0 0 / 40%); font-size: 1rem; }
+#pairBar, .askBar { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 14px; padding: 12px 18px; border-radius: 14px; color: var(--text); background: var(--tile); box-shadow: 0 10px 30px rgb(0 0 0 / 40%); font-size: 1rem; }
 #pairBar b { font-family: var(--numbers); font-size: 1.3em; color: var(--accent); letter-spacing: 0.06em; }
-#pairBar button { padding: 9px 18px; border-radius: 9px; font-weight: 600; background: var(--line); }
-#pairBar button.yes { color: var(--ink); background: var(--accent); }
+#pairBar button, .askBar button { padding: 9px 18px; border-radius: 9px; font-weight: 600; background: var(--line); }
+#pairBar button.yes, .askBar button.yes { color: var(--ink); background: var(--accent); }
+.askBar button { min-height: 44px; }
 
 /* ---------- Tiles that fit their size ---------- */
 
@@ -1001,7 +1003,8 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .dcBody.split .dcChatTop { margin: -8px -10px 0; padding: 8px 10px; background: var(--tile); border-radius: calc(var(--radius) * 0.7) calc(var(--radius) * 0.7) 0 0; }
 /* Cards: each person (and a chat beside the call) on its own panel, readable over a picture or video. */
 .dcCards .people .fader, .dcCards .people .dcCard, .dcCards .dcBody.split .dcChat {
-  background: color-mix(in srgb, var(--tile) 82%, transparent); box-shadow: inset 0 0 0 1px var(--line); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  background: color-mix(in srgb, var(--tile) calc(var(--opacity) * 0.82), transparent); box-shadow: inset 0 0 0 1px var(--line); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+[data-depth="none"] .dcCards :is(.people .fader, .people .dcCard, .dcBody.split .dcChat) { box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 /* Compact: bigger buttons and text, no soundboard strip, no channel column. */
 .dcCompact .dcControls .round { width: 66px; height: 66px; font-size: 1.25em; }
 .dcCompact .dcMode { height: 66px; min-width: 76px; font-size: 1.1em; }
@@ -1021,6 +1024,10 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .dcFace.speaking img { border-color: #3ba55d; box-shadow: 0 0 0 2px #3ba55d; }
 .dcFace.muted { opacity: 0.55; }
 .dcMini .dcControls { flex-wrap: nowrap; }
+.dcMini .dcTabsTall { flex-wrap: wrap; min-height: 44px; flex: 0 1 auto; overflow: hidden auto; }
+.dcMini .dcTabsTall button { flex: 1 1 40%; max-width: 100%; }
+.dcMini.dcPins { padding-block: 8px; gap: 6px; }
+.dcMini.dcPins .dcTitle .sub { display: none; }
 .dcMini .dcControls .round { flex: 1; width: auto; min-width: 44px; height: 52px; border-radius: 26px; }
 /* Your voice settings. */
 .dcVoice { display: flex; flex-direction: column; gap: 14px; padding: 6px 0 10px; }
@@ -3142,6 +3149,7 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .trTile.wide .trTrips { flex-direction: row; flex-wrap: wrap; }
 .trTile.wide .trTrip:not(.one) { flex: 1 1 260px; }
 .trGo { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.trTile.short .trLong { display: none; } /* four buttons in two rows at most */
 .trGo .pill { display: inline-flex; align-items: center; gap: 6px; margin: 0; min-height: 44px; padding: 6px 14px; }
 
 .trQr { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px; }
@@ -3398,7 +3406,13 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 /* Art as wide as it may be yet shorter than the tile (tiles.js .controlsUnder): seek bar and buttons under art and song. */
 .media.controlsUnder { grid-template: "art info" minmax(0, 1fr) "seek seek" auto "controls controls" auto / auto minmax(0, 1fr); row-gap: 6px; }
 .media.controlsUnder .art { height: min(44cqw, 100cqh - 160px); align-self: center; }
-.media.controlsUnder .controls { justify-content: center; gap: 1.5em; }
+.media.controlsUnder .controls { justify-content: space-evenly; width: 100%; max-width: 620px; justify-self: center; }
+/* The same with what plays next beside it, and on a big tile, where the cover gives way instead. */
+.media.side.controlsUnder { grid-template: "art info queue" minmax(0, 1fr) "seek seek queue" auto "controls controls queue" auto / auto minmax(0, 1fr) minmax(0, 0.45fr); }
+.media.big.controlsUnder { grid-template: "art info" minmax(0, 1fr) "art seek" auto "art controls" auto "queue queue" minmax(0, 1.1fr) / auto minmax(0, 1fr); }
+.media.big.controlsUnder .art { height: min(48cqh, 40cqw, 100cqw - 540px); }
+/* The buttons spread by themselves: a set gap on top (Look, Density) pushed them past their room. */
+#grid > .tile.media.full .controls { gap: 0; }
 
 /* ---------- Switches, buttons and menus ---------- */
 
@@ -4520,3 +4534,112 @@ html[data-popout] .meter::after, html[data-popout] .obsMeter { transition: none;
 .tile .puffSheet { container-type: inline-size; }
 .tile .puffTabs button { min-height: 40px; }
 @container (max-width: 560px) { .puffTabs button span:not(.icon) { display: none; } }
+
+/* ---------- Look, "Menu background" (data-sheet, core.js applyTheme) ---------- */
+/* The mouse's own dark sheet (.fmSheet) keeps its look. A layer lies on its sheet's fill, never a second one. */
+:root[data-sheet="glass"] #sheet:not(.fmSheet) { background: color-mix(in srgb, var(--bg) 46%, transparent); backdrop-filter: blur(26px) saturate(1.4); }
+:root[data-sheet="clear"] #sheet:not(.fmSheet) { background: color-mix(in srgb, var(--bg) 62%, transparent); }
+:root[data-sheet="tint"] #sheet:not(.fmSheet) { background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 34%, var(--bg)), color-mix(in srgb, var(--accent) 8%, var(--bg))); }
+:root[data-sheet="black"] #sheet:not(.fmSheet) { background: #000; }
+:root[data-sheet] #sheet .sheetLayer:not(.fmSheet) { background: none; }
+/* On a whole page too the tiles show through; every other background hides them, which saves drawing them. */
+:root:is([data-sheet="glass"], [data-sheet="clear"]) #stage:has(> #sheet.full:not([hidden])):not(:has(> #door:not([hidden]))) > :is(#grid, #topbar) { visibility: visible; }
+:root[data-sheet="clear"] #sheet.full:not(.fmSheet) { background: color-mix(in srgb, var(--bg) 80%, transparent); }
+:root:is([data-sheet="glass"], [data-sheet="clear"]) #scrim { background: rgb(0 0 0 / 30%); }
+:root:is([data-sheet="glass"], [data-sheet="clear"]) #sheet .rows:not(.pgRows) > .row:not(.active) { background: color-mix(in srgb, var(--tile) 66%, transparent); }
+:root:is([data-sheet="glass"], [data-sheet="clear"]) #sheet.moreBelow:not(.full)::after { background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--bg) 55%, transparent)); }
+
+/* ---------- Menus that are a whole page (core.js sheetPage): Nanoleaf and Bambu Lab ---------- */
+.pgTop { flex-wrap: wrap; row-gap: 8px; }
+.pgTop .pill { margin: 0; }
+.pgTop > b { margin-right: 10px; }
+.pgCols { flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 16px; }
+.pgCols:has(> .pgRail) { grid-template-columns: minmax(280px, 0.62fr) minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr); }
+.pgCols > .lwEmpty { grid-column: 1 / -1; }
+.pgCol, .pgRail { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; scrollbar-width: none; padding-bottom: 18px; }
+.pgRail { gap: 6px; }
+.pgCard { flex: none; display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 16px 18px; border-radius: var(--radius); background: color-mix(in srgb, var(--tile) 78%, transparent); }
+.pgCard.on { box-shadow: inset 0 0 0 2px var(--accent); }
+.pgHead { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
+.pgHead > b { flex: 1 0 auto; font-size: 1.12em; }
+.pgHead > .sub { white-space: normal; font-size: 0.82em; }
+.pgCard .pill, .pgHead .pill { margin: 0; min-height: 46px; padding: 8px 20px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.pgCard :is(.pill, button):disabled { opacity: 0.4; cursor: default; }
+.pgCard .armed { color: #fff; background: #c62828; }
+.pgCard .nlNote { opacity: 1; color: var(--muted); font-size: 0.84em; line-height: 1.4; }
+.pgState { padding: 3px 12px; border-radius: 14px; background: var(--line); font-size: 0.82em; font-weight: 600; white-space: nowrap; }
+.pgTop > .pgState { font-size: 0.7em; }
+.pgState:empty { display: none; }
+.pgCard.on .pgState { color: var(--ink); background: var(--accent); }
+.pgCard .pgGo { align-self: stretch; min-height: 56px; }
+.pgSeg { display: flex; gap: 4px; padding: 4px; border-radius: 18px; background: var(--line); }
+.pgSeg > button { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 4px 8px; border-radius: 14px; font-size: 0.88em; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pgSeg > button.on { color: var(--ink); background: var(--accent); }
+.pgCard .rows.pgRows { flex: none; overflow: visible; padding: 0; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); }
+.pgRows .row { height: auto; min-height: 60px; padding: 8px 14px; gap: 12px; background: var(--line); }
+.pgRows .row.active { background: var(--accent); }
+.pgRows .row .sub { white-space: normal; }
+.pgRows .rowHead { flex-wrap: wrap; gap: 0 12px; padding-top: 8px; }
+.pgRows .rowHead .sub { white-space: normal; }
+.pgCard > .fader, .pgFans > .fader { flex: none; height: 60px; }
+/* Rooms and lights: the name chooses, the switch switches. */
+.pgPick { flex: none; display: flex; align-items: center; min-height: 58px; padding-right: 12px; border-radius: 18px; background: color-mix(in srgb, var(--tile) 78%, transparent); }
+.pgPick.sub { min-height: 50px; margin-left: 18px; background: none; }
+.pgPick.on { box-shadow: inset 0 0 0 2px var(--accent); }
+.pgPick > button:first-child { flex: 1; min-width: 0; align-self: stretch; display: flex; flex-direction: column; justify-content: center; padding: 6px 14px; border-radius: 18px; text-align: left; }
+.pgPick b, .pgPick .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pgPick b { color: var(--text); }
+.pgPick.sub b { font-weight: 500; }
+.pgPick span.sub { margin: 0; font-size: 0.8em; }
+.pgSwitch { flex: none; display: grid; place-items: center; width: 60px; height: 48px; }
+.pgSwitch i { position: relative; width: 52px; height: 30px; border-radius: 15px; background: color-mix(in srgb, var(--muted) 45%, transparent); transition: background 0.2s; }
+.pgSwitch i::after { content: ''; position: absolute; left: 3px; top: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform 0.2s; }
+.pgSwitch.on i { background: #30a46c; }
+.pgSwitch.on i::after { transform: translateX(22px); }
+.pgSwitch:disabled { opacity: 0.35; }
+.pgCard .nlLayout { max-height: 170px; }
+.pgOld { display: flex; height: 170px; }
+.pgDots { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; }
+.pgDots button { display: flex; flex-direction: column; align-items: center; gap: 6px; min-height: 74px; padding: 6px 2px; border-radius: 16px; font-size: 0.74em; }
+.pgDots button:active { background: var(--line); }
+.pgDots i { width: 42px; height: 42px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--line); }
+.pgCard input[type="range"] { width: 100%; height: 44px; margin: 0; accent-color: var(--accent); }
+/* The printer */
+.pgView { aspect-ratio: 16 / 9; display: flex; border-radius: calc(var(--radius) * 0.8); overflow: hidden; background: #000; }
+.pgView .cameras { flex: 1; padding: 0; }
+.pgPrint { display: flex; align-items: center; gap: 16px; }
+.pgBig { font-family: var(--numbers); font-size: 2em; line-height: 1; font-variant-numeric: tabular-nums; }
+.pgBig.pgWord { font-size: 1.3em; }
+.pgCard .bambuButtons button { min-height: 50px; }
+.pgNotes p { display: flex; gap: 10px; margin: 0 0 6px; }
+.pgNotes .icon { color: #ff6b5b; margin-top: 3px; }
+.pgHeats, .pgFans, .pgSpools { display: flex; flex-direction: column; gap: 12px; }
+.pgHeat { display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; border-bottom: 2px solid var(--line); }
+.pgHeat:last-child { padding-bottom: 0; border: 0; }
+.pgHeatTop { display: flex; align-items: baseline; gap: 10px; }
+.pgHeatTop > b { flex: 1; }
+.pgHeat.on .pgBig { color: color-mix(in srgb, #ff7a3c 75%, var(--text)); }
+.pgHeat .nlRow > .pill:first-child { flex: 1; }
+.pgSpool { display: flex; align-items: center; gap: 14px; min-height: 66px; padding: 8px 12px; border-radius: 18px; background: var(--line); }
+.pgSpool.on { box-shadow: inset 0 0 0 2px var(--accent); }
+.pgSpool.empty { opacity: 0.6; }
+.pgSpool > i { flex: none; width: 44px; height: 44px; border-radius: 50%; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--text) 35%, transparent); }
+.pgSpool > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.pgLeft { --level: 0; display: flex; align-items: center; gap: 10px; font-size: 0.8em; }
+.pgLeft::before { content: ''; flex: 1; height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--accent) calc(var(--level) * 100%), color-mix(in srgb, var(--text) 18%, transparent) 0); }
+.pgDead :is(.pgHeat, .pgFans, .pgSpool .pill, .pgRows) { opacity: 0.45; pointer-events: none; }
+/* Two columns, then one, that scroll together: the editor, a pop-out, an upright screen. */
+#sheet:has(.pgCols) { container-type: inline-size; }
+@container (max-width: 1500px) {
+  .pgCols, .pgCols:has(> .pgRail) { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; overflow-y: auto; scrollbar-width: none; }
+  .pgCols > :is(.pgCol, .pgRail) { overflow: visible; min-height: auto; padding-bottom: 0; }
+  /* Lights: the short list of lights over the scenes, beside the long column of sliders over the syncs. */
+  .pgCols > .pgRail { grid-area: 1 / 1; }
+  .pgCols > .pgRail + .pgCol { grid-area: 1 / 2 / span 2; }
+  .pgCols > .pgRail ~ .pgWide { grid-area: 2 / 1 / span 2; }
+  .pgCols > .pgWide + .pgCol { grid-area: 3 / 2; }
+}
+@container (max-width: 820px) {
+  .pgCols, .pgCols:has(> .pgRail) { grid-template-columns: minmax(0, 1fr); }
+  .pgCols > :is(.pgCol, .pgRail):is(.pgCol, .pgRail) { grid-area: auto; }
+}

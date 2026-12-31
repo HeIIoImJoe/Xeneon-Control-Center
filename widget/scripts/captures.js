@@ -183,8 +183,17 @@ function capDelete(service, clip, pop) {
 // Under a playing clip: a scrub bar with a crop on it. Drag the playhead to move through the clip; drag the two handles
 // at its ends to keep only the part between them (the video follows each handle, and plays that part on a loop). Then
 // save that part as a copy, or share it on Discord; uncropped, Share sends the whole clip.
+// Each clip's crop is kept on this screen, so opening the clip again shows it as it was left. shortcut: the last 50 clips.
+const CAP_MARKS = 'cc-cap-marks';
+function capKeep(path, marks) {
+  const all = stored(CAP_MARKS, {});
+  delete all[path];
+  if (marks.from !== null || marks.to !== null || marks.tall) all[path] = marks;
+  for (const old of Object.keys(all).slice(0, -50)) delete all[old];
+  try { localStorage.setItem(CAP_MARKS, JSON.stringify(all)); } catch (e) { /* it opens whole next time */ }
+}
 function capTrimBar(service, clip, pop) {
-  const marks = { from: null, to: null };
+  const marks = { from: null, to: null, ...stored(CAP_MARKS, {})[clip.path] }, keep = () => capKeep(clip.path, marks);
   let v = null, dur = 0, drag = null, shown = false;
   const time = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
   const sel = h('div.capSel'), head = h('div.capHead'), hFrom = h('div.capHandle.from'), hTo = h('div.capHandle.to');
@@ -192,8 +201,9 @@ function capTrimBar(service, clip, pop) {
   const label = h('b.capSpan'), now = h('span.capNow');
   const save = h('button.pill', { onclick: () => capTrim(service, clip, marks) }, icon('download'), h('span', null, 'Save trimmed copy'));
   // Only the middle of the picture, upright: the player shows what is kept.
-  const tall = h('button.pill.quiet', { 'aria-pressed': 'false', onclick: () => { marks.tall = !marks.tall; const box = pop.node.querySelector('.player'); if (box) box.classList.toggle('capTall', marks.tall); draw(); } }, icon('screen'), h('span', null, 'Tall, for a phone'));
-  const reset = h('button.pill.quiet', { onclick: () => { marks.from = marks.to = null; draw(); } }, icon('undo'), h('span', null, 'Whole clip'));
+  const tall = h('button.pill.quiet', { 'aria-pressed': 'false', onclick: () => { marks.tall = !marks.tall; showTall(); draw(); keep(); } }, icon('screen'), h('span', null, 'Tall, for a phone'));
+  const showTall = () => { const box = pop.node.querySelector('.player'); if (box) box.classList.toggle('capTall', !!marks.tall); };
+  const reset = h('button.pill.quiet', { onclick: () => { marks.from = marks.to = null; draw(); keep(); } }, icon('undo'), h('span', null, 'Whole clip'));
   const a = () => marks.from || 0, b = () => (marks.to !== null ? marks.to : dur);
   const pct = (s) => (dur ? Math.max(0, Math.min(100, s / dur * 100)) : 0) + '%';
   const draw = () => {
@@ -216,7 +226,7 @@ function capTrimBar(service, clip, pop) {
     const found = pop.node.querySelector('video');
     if (!found || found === v) return;
     v = found;
-    const meta = () => { if (isFinite(v.duration) && v.duration > 0) { dur = v.duration; draw(); } };
+    const meta = () => { if (isFinite(v.duration) && v.duration > 0) { dur = v.duration; if (marks.from && v.currentTime < marks.from) v.currentTime = marks.from; draw(); } };
     v.addEventListener('loadedmetadata', meta); meta();
     v.addEventListener('timeupdate', () => {
       // Cropped: play the kept part on a loop, so what is kept can be watched before saving.
@@ -244,10 +254,10 @@ function capTrimBar(service, clip, pop) {
     draw();
   };
   track.addEventListener('pointermove', move);
-  const end = () => { if (!drag) return; const was = drag; drag = null; track.classList.remove('dragging'); if (v && was !== 'head') { v.currentTime = a(); v.play().catch(() => {}); } };
+  const end = () => { if (!drag) return; const was = drag; drag = null; track.classList.remove('dragging'); if (was !== 'head') keep(); if (v && was !== 'head') { v.currentTime = a(); v.play().catch(() => {}); } };
   track.addEventListener('pointerup', end);
   track.addEventListener('pointercancel', end);
-  draw();
+  showTall(); draw();
   return h('div.capTrim', null, h('div.capTrimTop', null, label, now), track,
     h('div.capTrimButtons', null, reset, tall, save,
       h('button.pill', { onclick: () => capShare(service, clip, marks, v) }, icon('upload'), h('span', null, 'Share to Discord'))));
@@ -400,7 +410,7 @@ async function capSort(service) {
   const undo = h('button.pill.quiet', { onclick: () => back() }, icon('undo'), h('span', null, 'Undo'));
   const side = h('div.capSortSide', null, big('keep', 'check', 'Keep', 'keep'), big('star', 'star', 'Star', 'star'), big('bin', 'trash', 'Bin', 'bin'));
   const root = h('div.capSort', null, box, side);
-  at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('div.capSortTitle', null, title, sub), undo), root);
+  at.node.replaceChildren(h('div.sheetTop', null, press('back', 'Back', at.close), h('div.capSortTitle', null, title, sub), speakerButton('clips'), undo), root);
   const mark = () => {
     const bin = past.find((x) => x.what === 'bin'), upTo = bin ? +new Date(bin.clip.at) - 1 : i ? +new Date(list[i - 1].at) : Number(start) || 0;
     if (upTo) localStorage.setItem(capSortKey(service), upTo); else localStorage.removeItem(capSortKey(service));
@@ -439,7 +449,7 @@ async function capSort(service) {
     setText(title, (i + 1) + ' of ' + list.length); setText(sub, (clip.game || clip.name) + ', ' + capAgo(clip.at) + (clip.fav ? ', starred' : ''));
     say('Getting the clip...');
     const failed = () => { if (!stale()) say(clip.picture ? 'The picture did not load.' : 'This screen cannot play that clip. You can still sort it.'); };
-    const play = (src) => { const url = src.startsWith('/') ? API.replace(/\/api$/, '') + src : src; box.replaceChildren(clip.picture ? h('img', { src: url, alt: '', onerror: failed }) : h('video', { src: url, controls: true, autoplay: true, loop: true, playsInline: true, onerror: failed })); };
+    const play = (src) => { const url = src.startsWith('/') ? API.replace(/\/api$/, '') + src : src; box.replaceChildren(clip.picture ? h('img', { src: url, alt: '', onerror: failed }) : speakerFor('clips', h('video', { src: url, controls: true, autoplay: true, loop: true, playsInline: true, onerror: failed }))); };
     try {
       if (clip.picture || playsMp4) { const r = (await api('do', { service, action: 'watch', args: { path: clip.path } })).result; if (!stale()) play(r); return; }
       for (;;) {

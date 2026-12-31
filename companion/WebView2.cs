@@ -47,7 +47,7 @@ static class WebView2
     public static bool Available { get { return RuntimeFolder() != null; } }
 
     // Starts an environment with its own profile folder; done runs on this (STA, message-pumping) thread.
-    public static void Start(string dataDir, Action<int, ICoreWebView2Environment> done)
+    public static void Start(string dataDir, Action<int, ICoreWebView2Environment> done, string switches = null)
     {
         var folder = RuntimeFolder();
         if (folder == null) throw new InvalidOperationException("Microsoft Edge WebView2 Runtime is not installed.");
@@ -57,7 +57,9 @@ static class WebView2
         if (entry == IntPtr.Zero) throw new InvalidOperationException("This WebView2 version is not supported.");
         var create = (CreateEnvironment)Marshal.GetDelegateForFunctionPointer(entry, typeof(CreateEnvironment));
         Directory.CreateDirectory(dataDir);
-        var hr = create(true, 0, dataDir, IntPtr.Zero, new EnvironmentDone(done)); // 0: the installed runtime
+        var options = switches == null ? IntPtr.Zero : Marshal.GetComInterfaceForObject(new EnvironmentOptions(switches), typeof(ICoreWebView2EnvironmentOptions));
+        var hr = create(true, 0, dataDir, options, new EnvironmentDone(done)); // 0: the installed runtime
+        if (options != IntPtr.Zero) Marshal.Release(options);
         if (hr < 0) Marshal.ThrowExceptionForHR(hr);
     }
 }
@@ -65,7 +67,38 @@ static class WebView2
 [StructLayout(LayoutKind.Sequential)] public struct WvRect { public int Left, Top, Right, Bottom; }
 [StructLayout(LayoutKind.Sequential)] public struct WvColor { public byte A, R, G, B; }
 
+// Switches for one environment (the YouTube Music player's; the pop-outs use none).
+[ComImport, Guid("2FDE08A8-1E9A-4766-8C05-95A9CEB9D1C5"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface ICoreWebView2EnvironmentOptions
+{
+    [return: MarshalAs(UnmanagedType.LPWStr)] string GetAdditionalBrowserArguments();
+    void SetAdditionalBrowserArguments([MarshalAs(UnmanagedType.LPWStr)] string value);
+    [return: MarshalAs(UnmanagedType.LPWStr)] string GetLanguage();
+    void SetLanguage([MarshalAs(UnmanagedType.LPWStr)] string value);
+    [return: MarshalAs(UnmanagedType.LPWStr)] string GetTargetCompatibleBrowserVersion();
+    void SetTargetCompatibleBrowserVersion([MarshalAs(UnmanagedType.LPWStr)] string value);
+    int GetAllowSingleSignOnUsingOSPrimaryAccount();
+    void SetAllowSingleSignOnUsingOSPrimaryAccount(int on);
+}
+[ComVisible(true)]
+public sealed class EnvironmentOptions : ICoreWebView2EnvironmentOptions
+{
+    readonly string switches;
+    public EnvironmentOptions(string switches) { this.switches = switches; }
+    public string GetAdditionalBrowserArguments() { return switches; }
+    public void SetAdditionalBrowserArguments(string value) { }
+    public string GetLanguage() { return null; }
+    public void SetLanguage(string value) { }
+    public string GetTargetCompatibleBrowserVersion() { return "100.0.1185.39"; } // the oldest runtime that will do
+    public void SetTargetCompatibleBrowserVersion(string value) { }
+    public int GetAllowSingleSignOnUsingOSPrimaryAccount() { return 0; }
+    public void SetAllowSingleSignOnUsingOSPrimaryAccount(int on) { }
+}
+
 // ---- Callbacks this app gives WebView2 ----
+
+[ComImport, Guid("57213F19-00E6-49FA-8E07-898EA01ECBD2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface ICoreWebView2WebMessageReceivedEventHandler { void Invoke(ICoreWebView2 sender, ICoreWebView2WebMessageReceivedEventArgs args); }
 
 [ComImport, Guid("4E8A3389-C9D8-4BD2-B6B5-124FEE6CC14D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 public interface ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler { void Invoke(int hr, ICoreWebView2Environment env); }
@@ -151,6 +184,13 @@ public sealed class CaptureDone : ICoreWebView2CapturePreviewCompletedHandler
     public void Invoke(int hr) { on(hr); }
 }
 [ComVisible(true)]
+public sealed class MessageReceived : ICoreWebView2WebMessageReceivedEventHandler
+{
+    readonly Action<ICoreWebView2WebMessageReceivedEventArgs> on;
+    public MessageReceived(Action<ICoreWebView2WebMessageReceivedEventArgs> on) { this.on = on; }
+    public void Invoke(ICoreWebView2 sender, ICoreWebView2WebMessageReceivedEventArgs args) { on(args); }
+}
+[ComVisible(true)]
 public sealed class ScriptDone : ICoreWebView2ExecuteScriptCompletedHandler
 {
     readonly Action<int, string> on;
@@ -233,14 +273,26 @@ public interface ICoreWebView2
     void AddPermissionRequested(ICoreWebView2PermissionRequestedEventHandler h, out long token); // 20
     void _21();
     void AddProcessFailed(ICoreWebView2ProcessFailedEventHandler h, out long token);             // 22
-    void _23(); void _24(); void _25();
+    void _23();
+    void AddScriptToExecuteOnDocumentCreated([MarshalAs(UnmanagedType.LPWStr)] string script, IntPtr done); // 24
+    void _25();
     void ExecuteScript([MarshalAs(UnmanagedType.LPWStr)] string script, ICoreWebView2ExecuteScriptCompletedHandler done); // 26
     void CapturePreview(int format, System.Runtime.InteropServices.ComTypes.IStream stream, ICoreWebView2CapturePreviewCompletedHandler done); // 27
     void Reload();                                                                               // 28
-    void _29(); void _30(); void _31(); void _32(); void _33();
+    void _29(); void _30();
+    void AddWebMessageReceived(ICoreWebView2WebMessageReceivedEventHandler h, out long token);   // 31
+    void _32();
+    void CallDevToolsProtocolMethod([MarshalAs(UnmanagedType.LPWStr)] string method, [MarshalAs(UnmanagedType.LPWStr)] string json, IntPtr done); // 33
     uint GetBrowserProcessId();                                                                  // 34
     void _35(); void _36(); void _37(); void _38(); void _39(); void _40();
     void AddNewWindowRequested(ICoreWebView2NewWindowRequestedEventHandler h, out long token);   // 41
+}
+
+[ComImport, Guid("0F99A40C-E962-4207-9E92-E3D542EFF849"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface ICoreWebView2WebMessageReceivedEventArgs
+{
+    [return: MarshalAs(UnmanagedType.LPWStr)] string GetSource();
+    [return: MarshalAs(UnmanagedType.LPWStr)] string GetWebMessageAsJson();
 }
 
 [ComImport, Guid("5B495469-E119-438A-9B18-7604F25F2E49"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

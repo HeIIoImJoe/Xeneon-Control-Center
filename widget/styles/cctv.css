@@ -1,0 +1,37 @@
+/* ---------- CCTV recordings (cctv.js): the picture beside its day, or above it on an upright screen ---------- */
+.cctv { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 22px; padding-bottom: 16px; }
+.cctvPic { position: relative; min-width: 0; min-height: 0; display: grid; }
+.cctvPic > .camera { width: 100%; height: 100%; }
+.cctvSay { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); padding: 8px 18px; border-radius: 20px; color: #fff; background: rgb(0 0 0 / 65%); pointer-events: none; white-space: nowrap; }
+.cctvSide { min-width: 0; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
+.cctvSide > * { flex: none; }
+.cctvCams { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.cctvCams button, .cctvSpeeds button { flex: none; min-width: 52px; height: 48px; padding: 0 18px; border-radius: 24px; font-weight: 600; white-space: nowrap; background: var(--line); }
+.cctvCams button.on, .cctvSpeeds button.on { color: var(--ink); background: var(--accent); }
+.cctvRow { display: flex; align-items: center; gap: 8px; min-height: 52px; }
+.cctvRow[hidden] { display: none; }
+.cctvDay { min-width: 7.5em; text-align: center; white-space: nowrap; }
+.cctvTime { margin-left: auto; font-size: 1.7em; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cctvGap { flex: 1; }
+.cctvBar { position: relative; height: 76px; padding-bottom: 22px; overflow: hidden; touch-action: none; cursor: pointer; }
+.cctvBar.near { height: 88px; cursor: grab; }
+.cctvStrip { display: block; width: 100%; height: 100%; border-radius: 10px; background: var(--line); pointer-events: none; }
+.cctvBlocks { fill: var(--accent); opacity: 0.35; }
+.cctvMoves { fill: var(--text); opacity: 0.85; }
+.cctvClip { fill: var(--accent); opacity: 0.75; }
+.cctvHead { position: absolute; top: 0; bottom: 22px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--text); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
+.cctvMarks { position: absolute; left: 0; right: 0; bottom: 0; height: 20px; font-size: 0.72em; color: var(--muted); pointer-events: none; }
+.cctvMarks span { position: absolute; padding-left: 2px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cctvMarks span[hidden] { display: none; }
+.near .cctvMarks span { padding: 0; transform: translateX(-50%); }
+.cctvKeys { display: flex; gap: 8px; }
+.cctv .pill { flex: none; margin: 0; min-width: 0; height: 52px; padding: 0 18px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
+.cctvKeys .pill { flex: 1 1 auto; padding: 0 12px; }
+.cctvKeys .cctvPlay { flex-grow: 2; }
+.cctvSpeeds { display: flex; gap: 6px; }
+.cctvClipWords { font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-aspect-ratio: 5/3) {
+  .cctv { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .cctvSide { max-height: 58vh; }
+  .cctvKeys, .cctvRow { flex-wrap: wrap; }
+}

@@ -7,8 +7,8 @@ using System.Runtime.InteropServices;
 using System.Threading;
 
 // ---------- The streams' signed-in window: Twitch, Kick and YouTube in a plain Edge app window on the panel's screen ----------
-// The panel's own browser is an Edge kiosk, and Edge runs a kiosk InPrivate: a sign-in made in it (an 18+ Twitch stream
-// asks for one) is gone the next time the panel opens. This window keeps its own Edge profile, data\streams-web, apart
+// The panel cannot sign in to a site: the players in it may open no pop-ups and are refused their stored sign-in (stFrame in
+// streams.js), and an 18+ Twitch stream asks for one. This window keeps its own Edge profile, data\streams-web, apart
 // from the panel's, so the person signs in once, with their own fingers, and stays signed in. Like WhatsApp Web
 // (WhatsAppWeb.cs), the app only opens, places and closes the window, on a tap: no injected scripts, no remote debugging
 // port, no automation flags, and it never reads the profile's cookies or storage. Diagnostics, layout packs and the
@@ -119,7 +119,7 @@ static class StreamsWeb
         finally { Monitor.Exit(job); }
     }
 
-    static System.Drawing.Rectangle Centred()
+    internal static System.Drawing.Rectangle Centred()
     {
         var a = System.Windows.Forms.Screen.PrimaryScreen.WorkingArea;
         int width = Math.Min(1400, a.Width - 80), height = Math.Min(860, a.Height - 80);

@@ -341,6 +341,7 @@ Object.assign(menus, {
     return { title: x.name, sub: level, icon: 'bluetooth', active: x.connected, tap: openSettings('bluetooth') };
   }))],
   music: ['Music library', 'playlist', () => openSheet('YouTube Music', async () => [
+    ...(ownMusic() ? [{ title: 'Open the full player', sub: 'Browse, search, queue and lyrics', icon: 'full', stay: true, tap: () => { closeSheet(); openMusic(); } }] : [{ title: 'Use TileDock\'s own player', sub: 'YouTube Music without the Desktop App', icon: 'music', stay: true, tap: ownPlayerSheet }]),
     { heading: 'Browse', note: 'Tap a song in any list to play it' },
     { title: 'Up next', sub: 'The queue after this song', icon: 'list', stay: true, tap: () => openSheet('Up next', async () => [{ heading: 'Queue', note: 'Tap a song to skip to it' }, ...((S.data.ytm && S.data.ytm.queue) || []).map((t) => ({ title: t.title, sub: t.artist, img: t.art, tap: pick('ytm', 'queue', { value: t.index }) }))]) },
     { title: 'Playlists', sub: 'Your saved playlists', icon: 'playlist', stay: true, tap: () => openSheet('Playlists', async () => [{ heading: 'Your playlists', note: 'Tap one to play it from the start' }, ...await rowsOf(act('ytm', 'playlists'), (p) => ({ title: p.title, icon: 'playlist', tap: pick('ytm', 'playPlaylist', { id: p.id }) }))]) },
@@ -771,7 +772,7 @@ const TYPES = {
       const roomy = spot.h >= 4 && spot.w >= 6; // room for every button
       const shuffle = (ytm || spotify || roomy) && press('shuffle', 'Shuffle', () => act(service, 'shuffle'));
       const repeat = (spotify || roomy) && press('repeat', 'Repeat', () => (ytm ? act('ytm', 'repeat', { value: ((Number(lastM.repeat) || 0) + 1) % 3 }) : act(service, 'repeat')));
-      const upNext = ytm && spot.w >= 8 && spot.h >= 6 && spot.w < 11 && press('list', 'Up next', () => queueSheet());
+      const upNext = ytm && spot.w >= 8 && spot.h >= 6 && spot.w < 11 && press('list', 'Up next', () => (ownMusic() ? openMusic('Queue') : queueSheet()));
       // The player's own volume, not the whole PC's. For Windows' player that is the app it belongs to.
       const volApp = () => { const id = spotify ? 'spotify' : String(lastM.player || '').toLowerCase(); return id && ((S.data.audio && S.data.audio.apps) || []).find((a) => id.includes(a.id.toLowerCase())); };
       const vol = !t.noVolume && spot.w >= 8 && spot.h >= 4 && fader(ytm ? { ...source('ytm'), label: 'Volume', icon: 'speaker' }
@@ -781,9 +782,9 @@ const TYPES = {
       const setup = h('button.pill', {
         onclick: async () => {
           if (spotify) return act('spotify', 'open');
-          if (await act('ytm', 'pair') !== undefined) toast('YouTube Music is connected.');
+          ownPlayerSheet();
         }
-      }, spotify ? 'Open Spotify' : 'Connect');
+      }, spotify ? 'Open Spotify' : 'Set up');
       const openYtm = ytm && appButton('ytm'); // while YouTube Music Desktop App is closed (core.js)
       const movie = ytm && musicVideo(t, node);
       let held = false, artKey = '';
@@ -799,16 +800,20 @@ const TYPES = {
       // Art beside the song is as wide as it may be (44% of the tile) yet shorter than the tile: rather than a gap under it,
       // the seek bar and buttons run the whole width under the art and the song (6x4, for one).
       if (!shape && spot.h >= 4 && spot.w >= 5 && spot.h * CELL - 26 - 0.44 * spot.w * CELL > 60) node.classList.add('controlsUnder');
+      // TileDock's own player: the way to its full screen on every size. On the cover, or in the corner where no cover shows.
+      const browse = ytm && press('full', 'Browse music', () => openMusic());
+      if (browse) browse.classList.add('mzCorner');
       const queue = (shape === 'big' || shape === 'side') && h('div.queue');
       let queueKey = '';
       node.append(...[
-        h('button.art',{ 'aria-label': 'Browse music', onclick: () => { if (ytm) menus.music[2](); else if (spotify) act('spotify', 'open'); else playerSheet(); } }, art, icon('music')),
+        h('button.art',{ 'aria-label': 'Browse music', onclick: () => { if (ytm) (ownMusic() ? openMusic() : menus.music[2]()); else if (spotify) act('spotify', 'open'); else playerSheet(); } }, art, icon('music'), ytm ? h('span.mzBadge', null, icon('full')) : null),
         movie && movie.screen,
         h('div.info', null, movie && movie.versions, players || null, title, artist, setup, openYtm),
         h('div.seek', null, seek, h('div.times', null, now, total)),
         h('div.controls', null, upNext || null, shuffle || null, press('previous', 'Previous', () => act(service, 'previous')), play, press('next', 'Next', () => act(service, 'next')), ...(like && repeat ? [repeat, like] : [like || repeat || null])),
-        queue, vol && vol.node
+        queue, vol && vol.node, browse
       ].filter(Boolean)); // only YouTube Music has a video screen
+      if (ytm) node.querySelector('.info').addEventListener('click', (e) => { if (ownMusic() && !e.target.closest('button')) openMusic(); });
       if (vol) { vol.node.classList.add('mediaVol'); node.classList.add('withVol'); }
       let lastM = {};
       const showTime = () => {
@@ -832,15 +837,16 @@ const TYPES = {
       return async (d) => {
         const m = d[service] && !d[service].error ? d[service] : {};
         const idle = spotify ? { closed: 'Spotify is closed', idle: 'Spotify is open' }[m.status]
-          : { setup: 'Connect YouTube Music', pairing: 'Code ' + m.code, closed: 'YouTube Music is closed' }[m.status];
+          : { setup: 'YouTube Music', pairing: 'Code ' + m.code, closed: 'YouTube Music is closed' }[m.status];
         const failed = !!(d[service] && d[service].error), waiting = !(service in d);
         setText(title, m.title || idle || (failed ? 'Could not be read' : waiting ? 'Loading...' : 'Nothing playing'));
         setText(artist, m.title ? m.artist : failed ? (spotify ? 'Spotify' : ytm ? 'YouTube Music' : 'Windows') + ' did not say what is playing. Trying again.' : waiting ? '' : (spotify ? { idle: 'Play a song in Spotify to control it from here' }
-          : { setup: 'In its settings, turn on companion authorization', pairing: 'Check it matches, then choose Allow in YouTube Music' })[m.status]
-          || (m.title || idle ? '' : spotify ? 'Play a song in Spotify to control it here' : ytm ? 'Play a song in YouTube Music to control it here' : 'Play something on this PC to control it here'));
+          : { setup: 'Not set up yet', pairing: 'Check it matches, then choose Allow in YouTube Music' })[m.status]
+          || (m.title || idle ? '' : spotify ? 'Play a song in Spotify to control it here' : ytm ? (ownMusic() ? 'Tap here to pick some music' : 'Play a song in YouTube Music to control it here') : 'Play something on this PC to control it here'));
         setup.hidden = spotify ? m.status !== 'closed' : m.status !== 'setup';
         if (openYtm) openYtm.show(m.title ? {} : d);
         node.classList.toggle('empty', !m.title);
+        node.classList.toggle('ownMusic', ytm && !!m.own);
         if (movie) movie.update(m);
         if (queue) drawQueue(m);
         lastM = m;
@@ -1710,7 +1716,10 @@ function musicVideo(tile, node) {
       { transformOrigin: '0 0', transform: 'none' }
     ], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
   }
-  const versions = h('div.versions', null, h('div.pair', null, song, video), full);
+  // Beside Bigger, with its own mark: while the video shows, the cover that leads to the full player is not there.
+  const browse = press('playlist', 'Browse music', () => openMusic());
+  browse.classList.add('mzVideo');
+  const versions = h('div.versions', null, h('div.pair', null, song, video), browse, full);
   const screen = h('div.screen', { onclick: () => (node.classList.contains('show') ? node.classList.remove('show') : showControls()) });
 
   function showControls() {
@@ -1769,7 +1778,7 @@ function musicVideo(tile, node) {
   function update(m) {
     current = m;
     // A new queue entry (the song and its video count as one): it may be swapped again, even if heard before.
-    const now = [m.video, m.other].sort().join();
+    const now = m.id ? [m.id, m.other].sort().join() : [m.video, m.other].sort().join();
     if (m.video && now !== entry) { entry = now; swapped.clear(); }
     const can = !!(wanted && m.video && !blocked.has(m.video) && !S.editing && slotIsReal());
     // Between songs YouTube Music briefly reports no video: keep the screen (and Bigger) for a moment rather than drop it.

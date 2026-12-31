@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -283,16 +284,17 @@ static class Standalone
             {
                 var style = GetWindowLongPtr(w, ExStyle).ToInt64();
                 // Not on the taskbar or in Alt+Tab either (a tool window): it is part of the screen, not an app to switch to.
-                // The taskbar only notices once the window is hidden and shown again, which is done once, without the focus.
+                // The taskbar only notices once the window is hidden and shown again, which is done while it opens, without the focus.
                 long want = (style | NoActivate | ToolWindow) & ~AppWindow;
                 if (style != want)
                 {
                     SetWindowLongPtr(w, ExStyle, new IntPtr(want));
                     if ((style & ToolWindow) == 0 && !Desktop)
                     {
-                        // Seen as a blink of the whole panel, so it is told when it happens to a panel already open.
-                        if ((DateTime.Now - openedAt).TotalSeconds > 20) Log.Write("standalone: Edge made the panel an ordinary window again; hidden and shown once to take it off the taskbar");
-                        ShowWindow(w, 0); ShowWindow(w, 8);
+                        // On a panel already open that is a blink of the whole panel (15 in one evening), so there Taskbar.Remove
+                        // below takes the button off by itself.
+                        if ((DateTime.Now - openedAt).TotalSeconds > 20) Log.Write("standalone: Edge made the panel an ordinary window again; taken off the taskbar without hiding it");
+                        else { ShowWindow(w, 0); ShowWindow(w, 8); }
                     }
                 }
                 // Edge can put its button back without touching the style (going full screen, a title change), which the
@@ -439,20 +441,49 @@ static class Standalone
     // One of Chromium's own switches, for this window only: nothing in Windows or in the person's own Edge changes.
     const string NoVideoOverlays = " --disable_direct_composition_video_overlays";
 
+    // Lets the panel's page choose the speaker its streams play through (setPreferredSinkId, in speakers.js). Pop-outs use it too.
+    public const string SpeakerSwitch = "--enable-features=PreferredAudioOutputDevices";
+
+    // Lets the panel's own page, in the panel's own browser profile, see the speakers by name. Not the microphone, and nothing
+    // in Windows or the person's own Edge. Written once, while that Edge is closed. Edge ignores it InPrivate, which is
+    // why the kiosk is opened without --edge-kiosk-type: with it Edge runs the panel InPrivate and the speaker buttons hide.
+    public static void AllowSpeakers(string folder, string origin)
+    {
+        try
+        {
+            var file = Path.Combine(folder, @"Default\Preferences");
+            var all = File.Exists(file) ? J.Parse(File.ReadAllText(file)) as Dictionary<string, object> : new Dictionary<string, object>();
+            if (all == null) return;
+            var at = all;
+            foreach (var step in new[] { "profile", "content_settings", "exceptions", "speaker_selection" })
+            {
+                object next;
+                if (!at.TryGetValue(step, out next) || !(next is Dictionary<string, object>)) at[step] = next = new Dictionary<string, object>();
+                at = (Dictionary<string, object>)next;
+            }
+            if (at.ContainsKey(origin + ",*")) return;
+            at[origin + ",*"] = J.O("setting", 1);
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            Store.WriteWhole(file, System.Text.Encoding.UTF8.GetBytes(J.Text(all)));
+        }
+        catch (Exception e) { Log.Write("standalone: the page was not given the speakers: " + e.Message); }
+    }
+
     static void Open()
     {
         if (edge == null) { Problem("Microsoft Edge is not installed."); return; }
         var screen = ChosenScreen();
         bool floats = screen == null;
         KillLeftovers();
+        AllowSpeakers(profile, Server.Url.TrimEnd('/'));
         var b = floats ? FloatingPlace() : screen.Bounds;
         // On the Edge the panel keeps iCUE's sizes; anywhere else it takes the shape of its screen or window.
         var url = Server.Url.TrimEnd('/') + "/?panel=" + Uri.EscapeDataString(Panel) + "&screen=1" + (floats || !EdgeShaped(screen) ? "&fit=1" : "");
         // No sign-in, sync or pop-ups on this profile (Edge signs new profiles in to the Windows account otherwise).
-        var args = (floats ? "--app=\"" + url + "\"" : "--kiosk \"" + url + "\" --edge-kiosk-type=fullscreen") +
+        var args = (floats ? "--app=\"" + url + "\"" : "--kiosk \"" + url + "\"") +
             " --user-data-dir=\"" + profile + "\" --no-first-run --no-default-browser-check" +
             " --hide-crash-restore-bubble --disable-session-crashed-bubble --disable-sync --disable-features=msImplicitSignin,msEdgeAutoSignIn,Translate" +
-            " --autoplay-policy=no-user-gesture-required" + NoVideoOverlays + " --window-position=" + b.X + "," + b.Y + " --window-size=" + b.Width + "," + b.Height +
+            " --autoplay-policy=no-user-gesture-required " + SpeakerSwitch + NoVideoOverlays + " --window-position=" + b.X + "," + b.Y + " --window-size=" + b.Width + "," + b.Height +
             PanelGpu.SwitchFor((screen ?? Screen.FromRectangle(b)).DeviceName); // drawn on the card wired to its screen (PanelGpu.cs)
         floating = floats;
         openedOnEdge = !floats && EdgeShaped(screen);

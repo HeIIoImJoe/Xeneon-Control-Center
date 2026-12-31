@@ -282,7 +282,7 @@ static class PopOuts
                 var all = waiting.ToList();
                 waiting.Clear();
                 foreach (var w in all) w();
-            });
+            }, Standalone.SpeakerSwitch);
         }
         catch (Exception x) { starting = false; waiting.Clear(); problem = x.Message; Log.Write("pop-outs: " + x.Message); Changed(); }
     }
@@ -583,6 +583,8 @@ class PopOutWindow : Form
             Log.Write("pop-out: its page stopped, so it was loaded again");
             try { BeginInvoke((Action)(() => { if (!released && view != null) try { view.Reload(); } catch (Exception) { } })); } catch (Exception) { }
         }), out token);
+        // The page may see and choose the speakers (speakers.js). Only that: the microphone stays as it was.
+        view.CallDevToolsProtocolMethod("Browser.setPermission", "{\"origin\":\"" + Server.Url.TrimEnd('/') + "\",\"permission\":{\"name\":\"speaker-selection\"},\"setting\":\"granted\"}", IntPtr.Zero);
         c.AddGotFocus(new FocusChanged(() => Activatable()), out token);
         Fit();
         c.SetIsVisible(Visible && !gameHidden && WindowState != FormWindowState.Minimized ? 1 : 0);

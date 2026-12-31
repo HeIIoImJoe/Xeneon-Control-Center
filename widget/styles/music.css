@@ -1,0 +1,88 @@
+/* The full-screen YouTube Music player (scripts/music.js) */
+#sheet.mz, .sheetLayer.mz { flex-direction: row; gap: 28px; padding: 16px 18px; overflow: hidden; }
+.mzBack { position: absolute; inset: -12%; width: 124%; height: 124%; object-fit: cover; filter: blur(60px) saturate(1.5); opacity: 0.3; pointer-events: none; }
+.mzBack:not([src]), .mzArt img:not([src]) { display: none; }
+.mzLeft { position: relative; flex: 0 0 clamp(340px, 27%, 520px); min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.mzNav { display: flex; align-items: center; gap: 12px; }
+.mzNav .sub { flex: 1; min-width: 0; }
+.mzThrough { min-height: 44px; max-width: 70%; display: flex; align-items: center; gap: 8px; }
+.mzThrough span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mzArt { flex: 1 1 0; min-height: 90px; display: grid; place-items: center; }
+.mzArt > * { grid-area: 1 / 1; }
+.mzArt img { width: 100%; height: 100%; min-height: 0; object-fit: contain; position: relative; }
+.mzArt .icon { font-size: 4em; color: var(--muted); }
+.mzArt { overflow: hidden; }
+.mzNames { text-align: center; min-width: 0; }
+.mzNames b { display: block; font-size: 1.4em; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mzArtist { min-height: 44px; max-width: 100%; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mzLeft .controls { justify-content: space-evenly; }
+.mzLeft > .fader { flex: none; height: 60px; }
+.mzSmall .round { width: 48px; height: 48px; }
+.mzHate .icon { transform: rotate(180deg); }
+.mzRight { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.mzTabs { display: flex; gap: 6px; flex: none; }
+.mzTabs button { min-height: 48px; padding: 0 20px; border-radius: 24px; font-weight: 600; color: var(--muted); }
+.mzTabs .on { background: var(--text); color: var(--tile); }
+.mzMain { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 14px; padding-bottom: 16px; }
+.mzMain > *, .mzFound > * { flex: none; }
+.mzFound { display: flex; flex-direction: column; gap: 14px; }
+.mzHead { display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-size: 1.15em; }
+.mzCards { display: flex; gap: 16px; overflow-x: auto; scrollbar-width: none; }
+.mzCard { position: relative; flex: none; width: 168px; }
+.mzCard .mzOpen { width: 100%; display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.mzCard img, .mzCard .mzNoArt { width: 168px; height: 168px; border-radius: 10px; object-fit: cover; }
+.mzCard .round { position: absolute; right: 8px; top: 112px; width: 48px; height: 48px; background: var(--tile); }
+.mzCard .mzDots { position: absolute; right: 4px; top: 4px; background: rgb(0 0 0 / 55%); color: #fff; }
+.mzPerson img { border-radius: 50%; }
+.mzNoArt { display: grid; place-items: center; background: var(--line); color: var(--muted); }
+.mzRows { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 4px 18px; }
+.mzQueue { grid-template-columns: 1fr; }
+.mzRow { display: flex; align-items: center; min-width: 0; border-radius: 10px; }
+.mzRow.on { background: var(--line); }
+.mzRow .mzOpen { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 6px; text-align: left; }
+.mzRow img, .mzRow .mzNoArt { flex: none; width: 52px; height: 52px; border-radius: 6px; object-fit: cover; }
+.mzOpen .words { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mzCard .words { width: 100%; }
+.mzOpen .words span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mzTime { flex: none; }
+.mzDots { flex: none; width: 48px; height: 48px; border-radius: 24px; font-size: 1.2em; }
+.mzMoods { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.mzMood { min-height: 56px; padding: 0 16px; border-radius: 10px; border-left: 6px solid var(--mood); background: var(--line); text-align: left; font-weight: 600; }
+.mzChips { display: flex; flex-wrap: wrap; gap: 8px; }
+.mzChips .tileChip { min-height: 44px; }
+.mzUp { align-self: flex-start; }
+.mzTop { display: flex; gap: 20px; align-items: center; }
+.mzTop img { flex: none; width: 170px; height: 170px; border-radius: 12px; object-fit: cover; }
+.mzTop > div { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.mzTop b { font-size: 1.6em; }
+.mzTop p { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.mzDo { display: flex; gap: 10px; }
+.mzSearch { display: flex; gap: 10px; }
+.mzSearch input { flex: 1; min-width: 0; min-height: 48px; margin: 0; padding: 0 20px; border: 2px solid var(--line); border-radius: 24px; background: var(--line); color: var(--text); font: inherit; }
+.mzSearch { align-items: center; }
+.mzLyrics { font-size: 1.5em; line-height: 1.5; font-weight: 600; }
+.mzLyrics p { margin: 0; }
+.mzLyrics .sub { margin-top: 16px; font-size: 0.6em; }
+.mzLine { display: block; width: 100%; min-height: 48px; text-align: left; color: var(--muted); font-weight: 600; }
+.mzLine.on { color: var(--text); }
+/* An upright panel: the song on top, the pages under it. */
+@media (orientation: portrait) { #sheet.mz, .sheetLayer.mz { flex-direction: column; } .mzLeft { flex: 0 0 44%; } .mzTabs { overflow-x: auto; scrollbar-width: none; } .mzRows { grid-template-columns: 1fr; } }
+
+/* The way from a tile to the full screen */
+.mzBadge, .mzCorner, .mzVideo { display: none; }
+.ownMusic.video:not(.theater) .mzVideo { display: grid; }
+.ownMusic.video:not(.theater) .mzVideo + .round { margin-left: 0; }
+.ownMusic .mzBadge { display: grid; place-items: center; position: absolute; right: 8px; bottom: 8px; width: 44px; height: 44px; border-radius: 22px; background: rgb(0 0 0 / 60%); color: #fff; }
+.ownMusic .mzBadge .icon { position: static; font-size: 1.3em; color: inherit; }
+.ownMusic .art { position: relative; }
+.ownMusic.narrow .mzCorner, .ownMusic.short.video .mzCorner { display: grid; position: absolute; z-index: 2; top: 12px; right: 12px; width: 48px; height: 48px; }
+.ownMusic.narrow .info { padding-right: 50px; }
+.ownMusic.video:not(.show) .mzCorner { opacity: 0; pointer-events: none; }
+
+/* "Play through" buttons beside the sound they move (scripts/speakers.js) */
+.spk[hidden], .sheetTop .spk[hidden] { display: none; }
+.pill.spk { min-height: 44px; max-width: 230px; display: flex; align-items: center; gap: 8px; }
+.pill.spk span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dcAudioTop .spk { flex: none; width: 44px; height: 44px; margin: -6px 0; }
+.dcAudioTop .spk.on { color: var(--ink); background: var(--accent); }
+@container (width < 460px) { .stPlayerBar .spk { display: none; } } /* a small player: the full panel has it */

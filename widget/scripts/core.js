@@ -736,6 +736,7 @@ function applyTheme() {
   r.toggleAttribute('data-glow', !!t.glow);
   r.toggleAttribute('data-gradient', !!t.gradient);
   r.toggleAttribute('data-calm', !!t.calm);
+  if (t.sheet) r.dataset.sheet = t.sheet; else delete r.dataset.sheet; // the menus' background (main.css)
   if (typeof applyStyle === 'function') applyStyle(t); // theme packs (themes.js)
 }
 
@@ -1024,7 +1025,7 @@ function shapeNotch(node) {
   const pillR = Math.min((Number(theme().radius) || 0) * 1.6, barHeight());
   const path = notchPath(n.w, n.h, r, n.a, n.b, n.d, pillR + gap);
   const depth = theme().depth, packEdge = typeof styleEdge === 'function' ? styleEdge() : null; // a theme pack's own edge (themes.js)
-  const edge = packEdge ? packEdge : depth === 'outline' ? [getComputedStyle(document.documentElement).getPropertyValue('--line').trim() || 'rgba(255,255,255,0.2)', 4]
+  const edge = depth === 'none' ? ['none', 0] : packEdge ? packEdge : depth === 'outline' ? [getComputedStyle(document.documentElement).getPropertyValue('--line').trim() || 'rgba(255,255,255,0.2)', 4]
     : [depth === 'glass' ? 'rgba(255,255,255,0.14)' : depth === 'raised' ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.06)', 2];
   if (node.dataset.notch === path + edge) return n; // unchanged since last time
   node.dataset.notch = path + edge;
@@ -1796,12 +1797,17 @@ function fader(o) {
 // wheelStep(input, step) gives a range input another step (the media seek bar: 5 seconds).
 // wheelStep(node, { step, min, max, get, set }) makes a custom slider take it: get() is its value now (null: not now),
 // set(value) is called once per click and should send the way a drag does (throttled, as fader() does).
-// Only wheels over the slider count, and sideways scrolls are left alone, so lists and pages still scroll.
+// Only wheels over the slider count, and sideways scrolls are left alone. In a list with more than fits, the wheel scrolls
+// the list and the slider is dragged or tapped instead, or a long list of lights could not be scrolled past its sliders.
 const WHEEL_SLIDERS = new WeakMap();
 function wheelStep(node, o) {
   WHEEL_SLIDERS.set(node, typeof o === 'number' ? { step: o } : o || {});
   node.dataset.wheel = '1';
   return node;
+}
+function inLongList(node) {
+  for (let n = node.parentElement; n && n !== document.body; n = n.parentElement) if (n.scrollHeight > n.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(n).overflowY)) return true;
+  return false;
 }
 function wheelClicks(e, node) {
   // A mouse wheel sends about 100 a click; a touchpad sends small amounts, which add up to clicks.
@@ -1814,7 +1820,7 @@ function wheelClicks(e, node) {
 }
 document.addEventListener('wheel', (e) => {
   const node = e.target && e.target.closest && e.target.closest('input[type=range], [data-wheel]');
-  if (!node || node.disabled || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  if (!node || node.disabled || Math.abs(e.deltaX) > Math.abs(e.deltaY) || inLongList(node)) return;
   e.preventDefault();
   const o = WHEEL_SLIDERS.get(node) || {};
   const clicks = wheelClicks(e, node);
@@ -1910,6 +1916,12 @@ async function openSheet(title, load, layered) {
   if (!list.isConnected) return;
   if (ask && ask.why) { list.replaceChildren(h('p', null, 'This list could not be read just now: ' + ask.why)); return; }
   if (!rows || !rows.some((r) => !r.heading)) { list.replaceChildren(h('p', null, 'Nothing to show.')); return; }
+  fillRows(list, rows, at.close);
+  if (!inline) roomySheet(list);
+}
+
+// Draws openSheet's rows into a list; close runs for a row that does not stay. Pages use it too (lights.js).
+function fillRows(list, rows, close) {
   let group = 0;
   // A heading with nothing under it is left out.
   const shown = rows.filter((r, i) => !r.heading || (rows[i + 1] && !rows[i + 1].heading));
@@ -1920,7 +1932,7 @@ async function openSheet(title, load, layered) {
     const node = h('button.row' + (r.active ? '.active' : ''), {
       onclick: () => {
         if (r.confirm && !armed) { armed = true; sub.textContent = 'Tap again to confirm'; return; }
-        if (!r.stay) at.close();
+        if (!r.stay) close();
         else if (r.toggles) setTimeout(() => node.classList.toggle('active', r.isOn ? r.isOn() : !node.classList.contains('active')));
         else if (r.choice) {
           // A choice that keeps the list open shows as the current one in its group straight away.
@@ -1934,6 +1946,36 @@ async function openSheet(title, load, layered) {
     node.dataset.group = typeof r.choice === 'string' ? r.choice : group;
     return node;
   }));
+}
+
+// A button that wants a second tap within three seconds before it does anything.
+function twoTap(selector, name, label, run) {
+  let armed = 0;
+  const text = h('span', null, label), calm = () => { armed = 0; if (button.classList.contains('armed')) { setText(text, button.label); button.classList.remove('armed'); } };
+  const button = h('button' + selector, { onclick: () => {
+    if (Date.now() - armed > 3000) { armed = Date.now(); setText(text, 'Tap again'); button.classList.add('armed'); setTimeout(() => { if (Date.now() - armed >= 2990) calm(); }, 3000); return; }
+    calm(); run();
+  } }, icon(name), text);
+  button.label = label;
+  button.say = (words) => { button.label = words; if (!button.classList.contains('armed')) setText(text, words); };
+  return button;
+}
+
+// A menu that is a whole page: a top bar and columns that scroll by themselves, one under another on a narrow panel.
+// build gets the columns' box and returns what keeps it up to date, run twice a second while the page is open.
+function sheetPage(title, tools, build) {
+  const at = sheetLayer(true), box = h('div.pgCols');
+  at.node.replaceChildren(h('div.sheetTop.pgTop', null, press('back', 'Back', at.close), h('b', null, title), ...tools), box);
+  const update = build(box, at);
+  update();
+  const timer = setInterval(() => { if (!box.isConnected || $('sheet').hidden) clearInterval(timer); else safely(update); }, 500);
+  return { ...at, box, update };
+}
+const pgCard = (title, note, ...kids) => h('section.pgCard', null, title ? h('div.pgHead', null, h('b', null, title), note instanceof Node ? note : note ? h('span.sub', null, note) : null) : null, ...kids);
+
+// A list too long for the floating card gets the whole panel, so its choices show at once. at.close puts the card back.
+function roomySheet(list) {
+  if (list.scrollHeight - list.clientHeight > 4) $('sheet').classList.add('full');
 }
 
 // A layer over whatever sheet is showing; closing it returns to that sheet. With no sheet showing it is the sheet itself.
@@ -1993,7 +2035,7 @@ function closeSheet() {
 // A video or picture in a pop-up. src: an address, or a path on the companion like /media/clip?t=...
 // buttons: [label, onclick] shown beside the title (e.g. open in the browser).
 function mediaPopup(title, src, video, buttons) {
-  const pop = popup(title, (buttons || []).map(([label, onclick]) => h('button.pill.quiet', { onclick }, label)));
+  const pop = popup(title, [...(buttons || []).map(([label, onclick]) => h('button.pill.quiet', { onclick }, label)), ...(video ? [speakerButton('clips')] : [])]);
   if (pop.node === $('sheet')) pop.node.classList.add('wide');
   const box = h('div.player');
   const say = (text) => box.replaceChildren(h('p.problem', null, text));
@@ -2007,7 +2049,7 @@ function mediaPopup(title, src, video, buttons) {
   const load = (address) => {
     const url = address.startsWith('/') ? API.replace(/\/api$/, '') + address : address;
     box.replaceChildren(video
-      ? h('video', { src: url, controls: true, autoplay: true, playsInline: true, preload: 'auto', onerror: failed })
+      ? speakerFor('clips', h('video', { src: url, controls: true, autoplay: true, playsInline: true, preload: 'auto', onerror: failed }))
       : h('img', { src: url, alt: '', onerror: failed }));
   };
   if (src) load(src);

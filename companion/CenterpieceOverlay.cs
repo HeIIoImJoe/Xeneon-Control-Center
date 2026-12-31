@@ -284,6 +284,11 @@ partial class CenterpieceService
         Refresh(); Changes.Bump();
     }
 
+    // One picture a second. 900 ms, not 1000, so a second noticed a little late does not push the next one back. While something
+    // counts seconds, other changes wait for its next second (or 1.1 s when it does not come) instead of starting a beat of their own.
+    string ovLead;
+    internal static bool Due(bool counting, bool counted, double sinceMs) { return sinceMs >= (counting && !counted ? 1100 : 900); }
+
     void OverlayTick()
     {
         // Left to sleep: nothing is drawn or sent, and no timer, plugin or skin can wake it; only input on the PC does.
@@ -303,16 +308,21 @@ partial class CenterpieceService
         int keys = KeyState(), lastKeys = ovKeyState;
         ovKeyState = keys;
         bool caps = (keys & 2) != 0, own = OwnLegends(), shift = own && (keys & 1) != 0;
-        // Shift only changes the picture when we draw the legends, so it costs nothing otherwise
-        bool keysChanged = own && keys != lastKeys;
-        string model;
+        // A press shows at once: Shift and Caps Lock (when the legends are ours), a plugin's buttons, a held layer, a change on the panel.
+        bool pressed = ovForce || own && keys != lastKeys;
+        string model, lead = null;
         lock (ovGate) model = string.Join(";", items.Select(i => i.P + "@" + i.X + "," + i.Y + "," + i.W + "," + i.H + "~" + i.S + "=" + ItemModel(i)))
             + "|" + caps + shift + ovUk + ovLegends + "|S" + ovStyle.Key() + "|L" + ovLayer + "@" + ovKeymapAt.Ticks + "|F" + (ovFocus == null ? "" : ovFocus.P + ovFocus.X + "," + ovFocus.Y) + "|X" + FlashModel() + "|T" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(OverlayTheme.Current); // a new theme (OverlayTheme.Current replaced) redraws
+        // What counts seconds sets the beat: a playing song, else a running timer.
+        var m = Svc("media") == null ? null : Svc("media").Snapshot;
+        var leads = (J.B(m, "playing") ? items.FirstOrDefault(i => i.P == "media") : null) ?? (TimerLeft() > 0 ? items.FirstOrDefault(i => i.P == "timer") : null);
+        if (leads != null) lock (ovGate) lead = ItemModel(leads);
         bool force = ovForce;
         if (model == ovModel && ovReady && !force) return;
-        // About one frame a second at most, counted from the start of the last send. (Counted from its end, frames came every
-        // 1.3-1.5 s once the upload's own time was added, so a song's seconds on the keyboard skipped.) Shift and Caps Lock show at once.
-        if (!force && !keysChanged && (DateTime.UtcNow - ovSentAt).TotalMilliseconds < MinFrameMs) return;
+        // Every plugin and reading goes in the one picture a second. (Counted from the start of the last one: from its end, frames
+        // came every 1.3-1.5 s, so a song's seconds skipped.) A press is sent in between and does not move that beat.
+        bool due = Due(lead != null, lead != ovLead, (DateTime.UtcNow - ovSentAt).TotalMilliseconds);
+        if (!due && !pressed) return;
         if (doing != "") return; // a skin is being sent; wait
         if (!Monitor.TryEnter(device, 300)) return;
         var started = DateTime.UtcNow;
@@ -327,7 +337,7 @@ partial class CenterpieceService
             }
         }
         finally { Monitor.Exit(device); }
-        ovModel = model; ovSentAt = started; ovFrames++;
+        ovModel = model; ovLead = lead; if (due) ovSentAt = started; ovFrames++;
         int n = items.Count(i => i.P != "caps" && OverlayAddins.Get(i.P) != null); // missing add-ins are not drawn
         // No Changes.Bump per frame: nothing the panel shows changes with a frame, and each bump sent every screen the
         // whole state again (about 150 KB) and redrew every tile on it, once per keyboard frame.
@@ -644,7 +654,6 @@ partial class CenterpieceService
 
     // The playing song's position now. The media service reads it once a second, so between reads it is carried on from
     // when that read arrived; the time on the keyboard then turns over on the second, like the panel's.
-    const int MinFrameMs = 900;
     readonly object mediaGate = new object();
     object mediaSeen; DateTime mediaSeenAt;
     double MediaPosition(object m)

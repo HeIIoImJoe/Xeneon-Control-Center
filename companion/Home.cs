@@ -34,6 +34,7 @@ class Camera
     [DllImport(Vlc, CallingConvention = C)] static extern void libvlc_video_set_callbacks(IntPtr player, LockProc take, UnlockProc give, DisplayProc show, IntPtr opaque);
     [DllImport(Vlc, CallingConvention = C)] static extern void libvlc_video_set_format_callbacks(IntPtr player, SetupProc setup, CleanupProc cleanup);
 
+    [DllImport(Vlc, CallingConvention = C)] static extern void libvlc_audio_output_device_set(IntPtr player, string module, byte[] device);
     [DllImport(Vlc, CallingConvention = C)] static extern int libvlc_media_player_get_state(IntPtr player);
     [DllImport(Vlc, CallingConvention = C)] static extern int libvlc_video_get_size(IntPtr player, uint index, out uint width, out uint height);
 
@@ -45,7 +46,9 @@ class Camera
     public bool Sound; // the doorbell's: always on
     public DateTime LoudAt = DateTime.MinValue; // when an enlarged camera last asked for its sound (it is asked for with each picture)
     bool wasLoud;
+    string speaker = ""; // the Windows id of the speaker it was told to use; none is the PC's own
     bool Loud { get { return (DateTime.UtcNow - LoudAt).TotalSeconds < 6; } }
+    public int Gap = 115; // milliseconds between pictures handed out at most; less for one shown alone at full size
     public double Ratio = 16.0 / 9; // true shape; VLC pads the picture it hands over
     readonly object gate = new object(); // held while a picture is being written or read
     readonly SetupProc setup; readonly CleanupProc cleanup; readonly LockProc take; readonly UnlockProc give; readonly DisplayProc show; // kept so they are not collected
@@ -60,6 +63,11 @@ class Camera
         Id = id; Address = address;
         setup = Setup; cleanup = Cleanup; take = Take; give = Give; show = (o, p) => { };
     }
+
+    // Why there has been no picture since it was opened 15 seconds ago, for the screen and the log; '' when all is well.
+    public string Missing = "";
+    public Func<string> Why = () => "No picture from this camera. Trying again.";
+    public bool Quick; // two decoding threads: each one more holds back a picture, half a second in all on a 15 a second camera
 
     static readonly object loading = new object();
 
@@ -111,6 +119,8 @@ class Camera
         var now = DateTime.UtcNow;
         bool wanted = !removed && (now - WantedAt).TotalSeconds < 10;
         bool stuck = player != IntPtr.Zero && (now - startedAt).TotalSeconds > 15 && (now - frameAt).TotalSeconds > 12;
+        if (Status == "live" || !wanted) Missing = "";
+        else if (stuck && !Sound && Missing == "" && frameAt < startedAt) { Missing = Why(); Log.Write("camera " + Id + ": " + Missing); }
         // The doorbell can miss the first try while waking up, so ask again soon. Other cameras get longer, to avoid lock-outs.
         if (Sound && player != IntPtr.Zero && (now - startedAt).TotalSeconds > 3 && libvlc_media_player_get_state(player) >= 6) stuck = true;
         bool loud = Loud;
@@ -123,17 +133,35 @@ class Camera
         }
         uint w, h;
         if (player != IntPtr.Zero && Status == "live" && libvlc_video_get_size(player, 0, out w, out h) == 0 && w > 0 && h > 0) Ratio = (double)w / h;
+        if (player != IntPtr.Zero) Speak();
         if (!wanted || player != IntPtr.Zero) return;
         Load();
         var media = libvlc_media_new_location(vlc, Encoding.UTF8.GetBytes(Address + "\0"));
         wasLoud = loud;
         if (!Sound && !loud) libvlc_media_add_option(media, Encoding.ASCII.GetBytes(":no-audio\0"));
+        // VLC starts with room for 250 KB and drops a larger picture. A detailed camera's first is larger and the next whole one
+        // can be 20 seconds away, so it stayed blank.
+        libvlc_media_add_option(media, Encoding.ASCII.GetBytes(":rtsp-frame-buffer-size=2000000\0"));
+        if (Quick) libvlc_media_add_option(media, Encoding.ASCII.GetBytes(":avcodec-threads=2\0"));
         player = libvlc_media_player_new_from_media(media);
         libvlc_media_release(media);
+        speaker = ""; Speak();
         libvlc_video_set_callbacks(player, take, give, show, IntPtr.Zero);
         libvlc_video_set_format_callbacks(player, setup, cleanup);
         startedAt = now;
         libvlc_media_player_play(player);
+    }
+
+    // The speaker chosen for the cameras (speakers.js), changed without opening the stream again. VLC plays nothing at all on
+    // one that is unplugged, so then it is the PC's own until the chosen one is back.
+    void Speak()
+    {
+        if (!Sound && !wasLoud) return;
+        var chosen = J.S(Store.Config, "speakers.cameras.id");
+        if (chosen != "" && !SoundService.Connected(chosen)) chosen = "";
+        if (chosen == speaker) return;
+        libvlc_audio_output_device_set(player, null, Encoding.UTF8.GetBytes(chosen + "\0"));
+        speaker = chosen;
     }
 
     readonly object encoding = new object(); // one picture made at a time per camera
@@ -150,7 +178,7 @@ class Camera
             long copied = -1;
             lock (gate)
             {
-                if (pixels != IntPtr.Zero && frame != jpegFrame && (DateTime.UtcNow - jpegAt).TotalMilliseconds > 115)
+                if (pixels != IntPtr.Zero && frame != jpegFrame && (DateTime.UtcNow - jpegAt).TotalMilliseconds > Gap)
                 {
                     var bytes = width * height * 4;
                     if (copy == null || copy.Length != bytes) copy = new byte[bytes];
@@ -330,6 +358,7 @@ class CameraService : Service
                 bool removed;
                 string why;
                 lock (gate) removed = c.Id == "doorbell" ? Go2Rtc.Problem != "" || c.Address != Go2Rtc.Address
+                    : c.Id.StartsWith("cctv:hd:") ? CctvRelay.Login() == null
                     : c.Id.StartsWith("bambu:") ? BambuService.Instance.CameraFor(c.Id.Substring(6), out why) == null
                     : !Saved.Any(s => J.S(s, "id") == c.Id);
                 c.Keep(removed);
@@ -346,9 +375,34 @@ class CameraService : Service
             return J.O("problem", problem, "list", Saved.Select(s =>
             {
                 Camera c;
-                return J.O("id", J.S(s, "id"), "name", J.S(s, "name"), "status", cameras.TryGetValue(J.S(s, "id"), out c) ? c.Status : "off");
+                return J.O("id", J.S(s, "id"), "name", J.S(s, "name"), "ch", (int)J.N(s, "ch"), "status", cameras.TryGetValue(J.S(s, "id"), out c) ? c.Status : "off");
             }).ToArray());
     }
+
+    // The CCTV recorder's cameras (Cctv.cs), after signing in to it: ch is the camera's number on it. Their address is only
+    // "cctv:3", as the sign-in is kept once, by that service. One already here by its own address keeps it and gains its recordings.
+    public void Recorder(string host, List<object> found)
+    {
+        lock (gate)
+        {
+            var keep = new List<object>();
+            foreach (var s in Saved)
+            {
+                var url = J.S(s, "url");
+                bool ours = url.StartsWith("cctv:");
+                var here = host == "" || ours ? null : System.Text.RegularExpressions.Regex.Match(url, @"@?" + System.Text.RegularExpressions.Regex.Escape(host) + @"(?::\d+)?/(?:ISAPI/)?Streaming/(?:Unicast/)?Channels/(\d+)0\d\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                int ch = ours ? (int)J.N(s, "ch") : here != null && here.Success ? int.Parse(here.Groups[1].Value) : 0;
+                if (!found.Any(f => (int)J.N(f, "ch") == ch)) { if (ours) continue; ch = 0; }
+                keep.Add(J.O("id", J.S(s, "id"), "name", J.S(s, "name"), "url", url, "ch", ch));
+            }
+            foreach (var f in found.Where(f => !keep.Any(k => (int)J.N(k, "ch") == (int)J.N(f, "ch"))))
+                keep.Add(J.O("id", Guid.NewGuid().ToString("N").Substring(0, 8), "name", J.S(f, "name") == "" ? "Camera " + J.S(f, "ch") : J.S(f, "name"), "url", "cctv:" + J.S(f, "ch"), "ch", (int)J.N(f, "ch")));
+            saved = keep;
+            Store.SetSecret("cameras", J.Text(saved));
+        }
+        Refresh();
+    }
+    public string NameOfChannel(int ch) { lock (gate) return Saved.Where(s => (int)J.N(s, "ch") == ch).Select(s => J.S(s, "name")).FirstOrDefault() ?? ""; }
 
     // Saves the picture a camera shows now to Pictures\TileDock, only when somebody taps Snapshot.
     object SavePicture(string id)
@@ -358,7 +412,7 @@ class CameraService : Service
         lock (gate)
         {
             cameras.TryGetValue(id, out c);
-            name = id == "doorbell" ? "Doorbell" : id.StartsWith("hass:") ? HassService.Instance.NameOf(id.Substring(5)) : id.StartsWith("bambu:") ? "Printer" : Saved.Where(s => J.S(s, "id") == id).Select(s => J.S(s, "name")).FirstOrDefault() ?? "Camera";
+            name = id == "doorbell" ? "Doorbell" : id.StartsWith("hass:") ? HassService.Instance.NameOf(id.Substring(5)) : id.StartsWith("bambu:") ? "Printer" : id.StartsWith("cctv:hd:") ? CctvService.Instance.NameOf(int.Parse(id.Substring(8))) : Saved.Where(s => J.S(s, "id") == id).Select(s => J.S(s, "name")).FirstOrDefault() ?? "Camera";
         }
         var picture = id.StartsWith("hass:") ? HassService.Instance.LastPicture(id.Substring(5)) : c == null ? null : c.Still();
         if (picture == null) throw new InvalidOperationException("There is no live picture to save yet.");
@@ -404,7 +458,7 @@ class CameraService : Service
                     Saved.Add(J.O("id", Guid.NewGuid().ToString("N").Substring(0, 8), "name", name == "" ? "Camera " + (Saved.Count + 1) : name, "url", url));
                     break;
                 case "rename":
-                    saved = Saved.Select(s => J.S(s, "id") == id ? J.O("id", id, "name", J.S(a, "name"), "url", J.S(s, "url")) : s).ToList();
+                    saved = Saved.Select(s => J.S(s, "id") == id ? J.O("id", id, "name", J.S(a, "name"), "url", J.S(s, "url"), "ch", (int)J.N(s, "ch")) : s).ToList();
                     break;
                 case "remove": Saved.RemoveAll(s => J.S(s, "id") == id); break;
                 default: return base.Do(action, a);
@@ -438,6 +492,8 @@ class CameraService : Service
         var id = J.S(want, "id");
         Camera c;
         bool door = id == "doorbell";
+        if (id.StartsWith("cctv:play:")) { pictureOut = CctvService.Instance.Frame(want, out entryOut); return; }
+        int recorder = 0; bool large = id.StartsWith("cctv:hd:"); // one of the CCTV recorder's
         lock (gate)
         {
             if (door && Go2Rtc.Problem != "") { entryOut = J.O("id", id, "size", 0, "status", Go2Rtc.Problem, "frame", 0); return; }
@@ -452,15 +508,19 @@ class CameraService : Service
                 if (printerUrl == null) { entryOut = J.O("id", id, "size", 0, "status", why, "frame", 0); return; }
                 entry = J.O("url", printerUrl);
             }
+            else if (large) entry = CctvRelay.Login() == null ? null : J.O("url", id.Replace(":hd:", ":"));
             else entry = door ? J.O("url", Go2Rtc.Address) : Saved.FirstOrDefault(s => J.S(s, "id") == id);
             if (entry == null) { entryOut = J.O("id", id, "size", 0, "status", "removed", "frame", 0); return; }
+            if (J.S(entry, "url").StartsWith("cctv:")) int.TryParse(J.S(entry, "url").Substring(5), out recorder);
             if (id.StartsWith("hass:")) c = null;
             else if (!cameras.TryGetValue(id, out c))
             {
                 var url = J.S(entry, "url");
                 // VLC cannot open secure (rtsps) streams such as a Bambu Lab printer's, so go2rtc relays those on this PC.
                 if (url.StartsWith("rtsps://", StringComparison.OrdinalIgnoreCase)) url = SecureRelay.Use(id, url);
-                var made = cameras[id] = c = new Camera(id, url) { WantedAt = DateTime.UtcNow, Sound = door };
+                if (recorder > 0) url = CctvService.Instance.Live(recorder, large);
+                var made = cameras[id] = c = new Camera(id, url) { WantedAt = DateTime.UtcNow, Sound = door, Gap = large ? 70 : 115, Quick = recorder > 0 };
+                if (recorder > 0) made.Why = () => CctvService.Instance.NoPicture(recorder, large);
                 new Thread(() => Tend(made)) { IsBackground = true, Name = "camera" }.Start();
             }
         }
@@ -476,7 +536,7 @@ class CameraService : Service
         var picture = c.Picture((long)J.N(want, "frame"), (int)J.N(want, "w"), out number);
         pictureOut = picture;
         if (picture != null && door) Go2Rtc.SeenAt = DateTime.UtcNow;
-        entryOut = J.O("id", id, "frame", number, "ratio", c.Ratio, "size", picture == null ? 0 : picture.Length, "status", problem != "" ? problem : c.Status);
+        entryOut = J.O("id", id, "frame", number, "ratio", c.Ratio, "size", picture == null ? 0 : picture.Length, "status", problem != "" ? problem : recorder > 0 && c.Status != "live" && CctvService.Instance.LiveProblem(recorder, large) != "" ? CctvService.Instance.LiveProblem(recorder, large) : c.Missing != "" ? c.Missing : c.Status);
     }
 }
 

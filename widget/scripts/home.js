@@ -13,7 +13,7 @@ function cameraView(id, onclick) {
   const node = h('button.camera', { onclick }, canvas, name, note);
   const view = { id, canvas, node, note, frame: 0, born: Date.now() };
   if (id.startsWith('hass:')) view.every = 1;
-  view.rename = () => setText(name, id.startsWith('bambu:') ? bambuCameraName(id) : id.startsWith('hass:') ? hassName(id.slice(5)) : (cameraList().find((c) => c.id === id) || { name: '' }).name);
+  view.rename = () => setText(name, id.startsWith('bambu:') ? bambuCameraName(id) : id.startsWith('hass:') ? hassName(id.slice(5)) : id.startsWith('cctv:hd:') ? camName(id) : (cameraList().find((c) => c.id === id) || { name: '' }).name);
   view.rename();
   cameraViews.add(view);
   runCameras();
@@ -26,7 +26,9 @@ async function runCameras() {
   while (cameraViews.size) {
     const started = Date.now();
     for (const v of cameraViews) if (!v.node.isConnected && started - v.born > 3000) cameraViews.delete(v);
-    const showing = [...cameraViews].filter((v) => v.node.checkVisibility({ visibilityProperty: true }));
+    const seen = [...cameraViews].filter((v) => v.node.checkVisibility({ visibilityProperty: true }));
+    // One that fills the panel (v.fast) is asked for alone: the wall behind it cannot be seen.
+    const fast = seen.filter((v) => v.fast), showing = fast.length ? fast : seen;
     // One that has said several times why it has no picture is asked less often (drawFrames).
     const visible = showing.filter((v) => !(v.restUntil > started));
     if (!visible.length || !S.online || !slotIsReal()) { await new Promise((r) => setTimeout(r, 500)); continue; }
@@ -42,7 +44,8 @@ async function runCameras() {
     // iCUE's browser sometimes shows a half-drawn page (the whole panel flashes) when large parts of it change
     // more than about twice a second. Measured on the Edge: a wall updated together once a second, or one camera
     // twice a second, never flashed; anything faster did.
-    const gap = new Set(showing.map((v) => v.id)).size > 1 ? 1000 : 500;
+    // Other browsers, which do not, show one that fills the panel as smoothly as the companion makes its pictures.
+    const gap = new Set(showing.map((v) => v.id)).size > 1 ? 1000 : fast.length && location.port === '47820' ? 70 : 500;
     await new Promise((r) => setTimeout(r, Math.max(20, gap - (Date.now() - started))));
   }
   camerasRunning = false;
@@ -66,6 +69,7 @@ async function drawFrames(want, views) {
   items.forEach((item, i) => {
     const live = item.status === 'live', picture = pictures[i];
     for (const v of views.filter((x) => x.id === item.id)) {
+      if (v.heard) v.heard(item); // a recording: where it has got to (cctv.js)
       if (picture) drawPicture(v, picture, item);
       v.node.classList.toggle('live', live && v.frame > 0);
       // No picture ten times running: a camera still connecting every 2 seconds, one with a problem every 8 (the companion
@@ -201,27 +205,31 @@ function doorbellCell(startNow) {
 // Fills the panel with one camera; tap it to go back to where it was opened from. Snapshot saves the picture on the PC;
 // Sound plays the camera's own sound through the PC, off until tapped and off again when this closes.
 function openCamera(id) {
-  const at = sheetLayer(true);
-  const wall = cameraWall([id], 1, 1, () => { quiet(); at.node.replaceChildren(); at.close(); });
+  const at = sheetLayer(true), mine = cameraList().find((c) => c.id === id), ch = mine && mine.ch;
+  // One of the CCTV recorder's is shown from its large picture, and has recordings.
+  const shown = ch ? 'cctv:hd:' + ch : id;
+  const wall = cameraWall([shown], 1, 1, () => { quiet(); at.node.replaceChildren(); at.close(); });
   const view = [...cameraViews].find((v) => wall.contains(v.node));
+  if (view && ch) view.fast = true;
   const quiet = () => { if (view && view.sound) { view.sound = false; act('cameras', 'quiet', { id }); } };
   const snap = h('button.pill.quiet', { onclick: async () => {
     snap.disabled = true;
-    const r = await act('cameras', 'snapshot', { id });
+    const r = await act('cameras', 'snapshot', { id: shown });
     snap.disabled = false;
     if (r && r.file) toast('Saved to Pictures, TileDock');
   } }, icon('camera'), h('span', null, 'Snapshot'));
-  const sound = view && !/^(bambu|hass):/.test(id) && h('button.pill.quiet', { onclick: () => {
+  const sound = view && !ch && !/^(bambu|hass):/.test(id) && h('button.pill.quiet', { onclick: () => {
     if (view.sound) quiet(); else view.sound = true;
     sound.classList.toggle('quiet', !view.sound);
     setIcon(sound.firstChild, view.sound ? 'speaker' : 'speakerOff');
     setText(sound.lastChild, view.sound ? 'Sound on' : 'Sound off');
   } }, icon('speakerOff'), h('span', null, 'Sound off'));
   const past = camKept(id) && h('button.pill.quiet', { onclick: () => stillsSheet('cam', id, 'Earlier: ' + camName(id)) }, icon('clock'), h('span', null, 'Earlier'));
-  at.node.replaceChildren(wall, h('div.camTools', null, ...[past, snap, sound].filter(Boolean)));
+  const tape = ch && h('button.pill.quiet', { onclick: () => { at.node.replaceChildren(); at.close(); openCctv(ch); } }, icon('clock'), h('span', null, 'Recordings'));
+  at.node.replaceChildren(wall, h('div.camTools', null, ...[tape, past, snap, sound, (sound || id === 'doorbell') && speakerCameras()].filter(Boolean)));
 }
 
-const camName = (id) => (id === 'doorbell' ? 'Doorbell' : id.startsWith('bambu:') ? bambuCameraName(id) : id.startsWith('hass:') ? hassName(id.slice(5)) : (cameraList().find((c) => c.id === id) || { name: 'Camera' }).name);
+const camName = (id) => (id === 'doorbell' ? 'Doorbell' : id.startsWith('cctv:hd:') ? (cameraList().find((c) => c.ch === Number(id.slice(8))) || { name: 'Camera' }).name : id.startsWith('bambu:') ? bambuCameraName(id) : id.startsWith('hass:') ? hassName(id.slice(5)) : (cameraList().find((c) => c.id === id) || { name: 'Camera' }).name);
 // A sensor's tile keeps what this camera saw (hass.js, camKeep).
 const camKept = (id) => tilesOfType('hass').some((t) => t.cam === id && t.camKeep);
 
@@ -486,6 +494,7 @@ function camerasSetup(body) {
       h('div.field.wide', null, soundRow(S.config.sounds = S.config.sounds || {}, 'Sound when it rings (plays on the PC)', 'door', '', '', 'doorbell')),
       soundSettings().off ? h('p.hint', null, 'All alert sounds are switched off under Alert sounds.') : null,
       field(o, ['steps', 'Also do this when it rings', 'steps'], commit),
+      ...(typeof cctvSetup === 'function' ? cctvSetup(refresh) : []),
       section('Cameras', 'RTSP cameras need VLC on this PC'),
       h('div.card', null, h('b', null, 'Your cameras'),
         ...(cameraList().length ? cameraList().map((c) => h('div.step', null,

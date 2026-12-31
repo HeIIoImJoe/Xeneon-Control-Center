@@ -194,7 +194,8 @@ function sleepSet(x) { sleepKept = x; try { if (x) localStorage.setItem(SLEEP, J
 const sleepNear = () => { const x = sleepNow(); return !!x && !x.song && x.at - Date.now() < 75000; };
 keepService('audio', sleepNear);
 for (const s of ['media', 'ytm', 'spotify']) keepService(s, () => { const x = sleepNow(); return !!x && x.service === s && (!!x.song || sleepNear()); });
-const songKey = (m) => (m && m.title ? m.title + '|' + (m.artist || '') : '');
+// A song and its video may name the same artists in another order: they count as one song.
+const songKey = (m) => (m && m.title ? m.title + '|' + (m.artist || '').split(/\s*(?:,|&)\s*/).filter(Boolean).sort().join() : '');
 const SLEEP_FADE = 60000;
 let sleepBusy = false;
 async function sleepTick() {
@@ -246,7 +247,7 @@ function heardSee(m) {
   try { localStorage.setItem(HEARD, JSON.stringify([{ title: m.title, artist: m.artist || '', at: Date.now() }, ...list].slice(0, 40))); } catch (e) { /* no storage */ }
 }
 function mediaMore(t, service) {
-  const m = S.data[service] || {}, x = sleepNow(), list = t.heard ? stored(HEARD, []) || [] : [];
+  const m = S.data[service] || {}, x = sleepNow(), list = t.heard ? (stored(HEARD, []) || []).filter((s, i, all) => !i || songKey(s) !== songKey(all[i - 1])) : [];
   return openSheet(t.sleep && t.heard ? 'Sleep timer and songs' : t.sleep ? 'Sleep timer' : 'Played here', () => [
     ...(t.sleep ? [
       ...(x ? [{ heading: x.song ? 'Pauses when this song ends' : 'Pauses at ' + hhmm(x.at) }, { title: 'Cancel', icon: 'close', tap: sleepStop }] : []),
@@ -276,6 +277,8 @@ addTo('media', [['sleep', 'Sleep timer button', 'check'], ['skip', 'Buttons to g
     main.before(skips[0]); main.after(skips[1]);
     // The row has room for about one button in 62 pixels: shuffle and repeat give way on a narrower tile.
     if (spot.w < 9) node.classList.add('skipping');
+    // More buttons than fit beside the cover, which was squeezed until it lay over the song: they go under both.
+    if (node.matches('.full.roomy:not(.tall)')) node.classList.add('controlsUnder');
   }
   const more = (t.sleep || t.heard) && press(t.sleep ? 'moon' : 'list', t.sleep ? 'Sleep timer' : 'Played here', () => mediaMore(t, service)), till = t.sleep && h('small.sleepAt');
   if (more) { more.classList.add('sleepBtn'); if (till) more.append(till); bar.append(more); }

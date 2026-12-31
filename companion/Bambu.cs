@@ -197,6 +197,7 @@ class BambuService : Service
                 var d = printers[J.S(s, "serial")].Describe();
                 d["name"] = J.S(s, "name");
                 d["model"] = J.S(s, "model");
+                d["chamberHeat"] = heatsChamber.Contains(J.S(s, "model"));
                 return (object)d;
             }).ToArray();
             var fresh = found.Values.Where(f => (DateTime.UtcNow - (DateTime)f["seen"]).TotalMinutes < 3 && !Saved.Any(s => J.S(s, "serial") == (string)f["serial"]))
@@ -216,6 +217,8 @@ class BambuService : Service
         if (url == null) why = p.HasCamera ? "Turn on LAN Only Liveview on the printer (Settings, Network)" : "This printer's camera cannot be shared on the network";
         return url;
     }
+
+    static readonly string[] heatsChamber = { "X1E", "H2D", "H2S", "X2D" }; // these warm their chamber; the others only read it
 
     BambuPrinter Pick(object a)
     {
@@ -303,6 +306,22 @@ class BambuService : Service
                     p.Command("system", J.O("command", "ledctrl", "led_node", node, "led_mode", on ? "on" : "off", "led_on_time", 500, "led_off_time", 500, "loop_times", 0, "interval_time", 0));
                 break;
             }
+            case "temp":
+            {
+                var p = Pick(a);
+                if (J.S(a, "part") == "chamber" && !Saved.Any(s => J.S(s, "serial") == p.Serial && heatsChamber.Contains(J.S(s, "model"))))
+                    throw new ArgumentException("This printer cannot heat its chamber.");
+                p.Heat(J.S(a, "part"), (int)J.N(a, "nozzle"), J.N(a, "value"));
+                break;
+            }
+            case "heatOff": Pick(a).HeatOff(); break;
+            case "fan": Pick(a).Fan((int)J.N(a, "fan"), J.N(a, "value")); break;
+            case "load": Pick(a).Filament((int)J.N(a, "unit"), (int)J.N(a, "slot")); break;
+            case "unload": Pick(a).Filament(-1, 0); break;
+            case "home": Pick(a).Home(); break;
+            case "check": Pick(a).Check(J.S(a, "name"), J.B(a, "on")); break;
+            case "timelapse": Pick(a).Command("camera", J.O("command", "ipcam_timelapse", "control", J.B(a, "on") ? "enable" : "disable")); break;
+            case "clearError": Pick(a).ClearError(); break;
             case "refresh": Pick(a).PushAll(); break;
             case "report": return Pick(a).Report(); // the printer's whole report, for working out what a new model sends
             default: return base.Do(action, a);
@@ -592,6 +611,114 @@ class BambuPrinter
         }
     }
 
+    // ---------- Heat, fans, filament and homing: the same messages Bambu Studio sends (its public source, DeviceManager.cpp) ----------
+
+    // What the printer says it can do, one bit each.
+    bool Can(int bit) { ulong f; lock (gate) return ulong.TryParse(J.S(state, "fun"), System.Globalization.NumberStyles.HexNumber, null, out f) && (f >> bit & 1) == 1; }
+    bool Busy() { string s; lock (gate) s = J.S(state, "gcode_state"); return s == "RUNNING" || s == "PREPARE" || s == "SLICING"; }
+    void Gcode(string line) { Command("print", J.O("command", "gcode_line", "param", line + "\n")); }
+    static readonly Dictionary<string, int> hottest = new Dictionary<string, int> { { "nozzle", 300 }, { "bed", 100 }, { "chamber", 60 } };
+
+    // nozzle: its place in the list the dashboard shows. 0 turns the heater off.
+    public void Heat(string part, int nozzle, double value)
+    {
+        int most;
+        if (!hottest.TryGetValue(part, out most)) throw new ArgumentException("Pick the nozzle, the bed or the chamber.");
+        if (!(value >= 0 && value <= most)) throw new ArgumentException("The " + part + " goes from 0 to " + most + "\u00b0.");
+        var to = (int)value;
+        if (part == "chamber") { Command("print", J.O("command", "set_ctt", "ctt_val", to)); return; }
+        if (part == "bed")
+        {
+            if (Can(39)) Command("print", J.O("command", "set_bed_temp", "temp", to)); else Gcode("M140 S" + to);
+            return;
+        }
+        object[] extruders;
+        lock (gate) extruders = J.A(state, "device.extruder.info").OrderBy(e => J.N(e, "id")).ToArray();
+        if (nozzle < 0 || nozzle >= Math.Max(1, extruders.Length)) throw new ArgumentException("That nozzle is not on this printer.");
+        if (extruders.Length > 0) Command("print", J.O("command", "set_nozzle_temp", "extruder_index", (int)J.N(extruders[nozzle], "id"), "target_temp", to)); else Gcode("M104 S" + to);
+    }
+
+    // Every heater that is on. Each is tried even when one is refused; the first refusal is told.
+    public void HeatOff()
+    {
+        if (Busy()) throw new InvalidOperationException("A print is running. Stop it first, or change one heater at a time.");
+        var d = Describe();
+        Exception first = null;
+        Action<string, int, object> off = (part, n, t) => { if (J.N(t, "target") > 0) try { Heat(part, n, 0); } catch (Exception e) { first = first ?? e; } };
+        var nozzles = J.A(d, "nozzles");
+        for (int i = 0; i < nozzles.Length; i++) off("nozzle", i, nozzles[i]);
+        off("bed", 0, J.Get(d, "bed")); off("chamber", 0, J.Get(d, "chamber"));
+        if (first != null) throw new InvalidOperationException(first.Message);
+    }
+
+    static readonly Dictionary<int, string> fanNames = new Dictionary<int, string> { { 1, "Part" }, { 2, "Aux" }, { 3, "Chamber" }, { 10, "Second aux" } };
+    // Under gate. The fans that can be set, with their speed in percent. Newer printers list their own.
+    object[] FanList()
+    {
+        var parts = J.A(state, "device.airduct.parts");
+        if (parts.Length > 0)
+            return parts.Select(x => new { id = (int)J.N(x, "id") >> 4, now = (int)J.N(x, "state") & 0xFF }).Where(x => fanNames.ContainsKey(x.id)).Select(x => (object)J.O("id", x.id, "name", fanNames[x.id], "value", x.now)).ToArray();
+        var keys = new[] { "", "cooling_fan_speed", "big_fan1_speed", "big_fan2_speed" };
+        return Enumerable.Range(1, 3).Where(i => state.ContainsKey(keys[i])).Select(i => (object)J.O("id", i, "name", fanNames[i], "value", FanPercent(state, keys[i]))).ToArray();
+    }
+
+    public void Fan(int fan, double value)
+    {
+        bool has, own;
+        lock (gate) { has = FanList().Any(f => (int)J.N(f, "id") == fan); own = J.A(state, "device.airduct.parts").Length > 0; }
+        if (!has) throw new ArgumentException("That fan is not on this printer.");
+        if (!(value >= 0 && value <= 100)) throw new ArgumentException("A fan goes from 0 to 100%.");
+        var to = (int)Math.Round(value / 10) * 10; // printers take tenths
+        if (own) Command("print", J.O("command", "set_fan", "fan_index", fan, "speed", to)); else Gcode("M106 P" + fan + " S" + to * 255 / 100);
+    }
+
+    // Loads an AMS slot (unit and slot as the dashboard numbers them, from 1), or with unit -1 takes out what is loaded.
+    public void Filament(int unit, int slot)
+    {
+        if (Busy()) throw new InvalidOperationException("Filament can only be changed while nothing is printing, or while the print is paused.");
+        object tray = null;
+        string now;
+        lock (gate)
+        {
+            now = J.S(state, "ams.tray_now");
+            if (unit > 0) tray = J.A(state, "ams.ams").Where(u => J.N(u, "id") == unit - 1).SelectMany(u => J.A(u, "tray")).FirstOrDefault(t => J.N(t, "id") == slot - 1);
+        }
+        int at;
+        if (unit < 0)
+        {
+            if (!int.TryParse(now, out at) || at == 255) throw new InvalidOperationException("No filament is loaded.");
+            Command("print", J.O("command", "ams_change_filament", "curr_temp", 210, "tar_temp", 210, "ams_id", at == 254 ? 255 : at / 4, "target", 255, "slot_id", 255));
+            return;
+        }
+        if (tray == null || J.S(tray, "tray_type") == "") throw new ArgumentException("That slot is empty.");
+        var heat = (int)(J.N(tray, "nozzle_temp_min") + J.N(tray, "nozzle_temp_max")) / 2;
+        if (heat < 150 || heat > 300) heat = 210; // a spool with no temperatures set
+        Command("print", J.O("command", "ams_change_filament", "curr_temp", heat, "tar_temp", heat, "ams_id", unit - 1, "target", (unit - 1) * 4 + slot - 1, "slot_id", slot - 1));
+    }
+
+    public void Home()
+    {
+        lock (gate) if (Busy() || J.S(state, "gcode_state") == "PAUSE") throw new InvalidOperationException("The print head can only be sent home while nothing is printing.");
+        if (Can(32)) Command("print", J.O("command", "back_to_center")); else Gcode("G28");
+    }
+
+    // The camera's own checks, switched on or off. Only ones the printer reports.
+    static readonly string[] checks = { "first_layer_inspector", "spaghetti_detector", "buildplate_marker_detector" };
+    public void Check(string name, bool on)
+    {
+        object had, halt;
+        lock (gate) { had = J.Get(state, "xcam." + name); halt = J.Get(state, "xcam.print_halt"); }
+        if (!checks.Contains(name) || !(had is bool)) throw new ArgumentException("This printer does not have that check.");
+        Command("xcam", J.O("command", "xcam_control_set", "module_name", name, "control", on, "print_halt", halt is bool && (bool)halt));
+    }
+
+    public void ClearError()
+    {
+        string task; long error;
+        lock (gate) { task = J.S(state, "subtask_id"); error = (long)J.N(state, "print_error"); }
+        if (error != 0) Command("print", J.O("command", "clean_print_error", "subtask_id", task, "print_error", error));
+    }
+
     // ---------- What the dashboard sees ----------
 
     public object Report() { lock (gate) return J.Parse(J.Text(state)); }
@@ -658,6 +785,12 @@ class BambuPrinter
             d["bed"] = p.ContainsKey("bed_temper") ? Temp(J.N(p, "bed_temper"), J.N(p, "bed_target_temper")) : J.Get(p, "device.bed.info.temp") != null ? Packed(p, "device.bed.info.temp") : null;
             d["chamber"] = p.ContainsKey("chamber_temper") ? Temp(J.N(p, "chamber_temper"), 0) : J.Get(p, "device.ctc.info.temp") != null ? Packed(p, "device.ctc.info.temp") : null;
             d["fans"] = J.O("part", FanPercent(p, "cooling_fan_speed"), "aux", FanPercent(p, "big_fan1_speed"), "chamber", FanPercent(p, "big_fan2_speed"));
+            d["fanList"] = FanList();
+            // Signed controls only: other apps can watch, but most controls are refused until Developer mode is on.
+            d["locked"] = Can(29);
+            d["checks"] = checks.Where(c => J.Get(p, "xcam." + c) is bool).Select(c => (object)J.O("name", c, "on", J.B(p, "xcam." + c))).ToArray();
+            var lapse = J.S(p, "ipcam.timelapse");
+            d["timelapse"] = lapse == "enable" ? true : lapse == "disable" ? (object)false : null;
             d["light"] = J.A(p, "lights_report").Any(l => J.S(l, "node").StartsWith("chamber_light") && J.S(l, "mode") == "on");
             d["hasLight"] = J.A(p, "lights_report").Any(l => J.S(l, "node").StartsWith("chamber_light"));
             d["wifi"] = J.S(p, "wifi_signal");

@@ -159,7 +159,8 @@ static class NanoleafApp
 partial class LightService : Service // its sleep timer and saved looks are in LightLooks.cs
 {
     const int Port = 16021;
-    const string Usb = "usb";
+    const string Usb = "usb", Refused = "It was reset, so pair it again in Connections";
+    volatile HashSet<string> refusing = new HashSet<string>(); // ids of lights that turned our key down: they can be paired again
     static readonly string[] strip = { "vid_37fa&pid_8202", "vid_37fa&pid_8201" };
     readonly object gate = new object(), usbGate = new object();
     List<object> saved; // { id, ip, token, name, room }, stored encrypted; lights in one room act as one
@@ -258,26 +259,34 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         }
     }
 
+    object ReadLamp(object d)
+    {
+        try
+        {
+            var s = J.Parse(Web.Send("GET", Base(d), null, "application/json", null, 2500));
+            if (J.S(s, "serialNo") != "") lock (direct) direct.Add(J.S(s, "serialNo"));
+            return J.O("id", J.S(d, "id"), "room", J.S(d, "room"), "group", RoomId(d), "name", J.S(d, "name"), "on", J.B(s, "state.on.value"), "brightness", J.N(s, "state.brightness.value"),
+                "effect", J.S(s, "effects.select"), "effects", J.A(s, "effects.effectsList").Length, "offline", false, "serial", J.S(s, "serialNo"));
+        }
+        catch (Exception e)
+        {
+            // Reset or set up again (for Matter, say), a light forgets every key it gave out: it answers, and refuses ours.
+            var f = e as HttpFail;
+            return J.O("id", J.S(d, "id"), "room", J.S(d, "room"), "group", RoomId(d), "name", J.S(d, "name"), "offline", true, "problem", f != null && (f.Status == 401 || f.Status == 403) ? Refused : "");
+        }
+    }
+
     protected override object Read()
     {
-        var lamps = Saved.Select(d => Task.Run(() =>
-        {
-            try
-            {
-                var s = J.Parse(Web.Send("GET", Base(d), null, "application/json", null, 2500));
-                if (J.S(s, "serialNo") != "") lock (direct) direct.Add(J.S(s, "serialNo"));
-                return J.O("id", J.S(d, "id"), "room", J.S(d, "room"), "group", RoomId(d), "name", J.S(d, "name"), "on", J.B(s, "state.on.value"), "brightness", J.N(s, "state.brightness.value"),
-                    "effect", J.S(s, "effects.select"), "effects", J.A(s, "effects.effectsList").Length, "offline", false, "serial", J.S(s, "serialNo"));
-            }
-            catch (Exception) { return J.O("id", J.S(d, "id"), "room", J.S(d, "room"), "group", RoomId(d), "name", J.S(d, "name"), "offline", true); }
-        })).ToArray().Select(t => t.Result).ToArray();
+        var lamps = Saved.Select(d => Task.Run(() => ReadLamp(d))).ToArray().Select(t => t.Result).ToArray();
 
         // Remember each light's serial number, so a moved light is never mistaken for another.
         var serials = lamps.Where(l => J.S(l, "serial") != "").ToDictionary(l => J.S(l, "id"), l => J.S(l, "serial"));
         if (Saved.Any(s => J.S(s, "serial") == "" && serials.ContainsKey(J.S(s, "id"))))
             Save(Saved.Select(s => J.S(s, "serial") == "" && serials.ContainsKey(J.S(s, "id")) ? With(s, "serial", serials[J.S(s, "id")]) : s));
 
-        var lost = lamps.FirstOrDefault(l => J.B(l, "offline"));
+        refusing = new HashSet<string>(lamps.Where(l => J.S(l, "problem") == Refused).Select(l => J.S(l, "id")));
+        var lost = lamps.FirstOrDefault(l => J.B(l, "offline") && J.S(l, "problem") != Refused);
         if (lost != null && (DateTime.Now - searchedAt).TotalMinutes > 5)
         {
             searchedAt = DateTime.Now;
@@ -566,7 +575,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
     // The only way this service touches Nanoleaf Desktop's window, and only for a tap. Tests give their own.
     internal static Action<string, bool> WindowSet = NanoleafWindow.Set;
 
-    static readonly HashSet<string> setsLights = new HashSet<string> { "power", "brightness", "color", "effect", "flash", "playlist" };
+    static readonly HashSet<string> setsLights = new HashSet<string> { "power", "brightness", "color", "effect", "sharedScene", "flash", "playlist" };
 
     // Nobody tapped (a rule, a timer, something going back by itself): the lights an action names that only change through
     // Nanoleaf Desktop's window are left alone, as that window can come to the front, in a game too.
@@ -728,7 +737,9 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         var pcRoom = strip == null ? "Desk" : J.S(strip, "room");
         var desk = appDevices.Where(d => J.S(d, "room") == pcRoom).Select(d => new { d, why = WhyNot(d) }).Where(p => p.why != "")
             .Select(p => (object)J.O("name", J.S(p.d, "name"), "why", p.why)).ToArray();
-        var pc = J.O("on", pcOn, "mode", mirror == null ? "" : J.S(mirror, "mode"), "problem", mirror == null ? (appRunning ? "" : "Nanoleaf Desktop is closed") : J.S(mirror, "problem"), "room", pcRoom, "left", desk);
+        bool pcOpening, tvOpening; string pcSaid, tvSaid;
+        lock (opening) { pcOpening = opening.ContainsKey("pc"); tvOpening = opening.ContainsKey("tv"); openSaid.TryGetValue("pc", out pcSaid); openSaid.TryGetValue("tv", out tvSaid); }
+        var pc = J.O("opening", pcOpening, "said", pcSaid ?? "", "on", pcOn, "mode", mirror == null ? "" : J.S(mirror, "mode"), "problem", mirror == null ? (appRunning ? "" : "Nanoleaf Desktop is closed") : J.S(mirror, "problem"), "room", pcRoom, "left", desk);
         var tv = TvControllers().Select(c =>
         {
             var answering = Answers(c);
@@ -738,7 +749,56 @@ partial class LightService : Service // its sleep timer and saved looks are in L
                 "problem", answering ? "" : J.S(c, "name") + " is not answering in Nanoleaf Desktop. Check it is on the same network as this PC.",
                 "left", TvLeftOut(J.S(c, "room"), c));
         }).ToArray();
-        return J.O("pc", pc, "tv", tv, "tvMode", SyncMode(s), "tvStarted", s.ContainsKey("before"));
+        return J.O("pc", pc, "tv", tv, "tvMode", SyncMode(s), "tvStarted", s.ContainsKey("before"), "tvOpening", tvOpening, "tvSaid", tvSaid ?? "");
+    }
+
+    // Asked for while Nanoleaf Desktop is closed: it is opened once, and each sync starts as soon as the app takes it.
+    // It answers before it has found its lights, so a refusal is tried again until the time is up.
+    readonly Dictionary<string, Func<object>> opening = new Dictionary<string, Func<object>>(); // "pc" or "tv": how to start it
+    readonly Dictionary<string, string> openSaid = new Dictionary<string, string>(); // why the last one did not start
+    internal static Action OpenApp = () => Program.Services["apps"].Do("launch", J.O("app", "nanoleaf"));
+    internal static int OpenSeconds = 75, OpenEvery = 2000;
+    DateTime openUntil;
+
+    // True when the app was closed and this is now being waited for (or, for off, no longer is).
+    bool WhenOpen(string which, bool on, Func<object> start)
+    {
+        lock (opening) { openSaid.Remove(which); if (!on) return opening.Remove(which); }
+        ReadMirror();
+        if (mirror != null) return false;
+        OpenApp(); // says so when it is not installed
+        lock (opening)
+        {
+            openUntil = DateTime.UtcNow.AddSeconds(OpenSeconds);
+            opening[which] = start;
+            if (opening.Count > 1) return true; // the wait below is already running
+        }
+        new Thread(() =>
+        {
+            while (true)
+            {
+                Thread.Sleep(OpenEvery);
+                KeyValuePair<string, Func<object>>[] todo;
+                lock (opening) { if (opening.Count == 0) return; todo = opening.ToArray(); }
+                foreach (var t in todo)
+                {
+                    string why = "";
+                    bool done = true;
+                    try { var r = t.Value(); if (r != null) why = string.Join(". ", J.A(r, "failed")); }
+                    catch (Exception e) { why = e.Message.Replace("Nanoleaf app: ", ""); done = false; }
+                    lock (opening)
+                    {
+                        if (!opening.ContainsKey(t.Key) || (!done && DateTime.UtcNow < openUntil)) continue;
+                        opening.Remove(t.Key);
+                        if (why != "") openSaid[t.Key] = why;
+                    }
+                    Log.Write("screen sync " + t.Key + " after opening Nanoleaf Desktop: " + (why == "" ? "started" : why));
+                    Refresh();
+                }
+            }
+        }) { IsBackground = true, Name = "nanoleaf-open" }.Start();
+        Refresh();
+        return true;
     }
 
     // Starts or stops one of the two. A light that fails is named; the rest still happen.
@@ -1399,7 +1459,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
     {
         var found = Mdns.Find("_nanoleafapi._tcp.local");
         foreach (var o in Lan.Open(Lan.Hosts(), Port)) if (!found.ContainsKey(o.Key)) found[o.Key] = o.Key;
-        return found.Where(f => !Saved.Any(s => J.S(s, "ip") == f.Key)).ToDictionary(f => f.Key, f => f.Value);
+        return found.Where(f => !Saved.Any(s => J.S(s, "ip") == f.Key && !refusing.Contains(J.S(s, "id")))).ToDictionary(f => f.Key, f => f.Value);
     }
 
     void Pair(string ip, string known)
@@ -1414,6 +1474,9 @@ partial class LightService : Service // its sleep timer and saved looks are in L
             if (J.S(info, "model") == "NL75K4") fresh["room"] = "Downlights";
         }
         catch (Exception e) { Log.Write("light details: " + e.Message); }
+        // Paired again: it keeps its place on every tile, its name and its room.
+        var before = Saved.FirstOrDefault(s => J.S(s, "ip") == ip);
+        if (before != null) foreach (var k in new[] { "id", "name", "room" }) fresh[k] = J.S(before, k);
         lock (gate) Save(Saved.Where(s => J.S(s, "ip") != ip).Concat(new object[] { fresh }));
         Log.Write("paired light " + fresh["name"]);
     }
@@ -1433,6 +1496,43 @@ partial class LightService : Service // its sleep timer and saved looks are in L
             if (joined.Length > 0) { waiting = left.Values.OrderBy(n => n).ToArray(); Refresh(); }
             Thread.Sleep(3000);
         }
+    }
+
+    bool Meant(object lamp, string id) { return id == "" || J.S(lamp, "id") == id || RoomId(lamp) == id || SameRoom(id, LampRoom(lamp)); }
+
+    static object AskScene(object lamp, object what) { return J.Parse(Web.Send("PUT", Base(lamp) + "effects", J.Text(J.O("write", what)), "application/json", null, 5000)); }
+
+    // Scenes on the other Wi-Fi lights that these could play too. Not ones painted panel by panel, which only fit their own
+    // light, and not ones that follow music, which need that light's microphone.
+    object[] SharedScenes(string id)
+    {
+        return Saved.Where(d => !Meant(d, id) && !refusing.Contains(J.S(d, "id"))).Select(d => Task.Run(() =>
+        {
+            try
+            {
+                return J.A(AskScene(d, J.O("command", "requestAll")), "animations")
+                    .Where(x => J.S(x, "animName") != "" && !new[] { "static", "custom", "solid", "extControl" }.Contains(J.S(x, "animType")) && J.S(x, "pluginType") != "rhythm")
+                    .Select(x => (object)J.O("from", J.S(d, "id"), "light", J.S(d, "name"), "name", J.S(x, "animName"))).ToArray();
+            }
+            catch (Exception) { return new object[0]; } // that light is off or has none
+        })).ToArray().SelectMany(t => t.Result).GroupBy(x => J.S(x, "name")).Select(g => g.First()).ToArray();
+    }
+
+    // Shown, not saved: the lights play it until something else is chosen, and keep nothing.
+    void PlayShared(string id, string from, string name)
+    {
+        var source = Saved.FirstOrDefault(d => J.S(d, "id") == from);
+        if (source == null) throw new InvalidOperationException("The light that scene is on is no longer here.");
+        var scene = AskScene(source, J.O("command", "request", "animName", name)) as Dictionary<string, object>;
+        if (scene == null || J.S(scene, "animType") == "") throw new InvalidOperationException("That scene is no longer on " + J.S(source, "name") + ".");
+        scene["command"] = "display";
+        var refused = new System.Collections.Concurrent.ConcurrentBag<string>();
+        Each(id, d =>
+        {
+            try { State(d, J.O("on", J.O("value", true))); AskScene(d, scene); }
+            catch (HttpFail f) { Log.Write("lights: a shared scene was refused, HTTP " + f.Status); refused.Add(J.S(d, "name")); }
+        }, () => { });
+        if (refused.Count > 0) throw new InvalidOperationException("Can't play this scene: " + string.Join(", ", refused.OrderBy(n => n)) + ".");
     }
 
     static void State(object d, object state) { Web.Send("PUT", Base(d) + "state", J.Text(state)); }
@@ -1511,6 +1611,8 @@ partial class LightService : Service // its sleep timer and saved looks are in L
                 }
                 var now = J.Parse(Web.Send("GET", Base(lamp1), null, "application/json", null, 4000));
                 return J.A(now, "effects.effectsList").Select(e => J.O("name", e, "active", J.S(now, "effects.select") == (string)e)).ToArray();
+            case "sharedScenes": return SharedScenes(id);
+            case "sharedScene": PlayShared(id, J.S(a, "from"), J.S(a, "name")); return null;
             case "effect":
                 Each(id, d => Web.Send("PUT", Base(d) + "effects", J.Text(J.O("select", J.S(a, "name")))), () => { });
                 var players = Reachable(AppChosen(id)).Where(d => J.B(d, "scenes")).ToArray();
@@ -1520,8 +1622,12 @@ partial class LightService : Service // its sleep timer and saved looks are in L
                     if (id != "") NanoleafApp.Check(played);
                 }
                 return null;
-            case "mirror": Mirror(J.B(a, "value"), J.S(a, "mode")); return null;
-            case "screenSync": return ScreenSync(J.S(a, "which") == "" ? "pc" : J.S(a, "which"), J.B(a, "value"));
+            case "mirror":
+                if (!WhenOpen("pc", J.B(a, "value"), () => { Mirror(true, J.S(a, "mode")); return null; })) Mirror(J.B(a, "value"), J.S(a, "mode"));
+                return null;
+            case "screenSync":
+                var which = J.S(a, "which") == "" ? "pc" : J.S(a, "which");
+                return WhenOpen(which, J.B(a, "value"), () => ScreenSync(which, true)) ? null : ScreenSync(which, J.B(a, "value"));
             case "tvMode": TvMode(a); return null;
             case "find":
                 return Unpaired().Select(f => J.O("ip", f.Key, "name", f.Value)).ToArray();

@@ -184,3 +184,9 @@ Aurora Peaks uses no outside art.
 
 ## Night In keyboard skin
 Original SVG art drawn for this app. The brand stickers on the fridge are used with permission of their owners: Static Labz, Static Sift, Humboldt Hash, Snobs, Lilacs, Chosen, Heads x Wizard Trees, Melt the Wrld, Six Star Flavor Duos, Terp City, Building Bridges, Mr Gas Labz (lettering only), Tea Time, Bassy Taffy. The Elements name on the TV is used with permission. These names belong to their owners and are not covered by this app's licence.
+
+## Pear Desktop
+
+The way TileDock's own YouTube Music player adds, moves, removes and jumps to songs in the queue (`companion\ytm-page.js`)
+follows Pear Desktop (https://github.com/pear-devs/pear-desktop), MIT License, copyright (c) its contributors. No files
+of it are included.

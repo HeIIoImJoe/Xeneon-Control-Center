@@ -85,8 +85,17 @@ class DiscordService : Service
     volatile bool voiceStale = true;
     readonly Stopwatch voiceAge = Stopwatch.StartNew();
 
+    // "Listening to" on the person's own profile (YtmWeb.cs); null takes it off. Only while the Discord tile has it connected.
+    static DiscordService one;
+    public static void Activity(object activity)
+    {
+        var d = one;
+        if (d != null && d.signedIn) d.Ask("SET_ACTIVITY", J.O("pid", Process.GetCurrentProcess().Id, "activity", activity));
+    }
+
     public DiscordService() : base("discord", 1000)
     {
+        one = this;
         try
         {
             if (File.Exists(dmFile))

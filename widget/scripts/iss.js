@@ -269,7 +269,7 @@ function worldAlert(kind, a) {
   alertLater(box, close, a.ms || 30000);
 }
 
-// Settings, Your location: a town looked up by the companion (Open-Meteo's place search), kept as S.config.home.
+// Your location, in the settings of the tiles that use it: a town looked up by the companion (Open-Meteo's place search), kept as S.config.home.
 // Used by ISS passes, earthquake alerts and World Watch. Only the place's name and position are kept.
 function worldHomeField(changed) {
   const now = h('span.sub'), input = h('input', { type: 'text', placeholder: 'Town or city' }), list = h('div.wmPlaces');
@@ -288,7 +288,7 @@ function worldHomeField(changed) {
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
   show();
-  return h('div.field.wide.wmHome', null, h('span', null, 'Your location (for ISS passes and earthquake alerts, shared by these tiles)'), now,
+  return h('div.field.wide.wmHome', null, h('span', null, 'Your location (shared by ISS Tracker, Live Earthquakes and World Watch; stays on this PC)'), now,
     h('div.wmHomeRow', null, input, h('button.pill', { onclick: search }, h('span', null, 'Find')),
       h('button.pill.quiet', { onclick: () => { delete S.config.home; save(); show(); } }, h('span', null, 'Clear'))), list);
 }

@@ -594,6 +594,7 @@ function openTile(tile) {
     if (TYPES[t.type].fields.length || TYPES[t.type].form || sounds) body.append(section('Settings'));
     if (TYPES[t.type].form) TYPES[t.type].form(t, body, commit); // a plugin's own settings (plugins.js)
     for (const f of TYPES[t.type].fields) body.append(...[field(t, f, commit)].filter(Boolean));
+    if (['issTracker', 'liveQuakes', 'worldwatch'].includes(t.type)) body.append(worldHomeField()); // iss.js
     if (sounds) body.append(h('div.field.wide', null, h('div.chips', null, h('button', { onclick: () => openSounds(app) }, icon('bell'), 'Alert sounds for ' + app))));
     // Its look and behaviour: colours, background, layout, what shows, taps, refresh (looks.js).
     body.append(section('Look and behaviour', lookIsSet(t) ? 'Customised' : 'Follows the theme'));
@@ -637,17 +638,20 @@ function openLook() {
     add([['accent', 'Highlight', 'color', t.accent], ['bg', 'Background', 'color', t.bg], ['tile', 'Tiles', 'color', t.tile], ['text', 'Text', 'color', t.text]]);
     body.append(section('Tiles and text'));
     add([
-      ['opacity', 'Tile opacity', 'range', [20, 100]], ['gap', 'Spacing', 'range', [2, 24]], ['radius', 'Corners', 'range', [0, 42]], ['scale', 'Text size', 'range', [80, 140]],
+      ['opacity', 'Tile opacity', 'range', [0, 100]], ['gap', 'Spacing', 'range', [2, 24]], ['radius', 'Corners', 'range', [0, 42]], ['scale', 'Text size', 'range', [80, 140]],
       ['depth', 'Depth', 'select', () => depthChoices(t)], // themes.js
+      ['sheet', 'Menu background', 'select', () => SHEET_LOOKS],
       ['font', 'Font', 'select', () => ['Segoe UI Variable Text', 'Bahnschrift', 'Cascadia Mono', 'Consolas', 'Candara', 'Corbel', 'Trebuchet MS', 'Verdana', 'Georgia', 'Segoe Print'].map((f) => [f, f.replace(' Variable Text', '')])],
       ['glow', 'Glowing tiles (a soft glow in the highlight colour)', 'check'],
       ['gradient', 'Tinted tiles (a wash of the highlight colour)', 'check'],
       ['calm', 'Less movement (turns off animations)', 'check']
     ]);
     idleSettings(body);
-    if (typeof worldHomeField === 'function') body.append(section('Your location', 'For ISS passes and nearby earthquakes. Stays on this PC.'), worldHomeField()); // iss.js
   });
 }
+
+// What sub menus and pop-up lists are filled with; drawn by main.css from data-sheet.
+const SHEET_LOOKS = [['', 'Solid'], ['glass', 'Glass (blurs what is behind)'], ['clear', 'See-through'], ['tint', 'Tinted with the highlight colour'], ['black', 'Black']];
 
 // The idle screen (idle.js) and its screensavers (screensavers.js): dimmed, moving a few pixels each minute, against OLED burn-in.
 function idleSettings(body) {

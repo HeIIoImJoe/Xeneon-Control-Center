@@ -89,7 +89,7 @@ partial class CenterpieceService
     {
         ThreadPool.QueueUserWorkItem(_ =>
         {
-            try { var s = Svc(service); if (s != null) s.Do(action, args); }
+            try { var s = Svc(service); if (s != null) { s.Do(action, args); s.Refresh(); } }
             catch (Exception e) { Log.Write("centerpiece overlay: " + service + " " + action + ": " + e.Message); }
             Thread.Sleep(300); ovForce = true; ovWake.Set();
         });

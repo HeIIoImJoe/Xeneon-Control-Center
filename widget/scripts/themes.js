@@ -174,10 +174,11 @@ function styleSection(body, t) {
 
 // Depth with a pack on: the pack draws its own edges, so the choice is those or Glass.
 function depthChoices(t) {
-  const all = [['flat', 'Flat'], ['soft', 'Soft'], ['raised', 'Raised'], ['outline', 'Outline'], ['glass', 'Glass (best over a background image)']];
+  const all = [['flat', 'Flat'], ['soft', 'Soft'], ['raised', 'Raised'], ['outline', 'Outline'], ['none', 'No outline (borderless)'], ['glass', 'Glass (best over a background image)']];
   const p = stylePack(t.style);
   if (!p) return all;
   const list = p.look.depth === 'glass' ? [['glass', 'Glass (the theme\'s own)'], ['flat', 'Solid tiles']] : [[p.look.depth, 'The theme\'s own edges'], ['glass', 'Glass (best over a background image)']];
+  list.push(['none', 'No outline (borderless)']);
   // A depth from elsewhere (a layout pack, an older layout) stays choosable, so the field shows what is saved.
   if (t.depth && !list.some(([v]) => v === t.depth)) list.push((all.find(([v]) => v === t.depth) || [t.depth, t.depth]).slice());
   return list;

@@ -113,6 +113,8 @@ class SoundService : Service
     [DllImport("winmm.dll")] static extern int waveOutReset(IntPtr handle);
     [DllImport("winmm.dll")] static extern int waveOutClose(IntPtr handle);
 
+    public static bool Connected(string endpoint) { return WaveIndex(endpoint) >= 0; }
+
     // The old wave-out number of a speaker, found by its Windows endpoint id (the same id the audio tile lists).
     static int WaveIndex(string endpoint)
     {

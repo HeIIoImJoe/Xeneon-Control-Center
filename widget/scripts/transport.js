@@ -675,14 +675,16 @@ TYPES.busStop = {
 
 const trTrips = (d, t) => { const x = tfData(d); const all = (x && x.trips) || []; return t && t.trip ? [t.trip, t.trip2].map((id) => all.find((r) => r.id === id)).filter((r, i, l) => r && l.indexOf(r) === i) : all; };
 const trProvider = { google: 'Google, live traffic', tomtom: 'TomTom, live traffic', ors: 'OpenRouteService, no traffic' };
-const trTripLine = (r) => (r.mins < 0 ? '' : r.usual > 0 && r.mins - r.usual >= 2 ? 'usually ' + r.usual + ' min, +' + (r.mins - r.usual) + ' now' : r.usual > 0 ? 'about usual' : '');
+const trTripLine = (r) => (r.mins < 0 ? '' : r.usual > 0 && r.mins - r.usual >= 2 ? 'usually ' + r.usual + ' min, +' + (r.mins - r.usual) + (trTripOld(r) ? ' then' : ' now') : r.usual > 0 ? 'about usual' : '');
 
 // What holds the drive up, where the route service says (TomTom does, Google does not).
 const trWhy = (r) => (r.why || []).map((w) => w.what + ' +' + w.mins + ' min').join(', ');
 
 // A reading too old to call "now": the trip has not been on a screen, or the service stopped answering.
 const trTripOld = (r) => !!r.at && Date.now() - r.at > Math.max(20, ((tfData() || {}).every || 10) * 1.5) * 60000;
-const trTripNote = (r, t) => [trTripOld(r) ? 'checked ' + trClock(r.at) : t && t.arrive && r.mins >= 0 ? 'there ' + trClock(Date.now() + r.mins * 60000) : '', r.leaveBy ? 'leave by ' + trClock(r.leaveBy) : '', trTripLine(r), trWhy(r)].filter(Boolean).join(' · ');
+// With its day, once that is not today.
+const trChecked = (r) => 'checked ' + (new Date(r.at).toDateString() === new Date().toDateString() ? '' : new Date(r.at).toLocaleDateString([], { weekday: 'short' }) + ' ') + trClock(r.at);
+const trTripNote = (r, t) => [trTripOld(r) ? trChecked(r) : t && t.arrive && r.mins >= 0 ? 'there ' + trClock(Date.now() + r.mins * 60000) : '', r.leaveBy ? 'leave by ' + trClock(r.leaveBy) : '', trTripLine(r), trWhy(r)].filter(Boolean).join(' · ');
 
 function trOpen(r, app) { act('traffic', 'open', { id: r.id, app }); toast('Opening ' + (app === 'waze' ? 'Waze' : 'Google Maps') + ' on your PC.'); }
 
@@ -703,7 +705,9 @@ function trQrShow(title, rows) {
 
 // Quiet pills: with several trips, a row of solid accent buttons per trip outshouted the times themselves.
 // Side by side cards on a short tile keep small labels, with "Google" left out (pass-c.css); the title names each in full.
+const trCalculate = (r) => { act('traffic', 'refresh', { id: r.id }); toast('Working out the drive...'); };
 const trTripButtons = (r, t) => h('div.trGo', null,
+  h('button.pill.quiet', { title: 'Calculate the drive now', onclick: (e) => { e.stopPropagation(); trCalculate(r); } }, icon('restart'), h('span', null, 'Calculate')),
   h('button.pill.quiet', { title: 'Open in Waze', onclick: (e) => { e.stopPropagation(); trOpen(r, 'waze'); } }, icon('route'), h('span', null, 'Waze')),
   h('button.pill.quiet', { title: 'Open in Google Maps', onclick: (e) => { e.stopPropagation(); trOpen(r, 'google'); } }, icon('globe'), h('span', null, h('span.trLong', null, 'Google '), 'Maps')),
   h('button.pill.quiet', { title: 'Open on your phone', onclick: (e) => { e.stopPropagation(); if (t && t.phoneApp) trQr(r, t.phoneApp); else trPhoneMenu(r); } }, icon('qr'), h('span', null, 'Phone')));
@@ -731,7 +735,7 @@ function trTripSheet(r) {
   // in the same places on every trip, whatever facts it has.
   const head = r.mins >= 0 ? r.mins + ' min' + (r.km > 0 ? ' · ' + r.km + ' km' : '') + (r.leaveBy ? ' · leave by ' + trClock(r.leaveBy) : '') : r.problem || 'No time yet';
   const note = [r.mins >= 0 ? r.problem : '', trTripLine(r), trWhy(r), r.noTraffic > 0 && r.live ? r.noTraffic + ' min without traffic' : '',
-    r.leaveBy && r.arriveBy ? 'to arrive by ' + r.arriveBy : '', trProvider[r.provider] || '', r.at ? 'checked ' + trClock(r.at) : ''].filter(Boolean).join(' · ');
+    r.leaveBy && r.arriveBy ? 'to arrive by ' + r.arriveBy : '', trProvider[r.provider] || '', r.at ? trChecked(r) : ''].filter(Boolean).join(' · ');
   trInfoSheet(r.name, [
     { heading: head, note },
     { title: 'Open in Waze', sub: 'On your PC', icon: 'route', tap: () => trOpen(r, 'waze') },
@@ -746,7 +750,7 @@ function trTripSheet(r) {
     trFollowIs('trip:' + r.id) ? trFollowRow('trip:' + r.id) : r.live && r.usual > 0 && r.mins > Math.max(r.usual + 2, r.usual * 1.1)
       ? { title: 'Tell me when it clears', sub: x.provider !== 'google' ? 'For up to 3 hours' : ('For 3 hours, at most ' + (Math.floor(180 / (x.every || 10)) + 1) + ' Google checks'), icon: 'bell', tap: () => trFollowStart({ id: 'trip:' + r.id, kind: 'trip', look: r.id, name: r.name, from: r.at, at: 0, walk: 0, until: Date.now() + 3 * 3600000 }) } : null,
     x.provider ? { title: 'Somewhere else from here', sub: 'A place you copied, or one in your calendar', icon: 'pin', tap: () => setTimeout(() => trPlaceSheet(r), 0) } : null,
-    { title: 'Check again now', sub: x.provider === 'google' ? 'Counts as one Google check' : '', icon: 'restart', tap: () => act('traffic', 'refresh', { id: r.id }) }
+    { title: 'Calculate now', sub: x.provider === 'google' ? 'Counts as one Google check' : '', icon: 'restart', tap: () => trCalculate(r) }
   ], 'trTripInfo');
 }
 
@@ -1205,7 +1209,7 @@ function trTrafficCard() {
       h('li', null, 'Under ', trLink('https://console.cloud.google.com/google/maps-apis/credentials', 'Keys & Credentials'), ', choose Create credentials, API key. Restrict it to the Routes API.'),
       h('li', null, 'Paste it below.')),
     keyRow('google', 'Google API key', k.google),
-    h('p.sub', null, 'Each traffic check is one "Compute Routes Pro" call: 5,000 a month are free, then about $10 per 1,000. Checks run every ' + (x.every || 10) + ' minutes, only while a trip shows. This app stops at ' + (x.googleCap || 4500) + ' a month (' + (x.googleCalls || 0) + ' used this month)' + ((x.googleCap || 4500) <= 5000 ? ', so it stays free.' : ': above 5,000, Google charges for each extra check.'))),
+    h('p.sub', null, 'Each traffic check is one "Compute Routes Pro" call: 5,000 a month are free, then about $10 per 1,000. ' + (x.daily ? 'Each trip is checked once a day, and when you tap Calculate.' : 'Checks run every ' + (x.every || 10) + ' minutes, only while a trip shows.') + ' This app stops at ' + (x.googleCap || 4500) + ' a month (' + (x.googleCalls || 0) + ' used this month)' + ((x.googleCap || 4500) <= 5000 ? ', so it stays free.' : ': above 5,000, Google charges for each extra check.'))),
     h('div.trProv', null, h('b', null, 'TomTom (live traffic, no card)'),
     h('ol', null, h('li', null, 'Sign up at ', trLink('https://developer.tomtom.com/user/register', 'developer.tomtom.com'), ' and copy the key from your dashboard.'), h('li', null, 'Paste it below. The free tier is plenty for one panel.')),
     keyRow('tomtom', 'TomTom key', k.tomtom)),
@@ -1213,7 +1217,8 @@ function trTrafficCard() {
     h('ol', null, h('li', null, 'Sign up at ', trLink('https://account.heigit.org/signup', 'openrouteservice.org'), ' and create a key (the free Standard plan).'), h('li', null, 'Paste it below.')),
     keyRow('ors', 'OpenRouteService key', k.ors)),
     setting('provider', 'Use', [['auto', 'The best one with a key'], ['google', 'Google'], ['tomtom', 'TomTom'], ['ors', 'OpenRouteService']], x.choice || 'auto'),
-    setting('every', 'Check every', [['5', '5 minutes'], ['10', '10 minutes'], ['15', '15 minutes'], ['30', '30 minutes']], x.every || 10),
+    setting('every', 'Check each trip', [['1440', 'Once a day, and when you tap Calculate'], ['5', 'Every 5 minutes'], ['10', 'Every 10 minutes'], ['15', 'Every 15 minutes'], ['30', 'Every 30 minutes']], x.daily ? 1440 : x.every || 10),
+    x.daily ? h('label.field', null, h('span', null, 'Daily check from (empty: the first time you look each day, after 05:00)'), h('input', { type: 'time', value: x.dailyAt || '', onchange: async (e) => { await act('traffic', 'settings', { dailyAt: e.target.value }); connRedraw(); } })) : null,
     setting('googleCap', 'Google checks a month, at most', [['1000', '1,000'], ['2500', '2,500'], ['4500', '4,500 (stays in the free 5,000)'], ['10000', '10,000 (about $50)']], x.googleCap || 4500),
     h('p.sub', null, 'Waze has no public travel-time service, so its button opens the route in Waze instead.'),
     trTripForm());

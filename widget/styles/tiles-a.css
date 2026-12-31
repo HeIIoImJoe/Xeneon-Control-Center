@@ -34,7 +34,10 @@
 .playerPick { display: flex; gap: 6px; margin-bottom: 6px; }
 .playerPick:empty { display: none; }
 .playerPick .tileChip { height: 34px; padding: 0 12px; }
-.media > .mediaVol { position: absolute; right: 16px; top: 16px; bottom: 16px; width: 64px; }
+/* Below the top bar where it hangs over the tile, like the rest of the tile (core.js --notch-push). */
+.media > .mediaVol { position: absolute; right: 16px; top: max(16px, var(--notch-push, 0px)); bottom: 16px; width: 64px; border-radius: 24px; background: var(--line); }
+.media > .mediaVol .face { padding-inline: 2px; }
+.media > .mediaVol .label { max-width: 100%; font-size: 0.8em; }
 #grid > .tile.media.withVol:not(.short):not(.tall) { padding-right: 100px; }
 .tile.media:is(.short, .tall) > .mediaVol, .tile.media[data-variant] > .mediaVol { display: none; }
 .media:not(.withVol) > .mediaVol { display: none; }

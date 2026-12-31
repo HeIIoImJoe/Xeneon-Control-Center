@@ -41,7 +41,7 @@ function stPopOut(p, name, video) {
 }
 
 // The signed-in window (companion StreamsWeb.cs): Twitch, Kick or YouTube in an Edge window of its own over the panel,
-// whose sign-ins stay. The panel's own browser forgets every sign-in when it closes, so an 18+ stream, which asks for
+// whose sign-ins stay. The players in the panel cannot sign in (see stFrame), so an 18+ stream, which asks for
 // one, plays there instead.
 async function stSignedIn(p, name, video) {
   if (await act('streams', 'webOpen', { url: stUrl(p, name, video) }) === undefined) return;
@@ -158,9 +158,10 @@ const stPlayerSrc = (p, name, opts) => ST_PLAYER + '/stream.html?p=' + p + '&c='
 // Sandboxed, and the sites' players inside inherit it: no pop-ups and no navigating the panel away. The panel is an Edge
 // kiosk, which opens any pop-up in its own single window: Twitch's "Log in" on an 18+ stream replaced the whole panel
 // with Twitch's sign-in page, with no way back on the touchscreen. Without allow-storage-access-by-user-activation the
-// players' storage-access request is refused quietly instead of asking every time (the kiosk forgets the answer anyway).
+// players' storage-access request is refused quietly instead of asking every time.
 // Sign-ins happen in the signed-in window (stSignedIn) instead.
 function stFrame(src) {
+  speakerApply(); // the streams' speaker, once the player is on the page (speakers.js)
   return h('iframe.stFrame', { src, sandbox: 'allow-scripts allow-same-origin allow-presentation', allow: 'autoplay; fullscreen; encrypted-media', allowFullscreen: true, referrerPolicy: 'strict-origin-when-cross-origin' });
 }
 
@@ -226,7 +227,7 @@ function stWatch(e) {
   if (stNeedsSignIn(e)) {
     // Not yet: our own card, rather than Twitch's sign-in gate, which the panel cannot keep a sign-in for.
     stage.append(h('div.stCannot', null, h('b', null, '18+ stream: sign in once to watch'),
-      h('span.sub', null, 'Twitch asks you to sign in for 18+ streams. The panel forgets sign-ins when it closes, so sign in once in the signed-in window, which keeps it: it opens over the panel, with the stream and its chat.'),
+      h('span.sub', null, 'Twitch asks you to sign in for 18+ streams. The panel itself cannot sign in, so sign in once in the signed-in window, which keeps it: it opens over the panel, with the stream and its chat.'),
       h('div.step', null, h('button.pill', { onclick: () => { leave(); stSignedIn(p, name, video); } }, icon('person'), h('span', null, 'Sign in in the Twitch window')),
         h('button.pill.quiet', { onclick: () => stPopOut(p, name) }, icon('open'), h('span', null, 'Pop out to your browser')))));
     top.append(h('span.stGrow'), out);
@@ -246,7 +247,7 @@ function stWatch(e) {
     };
     controls = stControls(p, frame, muted, failed);
     stage.append(frame);
-    top.append(h('span.stGrow'), ...controls.nodes, chatBtn, signed, out);
+    top.append(h('span.stGrow'), ...controls.nodes, speakerButton('streams'), chatBtn, signed, out);
   } else {
     stage.append(h('div.stCannot', null, h('b', null, 'Twitch plays on the panel only in its own window'),
       h('span.sub', null, 'Inside iCUE the panel is a local file, and Twitch\'s player accepts only web pages. Pop it out to watch in your PC\'s browser, or use the panel without iCUE (tray menu, Choose how to use it).'),
@@ -1084,7 +1085,7 @@ TYPES.streamsplayer = {
         return fill();
       }
       if (stNeedsSignIn(p)) {
-        box.replaceChildren(say(name + ' is an 18+ stream', 'Twitch asks you to sign in to watch it, and the panel forgets sign-ins when it closes. The signed-in window keeps yours.', button('person', 'Watch in the signed-in window', () => stSignedIn(p.p, p.name))));
+        box.replaceChildren(say(name + ' is an 18+ stream', 'Twitch asks you to sign in to watch it, and the panel itself cannot sign in. The signed-in window keeps yours.', button('person', 'Watch in the signed-in window', () => stSignedIn(p.p, p.name))));
         return fill();
       }
       if (!stCanEmbed(p.p)) {
@@ -1108,7 +1109,7 @@ TYPES.streamsplayer = {
         controls.listen();
         // Pause takes the player off the page, so it uses no internet or graphics; Play picks the stream up live.
         const pause = h('button.round', { 'aria-label': 'Pause', onclick: () => { stPaused.set(t.id, idOf(p)); rest(); } }, icon('pause'));
-        fill(pause, ...controls.nodes, big);
+        fill(pause, ...controls.nodes, speakerButton('streams', true), big);
       };
       if (stPaused.get(t.id) === idOf(p)) return rest();
       stPaused.delete(t.id);
@@ -1217,7 +1218,7 @@ function streamsCard() {
     h('p', null, 'The key stays on this PC, encrypted for your Windows account.'));
   const web = s.web || {};
   const webBox = h('div.card', null, h('b', null, 'Signed-in window' + (web.open ? ': open' : '')),
-    h('p', null, 'The panel\'s own browser forgets every sign-in when it closes, so 18+ streams (Twitch asks you to sign in for them) open in a window of their own over the panel instead. Sign in there once, yourself; it stays signed in. Each stream\'s player also has a Signed in button for any stream that asks you to sign in.'),
+    h('p', null, 'The panel itself cannot sign in to these sites, so 18+ streams (Twitch asks you to sign in for them) open in a window of their own over the panel instead. Sign in there once, yourself; it stays signed in. Each stream\'s player also has a Signed in button for any stream that asks you to sign in.'),
     web.edge === false ? h('p', null, 'It needs Microsoft Edge, which is not installed.') : h('div.step', null,
       h('button', { onclick: () => stSignedIn('twitch', 'login') }, 'Sign in to Twitch'),
       h('button', { onclick: async () => { if (await act('streams', 'webOpen', { url: 'https://kick.com/' }) !== undefined) toast('Kick opened in the signed-in window.'); } }, 'Open Kick'),

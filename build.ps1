@@ -21,7 +21,7 @@ if (-not $interop) { throw "System.Runtime.InteropServices.WindowsRuntime.dll wa
 $refs = @("$net\System.Runtime.WindowsRuntime.dll", $runtime.FullName, $interop.FullName, 'System.Web.Extensions.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll', 'System.Management.dll', 'System.Security.dll', 'System.IO.Compression.dll', 'System.IO.Compression.FileSystem.dll',"$net\WPF\PresentationCore.dll", "$net\WPF\WindowsBase.dll", "$net\WPF\UIAutomationClient.dll", "$net\WPF\UIAutomationTypes.dll", 'System.Xaml.dll') +
   ('Foundation', 'Media', 'Devices', 'Networking', 'Storage', 'System', 'Security', 'UI', 'ApplicationModel', 'Gaming' | ForEach-Object { "$meta\Windows.$_.winmd" })
 # scrapers.json (what the food and parcel readers look for) is built in as the fallback; see companion\Scrapers.cs.
-$options = @('/nologo', '/target:winexe', '/platform:x64', '/optimize+', "/out:$exe", "/resource:$root\companion\scrapers.json,scrapers.json") + ($refs | ForEach-Object { "/r:$_" }) + "$root\companion\*.cs"
+$options = @('/nologo', '/target:winexe', '/platform:x64', '/optimize+', "/out:$exe", "/resource:$root\companion\scrapers.json,scrapers.json", "/resource:$root\companion\ytm-page.js,ytm-page.js") + ($refs | ForEach-Object { "/r:$_" }) + "$root\companion\*.cs"
 # The version goes into the program's file properties, which code signing checks.
 $appVersion = (Get-Content "$root\widget\manifest.json" -Raw | ConvertFrom-Json).version
 $versionFile = Join-Path $env:TEMP "xcc-version-$appVersion.cs"

@@ -9,8 +9,9 @@ using System.Text.RegularExpressions;
 using System.Threading;
 
 // ---------- Driving time (service "traffic") ----------
-// Pinned trips (home to work and the like) with a driving time read every 5 to 10 minutes, only while a trip tile or
-// bar part is on a screen: the trips it shows, and those a Trip time tile has pop-ups on for. Live traffic comes from Google's Routes API (your own key, billing on) or TomTom's free tier;
+// Pinned trips (home to work and the like) with a driving time. Google allows few checks, so with it each trip is read once
+// a day (at the first look of the day, or from a chosen time) and whenever Calculate is tapped; the others every 5 minutes
+// (both can be changed), only while a trip tile or bar part is on a screen: the trips it shows, and those a Trip time tile has pop-ups on for. Live traffic comes from Google's Routes API (your own key, billing on) or TomTom's free tier;
 // without either, OpenRouteService gives a time without traffic. Waze has no public travel-time API, so "Open in Waze"
 // and "Open in Google Maps" open the route on the PC, or on a phone through a QR code.
 //
@@ -32,6 +33,7 @@ class TrafficService : Service
         public double Seconds, NoTraffic, Meters; public bool Live; public string Provider = "", Problem = "";
         public object[] Why = new object[0]; // what holds the drive up (TomTom only): { what, mins }, never where
         public DateTime At = DateTime.MinValue, Tried = DateTime.MinValue;
+        public int Retry; // minutes: the last try got no time (not reached, or over the allowance), so it does not use up the day's one
     }
 
     readonly object gate = new object();
@@ -56,11 +58,20 @@ class TrafficService : Service
         foreach (var p in new[] { "google", "tomtom", "ors" }) if (has(p)) return p;
         return "";
     }
+    const int Day = 1440;
     static int EveryMinutes(string provider)
     {
         var n = (int)J.N(Settings(), "every");
-        if (n < 5 || n > 30) n = provider == "google" ? 10 : 5;
+        if (n != Day && (n < 5 || n > 30)) n = provider == "google" ? Day : 5;
         return n;
+    }
+    // Once a day: whether the last try was before today's turn (from dailyAt, or 05:00: just after midnight is still last night), or yesterday's while today's is to come.
+    internal static bool DayDue(DateTime tried, DateTime now, string dailyAt)
+    {
+        TimeSpan at;
+        if (!TimeSpan.TryParseExact(dailyAt ?? "", @"hh\:mm", CultureInfo.InvariantCulture, out at)) at = TimeSpan.FromHours(5);
+        var turn = now.Date + at;
+        return tried < (now < turn ? turn.AddDays(-1) : turn);
     }
     // Google's monthly cap for this app (calls). Defaults under the 5,000 free Compute Routes Pro calls a month.
     static int GoogleCap() { var n = (int)J.N(Settings(), "googleCap"); return n <= 0 ? 4500 : Math.Min(n, 100000); }
@@ -142,7 +153,7 @@ class TrafficService : Service
         lock (gate)
             foreach (var id in ids)
             {
-                if (follow && (follows.ContainsKey(id) || follows.Count < 12)) follows[id] = DateTime.UtcNow.AddSeconds(150);
+                if (follow && (follows.ContainsKey(id) || follows.Count < 12)) { if (!Following(id)) isNew = true; follows[id] = DateTime.UtcNow.AddSeconds(150); }
                 if (!looks.ContainsKey(id) || looks[id] < DateTime.UtcNow) { isNew = true; if (looks.Count >= 60) looks.Remove(looks.OrderBy(p => p.Value).First().Key); }
                 looks[id] = DateTime.UtcNow.AddSeconds(150);
             }
@@ -162,12 +173,15 @@ class TrafficService : Service
         var list = Trips().ToList();
         LoadHistory();
         int every = EveryMinutes(provider);
+        bool daily = every == Day; var dailyAt = J.S(Settings(), "dailyAt");
+        if (daily) every = 10; // for a drive someone waits for, and how long a time counts as "now"
         // Only while a screen shows a trip (Service.Shown), only trips shown or with pop-ups on, and one trip per turn, so a
         // slow provider never piles up. A failed read is tried again sooner, but not with Google: each one counts there.
         if ((Shown || AlwaysOn) && provider != "")
         {
             var due = list.Where(t => t.From != "" && t.To != "" && (Shown ? Looked(t.Id) || Watched(t) : Following(t.Id))).Select(t => new { t, r = ReadingOf(t.Id) })
-                .Where(x => (DateTime.UtcNow - x.r.Tried).TotalMinutes >= (x.r.Problem != "" && provider != "google" ? Math.Max(2, every / 2) : every) || x.r.Provider != provider)
+                .Where(x => x.r.Provider != provider || (daily && !Following(x.t.Id) ? DayDue(x.r.Tried.ToLocalTime(), DateTime.Now, dailyAt) || (x.r.Retry > 0 && (DateTime.UtcNow - x.r.Tried).TotalMinutes >= x.r.Retry)
+                    : (DateTime.UtcNow - x.r.Tried).TotalMinutes >= (x.r.Problem != "" && provider != "google" ? Math.Max(2, every / 2) : every)))
                 .OrderBy(x => x.r.Tried).FirstOrDefault();
             if (due != null) Measure(due.t, provider);
         }
@@ -190,7 +204,7 @@ class TrafficService : Service
                     "why", r == null ? new object[0] : r.Why,
                     "arriveBy", t.ArriveBy, "days", t.Days, "leaveBy", LeaveBy(t, mins, now));
             }).ToArray();
-        return J.O("provider", provider, "every", every, "trips", shown,
+        return J.O("provider", provider, "every", every, "daily", daily, "dailyAt", dailyAt, "trips", shown,
             "keys", J.O("google", Key("googleRoutesKey") != "", "tomtom", Key("tomtomKey") != "", "ors", Key("orsKey") != ""),
             "googleCalls", googleCalls, "googleCap", GoogleCap(), "choice", J.S(Settings(), "provider") == "" ? "auto" : J.S(Settings(), "provider"));
     }
@@ -253,15 +267,16 @@ class TrafficService : Service
             var x = Ask(t, provider, false)[0];
             lock (gate)
             {
-                r.Seconds = x.Seconds; r.NoTraffic = x.NoTraffic; r.Meters = x.Meters; r.Why = x.Why; r.Live = provider != "ors"; r.Provider = provider; r.Problem = ""; r.At = DateTime.Now;
+                r.Seconds = x.Seconds; r.NoTraffic = x.NoTraffic; r.Meters = x.Meters; r.Why = x.Why; r.Live = provider != "ors"; r.Provider = provider; r.Problem = ""; r.Retry = 0; r.At = DateTime.Now;
             }
             Remember(t.Id, x.Seconds / 60.0);
         }
         catch (Exception e)
         {
-            lock (gate) { r.Problem = Problem(e, t, provider); r.Provider = provider; }
-            Log.Write("traffic: " + ProviderName(provider) + " failed (" + e.GetType().Name + (e is HttpFail ? " " + ((HttpFail)e).Status : "") + ")");
+            lock (gate) { r.Problem = Problem(e, t, provider); r.Provider = provider; r.Retry = e is System.Net.WebException ? 10 : e is HttpFail && ((HttpFail)e).Status == 429 ? 60 : 0; }
+            Log.Write("traffic: " + ProviderName(provider) + " failed (" + e.GetType().Name + (e is HttpFail ? " " + ((HttpFail)e).Status + " " + Regex.Match(((HttpFail)e).Body ?? "", "\"quota_limit\":\\s*\"([A-Za-z]{1,80})\"").Groups[1].Value : "") + ")");
         }
+        SaveHistory();
     }
 
     static string Problem(Exception e, Trip t, string provider)
@@ -519,9 +534,22 @@ class TrafficService : Service
                 var trips_ = J.Get(o, "trips") as IDictionary<string, object>;
                 if (trips_ != null)
                     foreach (var p in trips_) history[p.Key] = TransportWeb.Arr(p.Value).Select(v => Convert.ToDouble(v, CultureInfo.InvariantCulture)).ToList();
+                // The last reading of each trip, so a restart does not use up another check.
+                foreach (var x in J.A(o, "last"))
+                    readings[J.S(x, "id")] = new Reading
+                    {
+                        Seconds = J.N(x, "seconds"), NoTraffic = J.N(x, "noTraffic"), Meters = J.N(x, "meters"), Live = J.B(x, "live"), Provider = J.S(x, "provider"), Problem = J.S(x, "problem"),
+                        Retry = (int)J.N(x, "retry"), At = Time(J.S(x, "at")).ToLocalTime(), Tried = Time(J.S(x, "tried"))
+                    };
             }
             catch (Exception) { }
         }
+    }
+
+    static DateTime Time(string s)
+    {
+        DateTime t;
+        return DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out t) ? t : DateTime.MinValue;
     }
 
     void Remember(string id, double minutes)
@@ -533,7 +561,6 @@ class TrafficService : Service
             h.Add(Math.Round(minutes, 1));
             if (h.Count > 60) h.RemoveRange(0, h.Count - 60);
         }
-        SaveHistory();
     }
 
     void SaveHistory()
@@ -544,6 +571,9 @@ class TrafficService : Service
             if (history == null) return;
             var ids = new HashSet<string>(Trips().Select(t => t.Id));
             text = J.Text(J.O("month", usageMonth, "googleCalls", googleCalls,
+                "last", readings.Where(p => ids.Contains(p.Key) && p.Value.Tried != DateTime.MinValue).Select(p => (object)J.O("id", p.Key, "seconds", p.Value.Seconds, "noTraffic", p.Value.NoTraffic, "meters", p.Value.Meters,
+                    "live", p.Value.Live, "provider", p.Value.Provider, "problem", p.Value.Problem, "retry", p.Value.Retry,
+                    "at", p.Value.At == DateTime.MinValue ? "" : p.Value.At.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture), "tried", p.Value.Tried.ToString("o", CultureInfo.InvariantCulture))).ToArray(),
                 "trips", history.Where(p => ids.Contains(p.Key)).ToDictionary(p => p.Key, p => (object)p.Value.Cast<object>().ToArray())));
         }
         try { File.WriteAllText(HistoryFile, text); } catch (IOException) { }
@@ -574,6 +604,7 @@ class TrafficService : Service
                 var to = Short(J.S(a, "to"), 200);
                 var arrive = J.S(a, "arriveBy").Trim();
                 var days = new string(J.S(a, "days").Where(c => c >= '1' && c <= '7').Distinct().OrderBy(c => c).ToArray());
+                LoadHistory(); // before a trip changes, so its old times cannot come back from the file
                 TimeSpan check;
                 if (arrive != "" && !TimeSpan.TryParseExact(arrive, @"hh\:mm", CultureInfo.InvariantCulture, out check)) throw new ArgumentException("Arrive by is a time like 09:00.");
                 if (from == "" || to == "") throw new ArgumentException("Type where the trip starts and where it ends.");
@@ -601,6 +632,7 @@ class TrafficService : Service
             case "deleteTrip":
             {
                 var id = J.S(a, "id");
+                LoadHistory();
                 lock (gate)
                 {
                     if (Trips() != null && tripsUnreadable) throw new ArgumentException("Your saved trips could not be read, so they are left as they are.");
@@ -629,7 +661,8 @@ class TrafficService : Service
                 var s = Settings();
                 var provider = J.S(a, "provider");
                 if (provider != "") { if (!new[] { "auto", "google", "tomtom", "ors" }.Contains(provider)) throw new ArgumentException("Unknown service."); s["provider"] = provider; }
-                if (J.Get(a, "every") != null) { var n = (int)J.N(a, "every"); if (n < 5 || n > 30) throw new ArgumentException("Every 5 to 30 minutes."); s["every"] = n; }
+                if (J.Get(a, "every") != null) { var n = (int)J.N(a, "every"); if (n != Day && (n < 5 || n > 30)) throw new ArgumentException("Every 5 to 30 minutes, or once a day."); s["every"] = n; }
+                if (J.Get(a, "dailyAt") != null) { var at = J.S(a, "dailyAt"); if (at != "" && !Regex.IsMatch(at, @"^([01]\d|2[0-3]):[0-5]\d$")) throw new ArgumentException("A time like 08:00."); s["dailyAt"] = at; }
                 if (J.Get(a, "googleCap") != null) { var n = (int)J.N(a, "googleCap"); if (n < 100 || n > 100000) throw new ArgumentException("A monthly limit of 100 to 100,000 checks."); s["googleCap"] = n; }
                 Store.SetSecret("trafficSettings", J.Text(s));
                 Refresh();

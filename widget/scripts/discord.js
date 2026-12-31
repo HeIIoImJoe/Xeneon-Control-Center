@@ -158,7 +158,7 @@ function dcChannelOptions(t, s, c) {
     { heading: s.name, note: c.voice ? 'Voice channel' : 'Text channel' },
     dcPinned(t, c.id)
       ? { title: 'Remove the tab', icon: 'remove', tap: () => dcSave(t, () => { t.pins = t.pins.filter((p) => p.id !== c.id); }) }
-      : { title: 'Pin as a tab', sub: c.voice ? 'Tap the tab to join' : 'Shows new messages on the tab', icon: 'pin', tap: () => dcSave(t, () => { t.pins = [...(t.pins || []), pin]; }) },
+      : { title: 'Pin as a tab', sub: c.voice ? 'Tap the tab to join it' : 'Shows new messages on the tab', icon: 'pin', tap: () => dcSave(t, () => { t.pins = [...(t.pins || []), pin]; }) },
     t[def] === c.id
       ? { title: c.voice ? 'Stop using as the default' : 'Stop opening on load', icon: 'remove', tap: () => dcSave(t, () => { delete t[def]; delete t[def + 'Name']; }) }
       : { title: c.voice ? 'Make the default voice channel' : 'Open this chat on load', sub: c.voice ? 'Shown while you are not in voice' : 'The tile starts on this chat', icon: 'star', tap: () => dcSave(t, () => { t[def] = c.id; t[def + 'Name'] = c.name; }) }
@@ -566,6 +566,7 @@ function dcLightbox(items, index, title, opened) {
       const v = h('video', { src: x.url, controls: x.kind === 'video', autoplay: true, loop: x.kind === 'gif', muted: x.kind === 'gif', playsInline: true, preload: 'auto',
         onerror: () => stage.replaceChildren(h('p.problem', null, 'This screen cannot play that video. Use Open on the PC to watch it there.')) });
       if (dcPic(x.thumb)) v.poster = dcPic(x.thumb);
+      if (x.kind === 'video') speakerFor('discord', v); // a GIF has no sound
       stage.replaceChildren(v);
     } else {
       // The full-size copy, else the small one already seen in the list.
@@ -587,7 +588,7 @@ function dcLightbox(items, index, title, opened) {
     prev.hidden = next.hidden = items.length < 2;
   };
   at.node.replaceChildren(h('div.dcLight', null, h('div.sheetTop', null, press('back', 'Back', at.close), h('b', null, title), name,
-    h('button.pill.quiet', { onclick: () => dcLink(items[i].url) }, 'Open on the PC')), h('div.dcLightBody', null, prev, stage, next)));
+    items.some((x) => x.kind === 'video') ? speakerButton('discord') : null, h('button.pill.quiet', { onclick: () => dcLink(items[i].url) }, 'Open on the PC')), h('div.dcLightBody', null, prev, stage, next)));
   show(i);
 }
 
@@ -626,8 +627,8 @@ function dcMedia(m, ctx) {
     parts.push(h('div.dcAudio', null,
       h('div.dcAudioTop', null, icon(a.voice ? 'mic' : 'music'), h('span.dcFileName', null, a.voice ? 'Voice message' : a.name || 'Audio'),
         h('span.sub', null, [a.seconds ? clock(a.seconds) : '', dcSize(a.size)].filter(Boolean).join(', ')),
-        h('button.dcAudioOpen', { 'aria-label': 'Open on the PC', onclick: () => dcLink(a.url) }, icon('download'))),
-      ok ? h('audio', { src: a.url, controls: true, preload: 'none' }) : null));
+        ok ? speakerButton('discord', true) : null, h('button.dcAudioOpen', { 'aria-label': 'Open on the PC', onclick: () => dcLink(a.url) }, icon('download'))),
+      ok ? speakerFor('discord', h('audio', { src: a.url, controls: true, preload: 'none' })) : null));
   }
   if (files.length) parts.push(h('div.dcFiles', null, files.map((x) => h('button.dcFile', { onclick: () => dcLink(x.url) },
     icon(x.kind === 'video' ? 'video' : x.kind === 'image' ? 'picture' : 'file'), h('span', null, h('span.dcFileName', null, x.name || 'File'), h('span.sub', null, dcSize(x.size))), icon('download')))));
@@ -949,6 +950,9 @@ function dcDrawFlags(node, u) {
   node.replaceChildren(...dcFlags(u).map(([name, kind]) => h('span.icon' + (kind ? '.' + kind : ''), null, String.fromCodePoint(ICONS[name]))));
 }
 
+// A pinned channel's button, with the count of its new messages.
+const dcTab = (p, on, count, tap) => h('button' + (on ? '.on' : '') + (p.temp ? '.temp' : ''), { onclick: tap }, icon(p.voice ? 'speaker' : 'chat'), h('span', null, p.name), count ? h('i.badge', null, count > 99 ? '99+' : count) : null);
+
 TYPES.discord = {
   fields: [
     ['look', 'Style', 'select', () => [['standard', 'Standard: like Discord, with tabs and channels'], ['compact', 'Compact: bigger buttons and text, less detail']]],
@@ -1031,14 +1035,12 @@ TYPES.discord = {
       tabs.replaceChildren(...list.map((p) => {
         const count = !p.voice && x.unread && x.unread[p.id];
         const on = p.home ? view === 'voice' : p.voice ? view === 'voice' && homeId === p.id : view === p.id;
-        return h('button' + (on ? '.on' : '') + (p.temp ? '.temp' : ''), {
-          onclick: () => {
-            if (p.home) { dcViews[t.id] = 'voice'; update(); return; }
-            if (p.voice) { dcViews[t.id] = 'voice'; update(); if (!x.channel || x.channel.id !== p.id) act('discord', 'join', { channel: p.id }); return; }
-            if (view === p.id && p.temp) { dcViews[t.id] = 'voice'; update(); return; }
-            dcOpenChat(t, p.id, p.name);
-          }
-        }, icon(p.voice ? 'speaker' : 'chat'), h('span', null, p.name), count ? h('i.badge', null, count > 99 ? '99+' : count) : null);
+        return dcTab(p, on, count, () => {
+          if (p.home) { dcViews[t.id] = 'voice'; update(); return; }
+          if (p.voice) { dcViews[t.id] = 'voice'; update(); if (!x.channel || x.channel.id !== p.id) act('discord', 'join', { channel: p.id }); return; }
+          if (view === p.id && p.temp) { dcViews[t.id] = 'voice'; update(); return; }
+          dcOpenChat(t, p.id, p.name);
+        });
       }));
     };
 
@@ -1221,7 +1223,8 @@ TYPES.discord = {
   }
 };
 
-// A small Discord tile: who is talking, mute, deafen and leave, and the whole tile over the panel on tap.
+// A small Discord tile: who is talking, your pinned channels (tap to join, or to open the chat), mute, deafen and leave,
+// and the whole tile over the panel on tap.
 function dcMini(t, node, spot) {
   node.classList.add('dcMini');
   node.classList.toggle('dcTiny', spot.w <= 2);
@@ -1239,17 +1242,32 @@ function dcMini(t, node, spot) {
   const more = press('full', 'Open the full Discord tile', () => openTileSheet(t, 'Discord'));
   const missedText = h('span'), missed = h('button.dcMissed', { hidden: true, onclick: dcMissedSheet }, icon('bell'), missedText);
   const game = press('game', 'Share your game', dcShareGame);
-  const buttons = h('div.dcControls', null, mic, deaf, game, leave, join, missed, more);
+  const pin = press('pin', 'Pin channels to this tile', () => dcBrowse(t)); // until there is one
+  const buttons = h('div.dcControls', null, mic, deaf, game, leave, join, missed, pin, more);
+  const tabs = h('div.dcTabs' + (spot.h >= 4 ? '.dcTabsTall' : '.hStrip'));
   const showFaces = spot.h >= 3 && spot.w >= 3;
   const openDc = appButton('discord'); // while the Discord app is closed (core.js)
-  node.append(h('button.dcTitle', { onclick: () => openTileSheet(t, 'Discord') }, title, sub), ...(showFaces ? [faces] : []), buttons, openDc);
-  let faceKey = '';
+  node.append(h('button.dcTitle', { onclick: () => openTileSheet(t, 'Discord') }, title, sub), ...(showFaces ? [faces] : []), tabs, buttons, openDc);
+  let faceKey = '', tabKey = '';
   return (d) => {
     const x = d.discord || {}, live = x.status === 'connected';
     openDc.show(live || x.status === 'setup' ? {} : d);
     setText(title, live ? (x.channel ? x.channel.name : 'Not in voice') : 'Discord');
     setText(sub, live ? (x.channel ? (x.users || []).length + ' in channel' : t.defVoiceName ? 'Tap the phone to join ' + t.defVoiceName : 'Tap to open') : x.status === 'setup' ? 'Set up in the editor' : 'Discord is closed');
     buttons.hidden = !live;
+    const pins = live && spot.h >= 2 ? t.pins || [] : [], here = x.channel ? x.channel.id : '';
+    pin.hidden = !!pins.length || !!x.channel || spot.w < 3 || spot.h < 2;
+    tabs.hidden = !pins.length;
+    node.classList.toggle('dcPins', !!pins.length && spot.h < 3); // two cells high: the line under the name makes room
+    const key = JSON.stringify([pins, here, pins.map((p) => (x.unread || {})[p.id])]);
+    if (key !== tabKey) {
+      tabKey = key;
+      tabs.replaceChildren(...pins.map((p) => dcTab(p, p.voice && p.id === here, !p.voice && x.unread && x.unread[p.id], () => {
+        if (p.voice && p.id !== here) return act('discord', 'join', { channel: p.id });
+        if (p.voice) dcViews[t.id] = 'voice'; else { if (!dcCan('chat')) return toast(DC_RECONNECT); dcOpenChat(t, p.id, p.name); }
+        openTileSheet(t, 'Discord');
+      })));
+    }
     // The count sits on a button where one more fits, and in the text under the name otherwise.
     const news = live ? dcMissed().length : 0, fits = spot.w >= 4 || !x.channel && spot.w >= 3;
     missed.hidden = !news || !fits;
@@ -1267,14 +1285,16 @@ function dcMini(t, node, spot) {
     deaf.classList.toggle('alert', !!x.deaf);
     if (!showFaces) return;
     const users = (live && x.users) || [];
-    const key = JSON.stringify(users.map((u) => [u.id, u.avatar, u.speaking, u.selfMute || u.serverMute]));
-    if (key === faceKey) return;
-    faceKey = key;
-    faces.replaceChildren(...users.slice(0, 12).map((u) => {
+    // Three cells high with pins there is one row for faces: as many as fit, and how many more.
+    const row = pins.length && spot.h === 3 ? Math.floor((spot.w * 85 - 36) / 52) : 12, most = users.length > row && row < 12 ? row - 1 : row;
+    const who = JSON.stringify([most, users.map((u) => [u.id, u.avatar, u.speaking, u.selfMute || u.serverMute])]);
+    if (who === faceKey) return;
+    faceKey = who;
+    faces.replaceChildren(...users.slice(0, most).map((u) => {
       const img = h('img', { alt: u.name, title: u.name });
       setImage(img, u.avatar);
       return h('span.dcFace' + (u.speaking ? '.speaking' : '') + (u.selfMute || u.serverMute ? '.muted' : ''), null, img);
-    }), ...(users.length > 12 ? [h('span.sub', null, '+' + (users.length - 12))] : []));
+    }), ...(users.length > most ? [h('span.sub', null, '+' + (users.length - most))] : []));
   };
 }
 

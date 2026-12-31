@@ -195,7 +195,7 @@ const calTripAsked = {};
 function calTripLook(trip, now) {
   if (!now && Date.now() - (calTripAsked[trip] || 0) < 60000) return;
   calTripAsked[trip] = Date.now();
-  api('do', { service: 'traffic', action: 'look', args: { ids: [trip] } }).then(() => wantNow(['traffic'])).catch(() => {});
+  api('do', { service: 'traffic', action: 'look', args: { ids: [trip], follow: true } }).then(() => wantNow(['traffic'])).catch(() => {});
 }
 // { at, mins, name } once the trip has a fresh time, else null.
 function calLeave(e) {

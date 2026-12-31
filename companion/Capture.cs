@@ -307,7 +307,7 @@ static class Captures
     // ---------- Old clips nobody starred ----------
     // Only files named as that recorder names its own, and this app's copies of them, in a folder that is the recorder's: anything
     // else may be a family video.
-    const string trimmed = @"( \(trim \d+\.\d\d(\.\d)?-\d+\.\d\d(\.\d)?\))*( \(tall\))?", joinedName = @"^Best of \d{1,2} \p{L}{3,4} 20\d\d( \d+)?$";
+    const string trimmed = @"( \(trim \d+\.\d\d(\.\d)?-(\d+\.\d\d(\.\d)?|end)\))*( \(tall\))?", joinedName = @"^Best of \d{1,2} \p{L}{3,4} 20\d\d( \d+)?$";
     static readonly Dictionary<string, System.Text.RegularExpressions.Regex> named = new Dictionary<string, System.Text.RegularExpressions.Regex>
     {
         // Game-Name__2026-01-02__15-04-05
@@ -1024,14 +1024,14 @@ static class ClipEdit
         return (whole / 60) + "." + (whole % 60).ToString("00") + (tenths % 10 > 0 ? "." + tenths % 10 : "");
     }
 
-    // kind "trim": a copy of from..to beside the clip. kind "share": from..to (or all), within 10 MB when fit, on the clipboard.
+    // to 0: up to the clip's end. kind "trim": a copy of from..to beside the clip. kind "share": from..to (or all), within 10 MB when fit, on the clipboard.
     // kind "post": as share, without the clipboard. tall: the middle of the picture, 9:16, for a phone.
     // Called again with the same values, it says how far it has got: { progress } then { done, path, mb }.
     public static object Make(string kind, string input, double from, double to, bool fit, bool tall = false)
     {
         if (from < 0) from = 0;
-        bool whole = to <= 0;
-        if (!whole && to - from < 1) throw new ArgumentException("Pick at least a second of the clip.");
+        bool whole = from <= 0 && to <= 0;
+        if (to > 0 && to - from < 1) throw new ArgumentException("Pick at least a second of the clip.");
         var info = new FileInfo(input);
         bool shareAsIs = kind != "trim" && whole && !tall && (!fit || info.Length <= DiscordMb * 1024 * 1024 * 0.97);
         var exe = shareAsIs ? null : ClipConvert.Tool(); // the clip as it was saved needs no converter
@@ -1041,7 +1041,7 @@ static class ClipEdit
         if (shareAsIs) output = input;
         else if (kind == "trim")
         {
-            var stem = Path.Combine(info.DirectoryName, Path.GetFileNameWithoutExtension(input) + (whole ? "" : " (trim " + Time(from) + "-" + Time(to) + ")") + (tall ? " (tall)" : ""));
+            var stem = Path.Combine(info.DirectoryName, Path.GetFileNameWithoutExtension(input) + (whole ? "" : " (trim " + Time(from) + "-" + (to > 0 ? Time(to) : "end") + ")") + (tall ? " (tall)" : ""));
             if (whole && !tall) throw new ArgumentException("Mark the part to keep first.");
             output = stem + ".mp4";
         }
@@ -1069,7 +1069,7 @@ static class ClipEdit
                 else
                 {
                     var j = job;
-                    new Thread(() => Encode(exe, input, output, from, whole ? 0 : to, kind != "trim" && fit, tall, j)) { IsBackground = true, Name = "clip " + kind }.Start();
+                    new Thread(() => Encode(exe, input, output, from, to, kind != "trim" && fit, tall, j)) { IsBackground = true, Name = "clip " + kind }.Start();
                 }
             }
         }
