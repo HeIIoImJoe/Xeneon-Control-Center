@@ -228,7 +228,7 @@ function bambuPage(serial) {
           ...(typeof p.timelapse === 'boolean' ? [swap('Record a timelapse', 'From the next print', p.timelapse, () => send('timelapse', { on: !(now() || {}).timelapse }))] : []),
           ...(past() ? [{ title: 'Past prints', sub: 'With a picture of each', icon: 'clock', stay: true, tap: () => stillsSheet('print', 'bambu:' + p.serial, 'Past prints') }] : []),
           swap('Show prints on Discord', onDiscord() ? 'On your profile while printing. Takes turns with a song' : 'Connect Discord first, under Connections', !!S.config.discordPrints, () => flip('discordPrints'), 'chat'),
-          ...(S.config.discordPrints ? [swap('Hide the print\'s name', 'Discord then only says 3D printing', !!S.config.discordPrintNoName, () => flip('discordPrintNoName'), 'lock')] : []),
+          ...(S.config.discordPrints ? [swap('Hide the print\'s name', 'Discord then only says 3D printing and how far it is', !!S.config.discordPrintNoName, () => flip('discordPrintNoName'), 'lock')] : []),
           { title: 'Ask for a full update', sub: 'Normally it arrives by itself', icon: 'restart', stay: true, tap: () => send('refresh') }], () => {});
       }
       setText(info, [p.model, p.chamber && !p.chamberHeat ? 'chamber ' + Math.round(p.chamber.now) + '\u00b0' : '', p.wifi ? 'Wi-Fi ' + p.wifi : '', p.cameraOff ? 'Camera: turn on LAN Only Liveview on the printer (Settings, Network)' : ''].filter(Boolean).join(', '));

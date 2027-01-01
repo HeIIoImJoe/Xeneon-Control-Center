@@ -50,6 +50,10 @@ static class Presence
     }
 
     // ---------- What it says ----------
+    // "name" is the title, which would otherwise be the name of the person's own Discord application.
+
+    // The picture for a print: a drawing in this project's own docs, as Discord only takes pictures from the web.
+    const string PrintPicture = "https://raw.githubusercontent.com/HeIIoImJoe/Xeneon-Control-Center/main/docs/discord/3d-print.png";
 
     // From BambuPrinter.Describe; null unless something is being printed right now.
     internal static object Print(object p, bool noName, double now)
@@ -58,9 +62,10 @@ static class Presence
         if (J.S(p, "status") != "online" || !BambuPrinter.Going(state)) return null;
         var job = J.S(p, "job").Trim();
         var percent = Math.Round(J.N(p, "percent")) + "%";
-        var said = J.O("type", 0, "details", Fit(noName || job == "" ? "3D printing" : "3D printing: " + job),
-            "state", state == "pause" ? "Paused at " + percent : state != "running" ? "Getting ready"
-                : percent + (J.N(p, "layers") > 0 ? " \u00b7 layer " + J.N(p, "layer") + " of " + J.N(p, "layers") : ""));
+        var how = state == "pause" ? "Paused at " + percent : state != "running" ? "Getting ready"
+                : percent + (J.N(p, "layers") > 0 ? " \u00b7 layer " + J.N(p, "layer") + " of " + J.N(p, "layers") : "");
+        var said = J.O("name", "3D printing", "type", 0, "details", noName || job == "" ? how : Fit(job), "assets", J.O("large_image", PrintPicture));
+        if (!noName && job != "") said["state"] = how;
         if (state == "running" && J.N(p, "remaining") > 0) said["timestamps"] = J.O("end", Math.Floor(now + J.N(p, "remaining") * 60));
         return said;
     }
@@ -71,7 +76,7 @@ static class Presence
         if (J.S(v, "title").Trim() == "") return null;
         var artist = J.S(v, "author").Trim();
         double start = Math.Floor(now - position), length = J.N(v, "durationSeconds");
-        var said = J.O("type", 2, "details", Fit(J.S(v, "title").Trim()), "status_display_type", artist == "" ? 0 : 1,
+        var said = J.O("name", "YouTube Music", "type", 2, "details", Fit(J.S(v, "title").Trim()), "status_display_type", artist == "" ? 0 : 1,
             "timestamps", length > 0 ? J.O("start", start, "end", Math.Floor(start + length)) : J.O("start", start));
         if (artist != "") said["state"] = Fit(artist);
         if (J.S(v, "id") != "") said["details_url"] = "https://music.youtube.com/watch?v=" + Uri.EscapeDataString(J.S(v, "id"));
