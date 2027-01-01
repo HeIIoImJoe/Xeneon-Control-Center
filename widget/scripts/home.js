@@ -35,18 +35,19 @@ async function runCameras() {
     // Several views may show one camera; ask for what the furthest behind has.
     // ...and at the size it is actually shown (real screen pixels), so no time goes on shrinking big pictures.
     const shownWidth = (v) => Math.round(v.node.getBoundingClientRect().width * (window.devicePixelRatio || 1));
-    const want = [...new Set(visible.map((v) => v.id))].map((id) => {
-      const views = visible.filter((v) => v.id === id);
-      return { id, frame: Math.min(...views.map((v) => v.frame)), w: Math.max(...views.map(shownWidth)), ...(views.some((v) => v.sound) ? { sound: true } : {}), ...(views[0].every ? { every: Math.min(...views.map((v) => v.every)) } : {}) };
-    });
-    try { await drawFrames(want, visible); }
-    catch (e) { await new Promise((r) => setTimeout(r, 1500)); }
     // iCUE's browser sometimes shows a half-drawn page (the whole panel flashes) when large parts of it change
     // more than about twice a second. Measured on the Edge: a wall updated together once a second, or one camera
     // twice a second, never flashed; anything faster did.
-    // Other browsers, which do not, show one that fills the panel as smoothly as the companion makes its pictures.
-    const gap = new Set(showing.map((v) => v.id)).size > 1 ? 1000 : fast.length && location.port === '47820' ? 70 : 500;
-    await new Promise((r) => setTimeout(r, Math.max(20, gap - (Date.now() - started))));
+    // Other browsers, which do not, show one that fills the panel as smoothly as the camera sends it, up to 30 a second.
+    const smooth = fast.length && location.port === '47820';
+    const want = [...new Set(visible.map((v) => v.id))].map((id) => {
+      const views = visible.filter((v) => v.id === id);
+      return { id, frame: Math.min(...views.map((v) => v.frame)), w: Math.max(...views.map(shownWidth)), ...(views.some((v) => v.sound) ? { sound: true } : {}), ...(smooth ? { fast: true } : {}), ...(views[0].every ? { every: Math.min(...views.map((v) => v.every)) } : {}) };
+    });
+    try { await drawFrames(want, visible); }
+    catch (e) { await new Promise((r) => setTimeout(r, 1500)); }
+    const gap = new Set(showing.map((v) => v.id)).size > 1 ? 1000 : smooth ? 33 : 500;
+    await new Promise((r) => setTimeout(r, Math.max(5, gap - (Date.now() - started))));
   }
   camerasRunning = false;
 }
@@ -210,7 +211,7 @@ function openCamera(id) {
   const shown = ch ? 'cctv:hd:' + ch : id;
   const wall = cameraWall([shown], 1, 1, () => { quiet(); at.node.replaceChildren(); at.close(); });
   const view = [...cameraViews].find((v) => wall.contains(v.node));
-  if (view && ch) view.fast = true;
+  if (view && !id.startsWith('hass:')) view.fast = true; // Home Assistant's are still pictures
   const quiet = () => { if (view && view.sound) { view.sound = false; act('cameras', 'quiet', { id }); } };
   const snap = h('button.pill.quiet', { onclick: async () => {
     snap.disabled = true;

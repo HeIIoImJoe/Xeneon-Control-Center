@@ -225,7 +225,7 @@ class PrismService : Service
         return null;
     }
 
-    static LightService Nano { get { Service s; return Program.Services.TryGetValue("lights", out s) ? s as LightService : null; } }
+    internal static LightService Nano { get { Service s; return Program.Services.TryGetValue("lights", out s) ? s as LightService : null; } }
 
     // While PC screen sync runs, the devices show the screen too, in a look of its own: ending it is only a switch back.
     // Something chosen by hand meanwhile stays, as then that look is no longer the one in use.

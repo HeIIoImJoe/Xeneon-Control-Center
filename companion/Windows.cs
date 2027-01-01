@@ -419,30 +419,55 @@ class DisplayService : Service
     [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint flags, out int paths, out int modes);
     [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint flags, ref int paths, [Out] byte[] path, ref int modes, [Out] byte[] mode, IntPtr topology);
     [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo([In, Out] byte[] info);
-    // Whether any screen shows HDR now; null when none can. Asks Windows, not the monitors.
-    static object Hdr()
+    [DllImport("user32.dll")] static extern int DisplayConfigSetDeviceInfo([In] byte[] info);
+
+    // What Windows says of one screen: whether it can show HDR, and whether it does. newer: Windows 11 24H2, which tells HDR from wide colour.
+    internal static bool[] HdrState(byte[] newer, byte[] older)
+    {
+        if (newer != null) return new[] { (newer[20] & 16) != 0, BitConverter.ToInt32(newer, 32) == 2 };
+        return older == null ? new[] { false, false } : new[] { (older[20] & 1) != 0, (older[20] & 2) != 0 };
+    }
+    static byte[] HdrRequest(byte[] path, int at, int type, int size)
+    {
+        var info = new byte[size];
+        BitConverter.GetBytes(type).CopyTo(info, 0); BitConverter.GetBytes(size).CopyTo(info, 4);
+        Array.Copy(path, at, info, 8, 12); // the adapter and the screen on it
+        return info;
+    }
+
+    // The screens that can show HDR: { id, name, on }. Asks Windows, not the monitors. set: called with each one's id; true or
+    // false switches its HDR, null leaves it.
+    static object[] HdrScreens(Func<string, bool?> set)
     {
         int paths, modes;
-        if (GetDisplayConfigBufferSizes(2, out paths, out modes) != 0) return null;
+        var list = new List<object>();
+        if (GetDisplayConfigBufferSizes(2, out paths, out modes) != 0) return list.ToArray();
         var path = new byte[paths * 72]; var mode = new byte[modes * 64];
-        if (QueryDisplayConfig(2, ref paths, path, ref modes, mode, IntPtr.Zero) != 0) return null;
-        bool can = false, on = false;
+        if (QueryDisplayConfig(2, ref paths, path, ref modes, mode, IntPtr.Zero) != 0) return list.ToArray();
         for (int i = 0; i < paths; i++)
         {
-            // The target's adapter and id sit 20 bytes into each path.
-            Func<int, int, byte[]> ask = (type, size) =>
+            int target = i * 72 + 20;
+            Func<int, int, byte[]> ask = (type, size) => { var info = HdrRequest(path, target, type, size); return DisplayConfigGetDeviceInfo(info) == 0 ? info : null; };
+            var newer = ask(15, 36);
+            var state = HdrState(newer, newer == null ? ask(9, 32) : null);
+            if (!state[0] && !state[1]) continue;
+            var about = ask(2, 420); // its name, and the address Windows keeps for it while it stays on the same socket
+            if (about == null) continue;
+            string name = Encoding.Unicode.GetString(about, 36, 128).Split('\0')[0], id = Encoding.Unicode.GetString(about, 164, 256).Split('\0')[0];
+            if (name == "") name = "Built-in screen";
+            int same = list.Count(x => J.S(x, "name") == name || J.S(x, "name").StartsWith(name + " ("));
+            if (same > 0) name += " (" + (same + 1) + ")";
+            bool on = state[1]; var want = set == null ? null : set(id);
+            if (want != null && want.Value != on)
             {
-                var info = new byte[size];
-                BitConverter.GetBytes(type).CopyTo(info, 0); BitConverter.GetBytes(size).CopyTo(info, 4);
-                Array.Copy(path, i * 72 + 20, info, 8, 12);
-                return DisplayConfigGetDeviceInfo(info) == 0 ? info : null;
-            };
-            var newer = ask(15, 36); // Windows 11 24H2: tells HDR from wide colour
-            if (newer != null) { can |= (newer[20] & 16) != 0; on |= BitConverter.ToInt32(newer, 32) == 2; continue; }
-            var older = ask(9, 32);
-            if (older != null) { can |= (older[20] & 1) != 0; on |= (older[20] & 2) != 0; }
+                var change = HdrRequest(path, target, newer != null ? 16 : 10, 24);
+                change[20] = (byte)(want.Value ? 1 : 0);
+                if (DisplayConfigSetDeviceInfo(change) != 0) throw new InvalidOperationException("Windows did not switch HDR on " + name + ".");
+                on = want.Value;
+            }
+            list.Add(J.O("id", id, "name", name, "on", on));
         }
-        return can || on ? (object)on : null;
+        return list.ToArray();
     }
 
     string NameOf(string device)
@@ -532,7 +557,8 @@ class DisplayService : Service
             monitorsAt = DateTime.Now;
         }
         var night = Night();
-        return J.O("hdr", Hdr(), "monitors", monitors, "nightLight", night != null && night.Length > 18 ? (object)(night[18] == 0x15) : null);
+        var hdr = HdrScreens(null);
+        return J.O("hdr", hdr.Length == 0 ? null : (object)hdr.Any(x => J.B(x, "on")), "hdrScreens", hdr, "monitors", monitors, "nightLight", night != null && night.Length > 18 ? (object)(night[18] == 0x15) : null);
     }
 
     public override object Do(string action, object a)
@@ -605,7 +631,12 @@ class DisplayService : Service
                     if (GetVCPFeatureAndVCPFeatureReply(h, 0x12, IntPtr.Zero, out value, out max) && max > 0) SetVCPFeature(h, 0x12, (int)Math.Round(level * max / 100));
                 });
                 return null;
-            case "hdr": Keys.Press(new ushort[] { 0x5B, 0x12, 0x42 }); return null; // Windows' own Win+Alt+B
+            case "hdrScreens": return HdrScreens(null);
+            case "hdr":
+                bool there = false;
+                HdrScreens(id => { if (id != target) return null; there = true; return J.B(a, "value"); });
+                if (!there) throw new InvalidOperationException("That screen is not connected, or cannot show HDR.");
+                return null;
             case "sleep": PostMessage((IntPtr)0xFFFF, 0x0112, (IntPtr)0xF170, (IntPtr)2); return null; // every screen off until the mouse moves
         }
         return base.Do(action, a);

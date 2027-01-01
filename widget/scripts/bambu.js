@@ -407,6 +407,19 @@ ALERT_NAMES.bambu = '3D printer';
 // Only printers that a tile on this panel shows, and only what changes while the panel is open: the first look at a
 // printer just notes how it is. The companion sends such changes whatever page is up (Bambu.cs, Changed). Each kind is switched on by the tile: a newly added one has them on, one from before 2.59.0 stays quiet.
 const bambuWas = {}, BAMBU_FROM = 'cc-bambu-from', BAMBU_LOW = 'cc-bambu-low';
+barPart('bambu', { label: 'Print progress and time left', group: 'Bambu Lab printers', icon: 'printer', cells: 4,
+  fields: [['serial', 'Printer', 'select', () => [['', 'The first printer'], ...bambuList().map((p) => [p.serial, p.name])]], ['busy', 'Only while it prints', 'check']],
+  render(node, x) {
+    const text = h('span.bpText');
+    node.append(icon('printer'), text);
+    return (d) => {
+      const p = bambuFind(x.serial, d), busy = bambuBusy(p);
+      node.hidden = !p || (x.busy && !busy);
+      setText(text, busy ? Math.round(p.percent) + '%' + (bambuTime(p) ? ' \u00b7 ' + bambuTime(p).split(',')[0] : '') : bambuStatus(p));
+    };
+  },
+  tap: (x) => { const p = bambuFind(x.serial); if (p) bambuSheet(p.serial); } });
+
 // A print has ended: its camera in the pop-up and a line under Past prints, whichever the tile asks for. Gives back whether the pop-up showed.
 function bambuEnded(p, mine, asks, a) {
   const from = bambuKept(BAMBU_FROM)[p.serial], m = from && from.job === p.job ? Math.round((Date.now() - from.at) / 60000) : 0;

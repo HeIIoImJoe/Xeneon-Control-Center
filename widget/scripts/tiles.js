@@ -7,6 +7,9 @@ const CONTROLS_EXTRA = []; // built-in controls other files add for custom butto
 const SONAR = { master: ['Master', 'speaker'], game: ['Game', 'game'], chatRender: ['Chat', 'chat'], media: ['Media', 'music'], aux: ['Aux', 'apps'], chatCapture: ['Mic', 'mic'] };
 const level = (x) => (x ? { value: x.volume, muted: x.muted } : null);
 const sonarChannel = (d, id) => ((d.sonar && d.sonar.channels) || []).find((c) => c.id === id);
+// The screens that can show HDR, and the one a switch is for: the one chosen in its settings, or the only one.
+const hdrScreens = (d) => (d.display && d.display.hdrScreens) || [];
+const hdrOf = (d, t) => { const all = hdrScreens(d); return t && t.screen ? all.find((x) => x.id === t.screen) : all.length === 1 ? all[0] : null; };
 const monitorsOf = (d) => ((d.display && d.display.monitors) || []).filter((m) => m.brightness !== null);
 
 function source(src, tile) {
@@ -77,7 +80,7 @@ function mixerName(f) {
   if (!full || label.dataset.full) return;
   label.dataset.full = full;
   // The press that brought this up must not also mute (core.js fader checks namedAt).
-  f.node.addEventListener('contextmenu', (e) => { e.preventDefault(); if (label.textContent !== full) { f.node.namedAt = Date.now(); toast(full); } });
+  f.node.addEventListener('contextmenu', (e) => { if (byMouse()) return; e.preventDefault(); if (label.textContent !== full) { f.node.namedAt = Date.now(); toast(full); } });
   fitMixerName(label);
 }
 // Names are checked again whenever the mixer changes size (and the watch ends once the tile is gone).
@@ -137,7 +140,7 @@ function swapButton() {
   const b = press('swap', 'Swap sound output (hold for every device)', () => { if (Date.now() - held > 900) swapOutput(); });
   let held = 0;
   b.classList.add('swapOut');
-  b.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); held = Date.now(); menus.output[2](); });
+  b.addEventListener('contextmenu', (e) => { if (byMouse()) return; e.preventDefault(); e.stopPropagation(); held = Date.now(); menus.output[2](); });
   return b;
 }
 
@@ -222,7 +225,8 @@ const TOGGLES = {
   discordMic: ['Discord mic', 'mic', 'micOff', (d) => d.discord && d.discord.status === 'connected' && !d.discord.mute, (on) => act('discord', 'mute', { value: !on })],
   discordDeafen: ['Discord audio', 'headphones', 'speakerOff', (d) => d.discord && d.discord.status === 'connected' && !d.discord.deaf, (on) => act('discord', 'deafen', { value: !on })],
   streamer: ['Streamer mode', 'video', 'video', (d) => d.sonar && d.sonar.streamer, (on) => act('sonar', 'mode', { value: on })],
-  hdr: ['HDR', 'screen', 'screen', (d) => (d.display && typeof d.display.hdr === 'boolean' ? d.display.hdr : undefined), () => act('display', 'hdr'), () => screenPopup()],
+  hdr: ['HDR', 'screen', 'screen', (d, t) => { const x = hdrOf(d, t); return x ? x.on : d.display && !(t && t.screen) && typeof d.display.hdr === 'boolean' ? d.display.hdr : undefined; },
+    (on, t) => { const x = hdrOf(S.data, t); return x ? act('display', 'hdr', { id: x.id, value: on }) : (quickClose(), screenPopup()); }, () => screenPopup()], // several screens and none chosen: asks which
   hold: ['Hold pop-ups', 'moon', 'moon', () => !!holding(), (on) => { if (on) { holdPopups(Date.now() + 3600000, ''); toast('Pop-ups wait for an hour. Calls, the doorbell, timers and meetings still show.'); } else holdEnd(); update(); }, () => holdSheet()],
   radios: ['Wi-Fi and Bluetooth', 'hotspot', 'hotspot', (d) => (d.network && typeof d.network.wifi === 'boolean' ? d.network.wifi || !!d.network.bluetooth : undefined), async (on) => {
     // Turning both off can cut this panel's own devices off, so it asks again.
@@ -536,7 +540,15 @@ function screenPopup() {
     night.classList.toggle('on', on);
     act('display', 'nightLight', { value: on });
   });
-  const hdr = chip('HDR on/off', 'screen', () => { act('display', 'hdr'); toast('Pressed Win+Alt+B: Windows switches HDR on the screen it is set up for.'); });
+  const hdr = h('div.chips'), hdrHead = h('span.popHead', null, 'HDR');
+  let hdrKey = null;
+  const hdrChips = () => {
+    const all = hdrScreens(S.data), key = JSON.stringify(all);
+    if (key === hdrKey) return;
+    hdrKey = key;
+    hdrHead.hidden = hdr.hidden = !all.length;
+    hdr.replaceChildren(...all.map((x) => { const b = chip(x.name, 'screen', () => { x.on = !x.on; hdrKey = null; act('display', 'hdr', { id: x.id, value: x.on }); hdrChips(); }); b.classList.toggle('on', x.on); b.setAttribute('aria-pressed', String(x.on)); return b; }));
+  };
   let armed = 0;
   const off = chip('Screens off', 'power', () => {
     if (Date.now() - armed > 3000) { armed = Date.now(); setText(off.lastChild, 'Tap again'); setTimeout(() => setText(off.lastChild, 'Screens off'), 3000); return; }
@@ -551,7 +563,7 @@ function screenPopup() {
   const all = fader({ ...source('bright'), across: true, double: null });
   const list = h('div.scrList', null, h('p.sub', null, 'Asking your screens...'));
   if (pop.node === $('sheet')) pop.node.classList.add('wide');
-  pop.body.append(h('div.popTop', null, all.node, h('div.chips', null, night, hdr, off)), h('span.popHead', null, 'Presets'), h('div.chips', null, ...presets), list);
+  pop.body.append(h('div.popTop', null, all.node, h('div.chips', null, night, off)), hdrHead, hdr, h('span.popHead', null, 'Presets'), h('div.chips', null, ...presets), list);
   const faders = [all];
   const contrast = {};
 
@@ -603,6 +615,7 @@ function screenPopup() {
     if (!pop.node.isConnected || $('sheet').hidden) return clearInterval(timer);
     for (const f of faders) f.update(S.data);
     night.classList.toggle('on', !!(S.data.display && S.data.display.nightLight));
+    hdrChips();
   };
   const timer = setInterval(tick, 250);
   tick();
@@ -660,7 +673,8 @@ const TYPES = {
   },
 
   toggle: {
-    fields: [['what', 'Switches', 'select', () => Object.entries(TOGGLES).map(([id, x]) => [id, x[0]])], ...LOOK, ['iconOn', 'Icon when on', 'icon'], ['labelOn', 'Name when on', 'text']],
+    fields: [['what', 'Switches', 'select', () => Object.entries(TOGGLES).map(([id, x]) => [id, x[0]])],
+      ['screen', 'Screen', 'select', () => [['', 'Ask which when there are several'], ...hdrScreens(S.data).map((x) => [x.id, x.name])], (t) => t.what === 'hdr'], ...LOOK, ['iconOn', 'Icon when on', 'icon'], ['labelOn', 'Name when on', 'text']],
     build(t, node, spot) {
       // offer (optional): when the switch can't be used, (d) => [words, tap] says why and what a tap does instead
       const [label, on, off, get, set, details, offer] = TOGGLES[t.what] || TOGGLES.mic;
@@ -681,11 +695,11 @@ const TYPES = {
       // state off the bottom; a long name steps down a size first, as on a 2x2.
       const oneLine = spot.h <= 2;
       node.classList.add('pressTile', ...(oneLine ? ['oneLine'] : []));
-      const main = h('button.press', { onclick: () => { if (typeof state === 'boolean') wait(set(!state)); else if (instead) instead[1](); } }, f.mark, h('span.words', null, f.text, status));
+      const main = h('button.press', { onclick: () => { if (typeof state === 'boolean') wait(set(!state, t)); else if (instead) instead[1](); } }, f.mark, h('span.words', null, f.text, status));
       node.append(main);
       if (details && spot.w > 2) node.append(press('more', 'Details', details));
       return (d) => {
-        state = get(d);
+        state = get(d, t);
         instead = typeof state !== 'boolean' && offer ? offer(d) : null;
         node.classList.toggle('on', state === true);
         node.classList.toggle('missing', typeof state !== 'boolean');
@@ -896,6 +910,7 @@ const TYPES = {
           if (columns[a.id]) continue;
           const img = h('img', { alt: '', onerror: () => img.removeAttribute('src') }); // a bad icon shows nothing, not a broken-image box
           const f = columns[a.id] = fader({ ...source('app:' + a.id), label: a.name, img });
+          f.node.dataset.src = 'app:' + a.id;
           list.append(f.node);
           mixerName(f);
           act('audio', 'icon', { app: a.id }).then((src) => { if (src) img.src = src; });
@@ -933,7 +948,7 @@ const TYPES = {
       // Two outputs picked for swapping: the button swaps them, and holding it opens the list as before.
       const choose = tall && press('headphones', 'Choose the speakers or headphones', () => { if (Date.now() - heldAt > 900) (canSwapOutput() ? swapOutput : menus.output[2])(); });
       let heldAt = 0;
-      if (choose) choose.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); heldAt = Date.now(); menus.output[2](); });
+      if (choose) choose.addEventListener('contextmenu', (e) => { if (byMouse()) return; e.preventDefault(); e.stopPropagation(); heldAt = Date.now(); menus.output[2](); });
       const out = column('out', fader(source('out')), choose);
       const mic = !t.noMic && column('in', fader(source('in')), tall && press('mic', 'Choose the microphone', () => menus.input[2]()));
       const apps = h('div.columns'), own = t.sounds && column('sounds', chimes());
@@ -1164,7 +1179,7 @@ const TYPES = {
         button.addEventListener('pointermove', (e) => { if (holding && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 10) stop(); });
         button.addEventListener('pointerup', stop);
         button.addEventListener('pointercancel', stop);
-        button.addEventListener('contextmenu', (e) => { if (S.editing) return; e.preventDefault(); hold(); });
+        button.addEventListener('contextmenu', (e) => { if (S.editing || byMouse()) return; e.preventDefault(); hold(); });
       }
       node.append(button);
       draw();

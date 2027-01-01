@@ -388,6 +388,15 @@ function puffTabLights(p, x) {
       h('label.puffSlide', null, icon('brightness'), h('span', null, 'Brightness'), bright, shown),
       h('div.puffRow', null, puffPill('palette', 'Choose a colour', () => puffLightPopup('lantern', 'Lantern light')), puffPill('add', 'Make a mood', () => puffMoodMaker()),
         puffPill('shuffle', 'Surprise me', () => { const m = puffRandomMood(); puffShow(m, 'Random ' + PUFF_MOODS.find((k) => k[0] === m.mode)[1]); }))));
+    // The lantern copies one Nanoleaf light, as Prism does (soundmore.js prismPage).
+    const f = p.follow;
+    if (f) {
+      const light = f.lights.some((l) => l.id === f.light) ? f.light : (f.lights[0] || {}).id;
+      const sw = puffToggle('Follow Nanoleaf', !f.lights.length ? 'Connect a Nanoleaf light over Wi-Fi first' : f.on && f.note ? f.note : 'The lantern copies its colours, brightness and on or off', f.on, () => puffAct('follow', { value: !f.on, light }));
+      sw.disabled = !f.lights.length;
+      out.push(puffSection('Copy a Nanoleaf light', 'Waits during a heat. Choosing a light by hand stops it.', h('div.puffPair', null, sw),
+        f.lights.length > 1 ? h('div.puffRow', null, ...f.lights.map((l) => puffPill(l.id === light ? 'check' : 'light', l.name, () => puffAct('follow', { value: f.on, light: l.id }), l.id === light ? '' : undefined))) : null));
+    }
     out.push(puffSection('Ready-made moods', 'Tap one to see it on the lantern.', h('div.puffMoods', null, ...PUFF_READY.map(([name, mode, colors, tempo]) =>
       chip(name, PUFF_MOODS.find((k) => k[0] === mode)[1], puffPaint(colors, mode), () => puffShow({ mode, colors, tempo: tempo || 0.35 }, name))))));
   }
@@ -466,7 +475,7 @@ function puffcoSheet() {
     const p = puffNow() || {}, x0 = puffDevice(), x = x0 && !x0.reconnecting ? x0 : null, u = puffUnits();
     const live = x0 ? [x0.name, x0.reconnecting, x0.state, Math.round(x0.battery || 0), x0.charging] : null;
     const next = JSON.stringify([puffTab, live, x && [x.profiles, x.profile, x.stealth, x.lantern, x.lanternColor, x.lanternMood, x.brightness, x.boostTemp, x.boostTime, x.running], p.custom, (p.presets || []).map((l) => [l.id, l.name]),
-      (p.devices || []).map((d) => [d.address, d.name, d.active, d.paired, d.pairingMode]), p.chosen, p.stay, p.error, p.pairing, p.radio, u, tilesOfType('puffco').map((t) => [t.swab, t.noReady, t.noEnding, t.noLowBattery, t.noCharged, t.noClean, t.noHeat, t.noExtras])]);
+      (p.devices || []).map((d) => [d.address, d.name, d.active, d.paired, d.pairingMode]), p.chosen, p.stay, p.follow, p.error, p.pairing, p.radio, u, tilesOfType('puffco').map((t) => [t.swab, t.noReady, t.noEnding, t.noLowBattery, t.noCharged, t.noClean, t.noHeat, t.noExtras])]);
     // Never redrawn under a half-confirmed tap or a slider being dragged.
     if (!force && (next === key || body.querySelector('.armed') || body.querySelector('input:active, input:focus'))) return;
     key = next;

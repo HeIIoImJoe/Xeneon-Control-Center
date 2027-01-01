@@ -21,3 +21,9 @@
   mask: radial-gradient(closest-side, transparent var(--lk-hole, 74%), #000 calc(var(--lk-hole, 74%) + 2%)); }
 .lkButton { display: block; width: 30px; height: 30px; }
 .lkScan { position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(to bottom, rgb(0 0 0 / 28%) 0 1px, transparent 1px 3px); }
+
+/* Your own looks (scripts/mylooks.js) */
+.lkMine { display: flex; flex-direction: column; gap: 6px; }
+.form .lkMine button.styleCard { width: 100%; padding: 8px; }
+.lkMine .chips button { flex: 1; min-height: 44px; }
+.lkSave input { flex: 1 1 200px; min-height: 44px; }

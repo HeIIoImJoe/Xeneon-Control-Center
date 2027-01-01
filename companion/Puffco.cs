@@ -75,14 +75,15 @@ partial class PuffcoService : Service
 
     void SaveSettings()
     {
-        try { File.WriteAllText(SettingsFile, J.Text(J.O("device", chosen == 0 ? "" : chosen.ToString("X12"), "stay", stay))); } catch (Exception) { }
+        try { File.WriteAllText(SettingsFile, J.Text(J.O("device", chosen == 0 ? "" : chosen.ToString("X12"), "stay", stay, "follow", following, "followLight", followId, "before", before))); } catch (Exception) { }
     }
     readonly Timer idle, fast;
 
     public PuffcoService() : base("puffco", 2000)
     {
-        try { var saved = J.Parse(File.ReadAllText(SettingsFile)); chosen = Convert.ToUInt64(J.S(saved, "device"), 16); if (J.Get(saved, "stay") is bool) stay = (bool)J.Get(saved, "stay"); } catch (Exception) { }
+        try { var saved = J.Parse(File.ReadAllText(SettingsFile)); following = J.B(saved, "follow"); followId = J.S(saved, "followLight"); before = J.Get(saved, "before") as Dictionary<string, object> ?? before; chosen = Convert.ToUInt64(J.S(saved, "device"), 16); if (J.Get(saved, "stay") is bool) stay = (bool)J.Get(saved, "stay"); } catch (Exception) { }
         LoadLibrary();
+        FollowStart();
         // Off screen for two minutes: stop scanning and let go of the device, so the phone app can connect to it.
         idle = new Timer(_ => { if ((DateTime.Now - lastRead).TotalSeconds > 120) Sleep(); }, null, 30000, 30000);
         // While it heats, read every second (not every two), so the countdown and pop-ups keep up with the device.
@@ -550,7 +551,7 @@ partial class PuffcoService : Service
                 Seen d; seen.TryGetValue(linkAddress, out d);
                 var state = live["state"] is int ? (int)live["state"] : -1;
                 var charge = live["charge"] is int ? (int)live["charge"] : -1;
-                var lantern = live["lantern"] is double && (double)live["lantern"] > 0 && !double.IsInfinity((double)live["lantern"]);
+                var lantern = LanternOn();
                 device = J.O("address", linkAddress.ToString("X12"), "name", d != null ? d.Name : "", "product", d != null ? ProductName(d) : "Puffco",
                     "state", state >= 0 && state < States.Length ? States[state] : "", "heating", state >= 7 && state <= 9, "stateId", state,
                     "battery", Finite(live["battery"]), "charging", charge >= 0 && charge <= 3, "chargeText", charge >= 0 && charge < Charge.Length ? Charge[charge] : "",
@@ -561,6 +562,7 @@ partial class PuffcoService : Service
             }
             var snapshot = J.O("devices", devices, "device", device, "chosen", chosen == 0 ? "" : chosen.ToString("X12"),
                 "radio", radio, "stay", stay, "error", link == null && !reconnecting ? linkError : null, "pairing", pairing, "tries", tries);
+            snapshot["follow"] = FollowState();
             AddLibrary(snapshot, device, linkProxy, live != null ? live["profile"] : null);
             AddDabs(snapshot, device != null && link != null);
             return snapshot;
@@ -581,6 +583,7 @@ partial class PuffcoService : Service
                 SaveSettings();
                 Refresh();
                 return Current();
+            case "follow": return Follow(args);
             case "use":
             {
                 var a = J.S(args, "address");
@@ -623,6 +626,7 @@ partial class PuffcoService : Service
                 Write("/p/app/mc", new byte[] { 8 });
                 return Write("/p/app/mc", new byte[] { 2 });
             case "lantern":
+                if (!J.B(args, "on")) FollowEnd();
                 if (!J.B(args, "on")) return Write("/p/app/ltrn/cmd", new byte[] { 0 });
                 Write("/p/app/ltrn/cmd", new byte[] { 1 });
                 lock (linkGate) return link == null ? (object)false : Write("/p/app/ltrn/time", link.Encode(7200, 200));

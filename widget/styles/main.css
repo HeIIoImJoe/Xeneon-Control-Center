@@ -166,8 +166,9 @@ button { border: 0; padding: 0; background: none; cursor: pointer; -webkit-tap-h
 .video iframe { width: 100%; height: 100%; border: 0; pointer-events: none; }
 .video .screen::after { content: ""; position: absolute; inset: 0; background: rgb(0 0 0 / 60%); opacity: 0; }
 .video.show .screen::after { opacity: 1; }
-.video .info, .video .seek, .video .controls { position: relative; opacity: 0; pointer-events: none; }
-.video.show .info, .video.show .seek, .video.show .controls { opacity: 1; pointer-events: auto; }
+.video :is(.info, .seek, .controls) { position: relative; }
+.video :is(.info, .seek, .controls, .mediaVol) { opacity: 0; pointer-events: none; }
+.video.show :is(.info, .seek, .controls, .mediaVol) { opacity: 1; pointer-events: auto; }
 .video .info { align-self: start; }
 /* Bigger: a floating 16:9 card over the panel (placed by tiles.js), the rest dimmed; tapping the dimmed part puts it back. */
 .video.theater { position: absolute; grid-area: auto !important; z-index: 7; border-radius: calc(var(--radius) * 1.2); overflow: hidden; box-shadow: 0 24px 80px rgb(0 0 0 / 65%); }
@@ -2598,6 +2599,8 @@ html[data-idle] :is(#stage, #bar, #drawer) { visibility: hidden; }
 .bpPart.bpTap { cursor: pointer; }
 .bpPart > .icon { font-size: 0.9em; opacity: 0.8; }
 .bpText { overflow: hidden; text-overflow: ellipsis; }
+.bpControl { display: flex; align-items: center; gap: 0.25em; min-width: 0; }
+.bpControl[hidden], .bpControl > .bpText:empty { display: none; }
 .bpPart[data-sev="warn"] .tpTime { color: #fbb315; }
 .bpPart[data-sev="bad"] .tpTime { color: #dc3c3d; }
 .bp-discord .bpHeads { display: flex; align-items: center; }
@@ -4540,10 +4543,10 @@ html[data-popout] .meter::after, html[data-popout] .obsMeter { transition: none;
 
 /* ---------- Look, "Menu background" (data-sheet, core.js applyTheme) ---------- */
 /* The mouse's own dark sheet (.fmSheet) keeps its look. A layer lies on its sheet's fill, never a second one. */
-:root[data-sheet="glass"] #sheet:not(.fmSheet) { background: color-mix(in srgb, var(--bg) 46%, transparent); backdrop-filter: blur(26px) saturate(1.4); }
-:root[data-sheet="clear"] #sheet:not(.fmSheet) { background: color-mix(in srgb, var(--bg) 62%, transparent); }
-:root[data-sheet="tint"] #sheet:not(.fmSheet) { background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 34%, var(--bg)), color-mix(in srgb, var(--accent) 8%, var(--bg))); }
-:root[data-sheet="black"] #sheet:not(.fmSheet) { background: #000; }
+:root[data-sheet="glass"] :is(#sheet:not(.fmSheet), .quickMenu) { background: color-mix(in srgb, var(--bg) 46%, transparent); backdrop-filter: blur(26px) saturate(1.4); }
+:root[data-sheet="clear"] :is(#sheet:not(.fmSheet), .quickMenu) { background: color-mix(in srgb, var(--bg) 62%, transparent); }
+:root[data-sheet="tint"] :is(#sheet:not(.fmSheet), .quickMenu) { background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 34%, var(--bg)), color-mix(in srgb, var(--accent) 8%, var(--bg))); }
+:root[data-sheet="black"] :is(#sheet:not(.fmSheet), .quickMenu) { background: #000; }
 :root[data-sheet] #sheet .sheetLayer:not(.fmSheet) { background: none; }
 /* On a whole page too the tiles show through; every other background hides them, which saves drawing them. */
 :root:is([data-sheet="glass"], [data-sheet="clear"]) #stage:has(> #sheet.full:not([hidden])):not(:has(> #door:not([hidden]))) > :is(#grid, #topbar) { visibility: visible; }

@@ -48,7 +48,6 @@ class Camera
     bool wasLoud;
     string speaker = ""; // the Windows id of the speaker it was told to use; none is the PC's own
     bool Loud { get { return (DateTime.UtcNow - LoudAt).TotalSeconds < 6; } }
-    public int Gap = 115; // milliseconds between pictures handed out at most; less for one shown alone at full size
     public double Ratio = 16.0 / 9; // true shape; VLC pads the picture it hands over
     readonly object gate = new object(); // held while a picture is being written or read
     readonly SetupProc setup; readonly CleanupProc cleanup; readonly LockProc take; readonly UnlockProc give; readonly DisplayProc show; // kept so they are not collected
@@ -170,7 +169,8 @@ class Camera
 
     // The newest picture no wider than wanted (0: full size), or null when the caller already has it.
     // Pictures are made at the size they are shown: sending full-size ones made the dashboard decode megabytes a second.
-    public byte[] Picture(long seen, int wanted, out long number)
+    // fast: it fills the screen alone, so up to 30 a second; otherwise up to 8.
+    public byte[] Picture(long seen, int wanted, bool fast, out long number)
     {
         WantedAt = DateTime.UtcNow;
         lock (encoding)
@@ -178,7 +178,7 @@ class Camera
             long copied = -1;
             lock (gate)
             {
-                if (pixels != IntPtr.Zero && frame != jpegFrame && (DateTime.UtcNow - jpegAt).TotalMilliseconds > Gap)
+                if (pixels != IntPtr.Zero && frame != jpegFrame && (DateTime.UtcNow - jpegAt).TotalMilliseconds > (fast ? 25 : 115))
                 {
                     var bytes = width * height * 4;
                     if (copy == null || copy.Length != bytes) copy = new byte[bytes];
@@ -519,7 +519,7 @@ class CameraService : Service
                 // VLC cannot open secure (rtsps) streams such as a Bambu Lab printer's, so go2rtc relays those on this PC.
                 if (url.StartsWith("rtsps://", StringComparison.OrdinalIgnoreCase)) url = SecureRelay.Use(id, url);
                 if (recorder > 0) url = CctvService.Instance.Live(recorder, large);
-                var made = cameras[id] = c = new Camera(id, url) { WantedAt = DateTime.UtcNow, Sound = door, Gap = large ? 70 : 115, Quick = recorder > 0 };
+                var made = cameras[id] = c = new Camera(id, url) { WantedAt = DateTime.UtcNow, Sound = door, Quick = recorder > 0 };
                 if (recorder > 0) made.Why = () => CctvService.Instance.NoPicture(recorder, large);
                 new Thread(() => Tend(made)) { IsBackground = true, Name = "camera" }.Start();
             }
@@ -533,7 +533,7 @@ class CameraService : Service
         }
         if (J.B(want, "sound") && !door) c.LoudAt = DateTime.UtcNow;
         long number;
-        var picture = c.Picture((long)J.N(want, "frame"), (int)J.N(want, "w"), out number);
+        var picture = c.Picture((long)J.N(want, "frame"), (int)J.N(want, "w"), J.B(want, "fast"), out number);
         pictureOut = picture;
         if (picture != null && door) Go2Rtc.SeenAt = DateTime.UtcNow;
         entryOut = J.O("id", id, "frame", number, "ratio", c.Ratio, "size", picture == null ? 0 : picture.Length, "status", problem != "" ? problem : recorder > 0 && c.Status != "live" && CctvService.Instance.LiveProblem(recorder, large) != "" ? CctvService.Instance.LiveProblem(recorder, large) : c.Missing != "" ? c.Missing : c.Status);

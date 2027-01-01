@@ -1728,7 +1728,7 @@ function fader(o) {
   };
 
   node.addEventListener('pointerdown', (e) => {
-    if (S.editing || !current) return;
+    if (S.editing || !current || e.button > 0) return; // a right click is not a tap
     node.setPointerCapture(e.pointerId);
     const box = node.getBoundingClientRect();
     const from = { x: e.clientX, y: e.clientY, value: current.value, at: Date.now() };
@@ -1757,6 +1757,7 @@ function fader(o) {
       node.removeEventListener('pointerup', up);
       node.removeEventListener('pointercancel', up);
       if (S.faderDrag === e.pointerId) S.faderDrag = null;
+      if (S.twoFinger) return; // a two-finger tap opens the quick menu (quick.js)
       if (gone || S.pageSwipe === e.pointerId) return;
       if (moved) { lastTap = null; heldUntil = Date.now() + (o.slow ? 2500 : 1200); return; }
       // A long press that showed the column's whole name (tiles.js mixerName) is not a tap.

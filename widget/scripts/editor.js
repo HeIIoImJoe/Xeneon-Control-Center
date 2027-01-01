@@ -166,7 +166,7 @@ function drawBar() {
   const tool = (name, label, onclick, disabled) => h('button.tool', { onclick, disabled: !!disabled }, icon(name), h('span', null, label));
   $('bar').hidden = false;
   $('bar').replaceChildren(
-    tool('add', 'Add', openAdd), typeof newSheet === 'function' ? tool('star', 'New', () => newSheet()) : '', tool('apps', 'Pages', openPages), tool('layers', 'Top bar', openTopBar), tool('palette', 'Look', openLook), tool('rule', 'Rules', openRules), tool('bell', 'Alert sounds', () => openSounds()), tool('gauge', 'Sensors', () => sensorsSheet()), tool('download', 'Backups', openBackups), tool('restart', 'Updates', () => updateSheet()),
+    tool('add', 'Add', openAdd), typeof newSheet === 'function' ? tool('star', 'New', () => newSheet()) : '', tool('apps', 'Pages', openPages), tool('layers', 'Top bar', openTopBar), tool('list', 'Quick menu', () => openQuickEdit()), tool('palette', 'Look', openLook), tool('rule', 'Rules', openRules), tool('bell', 'Alert sounds', () => openSounds()), tool('gauge', 'Sensors', () => sensorsSheet()), tool('download', 'Backups', openBackups), tool('restart', 'Updates', () => updateSheet()),
     tool('plug', 'Connections', () => openConnections()),
     ...(inWidget ? [] : [tool('screen', 'Panels', openPanels)]),
     tool('undo', 'Undo', undoLast, !undo.length),
@@ -455,14 +455,15 @@ async function pcControlsFetch() {
   if (pcControls.at) return;
   pcControls.at = Date.now();
   const ask = (service, action, args) => api('do', { service, action, args: args || {} }).then((r) => (Array.isArray(r.result) ? r.result : [])).catch(() => []);
-  const [out, mic, presets] = await Promise.all([ask('audio', 'devices', { flow: 'out' }), ask('audio', 'devices', { flow: 'in' }), S.data.sonar ? ask('sonar', 'presetsNow') : []]);
+  const [out, mic, presets, hdr] = await Promise.all([ask('audio', 'devices', { flow: 'out' }), ask('audio', 'devices', { flow: 'in' }), S.data.sonar ? ask('sonar', 'presetsNow') : [], ask('display', 'hdrScreens')]);
   pcControls.list = [...out.map((x) => ['Play sound on ' + x.name, 'audio.setDefault', { id: x.id }]), ...mic.map((x) => ['Use the microphone ' + x.name, 'audio.setDefault', { id: x.id }]),
+    ...hdr.flatMap((x) => [true, false].map((value) => ['HDR ' + (value ? 'on' : 'off') + ': ' + x.name, 'display.hdr', { id: x.id, value }])),
     ...presets.filter((x) => SONAR[x.channel]).map((x) => ['Sonar ' + SONAR[x.channel][0].toLowerCase() + ' preset: ' + x.name, 'sonar.preset', { id: x.id }])];
   if (pcControls.list.length && drawer && !$('drawer').contains(document.activeElement)) drawer();
 }
 // The pages and folders of the panel being edited, for a step that goes to one.
 const viewControls = () => { const p = panel(); return !p ? [] : [...((p.pages || 1) > 1 ? Array.from({ length: p.pages }, (_, i) => ['Go to page ' + (i + 1), 'panel.page', { panel: S.panel, page: i }]) : []),
-  ...p.tiles.filter((t) => t.type === 'folder').map((t) => ['Open the folder ' + (t.label || 'Folder'), 'panel.page', { panel: S.panel, page: t.page || 0, folder: t.id }])]; };
+  ...p.tiles.filter((t) => t.type === 'folder').map((t) => ['Open the folder ' + (t.label || 'Folder'), 'panel.page', { panel: S.panel, page: t.page || 0, folder: t.id }]), ...lookControls()]; };
 const controlList = (alone) => [...CONTROLS, ...viewControls(), ...mixesNow().map((name) => ['Mix: ' + name, 'audio.useMix', { name }]), ...pcControls.list]
   .filter((c) => !alone || mayAlone({ kind: 'control', text: c[1], body: JSON.stringify(c[2]) }));
 // The control a step uses: the very same one, or the one whose level it changes.
@@ -621,6 +622,7 @@ function openLook() {
   styleOpened(); // Revert goes back to the look as it is now (themes.js)
   openDrawer('Look', (body) => {
     const t = S.config.theme = theme();
+    looksSection(body); // your saved looks, and day and night (mylooks.js)
     styleSection(body, t); // theme packs (themes.js)
     body.append(section('Colour presets', 'Colours only: the theme and everything else stay'));
     body.append(h('div.field.wide', null, h('div.themes', null, Object.entries(THEMES).map(([name, x]) =>
@@ -752,7 +754,8 @@ function openRules() {
     body.append(h('div.field.wide', null, h('div.chips', null,
       h('button', { onclick: () => { rules.push({ id: newId(), when: 'event', on: false, event: '', cooldown: 10, steps: [] }); commit(); drawer(); } }, icon('add'), 'Add "when this happens"'),
       h('button', { onclick: () => { rules.push({ id: newId(), on: false, metric: 'cpu', op: 'above', value: 90, cooldown: 60, steps: [] }); commit(); drawer(); } }, icon('add'), 'Add a reading rule'),
-      h('button', { onclick: () => { rules.push({ id: newId(), when: 'foreground', on: true, app: '', panel: S.panel, show: 'page:' + S.page, back: true }); commit(); drawer(); } }, icon('add'), 'Add an app rule'))));
+      h('button', { onclick: () => { rules.push({ id: newId(), when: 'foreground', on: true, app: '', panel: S.panel, show: 'page:' + S.page, back: true }); commit(); drawer(); } }, icon('add'), 'Add an app rule'),
+      h('button', { onclick: openLook }, icon('moon'), 'Day and night looks'))));
     if (!rules.length) body.append(h('p.sub', null, 'No rules yet. A reading rule can, say, run a script when the CPU runs hot; an app rule can show your games page when a game comes to the front.'));
     const ideas = RULE_IDEAS().filter(([, r]) => !rules.some((x) => x.event === r.event && (x.only || '') === (r.only || '') && JSON.stringify((x.steps || []).map((s) => s.text)) === JSON.stringify(r.steps.map((s) => s.text))));
     if (ideas.length) body.append(h('div.field.wide.ruleIdeas', null, h('span', null, 'Or start from one of these. It is added switched off.'), h('div.chips', null, ideas.map(([name, r]) =>

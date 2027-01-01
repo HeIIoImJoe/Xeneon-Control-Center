@@ -24,8 +24,8 @@ const LOOK_TEXT = [['small', 'Smaller'], ['', 'Normal'], ['large', 'Larger'], ['
 const LOOK_ICONS = [['', 'Theme'], ['accent', 'Accent colour'], ['soft', 'Soft'], ['bold', 'Bold'], ['boxed', 'Boxed'], ['hidden', 'Hidden']];
 // Slower only: a tile can't redraw faster than its service sends. Slower saves a little power on busy tiles.
 const LOOK_REFRESH = [['', 'Live'], [2, '2 s'], [5, '5 s'], [15, '15 s'], [60, '1 min']];
-const LOOK_TAP = [['', 'Its own buttons'], ['full', 'Open full size'], ['popout', 'Pop out'], ['none', 'Nothing']];
-const LOOK_HOLD = [['', 'Nothing'], ['full', 'Open full size'], ['popout', 'Pop out'], ['customise', 'Customise'], ['settings', 'Tile settings']];
+const LOOK_TAP = [['', 'Its own buttons'], ['full', 'Open full size'], ['popout', 'Pop out'], ['quick', 'Quick menu'], ['none', 'Nothing']];
+const LOOK_HOLD = [['', 'Nothing'], ['full', 'Open full size'], ['popout', 'Pop out'], ['quick', 'Quick menu'], ['customise', 'Customise'], ['settings', 'Tile settings']];
 const LOOK_COPY = ['color', 'bg', 'textSize'];
 // Tiles that keep time with each redraw, and folders: a slower refresh would only make them wrong.
 const LOOK_TIMED = new Set(['folder', 'clock', 'worldclock', 'timer', 'stopwatch', 'countdown']); // the older keys that are part of a tile's look
@@ -176,13 +176,14 @@ function lookRun(t, node, run) {
 // What a tap and a long press do. Only tiles that changed them get listeners.
 function lookActs(t, node) {
   const a = { ...(t.act || {}) };
-  // In a pop-out window only "open full size" and "nothing" make sense; the rest belong to the panel.
-  if (lookInPopout()) { if (a.tap === 'popout') delete a.tap; if (a.hold && a.hold !== 'full') delete a.hold; }
+  // In a pop-out window only "open full size", "quick menu" and "nothing" make sense; the rest belong to the panel.
+  if (lookInPopout()) { if (a.tap === 'popout') delete a.tap; if (a.hold && !['full', 'quick'].includes(a.hold)) delete a.hold; }
   if (!a.tap && !a.hold) return;
   let held = 0, from = null, swallow = 0;
   const run = (what) => {
     if (what === 'full') openTileSheet(t, tileName(t));
     else if (what === 'popout') lookPopOut(t);
+    else if (what === 'quick') openQuick();
     else if (what === 'customise') openCustomise(t);
     else if (what === 'settings') { S.editing = true; S.selected = t.id; layout(); openTile(t); }
   };
@@ -197,7 +198,7 @@ function lookActs(t, node) {
     node.addEventListener('pointerup', stop);
     node.addEventListener('pointercancel', stop);
     node.addEventListener('contextmenu', (e) => {
-      if (S.editing) return;
+      if (S.editing || byMouse()) return; // a mouse's right click opens the quick menu (quick.js)
       e.preventDefault();
       clearTimeout(held); held = 0; from = null;
       if (Date.now() - swallow < 800) return; // a touch long press: the timer already ran it

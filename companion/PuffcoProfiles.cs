@@ -231,6 +231,7 @@ partial class PuffcoService
             case "light":
             {
                 var target = J.S(args, "target");
+                if (target == "lantern") FollowEnd();
                 WithLink(l =>
                 {
                     var light = LightFor(l.Proxy, J.S(args, "color"), J.S(args, "light"));
@@ -246,6 +247,7 @@ partial class PuffcoService
                 // One tap: put a light on the lantern and switch the lantern on, so trying lights needs no second step.
                 // A mood can come along unsaved (ready-made, random, or "Try it" in the mood maker).
                 var mode = J.S(args, "mode");
+                FollowEnd();
                 WithLink(l =>
                 {
                     byte[] light;
@@ -258,10 +260,7 @@ partial class PuffcoService
                     else light = LightFor(l.Proxy, J.S(args, "color"), J.S(args, "light"));
                     if (light == null) throw new ArgumentException("Pick a light.");
                     RequireCbor(l);
-                    l.WriteLong(LightPath("lantern"), light);
-                    l.Write("/p/app/ltrn/cmd", new byte[] { 1 });
-                    l.Write("/p/app/ltrn/time", l.Encode(7200, 200));
-                    lightsAt = DateTime.MinValue;
+                    LightUp(l, light);
                 });
                 break;
             }

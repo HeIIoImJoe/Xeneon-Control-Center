@@ -399,7 +399,7 @@ class CctvService : Service
             s.Feed = new CctvFeed { Track = ch * 100 + 1, Play = true, From = at > block[0] ? at : block[0], To = block[1], Speed = speed };
             s.Base += 1000000;
             var id = s.Base.ToString();
-            s.Cam = new Camera(id, CctvRelay.Open("play-" + s.Sid + "-" + id, s.Feed)) { WantedAt = DateTime.UtcNow, Gap = 70, Quick = speed <= 2, Why = s.Feed.Blank };
+            s.Cam = new Camera(id, CctvRelay.Open("play-" + s.Sid + "-" + id, s.Feed)) { WantedAt = DateTime.UtcNow, Quick = speed <= 2, Why = s.Feed.Blank };
             s.At = s.Feed.From; s.Ended = false;
         }
     }
@@ -418,7 +418,7 @@ class CctvService : Service
             long seen = (long)J.N(want, "frame"), number = seen;
             if (s.Cam != null)
             {
-                picture = s.Cam.Picture(seen >= s.Base && seen < s.Base + 1000000 ? seen - s.Base : -1, (int)J.N(want, "w"), out number);
+                picture = s.Cam.Picture(seen >= s.Base && seen < s.Base + 1000000 ? seen - s.Base : -1, (int)J.N(want, "w"), true, out number);
                 number += s.Base;
                 if (picture != null) s.Shown = true;
             }
