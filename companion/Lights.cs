@@ -232,7 +232,6 @@ partial class LightService : Service // its sleep timer and saved looks are in L
     // The PC lightstrip as Nanoleaf knows it, with its name and room. While Nanoleaf Desktop runs it paints this strip itself
     // and covers anything written over USB, so then it is changed through Nanoleaf Desktop, like its other lights.
     static bool IsStrip(object d) { return J.S(d, "model").StartsWith("NL82"); }
-    object StripDevice() { return Known().FirstOrDefault(IsStrip); }
     bool StripByDesk() { return appRunning && appDevices.Any(IsStrip); }
     bool StripByUsb { get { return usbSeen && !StripByDesk(); } }
 
@@ -358,7 +357,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         return J.O("list", list.ToArray(), "rooms", rooms, "groups", GroupStates(rooms.SelectMany(r => J.A(r, "lights")).ToArray()), "lamps", allLamps, "app", app.Select(l => J.O("name", J.S(l, "name"), "room", J.S(l, "room"), "problem", J.S(l, "problem"))).ToArray(),
             "account", AccountState(), "appRunning", appRunning, "mirror", mirror, "pairing", pairing == 1, "waiting", waiting,
             "nanoleaf", nanoleaf, "power", PowerState(nanoleaf), "playlists", playlists, "screenSync", ScreenSyncState(),
-            "sleep", SleepState(), "looks", LookNames());
+            "sleep", SleepState(), "looks", LookNames(), "followers", Followers());
     }
 
     // Every light on its own, in the same rooms as Nanoleaf Desktop and in its order, for the lights menu.
@@ -389,7 +388,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
         {
             var members = each.Where(e => e.Item1 == n).ToList();
             var ids = members.Select(e => e.Item2).Distinct().ToList();
-            return (object)J.O("name", n, "id", ids.Count == 1 ? ids[0] : null, "lights", members.Select(e => e.Item3).ToArray());
+            return (object)J.O("name", n, "id", ids.Count == 1 ? ids[0] : null, "lights", members.Select(e => Moves().ContainsKey(J.S(e.Item3, "serial")) ? With(e.Item3, "moved", true) : e.Item3).ToArray());
         }).ToArray();
     }
 
@@ -455,7 +454,9 @@ partial class LightService : Service // its sleep timer and saved looks are in L
             {
                 TendAccount();
                 // With the account signed in, Nanoleaf Desktop is only an extra, so it is looked for less often.
-                if ((DateTime.Now - appListedAt).TotalSeconds > (appRunning || NanoleafAccount.On ? 60 : 8))
+                // Its program opening or closing is acted on within seconds, not at the next minute.
+                var age = (DateTime.Now - appListedAt).TotalSeconds;
+                if (age > 60 || age > 8 && (!appRunning && !NanoleafAccount.On || AppOpen() != appRunning))
                 {
                     appListedAt = DateTime.Now;
                     var found = NanoleafApp.Call("list_devices", J.O(), 5000);
@@ -464,6 +465,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
                     appDevices = found == null ? new object[0] : found.Select(x => (object)J.O("serial", J.S(x, "id"), "name", J.S(x, "name"), "room", J.S(x, "room"), "model", J.S(x, "model"),
                         "scenes", J.A(x, "fixtures").Any(f => J.B(f, "supportsScenes")), "firmware", J.S(x, "firmwareVersion"),
                         "fixtures", J.A(x, "fixtures").Select(f => (object)J.O("id", (int)J.N(f, "id"), "name", J.S(f, "name"))).ToArray())).ToArray();
+                    RememberStrip();
                     if (found == null && was) { lock (appLights) foreach (var s in appLights.Keys.ToArray()) if (!appLights[s].ByThread) appLights.Remove(s); }
                     if (found == null) { lock (extras) extras.Clear(); mirror = null; }
                     if (was != appRunning) { Log.Write(appRunning ? "nanoleaf desktop found, " + appDevices.Length + " lights" : "nanoleaf desktop closed"); Refresh(); }
@@ -1152,7 +1154,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
     List<string> IdsOf(object d)
     {
         var serial = J.S(d, "serial");
-        var ids = new List<string> { "nl:" + serial, AppGroup(d) };
+        var ids = new List<string> { "nl:" + serial, AppGroup(Placed(d)) };
         foreach (var s in Saved.Where(s => J.S(s, "serial") == serial)) { ids.Add(J.S(s, "id")); ids.Add(RoomId(s)); }
         if (IsStrip(d)) ids.Add(Usb);
         ids.AddRange(GroupsNow().Where(g => Grouped(J.S(g, "id"), d)).Select(g => J.S(g, "id")));
@@ -1190,7 +1192,7 @@ partial class LightService : Service // its sleep timer and saved looks are in L
                     return (object)J.O("id", (int)J.N(f, "id"), "name", J.S(f, "name"), "circadian", circadian == null ? null : (object)(c != null && J.B(c, "enabled")));
                 }).ToArray();
                 var sync = got("sync");
-                return (object)J.O("serial", serial, "name", J.S(d, "name"), "room", J.S(d, "room"), "model", J.S(d, "model"), "ids", IdsOf(d).ToArray(),
+                return (object)J.O("serial", serial, "name", J.S(d, "name"), "room", J.S(Placed(d), "room"), "model", J.S(d, "model"), "ids", IdsOf(d).ToArray(),
                     "geometry", geometry, "parts", geometry == "panels" ? J.A(layout, "panels").Length : geometry == "zones" ? (int)J.N(layout, "zoneCount") : 0,
                     "paint", J.B(layout, "supportsStaticScenes"), "shape", Shape(layout),
                     "make", J.A(got("caps"), "motions").Length > 0, "palette", (int)J.N(got("caps"), "maxPaletteSize"),
@@ -1786,7 +1788,8 @@ partial class LightService : Service // its sleep timer and saved looks are in L
                 catch (HttpFail) { throw new InvalidOperationException("The light is not in pairing mode yet. Hold its power button for 5 to 7 seconds until it flashes, or choose Connect to API in the Nanoleaf app, then press Pair within 30 seconds."); }
                 return null;
             case "rename": Save(Saved.Select(s => J.S(s, "id") == id ? With(s, "name", J.S(a, "name")) : s)); return null;
-            case "room": Save(Saved.Select(s => J.S(s, "id") == id ? With(s, "room", J.S(a, "name").Trim()) : s)); return null;
+            case "room": MoveRoom(id, J.S(a, "name")); Refresh(); return null;
+            case "follow": FollowSwitch(id, a); Refresh(); return null;
             case "pairAll":
                 pairUntil = DateTime.UtcNow.AddMinutes(10);
                 if (Interlocked.Exchange(ref pairing, 1) == 0)

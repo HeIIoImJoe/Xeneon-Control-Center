@@ -454,7 +454,8 @@ function puffTabDevices(p, x) {
 }
 
 let puffRedraw = () => {};
-function puffcoSheet() {
+// back: where its Back button goes, when it was opened from another page.
+function puffcoSheet(back) {
   puffUsedAt = Date.now();
   const inline = inlineSheet;
   inlineSheet = null;
@@ -465,6 +466,7 @@ function puffcoSheet() {
     $('sheet').replaceChildren(); $('sheet').hidden = true;
     const pop = popup('Puffco');
     pop.node.classList.add('wide');
+    if (typeof back === 'function') pop.node.querySelector('.sheetTop button').addEventListener('click', back);
     node = pop.body;
   }
   const head = h('div.puffHead'), tabs = h('div.puffTabs', { role: 'tablist' }), body = h('div.puffPane');

@@ -4590,6 +4590,7 @@ html[data-popout] .meter::after, html[data-popout] .obsMeter { transition: none;
 .pgCard > .fader, .pgFans > .fader { flex: none; height: 60px; }
 /* Rooms and lights: the name chooses, the switch switches. */
 .pgPick { flex: none; display: flex; align-items: center; min-height: 58px; padding-right: 12px; border-radius: 18px; background: color-mix(in srgb, var(--tile) 78%, transparent); }
+.pgLabel { flex: none; padding: 10px 14px 2px; font-size: 0.82em; color: var(--muted); }
 .pgPick.sub { min-height: 50px; margin-left: 18px; background: none; }
 .pgPick.on { box-shadow: inset 0 0 0 2px var(--accent); }
 .pgPick > button:first-child { flex: 1; min-width: 0; align-self: stretch; display: flex; flex-direction: column; justify-content: center; padding: 6px 14px; border-radius: 18px; text-align: left; }

@@ -86,6 +86,12 @@ partial class PuffcoService
         return J.O("on", following, "light", followId, "note", followNote, "lights", nano == null ? new object[0] : nano.Followable());
     }
 
+    // Null until a Puffco has been used here.
+    internal object Follower()
+    {
+        return following || chosen != 0 || System.IO.File.Exists(DabsFile) ? J.O("id", "puffco", "name", "Puffco lantern", "on", following, "light", followId, "note", followNote) : null;
+    }
+
     ulong Ready()
     {
         lock (linkGate)

@@ -751,9 +751,10 @@ class SpotifyService : MediaService
 // GG keeps a list of its own parts and where each answers on this PC.
 static class SteelSeries
 {
+    internal static readonly string PropsFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"SteelSeries\SteelSeries Engine 3\coreProps.json");
     internal static object App(string server, string name)
     {
-        var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"SteelSeries\SteelSeries Engine 3\coreProps.json");
+        var file = PropsFile;
         if (!File.Exists(file)) throw new InvalidOperationException("SteelSeries GG is not installed.");
         return J.Get(J.Parse(Web.Send("GET", "https://" + J.S(J.Parse(File.ReadAllText(file)), server) + "/subApps")), "subApps." + name);
     }

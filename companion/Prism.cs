@@ -267,6 +267,11 @@ class PrismService : Service
         Pick(devices, pick);
         followed = key; Say(""); seen = null;
     }
+    internal object Follower()
+    {
+        bool on = J.B(Kept, "sync");
+        return on || System.IO.File.Exists(SteelSeries.PropsFile) ? J.O("id", "prism", "name", "SteelSeries Prism", "on", on, "light", J.S(Kept, "light"), "note", note) : null;
+    }
     void Say(string words) { if (words != note) { note = words; seen = null; } }
 }
 

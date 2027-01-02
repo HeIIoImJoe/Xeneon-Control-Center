@@ -20,8 +20,9 @@ const mayAct = () => inWidget && !popout && !S.editing && S.online && slotIsReal
 const LATER_DOES = {
   switch: (a, late) => {
     const x = TOGGLES[a.what];
-    if (!x || x[3](S.data) === a.to || (late > MIC_LATE && a.to && MIC_OPENS.includes(a.what))) return;
-    return a.what === 'lights' ? act('lights', 'power', { value: a.to, byItself: true }) : x[4](a.to); // nobody tapped: Lights.cs then leaves windows alone
+    if (!x || x[3](S.data, a) === a.to || (late > MIC_LATE && a.to && MIC_OPENS.includes(a.what))) return;
+    const place = a.what === 'lights' && lightPlace(S.data, a);
+    return place ? roomPower(place.room, a.to, { byItself: true }) : a.what === 'lights' ? a.light ? undefined : act('lights', 'power', { value: a.to, byItself: true }) : x[4](a.to, a); // nobody tapped: Lights.cs then leaves windows alone
   }
 };
 const LATER_STALE = { switch: 5 * 60000, steps: 5 * 60000 }; // kind -> how late it may still be done, in ms
@@ -113,15 +114,15 @@ addTo('sonar', [['balance', 'Balance between the game and voices, under the slid
 
 // Those that can go back by themselves. HDR is left out, as it is switched by a key press.
 const SPELL = ['mic', 'speaker', 'wifi', 'bluetooth', 'hotspot', 'nightLight', 'awake', 'discordMic', 'discordDeafen', 'streamer', 'lights', 'screenSync', 'pcSync', 'tvSync'];
-const spellId = (what) => 'switch:' + what;
+const spellId = (what, t) => 'switch:' + what + (what === 'lights' && t && t.light ? ':' + t.light : '');
 function spellSheet(t) {
-  const x = TOGGLES[t.what], on = x[3](S.data) === true, now = laterGet(spellId(t.what)), to = now ? now.args.to : on, name = t.label || x[0];
+  const x = TOGGLES[t.what], on = x[3](S.data, t) === true, id = spellId(t.what, t), now = laterGet(id), to = now ? now.args.to : on, name = t.label || (x[7] && x[7](S.data, t)) || x[0];
   return openSheet(name, () => [
-    ...(now ? [{ heading: (on ? 'On' : 'Off') + ' until ' + hhmm(now.at), note: 'Then it goes ' + (now.args.to ? 'on' : 'off') }, { title: 'Leave it ' + (on ? 'on' : 'off'), icon: 'check', tap: () => { laterDrop(spellId(t.what)); update(); } }] : []),
+    ...(now ? [{ heading: (on ? 'On' : 'Off') + ' until ' + hhmm(now.at), note: 'Then it goes ' + (now.args.to ? 'on' : 'off') }, { title: 'Leave it ' + (on ? 'on' : 'off'), icon: 'check', tap: () => { laterDrop(id); update(); } }] : []),
     { heading: to ? 'Off for' : 'On for', note: 'Then it goes back by itself, while the panel is open' },
     ...[[15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours'], [240, '4 hours']].map(([min, title]) => ({ title, sub: 'Until ' + hhmm(Date.now() + min * 60000), icon: 'clock', tap: async () => {
-      if ((x[3](S.data) === true) === to && await x[4](!to) === undefined) return; // it did not switch, and act has said why
-      laterSet(spellId(t.what), Date.now() + min * 60000, 'switch', { what: t.what, to });
+      if ((x[3](S.data, t) === true) === to && await x[4](!to, t) === undefined) return; // it did not switch, and act has said why
+      laterSet(id, Date.now() + min * 60000, 'switch', { what: t.what, to, ...(t.what === 'lights' && t.light ? { light: t.light } : {}) });
       update();
     } }))
   ]);
@@ -153,15 +154,16 @@ addTo('toggle', [
   ['push', 'Hold it to talk, or to cough: it goes back when you let go', 'check', null, (t) => PUSH_ONES.includes(t.what || 'mic')],
   ['who', 'Say which app is using the microphone', 'check', null, (t) => PUSH_ONES.includes(t.what || 'mic')]
 ], (t, node, spot, tick) => {
-  const what = t.what || 'mic', push = t.push && PUSH_ONES.includes(what), spell = !push && t.spell && SPELL.includes(what), who = t.who && PUSH_ONES.includes(what), main = node.querySelector('.press');
-  if ((push || spell) && main && !(t.act && t.act.hold)) {
+  const what = t.what || 'mic', push = t.push && PUSH_ONES.includes(what), spell = !push && t.spell && SPELL.includes(what), who = t.who && PUSH_ONES.includes(what), page = what === 'lights' && !spell, main = node.querySelector('.press');
+  if ((push || spell || page) && main && !(t.act && t.act.hold)) {
     let timer = 0, heldAt = 0;
     const end = () => { clearTimeout(timer); timer = 0; if (heldAt && push) pushBack(); if (heldAt) heldAt = Date.now(); };
     main.addEventListener('pointerdown', () => {
       if (S.editing) return;
       heldAt = 0; clearTimeout(timer);
       timer = setTimeout(() => {
-        const was = push ? pushWas(what) : TOGGLES[what][3](S.data);
+        if (page) { if (S.pageSwipe == null) { heldAt = Date.now(); lightSwitchPage(t); } return; }
+        const was = push ? pushWas(what) : TOGGLES[what][3](S.data, t);
         if (typeof was !== 'boolean' || S.pageSwipe != null) return;
         heldAt = Date.now();
         if (!push) return spellSheet({ ...t, what });
@@ -176,7 +178,7 @@ addTo('toggle', [
   const sub = node.querySelector('.words > .sub');
   return (d) => {
     tick(d);
-    const till = spell && laterGet(spellId(what)), calls = who ? micApps(d) : null;
+    const till = spell && laterGet(spellId(what, t)), calls = who ? micApps(d) : null;
     if (sub && till) setText(sub, 'Until ' + hhmm(till.at));
     else if (sub && calls && calls.length) setText(sub, topAppName(calls[0].app) + (calls.length > 1 ? ' and ' + (calls.length - 1) + ' more' : '') + (calls.length > 1 ? ' are' : ' is') + ' using it');
   };

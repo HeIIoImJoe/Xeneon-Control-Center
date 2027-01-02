@@ -518,6 +518,7 @@ function stepsField(target, key, label, done, alone) {
 function openAdd() {
   openDrawer('Add a tile', (body) => {
     pluginCatalog(); // installed plugins (plugins.js)
+    lightCatalog(); // a switch for each room and group of lights (lights.js)
     // Sections in the set order (tiles.js, CATALOG_SECTIONS); any other group goes last.
     const known = [...CATALOG_SECTIONS, ...CATALOG_GROUPS];
     const groups = [...new Set([...known.map((g) => g[0]), ...CATALOG.map((c) => c[0])])].filter((g) => CATALOG.some((c) => c[0] === g));

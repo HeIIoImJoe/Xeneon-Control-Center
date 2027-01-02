@@ -221,7 +221,7 @@ partial class LightService
         var skip = coveredIds;
         var refs = Saved.Where(s => !skip.Contains(J.S(s, "id"))).Select(s => (object)J.O("id", J.S(s, "id"), "name", J.S(s, "name")))
             .Concat(Reachable(Mine()).Select(d => (object)J.O("id", "nl:" + J.S(d, "serial"), "name", J.S(d, "name"))))
-            .Concat(StripByUsb ? new object[] { J.O("id", Usb, "name", "Lightstrip") } : new object[0])
+            .Concat(StripByUsb ? new object[] { J.O("id", Usb, "name", StripDevice() == null ? "Lightstrip" : J.S(StripDevice(), "name")) } : new object[0])
             .Where(r => ids == null || ids.Contains(J.S(r, "id"))).ToArray();
         return refs.Select(r => Task.Run(() => { try { return LookOf(r); } catch (Exception) { return null; } })).ToArray().Select(t => t.Result).Where(l => l != null).ToArray();
     }

@@ -389,7 +389,7 @@ partial class LightService
     object[] Known()
     {
         var desk = appDevices;
-        if (!NanoleafAccount.On) return desk;
+        if (!NanoleafAccount.On) return Moves().Count == 0 ? desk : desk.Select(Placed).ToArray();
         var account = NanoleafAccount.Devices;
         lock (knownGate)
         {
@@ -409,7 +409,7 @@ partial class LightService
             var mine = new HashSet<string>(account.Select(a => J.S(a, "serial")));
             list.AddRange(desk.Where(d => !mine.Contains(J.S(d, "serial"))).Select(d => With(d, "desk", true)));
             knownFrom = account; knownDesk = desk;
-            return known = list.ToArray();
+            return known = list.Select(Placed).ToArray();
         }
     }
 

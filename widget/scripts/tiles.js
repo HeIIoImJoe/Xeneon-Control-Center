@@ -674,10 +674,12 @@ const TYPES = {
 
   toggle: {
     fields: [['what', 'Switches', 'select', () => Object.entries(TOGGLES).map(([id, x]) => [id, x[0]])],
-      ['screen', 'Screen', 'select', () => [['', 'Ask which when there are several'], ...hdrScreens(S.data).map((x) => [x.id, x.name])], (t) => t.what === 'hdr'], ...LOOK, ['iconOn', 'Icon when on', 'icon'], ['labelOn', 'Name when on', 'text']],
+      ['screen', 'Screen', 'select', () => [['', 'Ask which when there are several'], ...hdrScreens(S.data).map((x) => [x.id, x.name])], (t) => t.what === 'hdr'],
+      ['light', 'Lights', 'select', () => [['', 'Every light'], ...lightPlaces(S.data).map((p) => [p.id, p.name])], (t) => t.what === 'lights'], ...LOOK, ['iconOn', 'Icon when on', 'icon'], ['labelOn', 'Name when on', 'text']],
     build(t, node, spot) {
       // offer (optional): when the switch can't be used, (d) => [words, tap] says why and what a tap does instead
-      const [label, on, off, get, set, details, offer] = TOGGLES[t.what] || TOGGLES.mic;
+      // named (optional): (d, t) => the name when it depends on what was chosen for the tile
+      const [label, on, off, get, set, details, offer, named] = TOGGLES[t.what] || TOGGLES.mic;
       const f = face(t, on, label);
       const status = h('span.sub');
       let state, instead = null, working = false;
@@ -697,7 +699,7 @@ const TYPES = {
       node.classList.add('pressTile', ...(oneLine ? ['oneLine'] : []));
       const main = h('button.press', { onclick: () => { if (typeof state === 'boolean') wait(set(!state, t)); else if (instead) instead[1](); } }, f.mark, h('span.words', null, f.text, status));
       node.append(main);
-      if (details && spot.w > 2) node.append(press('more', 'Details', details));
+      if (details && spot.w > 2) node.append(press('more', 'Details', () => details(t)));
       return (d) => {
         state = get(d, t);
         instead = typeof state !== 'boolean' && offer ? offer(d) : null;
@@ -706,7 +708,7 @@ const TYPES = {
         status.classList.toggle('offer', !!instead);
         setText(status, working ? 'Working...' : instead ? instead[0] : typeof state !== 'boolean' ? 'Not available' : t.what === 'wifi' && state && d.network.viaWifi ? d.network.connection : t.what === 'hotspot' && state ? d.network.hotspotClients + ' connected' : state ? 'On' : 'Off');
         setIcon(f.mark, state ? t.iconOn || t.icon || on : t.icon || off);
-        const name = state && t.labelOn ? t.labelOn : t.label || label;
+        const name = state && t.labelOn ? t.labelOn : t.label || (named && named(d, t)) || label;
         if (f.text.textContent !== name || !f.text.dataset.sized) {
           setText(f.text, name);
           f.text.dataset.sized = '1';

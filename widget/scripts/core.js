@@ -1884,14 +1884,15 @@ let inlineSheet = null, inlineAsk = null; // inlineAsk: { why } while a list ins
 // drawn once more, unless it was touched meanwhile.
 let sheetNeed = null;
 function sheetFor(service, open, redraw) {
-  const slept = !!asked && !asked.has(service), before = JSON.stringify(S.data[service]), result = open();
-  const node = $('sheet').hidden ? null : $('sheet').firstElementChild;
-  sheetNeed = node ? { service, node, open, before, until: slept && redraw ? Date.now() + 3000 : 0 } : null;
+  const was = sheetService().length ? sheetNeed : null, slept = !!asked && !asked.has(service), before = JSON.stringify(S.data[service]), result = open();
+  const layer = result && result.node !== $('sheet') && result.node, node = $('sheet').hidden ? null : layer || $('sheet').firstElementChild;
+  // under: a page opened over another one; going back, that one's readings are asked for again.
+  sheetNeed = node ? { service, node, open, before, until: slept && redraw ? Date.now() + 3000 : 0, under: was && was.node !== node && was.node.isConnected ? was : null } : null;
   if (node && slept) wantNow([service]);
   return result;
 }
 const sheetService = () => {
-  if (sheetNeed && ($('sheet').hidden || !sheetNeed.node.isConnected)) sheetNeed = null;
+  while (sheetNeed && ($('sheet').hidden || !sheetNeed.node.isConnected)) sheetNeed = $('sheet').hidden ? null : sheetNeed.under;
   return sheetNeed ? [sheetNeed.service] : [];
 };
 function sheetFresh() {
