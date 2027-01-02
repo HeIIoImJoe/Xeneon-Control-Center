@@ -46,10 +46,10 @@ function msiSlider(label, ico, put) {
   for (const over of ['pointerup', 'pointercancel']) input.addEventListener(over, () => { dragging = false; });
   input.addEventListener('input', () => {
     setText(value, input.value + '%'); input.style.setProperty('--f', input.value + '%');
-    clearTimeout(timer); timer = setTimeout(() => put(+input.value), 250);
+    clearTimeout(timer); timer = setTimeout(() => { timer = 0; put(+input.value); }, 250);
   });
   const node = h('div.msiSlider', null, h('div.msiSliderTop', null, icon(ico), h('span', null, label), value), input);
-  node.show = (v) => { if (!dragging && v !== undefined) { input.value = v; input.style.setProperty('--f', v + '%'); setText(value, v + '%'); } };
+  node.show = (v) => { if (!dragging && !timer && v !== undefined) { input.value = v; input.style.setProperty('--f', v + '%'); setText(value, v + '%'); } };
   return node;
 }
 

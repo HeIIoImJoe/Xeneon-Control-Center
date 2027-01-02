@@ -57,7 +57,7 @@ const LOOK_TYPES = {
 };
 const LOOK_ADDINS = {
   media: ['media'], clock: ['clock'], worldclock: ['clock'], timer: ['timer'], stopwatch: ['timer'], countdown: ['timer'], parcels: ['parcels'], discord: ['discord'],
-  controllers: ['batteries'], buds: ['batteries'], obs: ['obs'], obsscenes: ['obs'], obsstats: ['obs'], obsaudio: ['obs'], obsbutton: ['obs'], hass: ['hass'], hassroom: ['hass'], hasshouse: ['hassHouse'],
+  controllers: ['batteries'], buds: ['batteries'], webcam: ['webcam'], obs: ['obs'], obsscenes: ['obs'], obsstats: ['obs'], obsaudio: ['obs'], obsbutton: ['obs'], hass: ['hass'], hassroom: ['hass'], hasshouse: ['hassHouse'],
   calendar: ['calendar'], calendarNext: ['calendar'], calendarWeek: ['calendar'], streamslive: ['streams'], streamschat: ['streams'], puffco: ['puffco'], puffcoDabs: ['puffcoDabs'],
   whatsapp: ['whatsapp'], itstatus: ['it'], itmon: ['it'], railBoard: ['train'], tripTime: ['trip'], issTracker: ['issNow'], liveQuakes: ['quakeBig'], worldwatch: ['worldwatch'], speed: ['network'], top: ['monitors']
 };

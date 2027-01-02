@@ -61,6 +61,7 @@ const QUICK_DO = {
   puffStealth: ['Stealth', 'moon', () => puffAct('stealth', { on: !(puffDevice() || {}).stealth }), 'stay'],
   puffLantern: ['Lantern', 'light', () => puffAct('lantern', { on: !(puffDevice() || {}).lantern }), 'stay'],
   puffDabs: ['Dabs and cleaning', 'calendar', () => puffDabsSheet()],
+  webcamCentre: ['Recentre the webcam', 'centre', () => webcamDo('centre'), 'stay'],
   budsAgain: ['Reconnect the Buds', 'restart', quickTell('Your Buds answered.', () => act('buds', 'reconnect')), 'stay'],
   pads: ['Controllers', 'game', () => padSheet()],
   friends: ['Steam friends', 'people', () => gmFriendsSheet()],
@@ -116,6 +117,7 @@ const QUICK_APPS = {
   nvidia: ['NVIDIA capture', 'video', 'nvidia', ['cap:nvidia:save', 'cap:nvidia:replay', 'cap:nvidia:record', 'cap:nvidia:screenshot', 'menu:nvidia', 'do:nvidiaFolder']],
   screens: ['Screens', 'screen', 'display', ['level:bright', 'switch:nightLight', 'switch:hdr', 'do:screens', 'menu:monitorInput', 'do:msi', 'do:screensOff']],
   puffco: ['Puffco', 'bolt', 'puffco', ['do:puffHeat', 'do:puffStealth', 'do:puffLantern', 'menu:puffco', 'do:puffDabs']],
+  webcam: ['Webcam', 'video', 'webcam', () => ['do:webcamCentre', 'switch:webcamTracking', 'level:webcamZoom', ...webcamSpots().map((x) => ({ label: x.name, icon: 'pin', steps: [{ kind: 'control', text: 'panel.webcam', body: JSON.stringify({ id: x.id }) }] })), 'menu:webcam']],
   buds: ['Galaxy Buds', 'headphones', 'buds', ['level:out', 'switch:budsAnc', 'switch:budsAmbient', 'menu:buds', 'do:budsAgain']],
   obs: ['OBS', 'video', 'obs', ['do:obsReplay', 'do:obsMark', 'menu:obs', 'do:obsAudio', 'do:obsItems', 'do:obsRecord']],
   keyboard: ['Centerpiece', 'game', 'centerpiece', ['level:kbright', 'switch:cpLegends', 'do:keyOverlay', 'menu:setups']],
@@ -142,7 +144,7 @@ const QUICK_ABOUT = Object.fromEntries(Object.entries({
   sound: 'mixer winmixer out in app mic speaker output input', sonar: 'chatmix streamer', media: 'ytm music', moments: 'clips', printer: 'bambu bambuCam bambuLight',
   discord: 'discordMic discordDeafen', lights: 'light nanoleafLayouts nanoleafMore lightwall screenSync pcSync tvSync', screens: 'bright msi monitorInput nightLight hdr',
   network: 'wifi bluetooth hotspot radios networks devices speed', pc: 'power awake sensor top', obs: 'obsscenes obsaudio obsstats obsbutton', cameras: 'doorbell cctv',
-  keyboard: 'centerpiece fmmouse cpLegends kbright setups', puffco: 'puffcoDabs', buds: 'budsAnc budsAmbient', games: 'controllers',
+  keyboard: 'centerpiece fmmouse cpLegends kbright setups', puffco: 'puffcoDabs', buds: 'budsAnc budsAmbient', webcam: 'webcamTracking', games: 'controllers',
   calendar: 'calendarNext calendarWeek', travel: 'tflStatus tflArrivals railBoard busStop tripTime', world: 'worldwatch worldfeed worldmarkets worldlive issTracker liveQuakes',
   whatsapp: 'waWeb', looks: 'looks backgrounds wallpapers', notes: 'note stickies', weather: 'worldclock countdown', it: 'itmon itthreats'
 }).flatMap(([app, names]) => names.split(' ').map((n) => [n, app])));
@@ -163,7 +165,7 @@ const quickItems = (g) => g.items || quickUsual(g);
 /* ---------- One item ---------- */
 
 // Lists named after their app alone would not say what opens.
-const QUICK_LISTS = { moments: 'Moments clips', nvidia: 'NVIDIA clips', discord: 'Servers and channels', vpn: 'VPN countries', buds: 'Buds settings', puffco: 'Puffco settings', bambu: 'Printer settings' };
+const QUICK_LISTS = { moments: 'Moments clips', nvidia: 'NVIDIA clips', discord: 'Servers and channels', vpn: 'VPN countries', buds: 'Buds settings', webcam: 'Webcam page', puffco: 'Puffco settings', bambu: 'Printer settings' };
 
 // { label, icon, and one of: level (a slider), on + set (a switch), run + how (a button) }, or null for something no longer there.
 function quickItem(item) {
@@ -366,6 +368,7 @@ barQuick('screens', 'screens', { label: 'Screens: brightness, night light, HDR',
 barQuick('moments', 'moments', { label: 'Moments: clip, record, your clips', group: 'SteelSeries Moments', icon: 'video', cells: 3, away: capAway('moments') }, ['cap:moments:clip', 'cap:moments:desktop', 'menu:moments']);
 barQuick('nvidia', 'nvidia', { label: 'NVIDIA: save, record, your clips', group: 'NVIDIA capture', icon: 'video', cells: 3, away: capAway('nvidia') }, ['cap:nvidia:save', 'cap:nvidia:record', 'menu:nvidia']);
 barQuick('cameras', 'cameras', { label: 'Open the cameras or doorbell', group: 'Cameras and doorbell', icon: 'video', cells: 2 }, ['menu:cameras', 'menu:doorbell']);
+barQuick('webcam', 'webcam', { label: 'Webcam: recentre, tracking, zoom', group: 'Webcam', icon: 'video', cells: 3, fields: barHide, away: (d) => !webcamNow(d) }, ['do:webcamCentre', 'switch:webcamTracking', 'level:webcamZoom', 'menu:webcam']);
 barQuick('looks', 'looks', { label: 'Your looks and backgrounds', group: 'Panel', icon: 'palette', cells: 2 }, ['menu:looks', 'menu:backgrounds']);
 barQuick('hold', 'everyday', { label: 'Hold pop-ups', group: 'Everyday', icon: 'moon', cells: 2 }, ['switch:hold']);
 barQuick('quick', 'everyday', { label: 'Any slider, switch or button', group: 'Shortcuts', icon: 'bolt', cells: 2,

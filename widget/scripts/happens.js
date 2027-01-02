@@ -124,7 +124,7 @@ const MAY_ALONE = new Set(['lights.power', 'lights.brightness', 'lights.color', 
 function mayAlone(step) {
   if (step.kind === 'wait') return true;
   if (step.kind !== 'control') return false;
-  if (/^panel\./.test(step.text || '')) return !!PANEL_STEPS[step.text.slice(6)] && step.text !== 'panel.page'; // turning the page needs a tap
+  if (/^panel\./.test(step.text || '')) return !!PANEL_STEPS[step.text.slice(6)] && !['panel.page', 'panel.webcam'].includes(step.text); // turning the page or a webcam needs a tap
   if (step.text === 'hass.call') { try { return /^(light|scene)\./.test(JSON.parse(step.body).entity); } catch (e) { return false; } }
   return MAY_ALONE.has(step.text);
 }

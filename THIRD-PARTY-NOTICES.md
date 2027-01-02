@@ -192,6 +192,12 @@ recorded messages of zackman0010/ha-nanoleaf-ltpdu (https://github.com/zackman00
 Copyright (c) 2026 Zachary Sistrunk) and the research of roysjosh. Its X25519 arithmetic follows TweetNaCl
 (https://tweetnacl.cr.yp.to, public domain).
 
+## Insta360 Link webcam modes
+
+The numbers that switch the webcam's AI modes (`companion/Webcam.cs`) are protocol facts worked out and published by
+schlarpc, vrwallace (MIT License), csmarshall (MIT License) and satishlokkoju (MIT License). None of their code is
+included. Insta360 is a trademark of its owner; this app is not connected with them.
+
 ## Pear Desktop
 
 The way TileDock's own YouTube Music player adds, moves, removes and jumps to songs in the queue (`companion\ytm-page.js`)

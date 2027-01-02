@@ -446,7 +446,7 @@ const CONTROLS = [
     ...['eyeCare', 'darkBoost'].flatMap((what) => MSI_CHOICES[what][1].map(([value, name]) => ['Monitor ' + MSI_CHOICES[what][0].toLowerCase() + ': ' + name.toLowerCase(), 'msi.set', { what, value }]))]),
   ...CONTROLS_EXTRA
 ];
-const CONTROL_GROUPS = { audio: 'Sound', sonar: 'Sonar', discord: 'Discord', ytm: 'Music', media: 'Music', display: 'Screens', msi: 'MSI monitor', power: 'This PC', lights: 'Nanoleaf lights', hass: 'Home Assistant', centerpiece: 'Keyboard and mouse', panel: 'This panel' };
+const CONTROL_GROUPS = { audio: 'Sound', sonar: 'Sonar', discord: 'Discord', ytm: 'Music', media: 'Music', display: 'Screens', msi: 'MSI monitor', power: 'This PC', lights: 'Nanoleaf lights', hass: 'Home Assistant', centerpiece: 'Keyboard and mouse', webcam: 'Webcam', panel: 'This panel' };
 
 // The controls named after what this PC has: its speakers and microphones, saved mixes, and Sonar's presets. Asked for once,
 // when steps are first opened in the editor.
@@ -463,7 +463,7 @@ async function pcControlsFetch() {
 }
 // The pages and folders of the panel being edited, for a step that goes to one.
 const viewControls = () => { const p = panel(); return !p ? [] : [...((p.pages || 1) > 1 ? Array.from({ length: p.pages }, (_, i) => ['Go to page ' + (i + 1), 'panel.page', { panel: S.panel, page: i }]) : []),
-  ...p.tiles.filter((t) => t.type === 'folder').map((t) => ['Open the folder ' + (t.label || 'Folder'), 'panel.page', { panel: S.panel, page: t.page || 0, folder: t.id }]), ...lookControls()]; };
+  ...p.tiles.filter((t) => t.type === 'folder').map((t) => ['Open the folder ' + (t.label || 'Folder'), 'panel.page', { panel: S.panel, page: t.page || 0, folder: t.id }]), ...lookControls(), ...webcamControls()]; };
 const controlList = (alone) => [...CONTROLS, ...viewControls(), ...mixesNow().map((name) => ['Mix: ' + name, 'audio.useMix', { name }]), ...pcControls.list]
   .filter((c) => !alone || mayAlone({ kind: 'control', text: c[1], body: JSON.stringify(c[2]) }));
 // The control a step uses: the very same one, or the one whose level it changes.

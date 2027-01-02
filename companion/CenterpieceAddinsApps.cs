@@ -16,6 +16,7 @@ partial class CenterpieceService
         RegisterWorld(); // CenterpieceAddinWorld.cs (where the ISS is, biggest earthquake today)
         RegisterWorldWatch(); // CenterpieceAddinWorldWatch.cs (disaster alerts)
         RegisterLoadouts(); // Loadouts.cs (a COD build and its attachments)
+        RegisterWebcam(); // Webcam.cs (whether the webcam is on)
     }
 
     static string Duration(long seconds)

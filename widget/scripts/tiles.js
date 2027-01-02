@@ -44,6 +44,11 @@ function source(src, tile) {
       };
     case 'kbright': return cpBrightSource; // the Centerpiece keyboard's screen (centerpiece.js)
     case 'light': return lightSource(id);
+    case 'webcamZoom':
+      return {
+        label: 'Webcam zoom', icon: 'zoom', slow: 250,
+        get: (d) => { const v = webcamZoomNow(webcamNow(d)); return v === undefined ? null : { value: v }; }, set: (v) => webcamDo('go', { zoom: 100 + v * 3 })
+      };
     case 'ytm':
       return {
         label: 'YouTube Music', icon: 'music', slow: 520,
@@ -99,7 +104,7 @@ function sourceOptions() {
     ['bright', 'Brightness, all screens'], ...monitorsOf(d).map((m) => ['bright:' + m.id, 'Brightness, ' + m.name]),
     ['kbright', 'Centerpiece keyboard screen'],
     ['light', 'All lights'], ...[...lightList(), ...lightGroups()].map((l) => ['light:' + l.id, 'Light: ' + l.name]),
-    ['ytm', 'YouTube Music volume'], ...((d.audio && d.audio.apps) || []).map((a) => ['app:' + a.id, 'App: ' + a.name]),
+    ['webcamZoom', 'Webcam zoom'], ['ytm', 'YouTube Music volume'], ...((d.audio && d.audio.apps) || []).map((a) => ['app:' + a.id, 'App: ' + a.name]),
     ['script', 'Custom script']
   ];
 }
@@ -1429,7 +1434,7 @@ const TILE_SHARE = {
   fader: ['source', 'nudge', 'meter'], toggle: ['what'], menu: ['what'], media: ['from', 'noVolume'], mixer: ['master', 'tools', 'sounds'], winmixer: ['noMic', 'noMeters', 'tools', 'sounds'], sonar: ['channels', 'presets'],
   sensor: ['ids', 'names', 'style', 'diskUnit', 'span'], button: ['toggles', 'follow', 'ask'], folder: [], clock: ['style', 'hour12', 'noDate', 'week', 'month'], weather: ['fahrenheit', 'plainSky', 'mph'],
   timer: [], top: ['style', 'count', 'by'], speed: [],
-  bambu: ['camera'], bambuCam: [], buds: [], moments: ['noClips'], nvidia: ['noClips'], capbutton: ['what'], clips: ['from'],
+  bambu: ['camera'], bambuCam: [], buds: [], webcam: [], moments: ['noClips'], nvidia: ['noClips'], capbutton: ['what'], clips: ['from'],
   centerpiece: ['style'], fmmouse: ['style'], clip: [], discord: ['look', 'layout', 'style', 'noCards', 'confirmLeave'],
   stopwatch: [], note: ['size'], checklist: ['daily'], countdown: ['when'], worldclock: ['zones', 'hour12'],
   food: [], games: ['layout', 'source', 'noHeader'], cameras: [], lights: [], stickies: [], parcels: ['style', 'bigOnly'],
